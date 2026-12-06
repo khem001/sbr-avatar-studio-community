@@ -1,5 +1,7 @@
 name: Community Android CI
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       build_apk:
@@ -8,14 +10,20 @@ on:
         default: false
 permissions:
   contents: read
+concurrency:
+  group: community-android-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
+    if: github.repository_id == '1485858317' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       SBR_COMMUNITY_CI: 'true'
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -186,4 +194,4 @@ jobs:
           "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
           "${ANDROID_HOME}/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.sbr.avatar.community'"
           sha256sum "$APK"
-      # No artifact upload until exact bundled dependency/model rights are reviewed.
+      # Source-only project: never upload an APK, model, report or other artifact.

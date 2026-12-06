@@ -2,7 +2,7 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.3.2 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation and public APK distribution are separate milestones. There is no published APK in this repository.
+**V4.3.2 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
 - Image & Mask Creator: polygon selection, feather, import aligned grayscale/alpha PNG masks, layer export and versioned local projects.
@@ -12,10 +12,10 @@ Android VTuber and avatar creation studio, built around local rendering, rigging
 - Community is usable offline for manual creation and local engine features; real-device verification remains pending.
 
 ## Development
-Community application ID: `com.sbr.avatar.community`. Java 17, Gradle 8.9, Android SDK 35. Build locally with `gradle :app:assembleDebug` after installing dependencies. Model assets are obtained during build; review their terms before redistribution. No automatic CI, cloud deployment or external AI service. See [build profiles](docs/open-source-preparation-v42.md), [architecture](docs/open-core-v43.md), [AI migration](docs/ai-migration-v43.md), [contributing](CONTRIBUTING.md) and [security](SECURITY.md).
+Community application ID: `com.sbr.avatar.community`. Java 17, Gradle 8.9, Android SDK 35. Build locally with `gradle :app:assembleDebug` after installing dependencies. Model assets are obtained during build; review their terms before redistribution. Pushes to main run Community CI (tests and Android lint) automatically; an optional manually requested internal APK build is not uploaded. CI uses the standard Linux runner with a 20-minute timeout and cancels superseded runs. No automatic cloud deployment or external AI service. See [build profiles](docs/open-source-preparation-v42.md), [architecture](docs/open-core-v43.md), [AI migration](docs/ai-migration-v43.md), [contributing](CONTRIBUTING.md) and [security](SECURITY.md).
 
 ## License
-See [MIT license](LICENSE) and [third-party scope](NOTICE.md). Source rights, model/asset rights and APK distribution are distinct. The license applies to material the owner is entitled to license; no rights to user-supplied or third-party assets are granted. Public binaries remain blocked.
+See [MIT license](LICENSE) and [third-party scope](NOTICE.md). Source rights, model/asset rights and APK distribution are distinct. The license applies to material the owner is entitled to license; no rights to user-supplied or third-party assets are granted. No public APK distribution is planned.
 
 ## Test avatars
 The two starter assets are newly authored geometric robot fixtures (Test Bot A/B), not the earlier character art. Internal starter IDs and filenames are retained for compatibility. No external images or models are used.

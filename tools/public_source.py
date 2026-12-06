@@ -80,7 +80,7 @@ def inspect_archive(data, tracked):
         issues.append(("app/build.gradle", "build isolation markers missing"))
     workflow = contents.get(".github/workflows/build.yml", "")
     if "workflow_dispatch:" not in workflow or "actions/upload-artifact@" in workflow:
-        issues.append((".github/workflows/build.yml", "manual-only / no artifact policy"))
+        issues.append((".github/workflows/build.yml", "manual dispatch / no artifact policy"))
     return sorted(set(issues))
 
 
