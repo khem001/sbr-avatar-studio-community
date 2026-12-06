@@ -1,0 +1,36 @@
+# Avatar Android to new Hub — RC12 integration handoff
+## Design
+ChatGPT is the planner and image generator; Android is the local tool executor and model store. Local AI is manual offline only. FCM is a wake hint, not command or image transport. No OpenAI API in app. New Hub must use a new fixed trusted origin only after it exists; current APK source still targets the old origin. Keep NovelVault isolated and old Hub/data intact until migration is verified.
+## Transport
+Refer to hub-connect.md, avatar-queue-contract.md, avatar-fcm-contract.md, avatar-creator-contract.md (latest amendments supersede earlier ones). Health must advertise exact queue, FCM and creator protocols. Encrypted one-time bootstrap, both authenticated headers, installation-bound scope, HTTPS fixed origin, no redirects. User starts Connect and saves read/creator/publish grants locally. No automatic wake after stopped/force-stopped; normal FCM delivery not guaranteed. Preview requires visible Connect screen.
+## Operations (21 top-level, plus patch operations)
+Read scope: project.list, project.revisions, model.list, model.inspect.
+Creator scope: asset.append, asset.status, asset.release, draft.create, draft.create_image, draft.create_asset, draft.get, draft.layer, draft.texture, draft.graph, draft.patch, draft.restore, draft.export, draft.preview, draft.preview_read, draft.validate, draft.publish (publish requires additional local grant and rights declaration). Total 21 top-level operations.
+Patch: layer.set, layer.polygon, layer.add_asset, layer.brush, layer.replace_asset, layer.composite_asset, layer.copy, layer.move, layer.remove, layer.organization, parameter.set/remove, deformer.set/remove, mesh.indexed/refine, keyform.vertices/affine/clear. Explicit ChatGPT-authored parameters only; layer.inpaint rejected.
+## Server obligations
+- Strict owner/installation auth, revocable credentials, scope enforcement; server-side FCM HTTP v1 credentials only, never client/private key exposure.
+- Persist immutable globally unique request_id, exact args and expiry (<=600s). Lease id, retries, idempotent completion, reject mismatched IDs/scopes/results; never create a new write ID on a lost reply. Device replay cache is only in-session and bounded.
+- Assemble verified PNG/JSON chunks (24k raw result, <=4500 raw upload request); avoid forwarding every binary chunk as a separate model prompt; return actual image content to MCP when supported. Keep temporary payloads short-lived, isolated, user-controlled, no model library on server. Release staged copies after embedding. Upload is currently many sequential queue commands; optimize with a bounded authenticated binary transfer only after end-to-end profiling and explicit protocol negotiation.
+- Validate revision and SHA-256 before publish; never claim ownership on behalf of user. Return actual device result or pending/error, not fabricated success.
+## Gate before release
+CI JVM + browser + Android lint must pass on same commit. Test physical Android pairing, FCM delivery/rotation/revocation, foreground service limits, no idle HTTP, PNG transfer and recovery, preview capture and cancellation, 24/128/320 layer models, publication duplicate and stale revision, resource usage and Studio coexistence. No real device/Hub test or APK in this commit. No claim all tools are deployed; new MCP server and new Hub still need implementation.
+
+V4.1.0 adds keyform.translate to patch ops; see avatar-creator-contract.md. No protocol version change or new model fields. Retain backward compatibility; Hub has not been deployed.
+
+## V4.1.0-r2 additions
+Creator scope: draft.mesh_inspect; patch mesh.uv. Retains V4.1.0 keyform.translate; no duplicate selection engine.
+
+## V4.1.0-r3
+Patch additions: keyform.lasso_translate, mesh.insert, mesh.remove_interior. Bounded authoring operations; same renderer format.
+
+## V4.1.0-r4
+Creator scope draft.pose_inspect (bounded additive keyform sampling, explicit tracking poses or automatic effective channel grid). Does not substitute for actual renderer preview.
+
+## V4.1.1
+Existing deformer.set and draft.graph accept V14 extended Warp `size` (3/5/7/9), exact row-major offsets. Negotiate capability before sending dense cages to older app versions. Legacy 3×3 preserved. Hub preflight validates graph. No deployed Hub change.
+
+## V4.1.2
+Mesh V15, keyform.pair_set/clear; same transport. Negotiate V15 support before sending. Older app rejects V15. First bounded residual surface, not arbitrary full multidimensional keyframe grid.
+
+## V4.1.3
+Patch keyform.mirror and keyform.pair_mirror. Explicit source/target mapping, strict reflected UV coverage, explicit replace. No persistent pairing or automatic semantic inference.

@@ -1,0 +1,68 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.function.BooleanSupplier;
+import org.json.*;
+/** Private bounded content-addressed PNG staging. No arbitrary file names or URLs. */
+final class HubAssetInbox {
+ static final int CHUNK=4500, MAX_FILES=8, MAX_BYTES=PngLayer.MAX_BYTES;
+ static final long RESERVE=128L*1024*1024,GLOBAL_MAX=32L*1024*1024;
+ private static final Object LOCK=new Object();
+ private final File root;
+ HubAssetInbox(File parent,String installation)throws Exception{
+  if(!HubBootstrap.identifier(installation))throw new IOException("Installation");
+  root=new File(parent,MeshRevision.hash(installation));if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Asset inbox");
+ }
+ private File file(String hash,String suffix)throws IOException{
+  if(!MeshRevision.validHash(hash))throw new IOException("Asset hash");
+  return new File(root,hash+suffix);
+ }
+ private void check(BooleanSupplier permitted)throws IOException{if(!permitted.getAsBoolean())throw new InterruptedIOException("Permission");}
+ private byte[] read(File f)throws Exception{
+  if(!f.isFile()||f.length()<1||f.length()>MAX_BYTES)throw new IOException("Asset missing or size");
+  return Files.readAllBytes(f.toPath());
+ }
+ private boolean ready(File f,String hash,int size)throws Exception{
+  if(!f.isFile())return false;byte[] b=read(f);
+  if(b.length!=size||!MeshRevision.hash(new ByteArrayInputStream(b)).equals(hash))throw new IOException("Asset integrity");
+  PngLayer.inspect(b);return true;
+ }
+ JSONObject append(String hash,int total,int offset,String encoded,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
+  check(permitted);if(total<1||total>MAX_BYTES||offset<0||offset>=total||encoded==null||encoded.length()>((CHUNK+2)/3)*4)throw new IOException("Chunk bounds");
+  byte[] bytes=Base64.getDecoder().decode(encoded);if(bytes.length<1||bytes.length>CHUNK||offset+bytes.length>total||!encoded.equals(Base64.getEncoder().encodeToString(bytes)))throw new IOException("Chunk encoding");
+  File dest=file(hash,".png"),stage=file(hash,".part");
+  if(ready(dest,hash,total))return progress(hash,total,total,true);
+  // Expire abandoned transfers; never evict finished assets silently.
+  File[] parts=root.listFiles((dir,n)->n.endsWith(".part"));if(parts!=null)for(File old:parts)if(System.currentTimeMillis()-old.lastModified()>86400000L)Files.deleteIfExists(old.toPath());
+  File[] files=root.listFiles((dir,n)->n.endsWith(".png")||n.endsWith(".part"));
+  if(!stage.exists()&&files!=null&&files.length>=MAX_FILES)throw new IOException("Asset inbox full");
+  if(offset>stage.length())throw new IOException("Chunk gap");
+  long extra=Math.max(0L,offset+bytes.length-stage.length());if(extra>0&&(root.getUsableSpace()<RESERVE+extra||used(root.getParentFile())>GLOBAL_MAX-extra))throw new IOException("Asset storage budget");
+  try(RandomAccessFile out=new RandomAccessFile(stage,"rw")){
+   long before=out.length();if(before>total)throw new IOException("Size conflict");
+   int overlap=(int)Math.min(bytes.length,before-offset);
+   out.seek(offset);for(int i=0;i<overlap;i++)if(out.read()!= (bytes[i]&255))throw new IOException("Chunk conflict");
+   check(permitted);
+   if(overlap<bytes.length){out.seek(offset+overlap);out.write(bytes,overlap,bytes.length-overlap);out.getFD().sync();}
+  }
+  int current=(int)stage.length();
+  if(current==total){
+   byte[] data=read(stage);
+   try{if(!MeshRevision.hash(new ByteArrayInputStream(data)).equals(hash))throw new IOException("Asset hash mismatch");PngLayer.inspect(data);}catch(Exception e){Files.deleteIfExists(stage.toPath());throw e;}
+   check(permitted);Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);
+   return progress(hash,total,total,true);
+  }
+  return progress(hash,total,current,false);
+ }}
+ private static long used(File parent)throws IOException{
+  long total=0;File[] dirs=parent.listFiles();if(dirs==null)return 0;for(File dir:dirs)if(dir.isDirectory()&&MeshRevision.validHash(dir.getName())&&dir.getCanonicalFile().getParentFile().equals(parent.getCanonicalFile())){File[] files=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)"));if(files!=null)for(File f:files)if(f.isFile())total+=f.length();}return total;
+ }
+ JSONObject release(String hash,BooleanSupplier permitted)throws Exception{synchronized(LOCK){check(permitted);boolean removed=Files.deleteIfExists(file(hash,".part").toPath());check(permitted);removed=Files.deleteIfExists(file(hash,".png").toPath())||removed;return new JSONObject().put("sha256",hash).put("released",true).put("removed",removed);}}
+ static void clearAll(File parent)throws IOException{synchronized(LOCK){File[] dirs=parent.listFiles();if(dirs==null)return;for(File dir:dirs)if(dir.isDirectory()&&MeshRevision.validHash(dir.getName())&&dir.getCanonicalFile().getParentFile().equals(parent.getCanonicalFile())){File[] files=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)"));if(files!=null)for(File file:files)Files.deleteIfExists(file.toPath());dir.delete();}}}
+ static JSONObject progress(String hash,int total,int next,boolean ready)throws Exception{return new JSONObject().put("sha256",hash).put("total_bytes",total).put("next_offset",next).put("ready",ready);}
+ String png(String hash,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
+  check(permitted);byte[] b=read(file(hash,".png"));if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(b))))throw new IOException("Asset integrity");PngLayer.inspect(b);return PngLayer.PREFIX+Base64.getEncoder().encodeToString(b);
+ }}
+ JSONObject status(String hash,int total)throws Exception{synchronized(LOCK){if(total<1||total>MAX_BYTES)throw new IOException("Size");File done=file(hash,".png");if(ready(done,hash,total))return progress(hash,total,total,true);long n=file(hash,".part").length();if(n>total)throw new IOException("Size conflict");return progress(hash,total,(int)n,false);}}
+}

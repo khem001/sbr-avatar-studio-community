@@ -1,0 +1,23 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {inspect,LIMITS}=require('../tools/hub-compat.js');
+const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jv1sAAAAASUVORK5CYII=';
+const kinds=['body','face','eyeL','eyeR','mouth'];
+function layer(i,grid=4){return {kind:kinds[i]||'accessory',id:'layer_'+i,x:0,y:0,w:10,h:10,grid,png};}
+const run=(version,layers)=>inspect(JSON.stringify({version,layers}));
+const layers=Array.from({length:320},(_,i)=>layer(i,i<12?5:i<280?4:2));
+const v14=run(14,layers);
+assert.equal(v14.layers,320);assert.equal(v14.vertices,7492);assert.equal(v14.androidValidated,false);
+assert.throws(()=>run(13,layers),/layer budget/);
+assert.throws(()=>run(14,[...layers,layer(320)]),/layer budget/);
+assert.throws(()=>run(14,layers.map(l=>({...l,grid:5}))),/vertex budget/);
+assert.equal(run(2,Array.from({length:24},(_,i)=>layer(i))).layers,24);
+assert.throws(()=>run(2,Array.from({length:25},(_,i)=>layer(i))),/layer budget/);
+assert.throws(()=>run(14,layers.map((l,i)=>i===1?{...l,mask:'layer_319'}:l)),/mask/);
+assert.throws(()=>run(14,layers.map((l,i)=>i===1?{...l,png:'https://example.com/a.png'}:l)),/PNG/);
+assert.throws(()=>run(14,layers.map((l,i)=>i===1?{...l,png:png+'!'}:l)),/PNG/);
+assert.throws(()=>inspect(' '.repeat(LIMITS.fileBytes+1)),/file budget/);
+const quad={uv:[0,0,1,0,0,1,1,1],triangles:[0,1,2,1,3,2]};
+const mixed=layers.map((l,i)=>{if(i<280)return l;const {grid,...rest}=l;return {...rest,mesh:quad};});
+const stress=run(14,mixed);assert.equal(stress.vertices,7292);assert.equal(stress.triangles,9256);
+console.log('Hub V14 preflight: legacy limits, mixed 320 layers, mask order and transport budgets passed');

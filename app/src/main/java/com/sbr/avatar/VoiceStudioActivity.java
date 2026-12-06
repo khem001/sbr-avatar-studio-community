@@ -1,0 +1,190 @@
+package com.sbr.avatar;
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.media.*;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+/** Single-app RVC batch test with owned, validated ONNX packs. No live routing claims. */
+public final class VoiceStudioActivity extends Activity{
+ private final ExecutorService worker=Executors.newSingleThreadExecutor();
+ private volatile boolean busy=false,visible=false,closed=false,benchmarkCancelled=false;
+ private volatile LiveVoiceEngine.LiveSession live;
+ private File bank,work,selected;private Spinner list;private SeekBar pitch;private TextView status,pitchValue,storage;private File[] displayed=new File[0];private float[] recording;private MediaPlayer player;private String pending="";
+ private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
+ private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(0xff292638);t.setPadding(0,dp(6),0,dp(6));return t;}
+ private void msg(String s){runOnUiThread(()->{if(!closed)status.setText(s);});}
+ private void button(LinearLayout l,String s,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{if(!busy&&!BackgroundVoiceService.busy)action.run();else msg("หยุดเสียงเบื้องหลังหรืองานที่กำลังทำก่อน");});l.addView(b);}
+ private boolean idle(){if(busy||BackgroundVoiceService.busy||AvatarService.running||AvatarService.streamFinalizing){msg("หยุดเซสชันอื่นและงานที่กำลังทำก่อน");return false;}return true;}
+ @Override public void onCreate(Bundle state){super.onCreate(state);if(AvatarService.running||AvatarService.streamFinalizing){finish();return;}bank=new File(getFilesDir(),"voicePacks");work=new File(getFilesDir(),"voiceWork");bank.mkdirs();work.mkdirs();if(state!=null)pending=state.getString("pending","");
+  ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(12),dp(18),dp(18));root.setBackgroundColor(0xfff6f5f9);scroll.addView(root);setContentView(scroll);
+  TextView title=text("Voice Studio");title.setTextSize(24);root.addView(title);root.addView(text("เปลี่ยนเนื้อเสียงในเครื่อง · ทดสอบเสียง 4 วินาที · ใช้กับ Stream แบบแปลงหลังบันทึกได้ · ยังไม่ส่งเสียงสดไป Discord"));
+  status=text("เลือกแพ็กเสียง");root.addView(status);
+  storage=text("");root.addView(storage);list=new Spinner(this);root.addView(list);
+  button(root,"เปลี่ยนชื่อโมเดล",this::renamePack);
+  button(root,"รายละเอียดโมเดล",this::details);
+  button(root,"นำเข้าแพ็กเสียง ONNX ZIP",this::pick);button(root,"ดูรูปแบบแพ็ก",()->new AlertDialog.Builder(this).setTitle("SBR Voice Pack").setMessage("ZIP ต้องมีไฟล์ที่ root: contentvec.onnx, rmvpe.onnx, voice.onnx (FP32 RVC f0 ตาม export contract), LICENSE.txt (ถ้ามี)\n\nไม่รองรับ PTH / INDEX หรือการแปลง PTH ในเครื่อง\nใช้เฉพาะไฟล์ที่เชื่อถือได้และมีสิทธิ์ใช้งานทุกส่วน").setPositiveButton("ปิด",null).show());
+  button(root,"ดูบันทึกสิทธิ์",()->{if(selected==null)return;try(BufferedReader in=new BufferedReader(new FileReader(new File(selected,"rights.txt")))){StringBuilder b=new StringBuilder();String line;while((line=in.readLine())!=null&&b.length()<8000)b.append(line).append('\n');new AlertDialog.Builder(this).setTitle("บันทึกผู้ใช้").setMessage(b.toString()).setPositiveButton("ปิด",null).show();}catch(Exception e){msg("อ่านบันทึกไม่ได้");}});
+  button(root,"ลบแพ็กที่เลือก",()->{if(!idle()||selected==null)return;File f=selected;new AlertDialog.Builder(this).setTitle("ลบ "+VoicePack.name(f)+" ?").setMessage("คืนพื้นที่ประมาณ "+VoicePack.formatSize(VoicePack.size(f))+" · ไม่ลบไฟล์ ZIP ต้นฉบับ").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->{if(!idle())return;VoicePack.remove(f);if(!f.exists()){if(f.getName().equals(selection()))saveSelection("");msg("ลบโมเดลแล้ว");}else msg("ลบไม่ครบ · ตรวจสอบพื้นที่และลองใหม่");reload();}).show();});
+  SharedPreferences computePrefs=getSharedPreferences("avatar",MODE_PRIVATE);
+  root.addView(text("การประมวลผล AI (ใช้ร่วมกับ Studio)"));
+  Spinner compute=new Spinner(this);compute.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"ประหยัด RAM · 1 thread","สมดุล · สูงสุด 3 threads","เร็ว · สูงสุด 4 threads"}));root.addView(compute);compute.setSelection(VoiceMath.profile(computePrefs.getInt("voiceComputeProfile",1)));compute.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int n,long id){computePrefs.edit().putInt("voiceComputeProfile",VoiceMath.profile(n)).apply();}});
+  root.addView(text("โหมดประหยัดลดการสำรอง RAM ของ ONNX ด้วย · ไม่เปลี่ยนความละเอียดหรือโมเดลเสียง"));
+  int savedPitch=Math.max(-12,Math.min(12,computePrefs.getInt("streamVoicePitch",12)));pitchValue=text("Pitch "+savedPitch+" semitones");root.addView(pitchValue);pitch=new SeekBar(this);pitch.setMax(24);pitch.setProgress(savedPitch+12);root.addView(pitch);pitch.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar v){}public void onStopTrackingTouch(SeekBar v){}public void onProgressChanged(SeekBar v,int n,boolean u){pitchValue.setText("Pitch "+(n-12)+" semitones");if(u)computePrefs.edit().putInt("streamVoicePitch",n-12).apply();}});
+  button(root,"อัดเสียง 4 วินาที",this::record);button(root,"ฟังต้นฉบับ",()->play(new File(work,"original.wav")));button(root,"แปลงเสียง AI",this::convert);button(root,"ฟังผลลัพธ์",()->play(new File(work,"converted.wav")));
+  button(root,"ทดสอบความเร็วเสียงสด (Benchmark)",this::benchmark);
+  Button cancelBenchmark=new Button(this);cancelBenchmark.setAllCaps(false);cancelBenchmark.setText("ยกเลิก Benchmark");cancelBenchmark.setOnClickListener(v->{benchmarkCancelled=true;});root.addView(cancelBenchmark);
+  root.addView(text("Benchmark ใช้เสียงที่อัดไว้ ไม่เปิดไมค์เพิ่ม ไม่ส่งเสียงออก และไม่ใช่เสียงสดจริง · เปรียบเทียบช่วง 0.5 / 1 / 2 วินาที"));
+  root.addView(text("Live Voice Preview · ทดลองฟังเสียง AI ต่อเนื่องสูงสุด 60 วินาที · ต้องใช้หูฟังแบบสาย/USB · ไม่ส่งเสียงไป Discord และไม่บันทึกไฟล์"));
+  button(root,"เริ่ม Live Voice Preview",()->startLive(false));
+  root.addView(text("ทดสอบ Discord Audio Capture · เปิดแชร์ทั้งหน้าจอใน Discord ก่อน กลับมาที่หน้านี้และให้ผู้รับยืนยันเสียง · ไม่ใช่ไมโครโฟนเสมือน"));
+  button(root,"ทดสอบแชร์เสียงสัญญาณ (ไม่ใช้ไมค์)",this::captureTone);
+  button(root,"ทดสอบแชร์เสียง AI ที่แปลงแล้ว",()->confirmCapture(()->play(new File(work,"converted.wav"),true)));
+  button(root,"ทดลองแชร์เสียง AI สด",()->confirmCapture(()->startLive(true)));
+  Button stopLive=new Button(this);stopLive.setAllCaps(false);stopLive.setText("หยุด Live Voice");stopLive.setOnClickListener(v->stopLive());root.addView(stopLive);
+  root.addView(text("Background Voice · ทดลอง 60 วินาที · ใช้หูฟังสาย/USB · สลับแอปได้ · เริ่มจากหน้านี้และหยุดที่แถบแจ้งเตือน · ไม่รับประกันว่า Discord จะจับเสียงได้"));
+  button(root,"เริ่มเสียง AI เบื้องหลัง",()->confirmCapture(this::startBackground));
+  Button stopBackground=new Button(this);stopBackground.setAllCaps(false);stopBackground.setText("หยุดเสียงเบื้องหลัง");stopBackground.setOnClickListener(view->{if(BackgroundVoiceService.busy){try{startService(new Intent(this,BackgroundVoiceService.class).setAction("STOP"));msg("กำลังหยุดเสียงเบื้องหลัง");}catch(Exception e){msg("หยุดจากแถบแจ้งเตือน");}}else msg("ไม่มีเสียงเบื้องหลัง");});root.addView(stopBackground);
+  Button bgStatus=new Button(this);bgStatus.setAllCaps(false);bgStatus.setText("ดูสถานะเสียงเบื้องหลัง");bgStatus.setOnClickListener(view->msg(BackgroundVoiceService.status));root.addView(bgStatus);
+  button(root,"ส่งออก WAV",()->{if(!new File(work,"converted.wav").isFile()){msg("ยังไม่มีผลลัพธ์");return;}startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav").putExtra(Intent.EXTRA_TITLE,"SBR-voice.wav"),82);});button(root,"กลับ Studio",this::finish);reload();
+ }
+ private File[] packs(){return StreamVoice.list(getFilesDir());}
+ private String selection(){return getSharedPreferences("avatar",MODE_PRIVATE).getString("streamVoicePack","");}
+ private void saveSelection(String id){getSharedPreferences("avatar",MODE_PRIVATE).edit().putString("streamVoicePack",id).apply();}
+ private void reload(){
+  displayed=packs();String[] labels=new String[displayed.length+1];labels[0]="ยังไม่ได้เลือก";String current=selection();int choice=0;long total=0;
+  for(int n=0;n<displayed.length;n++){File f=displayed[n];labels[n+1]=VoicePack.label(f);total+=VoicePack.size(f);if(f.getName().equals(current))choice=n+1;}
+  list.setOnItemSelectedListener(null);list.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels));list.setSelection(choice);
+  selected=choice==0?null:displayed[choice-1];if(choice==0&&!current.isEmpty())saveSelection("");
+  list.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int n,long id){if(n!=list.getSelectedItemPosition())return;selected=n>0&&n<=displayed.length?displayed[n-1]:null;saveSelection(selected==null?"":selected.getName());}});
+  storage.setText("คลังเสียง "+displayed.length+"/4 · "+VoicePack.formatSize(total)+"\nพื้นที่ว่างในเครื่อง "+VoicePack.formatSize(bank.getUsableSpace()));
+ }
+ private void renamePack(){
+  if(!idle()||selected==null){msg("เลือกโมเดลก่อน");return;}File f=selected;EditText input=new EditText(this);input.setSingleLine(true);input.setText(VoicePack.name(f));input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
+  AlertDialog d=new AlertDialog.Builder(this).setTitle("เปลี่ยนชื่อโมเดล").setView(input).setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก",null).create();
+  d.setOnShowListener(v->d.getButton(-1).setOnClickListener(x->{if(!idle())return;try{VoicePack.rename(f,input.getText().toString());reload();d.dismiss();msg("บันทึกชื่อแล้ว");}catch(IOException e){input.setError(e.getMessage());}}));d.show();
+ }
+ private void details(){
+  if(selected==null){msg("เลือกโมเดลก่อน");return;}File f=selected;StringBuilder b=new StringBuilder("RVC ONNX · FP32\n");
+  for(String file:VoicePack.REQUIRED)b.append(file).append(" · ").append(VoicePack.formatSize(new File(f,file).length())).append('\n');
+  b.append("\nขนาดรวม ").append(VoicePack.formatSize(VoicePack.size(f))).append("\nตรวจรูปแบบตอนนำเข้าแล้ว · คุณภาพเสียงต้องทดสอบเอง");
+  new AlertDialog.Builder(this).setTitle(VoicePack.name(f)).setMessage(b.toString()).setPositiveButton("ปิด",null).show();
+ }
+ private void pick(){if(!idle()||packs().length>=4){msg("หยุดงานหรือลบแพ็กเดิมก่อน · สูงสุด 4 แพ็ก");return;}LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),0,dp(16),0);EditText note=new EditText(this);note.setHint("แหล่งที่มาและใบอนุญาตทั้ง 3 โมเดล");box.addView(note);CheckBox agree=new CheckBox(this);agree.setText("ยืนยันสิทธิ์และเชื่อถือแหล่งไฟล์");box.addView(agree);AlertDialog d=new AlertDialog.Builder(this).setTitle("ข้อมูลสิทธิ์แพ็กเสียง").setView(box).setNegativeButton("ยกเลิก",null).setPositiveButton("เลือก ZIP",null).create();d.setOnShowListener(v->d.getButton(-1).setOnClickListener(x->{String s=note.getText().toString().trim();if(!agree.isChecked()||s.length()<5||s.length()>2000){msg("ระบุที่มาและยืนยันสิทธิ์ก่อน");return;}pending=s;d.dismiss();startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),81);}));d.show();}
+ private void install(Uri u,String rights){if(!idle())return;busy=true;msg("กำลังตรวจ ZIP และ ONNX");worker.execute(()->{File tmp=new File(bank,"tmp-"+UUID.randomUUID());String result;try{if(!tmp.mkdir())throw new IOException("สร้างโฟลเดอร์ไม่ได้");VoicePack.extract(getContentResolver().openInputStream(u),tmp,rights,remaining->!closed&&bank.getUsableSpace()>remaining);msg("ตรวจ signature ของ ONNX · ยังไม่ใช่การทดสอบคุณภาพเสียง");RvcPreview.preflight(getApplicationContext(),new File(tmp,"contentvec.onnx"),new File(tmp,"rmvpe.onnx"),new File(tmp,"voice.onnx"));if(closed)throw new IOException("ยกเลิก");File installed=new File(bank,"pack-"+System.currentTimeMillis()+"-"+UUID.randomUUID());if(!tmp.renameTo(installed))throw new IOException("บันทึกแพ็กไม่ได้");saveSelection(installed.getName());result="นำเข้าและตรวจรูปแบบแล้ว · ทดลองแปลงเสียงเพื่อยืนยัน";}catch(OutOfMemoryError e){result="RAM ไม่พอสำหรับตรวจโมเดล";}catch(Exception|LinkageError e){result="นำเข้าไม่สำเร็จ: "+e.getMessage();}finally{VoicePack.remove(tmp);busy=false;}msg(result);runOnUiThread(()->{if(!closed)reload();});});}
+ private void record(){if(!idle())return;if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},83);return;}stopPlayer();busy=true;recording=null;new File(work,"original.wav").delete();new File(work,"converted.wav").delete();msg("กำลังอัดเสียง 4 วินาที");worker.execute(()->{AudioRecord ar=null;try{int size=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);if(size<=0)throw new IOException("ไม่รองรับไมค์ 16 kHz");ar=new AudioRecord(MediaRecorder.AudioSource.MIC,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(4096,size*2));if(ar.getState()!=AudioRecord.STATE_INITIALIZED)throw new IOException("เปิดไมค์ไม่ได้");short[] pcm=new short[64000];ar.startRecording();int n=0;while(n<pcm.length&&visible&&!closed){int k=ar.read(pcm,n,Math.min(1024,pcm.length-n));if(k<=0)throw new IOException("อ่านไมค์ไม่ได้");n+=k;}if(n!=pcm.length||!visible||closed)throw new IOException("ยกเลิกการอัด");float[] f=new float[n];for(int i=0;i<n;i++)f[i]=pcm[i]/32768f;RvcPreview.writeWav(new File(work,"original.wav"),f,0,n,16000);recording=f;msg("อัดเสียงเสร็จ");}catch(Exception e){msg("อัดไม่สำเร็จ: "+e.getMessage());}finally{if(ar!=null){try{ar.stop();}catch(Exception ignored){}ar.release();}busy=false;}});}
+ private void convert(){if(!idle()||recording==null||selected==null){msg("อัดเสียงและเลือกแพ็กก่อน");return;}stopPlayer();busy=true;float[] f=recording;File pack=selected,dest=new File(work,"converted.wav");dest.delete();int semitones=pitch.getProgress()-12;int profile=VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1));long start=SystemClock.elapsedRealtime();DiagnosticLog log=DiagnosticLog.get(this);long ticket=log.ticket();worker.execute(()->{DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.OK;try{RvcPreview.convert(getApplicationContext(),new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),f,semitones,profile,dest,this::msg);msg(String.format(Locale.US,"แปลงเสร็จ · %.1f วินาที",(SystemClock.elapsedRealtime()-start)/1000.0));}catch(OutOfMemoryError e){outcome=DiagnosticLog.Outcome.OOM;dest.delete();msg("RAM ไม่พอ · ลองโหมดประหยัดหรือปิดแอปอื่น");}catch(Exception|LinkageError e){outcome=DiagnosticLog.Outcome.ERROR;dest.delete();msg("แปลงไม่สำเร็จ: "+e.getMessage());}finally{log.job(ticket,DiagnosticLog.Event.VOICE_CONVERT,outcome,start,0,0);busy=false;}});}
+ private void benchmark(){
+  if(!idle()||!visible||recording==null||selected==null){msg("อัดเสียง 4 วินาทีและเลือกแพ็กก่อน");return;}
+  stopPlayer();busy=true;benchmarkCancelled=false;
+  final float[] speech=recording;final File pack=selected;final int semitones=pitch.getProgress()-12;
+  final int profile=VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1));
+  msg("Benchmark · กำลังโหลดโมเดลครั้งเดียว");
+  worker.execute(()->{
+   String report="";long loading=SystemClock.elapsedRealtime();
+   try(RvcPreview.Engine engine=new RvcPreview.Engine(getApplicationContext(),new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile)){
+    long loadMs=SystemClock.elapsedRealtime()-loading;
+    report="โหลดโมเดล "+loadMs+" ms";
+    for(int length:new int[]{8000,16000,32000}){
+     if(closed||!visible||benchmarkCancelled)throw new IOException("ยกเลิก Benchmark");
+     // First run for each shape is a warm-up; compare the two subsequent runs.
+     float[] warm=Arrays.copyOfRange(speech,0,length);
+     engine.run(warm,semitones,ignored->{});
+     long total=0,worst=0;
+     for(int n=0;n<2;n++){
+      if(closed||!visible||benchmarkCancelled)throw new IOException("ยกเลิก Benchmark");
+      int offset=n*length;
+      float[] chunk=Arrays.copyOfRange(speech,offset,offset+length);
+      long started=SystemClock.elapsedRealtime();
+      RvcPreview.Audio output=engine.run(chunk,semitones,ignored->{});
+      long elapsed=SystemClock.elapsedRealtime()-started;
+      if(output.samples.length==0)throw new IOException("ไม่มีเสียงผลลัพธ์");
+      total+=elapsed;worst=Math.max(worst,elapsed);
+     }
+     double chunkMs=1000.0*length/RvcPreview.RATE,average=total/2.0,rtf=average/chunkMs;
+     report+=String.format(Locale.US,"\n%.1f s · เฉลี่ย %.0f ms · สูงสุด %d ms · RTF %.2f · %s",chunkMs/1000,average,worst,rtf,worst<=chunkMs*0.75?"มีเผื่อเวลา":worst<=chunkMs?"เผื่อเวลาน้อย":"ช้ากว่าเสียงเข้า");
+     msg(report+"\nกำลังทดสอบ...");
+    }
+    if(benchmarkCancelled||closed||!visible)throw new IOException("ยกเลิก Benchmark");
+    msg(report+"\nเสร็จ · RTF < 1 คือแปลงเร็วกว่าเสียงเข้า ไม่รวมการจับไมค์ เล่นเสียง Crossfade และเกม");
+   }catch(OutOfMemoryError e){msg(report+"\nหยุด · RAM ไม่พอ");}
+    catch(Exception|LinkageError e){msg(report+"\nหยุด · "+e.getMessage());}
+   finally{busy=false;}
+  });
+ }
+ private void confirmCapture(Runnable action){
+  if(!idle()||!visible)return;
+  new AlertDialog.Builder(this).setTitle("อนุญาตให้แอปอื่นจับเสียงนี้?")
+   .setMessage("เสียงที่เล่นในโหมดทดสอบอาจถูกส่งไปยังผู้ชมที่กำลังแชร์หน้าจอ หรือถูกแอปอื่นที่ได้รับสิทธิ์จับเสียงบันทึกได้ · ใช้เฉพาะเสียงที่ยินยอมแชร์ · ไม่เปิดการแชร์หน้าจอให้โดยอัตโนมัติ")
+   .setNegativeButton("ยกเลิก",null).setPositiveButton("เริ่มทดสอบ",(d,v)->{if(idle()&&visible)action.run();}).show();
+ }
+ private void captureTone(){
+  confirmCapture(()->{
+   stopPlayer();busy=true;msg("กำลังสร้างเสียงทดสอบ");
+   worker.execute(()->{
+    File f=new File(work,"capture-test.wav");String error=null;
+    try{
+     int rate=16000;float[] samples=new float[rate*4];
+     for(int i=0;i<samples.length;i++){
+      int part=i%rate;if(part>=rate/2)continue;
+      double envelope=Math.min(1,Math.min(part,rate/2-part)/160.0);
+      samples[i]=(float)(.16*envelope*Math.sin(2*Math.PI*(i/rate%2==0?440:660)*i/rate));
+     }
+     RvcPreview.writeWav(f,samples,0,samples.length,rate);
+    }catch(Exception e){error=e.getMessage();}
+    final String failure=error;
+    runOnUiThread(()->{busy=false;if(closed||!visible)return;if(failure!=null){msg("สร้างเสียงทดสอบไม่ได้: "+failure);return;}play(f,true);});
+   });
+  });
+ }
+ private void startLive(boolean shareCapture){
+  if(!idle()||!visible||selected==null){msg("เลือกแพ็กเสียงและหยุดงานอื่นก่อน");return;}
+  if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},83);return;}
+  AudioDeviceInfo device=LiveVoiceEngine.wiredHeadset(this);if(device==null){msg("ต่อหูฟังแบบสายหรือ USB ก่อน");return;}
+  stopPlayer();busy=true;
+  LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!closed&&visible&&!AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy,this::msg,()->{live=null;busy=false;});
+  LiveVoiceEngine.LiveSession session=engine.new LiveSession(selected,pitch.getProgress()-12,VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)),device,shareCapture);
+  live=session;msg("Live Voice · กำลังโหลดโมเดล");
+  worker.execute(session::run);
+ }
+ private void startBackground(){
+  if(!idle()||!visible||selected==null){msg("เลือกแพ็กเสียงและหยุดงานอื่นก่อน");return;}
+  if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},83);return;}
+  if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},87);msg("อนุญาตแจ้งเตือนเพื่อหยุดเสียงได้ แล้วกดเริ่มใหม่");return;}
+  NotificationManager nm=getSystemService(NotificationManager.class);
+  if(nm==null||!nm.areNotificationsEnabled()){msg("เปิดการแจ้งเตือนของแอปก่อน");return;}
+  if(LiveVoiceEngine.wiredHeadset(this)==null){msg("ต่อหูฟังแบบสายหรือ USB ก่อน");return;}
+  stopPlayer();
+  Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START").putExtra("pack",selected.getName()).putExtra("pitch",pitch.getProgress()-12).putExtra("profile",VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)));
+  BackgroundVoiceService.busy=true;
+  try{startForegroundService(i);msg("ส่งคำสั่งเริ่มเสียงเบื้องหลัง · ดูแถบแจ้งเตือน");}
+  catch(Exception e){BackgroundVoiceService.busy=false;msg("เริ่มบริการไม่ได้: "+e.getMessage());}
+ }
+ private void stopLive(){LiveVoiceEngine.LiveSession s=live;if(s!=null){s.cancelled=true;msg("กำลังหยุด Live Voice · รอการประมวลผลช่วงปัจจุบัน");}}
+ private void play(File f){play(f,false);}
+ private void play(File f,boolean shareCapture){
+  if(!visible||closed||!f.isFile()){msg("ยังไม่มีไฟล์เสียงหรือหน้าไม่พร้อม");return;}
+  stopPlayer();
+  try{
+   player=new MediaPlayer();
+   player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).setAllowedCapturePolicy(shareCapture?AudioAttributes.ALLOW_CAPTURE_BY_ALL:AudioAttributes.ALLOW_CAPTURE_BY_NONE).build());
+   player.setDataSource(f.getAbsolutePath());player.prepare();
+   player.setOnCompletionListener(p->{if(player==p){stopPlayer();if(shareCapture)msg("จบเสียงทดสอบ · ให้ผู้รับยืนยันผล");}});
+   if(shareCapture)player.setVolume(.35f,.35f);
+   player.start();if(shareCapture)msg("กำลังเล่นเสียงที่อนุญาตให้จับ · ให้ผู้รับยืนยันว่าได้ยิน");
+  }catch(Exception e){stopPlayer();msg("เล่นเสียงไม่ได้");}
+ }
+ private void stopPlayer(){if(player!=null){player.release();player=null;}}
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null)return;Uri u=data.getData();if(req==81){String note=pending;pending="";install(u,note);}if(req==82&&idle()){busy=true;worker.execute(()->{try(InputStream in=new FileInputStream(new File(work,"converted.wav"));OutputStream out=getContentResolver().openOutputStream(u,"w")){if(out==null)throw new IOException();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);msg("ส่งออก WAV แล้ว");}catch(Exception e){msg("ส่งออกไม่ได้");}finally{busy=false;}});}}
+ @Override protected void onSaveInstanceState(Bundle b){b.putString("pending",pending);super.onSaveInstanceState(b);}
+ @Override protected void onResume(){super.onResume();visible=true;}
+ @Override protected void onPause(){visible=false;benchmarkCancelled=true;stopLive();stopPlayer();super.onPause();}
+ @Override public void onBackPressed(){if(live!=null){stopLive();return;}if(busy){msg("งานกำลังดำเนินการ");return;}super.onBackPressed();}
+ @Override protected void onDestroy(){closed=true;visible=false;stopLive();stopPlayer();worker.shutdown();super.onDestroy();}
+}

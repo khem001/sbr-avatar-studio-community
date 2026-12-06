@@ -1,0 +1,11 @@
+# Local AI Model Center — 2.2 beta 1
+Creator > Local AI Model Center. Separate app-private imageAiModels store, no change to voicePacks or avatar assets, no Hub API changes. Roles: background removal, prompted mask, semantic segmentation, inpainting, optimization. User assigns one preferred stored file per role. Assignment is not an active inference session.
+## Real operations
+- SAF import of a .onnx file, or public Hugging Face direct download: HTTPS resolve URL pinned to a 40-hex commit, exact byte count, expected SHA-256, explicit source/rights declaration. No authenticated/gated models. For incompatible download redirects, download separately in browser and import locally.
+- Streaming 64 KiB chunks; no full-file heap buffer; verify expected length/hash, shallow ModelProto envelope (IR, graph, opset), atomic directory commit, cleanup on failure or next screen open. Local import records calculated digest; user-supplied hash required for download.
+- 1 GiB per file, 4 GiB total, 12 models, at least 512 MiB spare; include incomplete payloads in size accounting. Foreground-only transfer with progress/cancel; cancellation on leaving screen, subject to current read and network timeouts. No automatic retry/resume.
+- Details/source/rights/hash, manual integrity recheck, per-role preferred model and deletion confirmation.
+## Boundaries
+No weights bundled or automatically downloaded. No external data sidecar support, graph validity/operator check, runtime session loading or inference in this release. Envelope check is not proof of usable/safe ONNX, and selecting a role does not validate that the model implements it. Only import trusted files. Existing ONNX Runtime Android 1.20.0 remains unchanged (used by voice). Before image inference, implement vetted model-specific input/output contracts, reject external data/untrusted graph content, test preprocessing/postprocessing, RAM/thermal guards, one active session and release resources; no arbitrary model execution. Physical device download, SAF, storage, and UI still require QA.
+## Tests
+Java tests cover hash, exact length, bounded transfer, cancellation, envelope rejection, pinned URL and redirect scope, quota/roles. Existing CI remains and builds private beta APK.

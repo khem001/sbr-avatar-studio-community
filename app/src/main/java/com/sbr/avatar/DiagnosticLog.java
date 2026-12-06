@@ -1,0 +1,70 @@
+package com.sbr.avatar;
+
+import android.app.ActivityManager;
+import android.content.*;
+import android.os.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.*;
+import org.json.JSONObject;
+
+/** Opt-in local diagnostics. Fixed event codes and numeric values; no exception messages or user data. */
+final class DiagnosticLog {
+ enum Event {OVERLAY_START,STREAM_START,SESSION_STOP,SESSION_ERROR,STREAM_FINISH,RUNTIME,RENDERER_SAMPLE,BENCHMARK_RESULT,BENCHMARK_ABORT,
+ IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT}
+ enum Outcome {OK,ERROR,CANCELLED,OOM,NATIVE_ERROR,START,SAMPLE}
+ private static volatile DiagnosticLog instance;
+ private final Context context;private final SharedPreferences prefs;private final DiagnosticStore store;
+ private final ThreadPoolExecutor writer=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(32),new ThreadPoolExecutor.AbortPolicy());
+ private volatile boolean enabled;private volatile long epoch;private volatile long since;
+ private final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();private final Object gate=new Object();
+ private DiagnosticLog(Context c){context=c.getApplicationContext();prefs=context.getSharedPreferences("diagnostics_v1",Context.MODE_PRIVATE);enabled=prefs.getBoolean("enabled",false);since=prefs.getLong("since",0);store=new DiagnosticStore(new File(context.getFilesDir(),"diagnostics-v1"));}
+ static DiagnosticLog get(Context c){DiagnosticLog d=instance;if(d==null)synchronized(DiagnosticLog.class){if(instance==null)instance=new DiagnosticLog(c);d=instance;}return d;}
+ boolean enabled(){return enabled;}
+ long ticket(){return enabled?epoch:-1;}
+ void setEnabled(boolean value){synchronized(gate){if(enabled==value)return;epoch++;enabled=value;if(value)since=System.currentTimeMillis();prefs.edit().putBoolean("enabled",value).putLong("since",since).apply();}}
+ long size()throws IOException{return store.size(System.currentTimeMillis());}
+ void clear()throws IOException{synchronized(gate){epoch++;store.clear();dropped.set(0);since=enabled?System.currentTimeMillis():0;prefs.edit().putLong("since",since).apply();}}
+ private static void put(JSONObject j,String k,double v)throws Exception{if(Double.isFinite(v))j.put(k,v);}
+ private static long javaHeap(){Runtime r=Runtime.getRuntime();return (r.totalMemory()-r.freeMemory())/1024;}
+ private static void memory(JSONObject j)throws Exception{j.put("java_heap_kib",javaHeap());j.put("native_heap_kib",Debug.getNativeHeapAllocatedSize()/1024);}
+ private void enqueue(long ticket,JSONObject j){
+  if(ticket<0||!enabled||ticket!=epoch)return;
+  final long now=System.currentTimeMillis();final String line=j.toString();
+  if(writer.getQueue().remainingCapacity()==0){dropped.incrementAndGet();return;}
+  try{writer.execute(()->{synchronized(gate){if(!enabled||ticket!=epoch)return;try{if(!store.append(now,line))dropped.incrementAndGet();}catch(Exception e){dropped.incrementAndGet();}}});}catch(RuntimeException ignored){dropped.incrementAndGet();}
+ }
+ private JSONObject base(Event event,Outcome outcome)throws Exception{return new JSONObject().put("schema",1).put("time_ms",System.currentTimeMillis()).put("elapsed_ms",SystemClock.elapsedRealtime()).put("app_version","4.1.3").put("event",event.name()).put("outcome",outcome.name());}
+ void event(Event event,Outcome outcome){long t=ticket();if(t<0)return;try{enqueue(t,base(event,outcome));}catch(Exception ignored){}}
+ void job(long t,Event event,Outcome outcome,long started,int width,int height){
+  if(t<0||!enabled||t!=epoch)return;
+  try{JSONObject j=base(event,outcome);j.put("duration_ms",Math.max(0,SystemClock.elapsedRealtime()-started));if(width>0&&height>0){j.put("width",width);j.put("height",height);}memory(j);enqueue(t,j);}catch(Exception ignored){}
+ }
+ void runtime(boolean stream,boolean face,boolean hidden,boolean voice,float render,float tracking,float inference,int cap,int pss,int thermal,float output,float cpu,boolean trackingHeld,long sessionMs,int peakPss,int peakThermal){
+  long t=ticket();if(t<0)return;
+  try{JSONObject j=base(Event.RUNTIME,Outcome.SAMPLE);j.put("stream",stream).put("face",face).put("hidden",hidden).put("background_voice",voice).put("render_cap",cap).put("app_pss_mib",pss).put("thermal_status",thermal).put("tracking_held",trackingHeld).put("session_elapsed_ms",Math.max(0,sessionMs)).put("window_peak_pss_mib",peakPss).put("window_peak_thermal_status",peakThermal);
+   if(render>=0&&!hidden)put(j,"render_updates_s",render);if(face&&!hidden){put(j,"tracking_fps",tracking);put(j,"tracking_inference_ms",inference);}
+   if(stream&&output>0)put(j,"stream_output_fps",output);if(cpu>=0)put(j,"cpu_percent_one_core",cpu);memory(j);enqueue(t,j);
+  }catch(Exception ignored){}
+ }
+ void renderer(long ticket,String raw){
+  if(ticket<0||!enabled||ticket!=epoch)return;long[] v=RendererMetrics.parseRuntime(raw);if(v==null)return;
+  try{JSONObject j=base(Event.RENDERER_SAMPLE,Outcome.SAMPLE);for(int i=0;i<RendererMetrics.KEYS.length;i++)j.put(RendererMetrics.KEYS[i],v[i]);for(int i=0;i<RendererMetrics.WINDOW_KEYS.length;i++)j.put(RendererMetrics.WINDOW_KEYS[i],v[RendererMetrics.KEYS.length+i]);enqueue(ticket,j);}catch(Exception ignored){}
+ }
+ void benchmark(long ticket,int layers,int mode,long loadMs,long duration,int frames,long cpuMs,int pss,int thermalStart,int thermalEnd,int[] v){
+  if(ticket<0||!enabled||ticket!=epoch||v==null||v.length!=RendererMetrics.KEYS.length||(layers!=24&&layers!=64&&layers!=128&&layers!=198&&layers!=262&&layers!=320)||mode<0||mode>2||duration<10000||duration>18000||frames<1)return;
+  try{JSONObject j=base(Event.BENCHMARK_RESULT,Outcome.OK).put("fixture_version",BenchmarkFixture.fixtureVersion(layers)).put("benchmark_mode",mode).put("target_fps",30).put("load_ms",loadMs).put("measure_ms",duration).put("frames",frames).put("process_cpu_ms",cpuMs).put("app_pss_mib",pss).put("thermal_start",thermalStart).put("thermal_end",thermalEnd);
+   put(j,"render_updates_s",frames*1000.0/duration);for(int i=0;i<v.length;i++)j.put(RendererMetrics.KEYS[i],v[i]);enqueue(ticket,j);
+  }catch(Exception ignored){}
+ }
+ /** Metadata and exit reason numbers only. No trace, description, process name, identifiers. */
+ void export(OutputStream out)throws Exception{
+  long now=System.currentTimeMillis();JSONObject header=new JSONObject().put("schema",1).put("type","report_header").put("app_version","4.1.3").put("created_ms",now).put("android_api",Build.VERSION.SDK_INT).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL).put("available_processors",Runtime.getRuntime().availableProcessors()).put("recording_enabled",enabled).put("retention_days",7).put("daily_limit_bytes",DiagnosticStore.MAX_DAY).put("dropped_this_process_approx",dropped.get());
+  ActivityManager am=context.getSystemService(ActivityManager.class);
+  if(am!=null){ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);header.put("total_ram_mib",m.totalMem/1048576).put("available_ram_mib",m.availMem/1048576);}
+  write(out,header);
+  if(Build.VERSION.SDK_INT>=30&&am!=null&&since>0){try{for(android.app.ApplicationExitInfo exit:am.getHistoricalProcessExitReasons(context.getPackageName(),0,16)){if(exit.getTimestamp()<Math.max(since,now-7*DiagnosticStore.DAY)||exit.getTimestamp()>now)continue;write(out,new JSONObject().put("schema",1).put("type","process_exit").put("time_ms",exit.getTimestamp()).put("reason",exit.getReason()).put("status",exit.getStatus()).put("pss_kib",exit.getPss()).put("rss_kib",exit.getRss()));}}catch(Exception ignored){}}
+  int n=store.write(now,out);write(out,new JSONObject().put("schema",1).put("type","report_end").put("record_count",n));out.flush();
+ }
+ private static void write(OutputStream out,JSONObject j)throws IOException{out.write((j.toString()+"\n").getBytes(StandardCharsets.UTF_8));}
+}

@@ -1,0 +1,131 @@
+"""Inspect and optionally export a clean source ZIP from an exact Git commit.
+Local-only, read-only Git operations. This is a targeted guard, not a release approval.
+"""
+import argparse
+import io
+import pathlib
+import re
+import stat
+import subprocess
+import zipfile
+
+TEXT_SUFFIXES = {".java", ".js", ".html", ".md", ".gradle", ".properties",
+                 ".xml", ".svg", ".txt", ".yml", ".yaml", ".py", ".json"}
+REQUIRED = {"LICENSE", "NOTICE.md", "CONTRIBUTING.md", "AGENTS.md",
+            "app/build.gradle", ".github/workflows/build.yml"}
+PATTERNS = {
+    "private-key": r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----",
+    "service-account": r'"private_key"\s*:\s*"[^"]+"',
+    "google-api-key": r"AIza[0-9A-Za-z_-]{35}",
+    "github-token": r"(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})",
+    "literal-bearer": r"(?i)Bearer\s+[A-Za-z0-9_.-]{30,}",
+    "hosted-hub-origin": r"(?i)https://[a-z0-9.-]+\.chatgpt\.site",
+    "personal-email": r"(?i)\b[A-Za-z0-9._%+-]+@(?:gmail|hotmail|outlook)\.com\b",
+}
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args])
+
+
+def forbidden_path(name):
+    path = pathlib.PurePosixPath(name)
+    parts = [p.lower() for p in path.parts]
+    base = path.name.lower()
+    return (
+        not name or "\\" in name or path.is_absolute()
+        or any(p in (".", "..", ".git", "secrets", "__pycache__") for p in parts)
+        or base == "google-services.json"
+        or (base.startswith(".env") and base != ".env.example")
+        or base.startswith(("service-account", "firebase-adminsdk"))
+        or (base not in {"license", ".gitignore", ".env.example"}
+            and path.suffix.lower() not in TEXT_SUFFIXES)
+    )
+
+
+def inspect_archive(data, tracked):
+    issues = []
+    seen = set()
+    contents = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for item in archive.infolist():
+            if item.is_dir():
+                continue
+            name = item.filename
+            mode = (item.external_attr >> 16) & 0xFFFF
+            if name in seen or stat.S_ISLNK(mode) or forbidden_path(name):
+                issues.append((name, "unsafe or unexpected path"))
+                continue
+            seen.add(name)
+            try:
+                source = archive.read(item).decode("utf-8")
+                if "\x00" in source:
+                    raise UnicodeError("NUL")
+            except UnicodeError:
+                issues.append((name, "non-text content"))
+                continue
+            for label, pattern in PATTERNS.items():
+                if re.search(pattern, source):
+                    issues.append((name, label))
+            if name in REQUIRED:
+                contents[name] = source
+    for name in sorted(tracked ^ seen):
+        issues.append((name, "archive/tracked tree mismatch"))
+    for name in sorted(REQUIRED - seen):
+        issues.append((name, "required release-preparation file missing"))
+    gradle = contents.get("app/build.gradle", "")
+    if not all(marker in gradle for marker in (
+            "sbrPersonal", "sbrFirebase", "sbrHubOrigin",
+            "com.sbr.avatar.community", "com.sbr.avatar.foundation")):
+        issues.append(("app/build.gradle", "build isolation markers missing"))
+    workflow = contents.get(".github/workflows/build.yml", "")
+    if "workflow_dispatch:" not in workflow or "actions/upload-artifact@" in workflow:
+        issues.append((".github/workflows/build.yml", "manual-only / no artifact policy"))
+    return sorted(set(issues))
+
+
+def prepare(root, ref):
+    sha = git(root, "rev-parse", "--verify", ref + "^{commit}").decode().strip()
+    tracked = set()
+    for entry in git(root, "ls-tree", "-r", "-z", "--full-tree", sha).split(b"\0"):
+        if not entry:
+            continue
+        meta, path = entry.split(b"\t", 1)
+        name = path.decode("utf-8")
+        if meta.split()[0] not in (b"100644", b"100755"):
+            raise ValueError("Non-regular tracked entry: " + name)
+        tracked.add(name)
+    data = git(root, "archive", "--format=zip", sha)
+    return sha, data, inspect_archive(data, tracked)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path("."))
+    parser.add_argument("--ref", default="HEAD")
+    parser.add_argument("--out", type=pathlib.Path)
+    args = parser.parse_args()
+    try:
+        sha, data, issues = prepare(args.root, args.ref)
+        if issues:
+            for name, label in issues:
+                print(f"BLOCK {name}: {label}")
+            return 1
+        if args.out:
+            root = pathlib.Path(git(args.root, "rev-parse", "--show-toplevel").decode().strip()).resolve()
+            out = args.out.resolve()
+            if root == out or root in out.parents:
+                raise ValueError("Export must be outside the source repository")
+            with out.open("xb") as stream:
+                stream.write(data)
+            print("Exported clean source ZIP:", out)
+        print("Targeted source guard passed for", sha, "(manual review still required)")
+        return 0
+    except (OSError, ValueError, UnicodeError, subprocess.CalledProcessError,
+            zipfile.BadZipFile) as exc:
+        print("BLOCK:", exc)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

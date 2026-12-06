@@ -1,0 +1,37 @@
+package com.sbr.avatar;
+import java.util.Arrays;
+public class TrackingContinuityTest {
+ static void check(boolean x){if(!x)throw new AssertionError();}
+ public static void main(String[] args){
+  float[] pose=new float[20],sample=new float[20];sample[0]=-25;sample[2]=12;sample[5]=.7f;sample[13]=8;sample[19]=.8f;
+  check(TrackingContinuity.update(pose,sample,true,true));check(pose[0]==0);
+  check(!TrackingContinuity.update(pose,sample,true,false));check(Arrays.equals(pose,sample));
+  float[] held=pose.clone(),zero=new float[20];
+  for(int n=0;n<18000;n++)check(!TrackingContinuity.update(pose,zero,false,TrackingContinuity.hold(true,false)));
+  check(Arrays.equals(pose,held));
+  sample[0]=20;sample[5]=0;check(!TrackingContinuity.update(pose,sample,false,TrackingContinuity.hold(true,true)));
+  check(pose[0]>-25&&pose[0]<20);check(pose[5]>0&&pose[5]<.7f);
+  float prior=pose[0];TrackingContinuity.update(pose,zero,false,TrackingContinuity.hold(false,false));check(Math.abs(pose[0])<Math.abs(prior));
+  // Same elapsed time and constant target should give the same filtered pose at different tracking rates.
+  float[] fast=new float[20],slow=new float[20],normal=new float[20],target=new float[20];
+  target[0]=25;target[2]=-15;target[3]=1;target[5]=.9f;target[7]=.6f;target[11]=.8f;target[14]=35;
+  for(int n=0;n<6;n++)TrackingContinuity.update(fast,target,false,false,15);
+  for(int n=0;n<2;n++)TrackingContinuity.update(normal,target,false,false,45);
+  TrackingContinuity.update(slow,target,false,false,90);
+  for(int i=0;i<20;i++){check(Math.abs(fast[i]-normal[i])<.0001f);check(Math.abs(slow[i]-normal[i])<.0001f);}
+  check(TrackingContinuity.elapsed(100,1000000,true)==45);
+  check(TrackingContinuity.elapsed(100,1000000,false)==100);
+  check(TrackingContinuity.elapsed(100,101,false)==8);
+  check(TrackingContinuity.elapsed(0,100,false)==45);
+  float[] resume=new float[20],lastPose=new float[20];lastPose[0]=-25;resume[0]=lastPose[0];
+  TrackingContinuity.update(resume,target,false,true,1000000);check(resume[0]==-25);
+  TrackingContinuity.update(resume,target,false,false,TrackingContinuity.elapsed(100,1000000,true));
+  check(Math.abs(resume[0]+5)<.001f);
+  target[0]=Float.NaN;float previous=resume[0];TrackingContinuity.update(resume,target,false,false,45);check(resume[0]==previous);
+  float[] closeA=new float[20],closeB=new float[20],closed=new float[20];closeA[5]=closeB[5]=1;
+  for(int n=0;n<6;n++)TrackingContinuity.update(closeA,closed,false,false,15);
+  TrackingContinuity.update(closeB,closed,false,false,90);
+  check(Math.abs(closeA[5]-closeB[5])<.0001f);
+  System.out.println("Tracking continuity: hold, recovery, time-normalized motion, jaw response and invalid values passed");
+ }
+}

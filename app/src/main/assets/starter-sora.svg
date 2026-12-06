@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 330" aria-label="Test Bot A">
+<g id="body"><rect x="51" y="180" width="158" height="150" rx="26" fill="#7653b6" stroke="#24283a" stroke-width="4"/><rect x="100" y="164" width="60" height="24" rx="8" fill="#9aa6b7"/><rect x="83" y="222" width="94" height="64" rx="12" fill="#24283a"/><circle cx="130" cy="254" r="15" fill="#a9f0f0"/></g>
+<g id="head"><rect x="62" y="42" width="136" height="134" rx="34" fill="#e4e9f1" stroke="#24283a" stroke-width="4"/><rect x="73" y="78" width="114" height="72" rx="19" fill="#24283a"/><rect x="116" y="25" width="28" height="20" rx="5" fill="#7653b6"/><circle cx="130" cy="22" r="9" fill="#a9f0f0"/><g id="browL"><rect x="84" y="90" width="32" height="4" rx="2" fill="#a9f0f0"/></g><g id="browR"><rect x="144" y="90" width="32" height="4" rx="2" fill="#a9f0f0"/></g>
+<g id="eyeL" transform="translate(100 108)"><ellipse rx="16" ry="11" fill="#ffffff"/><g class="pupil"><circle r="6" fill="#7653b6"/><circle r="3" fill="#24283a"/></g></g>
+<g id="eyeR" transform="translate(160 108)"><ellipse rx="16" ry="11" fill="#ffffff"/><g class="pupil"><circle r="6" fill="#7653b6"/><circle r="3" fill="#24283a"/></g></g><g id="mouth"><rect x="118" y="131" width="24" height="9" rx="4.5" fill="#a9f0f0"/></g></g>
+</svg>

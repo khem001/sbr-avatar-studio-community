@@ -1,0 +1,15 @@
+package com.sbr.avatar;
+import java.util.*;
+import org.json.*;
+public final class HubWakePolicyTest{
+ static void check(boolean value){if(!value)throw new AssertionError();}
+ public static void main(String[] args)throws Exception{
+  check(HubWakePolicy.empty(false)==-1);check(HubWakePolicy.empty(true)==60);
+  check(HubWakePolicy.retry(1,false)==10);check(HubWakePolicy.retry(3,false)==30);check(HubWakePolicy.retry(4,false)==-1);check(HubWakePolicy.retry(4,true)==60);
+  Map<String,String> data=new HashMap<>();data.put("protocol",HubWakePolicy.PROTOCOL);data.put("event","queue.changed");data.put("app_id","avatar");check(HubWakePolicy.wake(data));data.put("app_id","novelvault");check(!HubWakePolicy.wake(data));
+  JSONObject health=new JSONObject();check(!HubWakePolicy.supported(health));health.put("avatar_push_protocol",HubWakePolicy.PROTOCOL);check(HubWakePolicy.supported(health));
+  JSONObject registration=HubWakePolicy.registration("device-qa","abc123_abcdefghijk:012345");check(registration.getString("scope").equals("avatar.read"));check(!HubWakePolicy.validToken("bad"));check(!HubWakePolicy.validToken("invalid token with spaces"));
+  JSONObject ack=new JSONObject().put("push_protocol",HubWakePolicy.PROTOCOL).put("installation_id","device-qa").put("state","registered");check(HubWakePolicy.registered(ack,"device-qa"));check(!HubWakePolicy.registered(ack,"other"));
+  System.out.println("FCM wake, opt-in fallback, finite retry and registration contract checks passed");
+ }
+}

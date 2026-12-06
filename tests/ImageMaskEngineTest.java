@@ -1,0 +1,21 @@
+package com.sbr.avatar;
+import java.util.Arrays;
+public final class ImageMaskEngineTest {
+ static void ok(boolean b){if(!b)throw new AssertionError();}
+ interface Run{void call()throws Exception;}
+ static void reject(Run r)throws Exception{try{r.call();}catch(java.io.IOException expected){return;}throw new AssertionError("accepted invalid input");}
+ public static void main(String[] args)throws Exception{
+  float[] rect={1,1,3,1,3,3,1,3};byte[] m=ImageMaskEngine.polygon(4,4,rect,false,0,()->false);
+  for(int y=0;y<4;y++)for(int x=0;x<4;x++)ok((m[y*4+x]&255)==(x>=1&&x<3&&y>=1&&y<3?255:0));
+  byte[] inv=ImageMaskEngine.polygon(4,4,rect,true,0,()->false);for(int i=0;i<m.length;i++)ok((m[i]&255)+(inv[i]&255)==255);
+  byte[] f=ImageMaskEngine.polygon(4,4,rect,false,1,()->false);ok((f[0]&255)>0&&(f[0]&255)<(f[5]&255));ok((f[5]&255)<255);
+  float[] concave={0,0,4,0,4,1,1,1,1,4,0,4};byte[] c=ImageMaskEngine.polygon(4,4,concave,false,0,()->false);ok((c[3]&255)==255&&(c[12]&255)==255&&(c[10]&255)==0);
+  int[] original={0xff123456,0x80123456,0xffabcdef};int[] row=original.clone();ImageMaskEngine.applyRow(row,new byte[]{0,(byte)128,(byte)255},0,3);ok(row[0]==0&&row[1]==0x40123456&&row[2]==original[2]);ok(original[0]==0xff123456);
+  ImageMaskEngine.maskRow(row,new byte[]{0,(byte)128,(byte)255},0,3);ok(Arrays.equals(row,new int[]{0xff000000,0xff808080,0xffffffff}));
+  reject(()->ImageMaskEngine.polygon(4,4,new float[]{0,0,0,0,0,0},false,0,()->false));
+  reject(()->ImageMaskEngine.polygon(4,4,new float[]{-1,0,2,0,2,2},false,0,()->false));
+  reject(()->ImageMaskEngine.polygon(4,4,new float[]{Float.NaN,0,2,0,2,2},false,0,()->false));
+  reject(()->ImageMaskEngine.polygon(4,4,rect,false,17,()->false));reject(()->ImageMaskEngine.polygon(4,4,rect,false,0,()->true));reject(()->ImageMaskEngine.count(2049,1));
+  System.out.println("Polygon, concavity, invert, feather, alpha preservation and bounds checks passed");
+ }
+}

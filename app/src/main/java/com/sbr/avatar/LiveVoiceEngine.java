@@ -1,0 +1,178 @@
+package com.sbr.avatar;
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.media.*;
+import android.os.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.*;
+/** Shared bounded RVC pipeline. The owner controls lifetime and explicit audio capture consent. */
+final class LiveVoiceEngine {
+ private final Context context;
+ private final BooleanSupplier allowed;
+ private final Consumer<String> status;
+ private final Runnable finished;
+ LiveVoiceEngine(Context context,BooleanSupplier allowed,Consumer<String> status,Runnable finished){this.context=context.getApplicationContext();this.allowed=allowed;this.status=status;this.finished=finished;}
+ private void msg(String value){status.accept(value);}
+ static boolean headset(AudioDeviceInfo d){
+  if(d==null)return false;
+  int t=d.getType();return t==AudioDeviceInfo.TYPE_WIRED_HEADSET||t==AudioDeviceInfo.TYPE_WIRED_HEADPHONES||t==AudioDeviceInfo.TYPE_USB_HEADSET;
+ }
+ static AudioDeviceInfo wiredHeadset(Context context){
+  AudioManager manager=context.getSystemService(AudioManager.class);
+  if(manager!=null)for(AudioDeviceInfo d:manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS))if(headset(d))return d;
+  return null;
+ }
+ private static final class LiveChunk {
+  final long sequence,at;final float[] samples;
+  LiveChunk(long sequence,long at,float[] samples){this.sequence=sequence;this.at=at;this.samples=samples;}
+ }
+ private static final class RenderedChunk{
+  final long sequence,at,elapsed;final RvcPreview.Audio audio;
+  RenderedChunk(LiveChunk chunk,RvcPreview.Audio audio,long elapsed){sequence=chunk.sequence;at=chunk.at;this.audio=audio;this.elapsed=elapsed;}
+ }
+ final class LiveSession{
+  static final int IN=16000,OUT=48000,CORE=16000,OVERLAP=640,FADE=1920;
+  final File pack;final int semitones,profile;final AudioDeviceInfo device;final boolean shareCapture;
+  final ArrayBlockingQueue<LiveChunk> queue=new ArrayBlockingQueue<>(1);
+  final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();
+  final ArrayBlockingQueue<RenderedChunk> rendered=new ArrayBlockingQueue<>(1);
+  final CountDownLatch playbackReady=new CountDownLatch(1);
+  final java.util.concurrent.atomic.AtomicInteger outputDropped=new java.util.concurrent.atomic.AtomicInteger();
+  volatile boolean cancelled=false,routeReady=false;
+  volatile String captureError="",playbackError="";
+  volatile int played=0;
+  LiveSession(File p,int s,int profile,AudioDeviceInfo d,boolean share){pack=p;semitones=s;this.profile=profile;device=d;shareCapture=share;}
+  boolean active(){return !cancelled&&allowed.getAsBoolean();}
+  void capture(){
+   AudioRecord ar=null;
+   try{
+    int minimum=AudioRecord.getMinBufferSize(IN,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+    if(minimum<=0)throw new IOException("ไม่รองรับไมค์ 16 kHz");
+    if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)throw new IOException("ไม่ได้รับสิทธิ์ไมค์");
+    ar=new AudioRecord(MediaRecorder.AudioSource.MIC,IN,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(minimum*2,IN*2));
+    if(ar.getState()!=AudioRecord.STATE_INITIALIZED)throw new IOException("เปิดไมค์ไม่ได้");
+    if(!active())return;
+    ar.startRecording();
+    if(ar.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("ไมค์ไม่เริ่มทำงาน");
+    short[] pcm=new short[CORE];float[] previous=new float[OVERLAP];long sequence=0;
+    long deadline=SystemClock.elapsedRealtime()+60000;
+    while(active()&&SystemClock.elapsedRealtime()<deadline){
+     int n=0;
+     while(n<CORE&&active()&&SystemClock.elapsedRealtime()<deadline){
+      int k=ar.read(pcm,n,Math.min(320,CORE-n),AudioRecord.READ_NON_BLOCKING);
+      if(k<0)throw new IOException("อ่านไมค์ไม่ได้: "+k);
+      if(k==0){Thread.sleep(5);continue;}n+=k;
+     }
+     if(n<CORE||!active())break;
+     AudioRecordingConfiguration config=ar.getActiveRecordingConfiguration();
+     if(config!=null&&config.isClientSilenced())throw new IOException("Android ระงับไมค์ · อาจมีแอปอื่นใช้ไมค์อยู่");
+     float[] input=new float[CORE+OVERLAP];System.arraycopy(previous,0,input,0,OVERLAP);
+     for(int j=0;j<CORE;j++)input[OVERLAP+j]=pcm[j]/32768f;
+     System.arraycopy(input,CORE,previous,0,OVERLAP);
+     LiveChunk chunk=new LiveChunk(sequence++,SystemClock.elapsedRealtime(),input);
+     if(!queue.offer(chunk)){if(queue.poll()!=null)dropped.incrementAndGet();queue.offer(chunk);}
+    }
+   }catch(Exception e){captureError="ไมค์: "+e.getMessage();}
+   finally{cancelled=true;if(ar!=null){try{ar.stop();}catch(Exception ignored){}ar.release();}}
+  }
+  boolean routed(AudioTrack track){AudioDeviceInfo route=track.getRoutedDevice();return headset(route)&&route.getId()==device.getId();}
+  void checkRoute(AudioTrack track)throws IOException{if(!routed(track))throw new IOException("เส้นทางหูฟังเปลี่ยนหรือถูกถอด");}
+  boolean write(AudioTrack track,short[] pcm,int length,long deadline)throws Exception{
+   int n=0;while(n<length&&active()){
+    checkRoute(track);
+    if(SystemClock.elapsedRealtime()>deadline)throw new IOException("เสียงออกติดขัด · หยุดเพื่อไม่ให้เสียงค้าง");
+    int k=track.write(pcm,n,Math.min(960,length-n),AudioTrack.WRITE_NON_BLOCKING);
+    if(k<0)throw new IOException("ส่งเสียงไม่ได้: "+k);
+    if(k==0){Thread.sleep(5);continue;}n+=k;
+   }return n==length;
+  }
+  void playback(){
+   AudioTrack track=null;long last=-2;float[] tail=new float[FADE];
+   try{
+    if(!active())return;
+    int min=AudioTrack.getMinBufferSize(OUT,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
+    if(min<=0)throw new IOException("ไม่รองรับเสียงออก 48 kHz");
+    track=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).setAllowedCapturePolicy(shareCapture?AudioAttributes.ALLOW_CAPTURE_BY_ALL:AudioAttributes.ALLOW_CAPTURE_BY_NONE).build()).setAudioFormat(new AudioFormat.Builder().setSampleRate(OUT).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(min,OUT/5*2)).build();
+    if(track.getState()!=AudioTrack.STATE_INITIALIZED||!track.setPreferredDevice(device))throw new IOException("เปิดเสียงออกหูฟังไม่ได้");
+    track.setVolume(.35f);track.play();
+    track.write(new short[960],0,960,AudioTrack.WRITE_NON_BLOCKING);
+    long routeDeadline=SystemClock.elapsedRealtime()+1000;
+    while(active()&&!routed(track)&&SystemClock.elapsedRealtime()<routeDeadline)Thread.sleep(20);
+    if(!active())return;
+    checkRoute(track);routeReady=true;playbackReady.countDown();
+    while(active()){
+     checkRoute(track);
+     RenderedChunk chunk=rendered.poll(50,TimeUnit.MILLISECONDS);
+     if(chunk==null)continue;
+     long age=SystemClock.elapsedRealtime()-chunk.at;
+     if(age>2500){outputDropped.incrementAndGet();continue;}
+     RvcPreview.Audio output=chunk.audio;
+     boolean contiguous=last+1==chunk.sequence&&played>0;
+     short[] pcm=new short[OUT];int n=0;
+     if(contiguous)for(int k=0;k<FADE;k++){
+      float f=k/(float)FADE;
+      pcm[n++]=VoiceMath.pcm(tail[k]*(1-f)+StreamVoiceMath.interpolate(output.samples,k*output.rate/(double)OUT)*f);
+     }
+     for(int k=0;k<OUT-FADE;k++){
+      float value=StreamVoiceMath.interpolate(output.samples,(FADE+k)*output.rate/(double)OUT);
+      if(!contiguous&&k<240)value*=k/240f;
+      pcm[n++]=VoiceMath.pcm(value);
+     }
+     for(int k=0;k<FADE;k++)tail[k]=StreamVoiceMath.interpolate(output.samples,(OUT+k)*output.rate/(double)OUT);
+     if(!write(track,pcm,n,SystemClock.elapsedRealtime()+1600))break;
+     last=chunk.sequence;played++;
+     msg("Live Voice · AI "+chunk.elapsed+" ms / 1000 ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/1000.0)+"\nรอหลังรับเสียงครบ "+age+" ms (ก่อนส่งเข้า AudioTrack)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get());
+    }
+   }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
+   catch(Exception|LinkageError e){playbackError="เสียงออก: "+e.getMessage();}
+   finally{
+    cancelled=true;playbackReady.countDown();
+    if(track!=null){try{track.pause();track.flush();track.stop();}catch(Exception ignored){}track.release();}
+   }
+  }
+  void run(){
+   Thread input=null,outputThread=null;String result="หยุด Live Voice";
+   try(RvcPreview.Engine engine=new RvcPreview.Engine(context,new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile)){
+    if(!active())return;
+    outputThread=new Thread(this::playback,"SBR-LiveOutput");outputThread.start();
+    if(!playbackReady.await(3,TimeUnit.SECONDS))throw new IOException("เปิดเสียงออกไม่ทันเวลา");
+    if(!routeReady){if(!playbackError.isEmpty())throw new IOException(playbackError);if(!active())return;throw new IOException("เส้นทางหูฟังไม่พร้อม");}
+    if(!active())return;
+    input=new Thread(this::capture,"SBR-LiveMic");input.start();
+    msg(shareCapture?"Live Voice · เปิดให้จับเสียง · เริ่มพูดได้":"Live Voice · เริ่มพูดได้");
+    int overload=0;
+    while(active()){
+     PowerManager power=context.getSystemService(PowerManager.class);
+     if(power!=null&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("เครื่องร้อน · หยุด Live Voice");
+     LiveChunk chunk=queue.poll(100,TimeUnit.MILLISECONDS);if(chunk==null)continue;
+     if(SystemClock.elapsedRealtime()-chunk.at>1500){dropped.incrementAndGet();continue;}
+     long started=SystemClock.elapsedRealtime();
+     RvcPreview.Audio output=engine.run(chunk.samples,semitones,ignored->{});
+     long elapsed=SystemClock.elapsedRealtime()-started;
+     if(!active())break;
+     // Sustained slower-than-input inference cannot provide a usable live conversation.
+     if(elapsed>1000){if(++overload>=5)throw new IOException("AI แปลงช้ากว่าเสียงเข้า 5 ช่วงติดกัน · ลองโหมดประหยัดหรือโมเดลเบาลง");}else overload=0;
+     if(SystemClock.elapsedRealtime()-chunk.at>2500){dropped.incrementAndGet();continue;}
+     RenderedChunk converted=new RenderedChunk(chunk,output,elapsed);
+     if(!rendered.offer(converted)){if(rendered.poll()!=null)outputDropped.incrementAndGet();rendered.offer(converted);}
+    }
+   }catch(OutOfMemoryError e){result="หยุด Live Voice · RAM ไม่พอ";}
+   catch(Exception|LinkageError e){result="หยุด Live Voice · "+e.getMessage();}
+   finally{
+    cancelled=true;
+    // Join both I/O workers before another session may start.
+    boolean interrupted=false;
+    for(Thread t:new Thread[]{input,outputThread})if(t!=null)while(t.isAlive())try{t.join();}catch(InterruptedException e){interrupted=true;}
+    if(interrupted)Thread.currentThread().interrupt();
+    queue.clear();rendered.clear();
+    if(!captureError.isEmpty())result=captureError;
+    else if(!playbackError.isEmpty())result=playbackError;
+    msg(result+" · ส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get());
+    finished.run();
+   }
+  }
+ }
+}

@@ -1,0 +1,88 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.json.*;
+/** Scoped allowlisted local tool executor. Transport and user consent are separate. */
+final class HubLocalCommands {
+ static final String PROTOCOL="sbr-avatar-local/1";
+ static final int MAX_REQUEST=8192,MAX_RESULT=65536;
+ static final long MAX_TTL=600;
+ interface Models {
+  List<String> ids()throws Exception;
+  MeshImportReview inspect(String id)throws Exception;
+  default String mesh(String id)throws Exception{return inspect(id).validatedData;}
+  default String image(String project,long revision,String entry,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Image access unavailable");}
+  default String mask(String png,float[] polygon,boolean invert,int feather,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Pixel engine unavailable");}
+  default String asset(String hash,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Asset unavailable");}
+  default JSONObject assetTransfer(String op,JSONObject args,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Asset transfer unavailable");}
+  default String brush(String png,String original,float[] points,int radius,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Brush unavailable");}
+  default JSONObject publish(String project,long revision,String mesh,String name,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Publication unavailable");}
+  default JSONObject preview(String project,long revision,String mesh,JSONObject pose,boolean physics,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Preview unavailable");}
+  default JSONObject previewRead(String project,long revision,String hash,int offset,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Preview unavailable");}
+  default String composite(String png,String replacement,float[] points,int feather,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Composite unavailable");}
+ }
+ static final class Request {
+  final String id,op,kind,target;final long expires;final JSONObject args;
+  private Request(String id,String op,String kind,String target,long expires,JSONObject args){this.id=id;this.op=op;this.kind=kind;this.target=target;this.expires=expires;this.args=args;}
+ }
+ static String string(JSONObject j,String key,int max)throws Exception{
+  Object v=j.get(key);if(!(v instanceof String))throw new IOException("Invalid "+key);
+  String s=(String)v;if(s.isEmpty()||s.length()>max||s.codePoints().anyMatch(Character::isISOControl))throw new IOException("Invalid "+key);return s;
+ }
+ static void keys(JSONObject j,String... expected)throws Exception{
+  Set<String> actual=new HashSet<>();Iterator<String> it=j.keys();while(it.hasNext())actual.add(it.next());
+  if(!actual.equals(new HashSet<>(Arrays.asList(expected))))throw new IOException("Unexpected fields");
+ }
+ private static boolean validTime(long expires,long now){return now>=0&&expires>now&&expires-now<=MAX_TTL;}
+ static Request parse(String raw,long now)throws Exception{
+  if(raw==null||raw.getBytes(StandardCharsets.UTF_8).length>MAX_REQUEST)throw new IOException("Request size");
+  JSONObject j=new JSONObject(raw);keys(j,"protocol","request_id","operation","expires_at","args");
+  if(!PROTOCOL.equals(string(j,"protocol",40)))throw new IOException("Protocol");
+  String id=string(j,"request_id",80);if(!id.matches("[A-Za-z0-9_-]{1,80}"))throw new IOException("Request ID");
+  Object expiry=j.get("expires_at");if(!(expiry instanceof Integer)&&!(expiry instanceof Long))throw new IOException("Expiry");
+  long exp=((Number)expiry).longValue();if(!validTime(exp,now))throw new IOException("Expired request");
+  String op=string(j,"operation",40),kind="",target="";JSONObject args=j.getJSONObject("args");
+  switch(op){
+   case "project.list":case "model.list":keys(args);break;
+   case "project.revisions":keys(args,"kind","project_id");kind=string(args,"kind",20);
+    if(!kind.equals("image")&&!kind.equals("rig"))throw new IOException("Project kind");
+    target=string(args,"project_id",36);if(!target.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))throw new IOException("Project ID");break;
+   case "model.inspect":keys(args,"model_id");target=string(args,"model_id",220);
+    if(!target.endsWith(".sbrmesh")||target.startsWith("builtin:")||target.contains("/")||target.contains("\\")||target.contains(".."))throw new IOException("Model ID");break;
+   default:if(!HubDraftCommands.allowed(op))throw new IOException("Operation not allowed");HubDraftCommands.validateArgs(op,args);break;
+  }
+  return new Request(id,op,kind,target,exp,args);
+ }
+ private static JSONObject revision(CreatorProjectStore.Revision r,String kind)throws Exception{
+  return new JSONObject().put("kind",kind).put("project_id",r.id).put("revision",r.number).put("archive_bytes",r.file.length());
+ }
+ static JSONObject execute(Request r,long now,CreatorProjectStore images,CreatorProjectStore rigs,Models models)throws Exception{
+  return execute(r,now,images,rigs,models,"",false,()->false);
+ }
+ static JSONObject execute(Request r,long now,CreatorProjectStore images,CreatorProjectStore rigs,Models models,String installation,boolean creator,java.util.function.BooleanSupplier permitted)throws Exception{
+  if(r==null||!validTime(r.expires,now))throw new IOException("Expired request");
+  JSONObject body=new JSONObject();JSONArray list=new JSONArray();
+  switch(r.op){
+   case "project.list":
+    for(CreatorProjectStore.Revision rev:images.projects())list.put(revision(rev,"image"));
+    for(CreatorProjectStore.Revision rev:rigs.projects())list.put(revision(rev,"rig"));
+    body.put("projects",list);break;
+   case "project.revisions":
+    List<CreatorProjectStore.Revision> revs=(r.kind.equals("image")?images:rigs).revisions(r.target);
+    if(revs.isEmpty())throw new IOException("Project not found");
+    for(CreatorProjectStore.Revision rev:revs)list.put(revision(rev,r.kind));body.put("revisions",list);break;
+   case "model.list":
+    for(String id:models.ids())list.put(new JSONObject().put("model_id",id));
+    body.put("models",list);break;
+   case "model.inspect":
+    if(!models.ids().contains(r.target))throw new IOException("Model not found");
+    MeshImportReview m=models.inspect(r.target);
+    body.put("model_id",r.target).put("mesh_version",m.version).put("layers",m.layers).put("vertices",m.vertices).put("triangles",m.triangles).put("masked",m.masked).put("parameters",m.parameters).put("texels",m.texels).put("png_bytes",m.pngBytes).put("normalized_bytes",m.fileBytes).put("normalized_sha256",m.sha256);break;
+   default:if(!creator||!permitted.getAsBoolean())throw new IOException("Creator scope required");body=HubDraftCommands.execute(r,rigs,models,installation,permitted);break;
+  }
+  JSONObject result=new JSONObject().put("protocol",PROTOCOL).put("request_id",r.id).put("operation",r.op).put("source","android-local").put("status","ok").put("result",body);
+  if(result.toString().getBytes(StandardCharsets.UTF_8).length>MAX_RESULT)throw new IOException("Result size");
+  return result;
+ }
+}

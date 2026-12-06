@@ -1,0 +1,42 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
+public final class DiagnosticStoreTest{
+ static void ok(boolean b){if(!b)throw new AssertionError();}
+ public static void main(String[] args)throws Exception{
+  File dir=Files.createTempDirectory("diagnostic-test").toFile();
+  DiagnosticStore store=new DiagnosticStore(dir);long d=100*DiagnosticStore.DAY;
+  try{
+   ok(store.append(d,"{\"event\":1}"));ok(store.append(d+DiagnosticStore.DAY,"{\"event\":2}"));
+   ByteArrayOutputStream out=new ByteArrayOutputStream();ok(store.write(d+DiagnosticStore.DAY,out)==2);ok(out.toString("UTF-8").equals("{\"event\":1}\n{\"event\":2}\n"));
+   try{store.append(d+DiagnosticStore.DAY,"bad\nline");throw new AssertionError();}catch(IOException expected){}
+   try{store.append(d+DiagnosticStore.DAY,"x".repeat(4096));throw new AssertionError();}catch(IOException expected){}
+   File f=new File(dir,"d-101.jsonl");try(RandomAccessFile r=new RandomAccessFile(f,"rw")){r.setLength(DiagnosticStore.MAX_DAY);r.seek(DiagnosticStore.MAX_DAY-1);r.write('\n');}
+   ok(!store.append(d+DiagnosticStore.DAY,"{}"));store.clear();ok(store.size(d+DiagnosticStore.DAY)==0);
+   ok(store.append(d,"{}"));ok(store.append(d+7*DiagnosticStore.DAY,"{\"new\":1}"));out.reset();ok(store.write(d+7*DiagnosticStore.DAY,out)==1);ok(out.toString("UTF-8").equals("{\"new\":1}\n"));
+   try(FileOutputStream r=new FileOutputStream(new File(dir,"d-107.jsonl"),true)){r.write("partial".getBytes(StandardCharsets.UTF_8));}
+   out.reset();ok(store.write(d+7*DiagnosticStore.DAY,out)==1);ok(!out.toString("UTF-8").contains("partial"));
+   ok(store.append(d+7*DiagnosticStore.DAY,"{\"recovered\":1}"));out.reset();
+   ok(store.write(d+7*DiagnosticStore.DAY,out)==2);ok(out.toString("UTF-8").equals("{\"new\":1}\n{\"recovered\":1}\n"));
+   // Simulate a week of runtime and renderer samples, 120-second cadence, with repeated interrupted writes.
+   store.clear();int days=8,records=720;
+   for(int day=0;day<days;day++){
+    long start=d+day*DiagnosticStore.DAY;
+    for(int i=0;i<records;i++){
+     if(i%90==0){File tail=new File(dir,"d-"+start/DiagnosticStore.DAY+".jsonl");try(FileOutputStream stream=new FileOutputStream(tail,true)){stream.write("{\"truncated\":".getBytes(StandardCharsets.UTF_8));}}
+     long now=start+i*120000L;
+     ok(store.append(now,"{\"runtime\":"+i+",\"day\":"+day+"}"));
+     ok(store.append(now,"{\"renderer\":"+i+",\"day\":"+day+"}"));
+    }
+   }
+   long end=d+7*DiagnosticStore.DAY+86399999L;out.reset();ok(store.write(end,out)==7*records*2);
+   String exported=out.toString("UTF-8");ok(!exported.contains("truncated"));ok(!exported.contains("\"day\":0}"));ok(store.size(end)<=7*DiagnosticStore.MAX_DAY);
+   for(String line:exported.split("\n"))ok(line.matches("\\{\"(?:runtime|renderer)\":[0-9]+,\"day\":[1-7]\\}"));
+   // A crash before the first complete record must also be recoverable.
+   store.clear();File first=new File(dir,"d-100.jsonl");Files.write(first.toPath(),"{\"broken".getBytes(StandardCharsets.UTF_8));
+   ok(store.append(d,"{}"));out.reset();ok(store.write(d,out)==1);ok(out.toString("UTF-8").equals("{}\n"));
+  }finally{store.clear();dir.delete();}
+  System.out.println("Diagnostic retention, export, daily budget and partial-line tests passed");
+ }
+}

@@ -1,0 +1,15 @@
+/* Targeted regression guard for RC2 removals, not a general reachability analyzer. */
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.join(__dirname,'../app/src/main');
+function walk(dir){return fs.readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(path.join(dir,e.name)):[path.join(dir,e.name)]);}
+const java=walk(path.join(root,'java')).filter(p=>p.endsWith('.java'));
+for(const p of java){
+ const source=fs.readFileSync(p,'utf8');
+ for(const [name,pattern] of [['old diagnostics',/\bcopyDiagnostics\s*\(/],['old encoder selection',/\bhardwareEncoder\s*\(/],['old import bypass',/\bimportMesh\s*\(/],['retired model IDs',/\bbuiltin:(?:miko|aka|midori)\b|\b(?:MIKO|AKA|MIDORI)\b/]]){
+  assert(!pattern.test(source),name+' reintroduced in '+path.relative(root,p));
+ }
+ if(path.basename(p)==='MainActivity.java')assert(!/\bprivate\s+void\s+source\s*\(/.test(source),'retired source button helper');
+}
+const model=fs.readFileSync(path.join(root,'java/com/sbr/avatar/ModelLibrary.java'),'utf8');
+for(const n of ['reviewMesh','storeReviewedMesh','storeMesh'])assert(new RegExp('\\b'+n+'\\s*\\(').test(model),'required import path: '+n);
+console.log('Retired-code regression guard passed across '+java.length+' Java files');

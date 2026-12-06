@@ -1,0 +1,574 @@
+package com.sbr.avatar;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.webkit.WebView;
+import android.widget.*;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends Activity {
+    private static final int BG=0xfff6f5f9, INK=0xff242230, MUTED=0xff686575, WHITE=Color.WHITE, PURPLE=0xff6545bd, PALE=0xffeee8fb, LINE=0xffe4e0eb;
+    private SharedPreferences prefs;
+    private LinearLayout root, content, nav;
+    private TextView state, modelTitle, permissions, streamInfo;private static final int CAPTURE_REQUEST=61, EXPORT_STREAM=62;
+    private Button start, stop, test, calibration, lockControl, hideControl, discordOpen, voiceStart, voiceStop, startBoth, stopBoth;
+    private TextView gamingVoiceStatus;
+    private Spinner gamingVoicePack;
+    private WebView preview;private boolean studioWithOverlay=false,previewReleased=false;private LinearLayout previewHost;private TextView previewStatus;private long previewStarted;
+    private boolean demoPose=false, previewReady=false, resumed=false, previewBusy=false; private float[] renderedPose=null;
+    private int tab=0;
+    private String previewModel="";
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final ExecutorService files=Executors.newSingleThreadExecutor();
+    private boolean closed=false, fileBusy=false;
+    private final Runnable refresh=new Runnable(){public void run(){if(closed)return;updateStatus();ui.postDelayed(this,500);}};
+    private final Runnable animation=new Runnable(){public void run(){
+        if(closed||!resumed||tab!=0||preview==null||!previewReady)return;
+        if(AvatarService.running){
+            float[] p=AvatarService.latestPose;
+            if(p!=null&&p!=renderedPose&&!previewBusy&&previewModel.equals(AvatarService.activeModel)){
+                StringBuilder js=new StringBuilder("window.setPose(");
+                for(int i=0;i<p.length;i++){if(i>0)js.append(',');js.append(String.format(Locale.US,"%.3f",Float.isFinite(p[i])?p[i]:0f));}
+                WebView target=preview;previewBusy=true;renderedPose=p;target.evaluateJavascript(js.append(')').toString(),result->{if(target==preview)previewBusy=false;});
+            }
+        }
+        ui.postDelayed(this,100);
+    }};
+    private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private GradientDrawable shape(int c,int radius,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
+    private TextView text(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextColor(color);t.setTextSize(size);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
+    private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+    private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
+    private void add(LinearLayout l,View v,int gap){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(gap);l.addView(v,p);}
+    private void space(LinearLayout l,int h){l.addView(new View(this),new LinearLayout.LayoutParams(1,dp(h)));}
+    private LinearLayout card(LinearLayout host){LinearLayout l=column();l.setPadding(dp(16),dp(16),dp(16),dp(16));l.setBackground(shape(WHITE,16,LINE));add(host,l,12);return l;}
+    private void heading(LinearLayout l,String title,String sub){add(l,text(title,23,INK,true),4);add(l,text(sub,14,MUTED,false),16);}
+    private Button button(String label,boolean primary,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setTextSize(14);b.setAllCaps(false);b.setTextColor(primary?WHITE:PURPLE);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setPadding(dp(12),dp(9),dp(12),dp(9));
+        b.setBackground(shape(primary?PURPLE:PALE,12,0));b.setOnClickListener(v->action.run());return b;
+    }
+    private void action(LinearLayout l,String label,boolean primary,Runnable run){add(l,button(label,primary,run),8);}
+    private LinearLayout advanced(LinearLayout host,String title){
+        LinearLayout panel=column();panel.setVisibility(View.GONE);
+        Button reveal=button(title+" +",false,()->{});reveal.setOnClickListener(v->{boolean opening=panel.getVisibility()!=View.VISIBLE;panel.setVisibility(opening?View.VISIBLE:View.GONE);reveal.setText(title+(opening?" −":" +"));});
+        add(host,reveal,8);add(host,panel,0);return panel;
+    }
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);prefs=getSharedPreferences("avatar",MODE_PRIVATE);
+        if(saved!=null){tab=saved.getInt("tab",0);pendingRights=saved.getString("pendingRights","");}
+        root=column();root.setBackgroundColor(BG);
+        root.setOnApplyWindowInsetsListener((v,i)->{
+            if(Build.VERSION.SDK_INT>=30){android.graphics.Insets z=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(z.left,z.top,z.right,z.bottom);}
+            else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;
+        });
+        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(WHITE);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        LinearLayout header=row();header.setPadding(dp(20),dp(10),dp(20),dp(12));TextView brand=text("SBR Avatar Studio",22,INK,true);header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        TextView version=text("2.0 Beta 1",12,PURPLE,true);version.setPadding(dp(10),dp(6),dp(10),dp(6));version.setBackground(shape(PALE,10,0));header.addView(version);root.addView(header);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);content=column();content.setPadding(dp(20),dp(8),dp(20),dp(16));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        nav=row();nav.setPadding(dp(12),dp(8),dp(12),dp(8));nav.setBackgroundColor(WHITE);root.addView(nav,new LinearLayout.LayoutParams(-1,-2));
+        setContentView(root);root.requestApplyInsets();showTab(tab);
+    }
+    private void showTab(int index){
+        tab=Math.max(0,Math.min(index,3));disposePreview();previewHost=null;previewStatus=null;content.removeAllViews();state=null;streamInfo=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;stopBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
+        String[] names={"Studio","โมเดล","Creator","ตั้งค่า"};
+        int[] destinations={0,1,3,2};
+        for(int i=0;i<4;i++){final int dest=destinations[i];Button b=button(names[i],tab==dest,()->showTab(dest));if(tab!=dest){b.setBackground(shape(WHITE,10,0));b.setTextColor(MUTED);}b.setSelected(tab==dest);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(3),0,dp(3),0);nav.addView(b,p);}
+        if(tab==0){studioMode();if(prefs.getBoolean("studioStream",false))streamPage();else studio();}else if(tab==1)models();else if(tab==3)creator();else settings();
+        if(content.getParent() instanceof ScrollView)((ScrollView)content.getParent()).scrollTo(0,0);
+        updateStatus();
+    }
+    private String selectedModel(){String id=prefs.getString("model",ModelLibrary.MESH);return ModelLibrary.ids(this).contains(id)?id:ModelLibrary.DEFAULT;}
+    private void studioMode(){
+        LinearLayout mode=row();
+        for(int n=0;n<2;n++){final boolean stream=n==1;Button b=button(stream?"Recording":"Gaming / Discord",prefs.getBoolean("studioStream",false)==stream,()->{if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดตัวละครและเสียง AI ก่อนเปลี่ยนโหมด");return;}prefs.edit().putBoolean("studioStream",stream).apply();showTab(0);});LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(3),0,dp(3),0);mode.addView(b,p);}Button voice=button("Voice",false,this::openVoiceStudio);LinearLayout.LayoutParams vp=new LinearLayout.LayoutParams(0,-2,1);vp.setMargins(dp(3),0,dp(3),0);mode.addView(voice,vp);add(content,mode,12);
+    }
+    private void studio(){
+        studioWithOverlay=AvatarService.running;previewReleased=false;
+        heading(content,"Gaming & Discord","จัดตัวละครลอยสำหรับเล่นเกมและแชร์หน้าจอ");
+        LinearLayout stage=content,controls=content;
+        if(getResources().getConfiguration().screenWidthDp>=700){LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);stage=column();controls=column();LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1.15f);left.rightMargin=dp(12);split.addView(stage,left);split.addView(controls,new LinearLayout.LayoutParams(0,-2,1));}
+        LinearLayout scene=card(stage);LinearLayout top=row();modelTitle=text(ModelLibrary.label(selectedModel()),16,INK,true);top.addView(modelTitle,new LinearLayout.LayoutParams(0,-2,1));Button choose=button("เปลี่ยน",false,()->showTab(1));top.addView(choose);add(scene,top,10);
+        previewHost=column();add(scene,previewHost,0);refreshPreview();
+        LinearLayout statusCard=card(controls);add(statusCard,text("การทำงาน",17,INK,true),8);state=text("หยุดแล้ว",15,MUTED,false);add(statusCard,state,12);
+        add(statusCard,text("โปรไฟล์: "+PerformanceBudget.NAMES[Math.max(0,Math.min(4,prefs.getInt("performanceProfile",2)))],13,MUTED,false),6);
+        start=button("เริ่มตัวละครลอย + กล้อง",true,()->startAvatar(false));add(statusCard,start,8);
+        stop=button("หยุดตัวละคร / ปิดกล้อง",false,()->{stopService(new Intent(this,AvatarService.class));updateStatus();});add(statusCard,stop,8);
+        lockControl=button("ล็อกตัวละคร",false,()->sendControl("TOGGLE_LOCK"));add(statusCard,lockControl,8);
+        hideControl=button("ซ่อนตัวละคร",false,()->sendControl("TOGGLE_VISIBILITY"));add(statusCard,hideControl,8);
+        LinearLayout detail=advanced(statusCard,"ปรับเทียบและจัดตำแหน่ง");
+        calibration=button("ปรับเทียบใบหน้า",false,()->sendControl("CALIBRATE"));add(detail,calibration,8);
+        action(detail,"คืนค่าการปรับเทียบ",false,()->sendControl("RESET_CALIBRATION"));
+        action(detail,"ติดขอบล่างจอ",false,()->sendControl("DOCK_BOTTOM"));
+        action(detail,"คืนตำแหน่งตัวละคร",false,()->sendControl("RESET_POSITION"));
+        action(detail,"ทดลองหน้าต่างลอย (ไม่เปิดกล้อง)",false,()->startAvatar(true));
+        gamingVoiceCard(controls);
+        LinearLayout setup=card(controls);add(setup,text("สิทธิ์และความเป็นส่วนตัว",17,INK,true),8);permissions=text("",13,MUTED,false);add(setup,permissions,8);
+        action(setup,"อนุญาตหน้าต่างลอย",false,this::overlayPermission);action(setup,"อนุญาตกล้อง",false,()->requestPermissions(new String[]{Manifest.permission.CAMERA},11));
+        if(Build.VERSION.SDK_INT>=33)action(setup,"อนุญาตการแจ้งเตือน",false,()->requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},12));
+        add(setup,text("ภาพจากกล้องประมวลผลบนเครื่อง ไม่บันทึกวิดีโอและไม่ใช้ไมโครโฟน",13,MUTED,false),0);
+        LinearLayout guide=card(controls);add(guide,text("Discord · แชร์ทั้งหน้าจอ",17,INK,true),8);
+        add(guide,text("1. เริ่มตัวละครและกล้องใน Studio\n2. จัดตำแหน่งแล้วล็อกตัวละครเพื่อให้สัมผัสเกมได้\n3. เปิด Discord ปิดกล้องของ Discord แล้วเลือกแชร์ทั้งหน้าจอ\n4. เปิดเกม และให้ผู้รับยืนยันว่าเห็นตัวละคร",14,MUTED,false),10);
+        discordOpen=button("เปิด Discord",true,this::openDiscord);add(guide,discordOpen,8);
+        add(guide,text("เสียงปกติใช้ไมค์ Discord · เมื่อทดลองเสียง AI ให้ปิดไมค์ Discord และให้ผู้รับยืนยันเสียงจากการแชร์หน้าจอ · ยังไม่ใช่ไมโครโฟนเสมือน",13,MUTED,false),0);
+    }
+    private void gamingVoiceCard(LinearLayout host){
+        LinearLayout panel=card(host);add(panel,text("เสียง AI · ทดลอง",17,INK,true),6);
+        gamingVoiceStatus=text(BackgroundVoiceService.status,13,MUTED,false);add(panel,gamingVoiceStatus,8);
+        java.io.File[] packs=StreamVoice.list(getFilesDir());
+        String[] names=new String[packs.length+1];names[0]="ไม่เลือกโมเดลเสียง";
+        String chosen=prefs.getString("streamVoicePack","");int selected=0;
+        for(int j=0;j<packs.length;j++){names[j+1]=VoicePack.label(packs[j]);if(chosen.equals(packs[j].getName()))selected=j+1;}
+        gamingVoicePack=new Spinner(this);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);gamingVoicePack.setAdapter(adapter);
+        gamingVoicePack.setSelection(selected);
+        gamingVoicePack.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onNothingSelected(AdapterView<?> v){}
+            public void onItemSelected(AdapterView<?> v,View child,int n,long id){
+                if(v!=gamingVoicePack||n!=gamingVoicePack.getSelectedItemPosition()||BackgroundVoiceService.busy)return;
+                prefs.edit().putString("streamVoicePack",n>0&&n<=packs.length?packs[n-1].getName():"").apply();updateStatus();
+            }
+        });
+        add(panel,gamingVoicePack,8);
+        LinearLayout voiceOptions=advanced(panel,"ปรับเสียงและประสิทธิภาพ");
+        slider(voiceOptions,"Pitch สำหรับครั้งถัดไป","streamVoicePitch",-12,12,12,-12," semitones");
+        selector(voiceOptions,"โปรไฟล์ AI สำหรับครั้งถัดไป","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · 3 threads","เร็ว · 4 threads"},1,false);
+        add(panel,text("ทดลอง 60 วินาทีหลังเปิดไมค์ · ต้องใช้หูฟังสาย/USB · ขณะเปิดเสียง AI เบื้องหลัง จำกัด Render 30 FPS, จับหน้าไม่เกินประมาณ 15 FPS และพักไหล่/มือชั่วคราว · ไม่เปลี่ยนค่าที่บันทึกไว้",13,MUTED,false),8);
+        voiceStart=button("เริ่มเสียง AI",true,()->startGamingVoice(false));add(panel,voiceStart,8);
+        voiceStop=button("หยุดเสียง AI",false,this::stopGamingVoice);add(panel,voiceStop,8);
+        startBoth=button("เริ่มตัวละคร + เสียง AI",true,()->startGamingVoice(true));add(panel,startBoth,8);
+        stopBoth=button("หยุดตัวละครและเสียง AI",false,()->{stopGamingVoice();if(AvatarService.running&&!AvatarService.streamActive&&!AvatarService.streamFinalizing)stopService(new Intent(this,AvatarService.class));updateStatus();});add(panel,stopBoth,8);
+        action(panel,"จัดการโมเดลเสียง / Benchmark",false,this::openVoiceStudio);
+        add(panel,text("การแชร์เสียงต้องยืนยันกับผู้รับ Discord เอง ไม่มีการเปิดแชร์หน้าจออัตโนมัติ",13,MUTED,false),0);
+    }
+    private boolean voicePackSelected(){
+        try{StreamVoice.resolve(getFilesDir(),prefs.getString("streamVoicePack",""));return true;}catch(Exception e){return false;}
+    }
+    private boolean gamingVoiceReady(boolean withAvatar){
+        if(!resumed||closed||fileBusy||BackgroundVoiceService.busy||AvatarService.streamActive||AvatarService.streamFinalizing){toast("หยุดงานหรือเซสชันอื่นก่อน");return false;}
+        if(!voicePackSelected()){toast("เลือกหรือนำเข้าโมเดลเสียงก่อน");return false;}
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},88);toast("อนุญาตไมค์แล้วกดเริ่มใหม่");return false;}
+        if(!notificationsAllowed()){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},89);toast("อนุญาตการแจ้งเตือนแล้วกดเริ่มใหม่");return false;}
+        android.app.NotificationManager nm=getSystemService(android.app.NotificationManager.class);
+        if(nm==null||!nm.areNotificationsEnabled()){toast("เปิดการแจ้งเตือนเพื่อหยุดเสียงได้");return false;}
+        if(LiveVoiceEngine.wiredHeadset(this)==null){toast("ต่อหูฟังสายหรือ USB ก่อน");return false;}
+        if(withAvatar&&!AvatarService.running){
+            if(!previewReady){toast("รอโมเดลตัวละครพร้อม");return false;}
+            if(!Settings.canDrawOverlays(this)){overlayPermission();return false;}
+            if(!cameraAllowed()){cameraPermission();return false;}
+        }
+        return true;
+    }
+    private void startGamingVoice(boolean withAvatar){
+        if(!gamingVoiceReady(withAvatar))return;
+        new AlertDialog.Builder(this).setTitle("ทดลองเสียง AI เบื้องหลัง")
+            .setMessage("จะเปิดไมโครโฟนและอนุญาตให้แอปที่ได้รับสิทธิ์จับเสียง AI ได้ แม้สลับไปเล่นเกม · จำกัด 60 วินาทีหลังเปิดไมค์ · หยุดได้จากการแจ้งเตือน · ยังไม่รับประกันว่า Discord จะรับเสียง")
+            .setNegativeButton("ยกเลิก",null).setPositiveButton("เริ่ม",(d,w)->{
+                if(!gamingVoiceReady(withAvatar))return;
+                Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START")
+                    .putExtra("pack",prefs.getString("streamVoicePack",""))
+                    .putExtra("pitch",Math.max(-12,Math.min(12,prefs.getInt("streamVoicePitch",12))))
+                    .putExtra("profile",VoiceMath.profile(prefs.getInt("voiceComputeProfile",1)));
+                BackgroundVoiceService.busy=true;
+                BackgroundVoiceService.status="กำลังขอเริ่มเสียง AI";
+                try{startForegroundService(i);}
+                catch(Exception e){BackgroundVoiceService.busy=false;BackgroundVoiceService.status="เริ่มไม่ได้: "+e.getMessage();toast("เริ่มเสียง AI ไม่ได้");updateStatus();return;}
+                if(withAvatar&&!AvatarService.running)startAvatar(false);
+                updateStatus();
+            }).show();
+    }
+    private void stopGamingVoice(){
+        if(!BackgroundVoiceService.busy)return;
+        try{startService(new Intent(this,BackgroundVoiceService.class).setAction("STOP"));}
+        catch(Exception e){toast("หยุดจากแถบแจ้งเตือน");}
+    }
+    private boolean discordReady(){return AvatarService.running&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&!AvatarService.overlayHidden;}
+    private void openDiscord(){
+        if(!discordReady()){toast("เริ่มและแสดงตัวละครลอยก่อน");return;}
+        if(!AvatarService.overlayLocked){
+            new AlertDialog.Builder(this).setTitle("ยังไม่ได้ล็อกตัวละคร").setMessage("หน้าต่างลอยอาจบังการสัมผัสเกม แนะนำให้ล็อกก่อนเปิด Discord").setNegativeButton("กลับไปล็อก",null).setPositiveButton("เปิดต่อ",(d,w)->launchDiscord()).show();
+        }else launchDiscord();
+    }
+    private void launchDiscord(){
+        if(!discordReady()){toast("เซสชันตัวละครหยุดหรือถูกซ่อน");return;}
+        try{
+            Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage("com.discord");
+            startActivity(i);
+        }catch(android.content.ActivityNotFoundException|SecurityException e){toast("เปิด Discord ไม่ได้ · ตรวจสอบว่าติดตั้งแอปแล้ว");}
+    }
+    private void refreshPreview(){
+        if(previewHost==null)return;disposePreview();previewHost.removeAllViews();previewStatus=null;test=null;
+        studioWithOverlay=AvatarService.running;previewReleased=false;LinearLayout scene=previewHost;
+        if(studioWithOverlay){add(scene,text("กำลังใช้ตัวละครลอย · หยุด Preview เพื่อประหยัด RAM และ GPU",15,INK,true),8);add(scene,text("หยุดตัวละครลอยเพื่อจัดเฟรมด้วยนิ้วอีกครั้ง",13,MUTED,false),8);}else{
+        previewStatus=text("กำลังโหลดโมเดล…",13,MUTED,false);add(scene,previewStatus,6);
+        previewStarted=android.os.SystemClock.uptimeMillis();preview=new WebView(this);ModelLibrary.configure(preview);preview.setBackgroundColor(0xffeae7f0);preview.setContentDescription("ตัวอย่างตัวละคร");preview.setWebViewClient(new android.webkit.WebViewClient(){@Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v,android.webkit.WebResourceRequest request){return InochiAssets.intercept(MainActivity.this,request);}
+            @Override public boolean shouldOverrideUrlLoading(WebView v,android.webkit.WebResourceRequest request){return true;}
+            @Override public void onPageFinished(WebView v,String url){if(v!=preview)return;pollPreview(v);}
+            @Override public boolean onRenderProcessGone(WebView v,android.webkit.RenderProcessGoneDetail detail){if(v==preview){disposePreview();if(previewStatus!=null)previewStatus.setText("ตัวอย่างหยุดทำงาน · เปิด Studio ใหม่");}return true;}});
+        int height=getResources().getConfiguration().screenHeightDp<520?230:320;
+        scene.addView(preview,new LinearLayout.LayoutParams(-1,dp(height)));
+        ModelGestures gesture=new ModelGestures(this,preview,selectedModel());preview.setOnTouchListener((view,event)->previewReady&&gesture.onTouch(view,event));
+        space(scene,6);add(scene,text("จีบสองนิ้วเพื่อซูม · ลากหนึ่งนิ้วเพื่อจัดตำแหน่ง",12,MUTED,false),8);
+        LinearLayout framing=row();for(int n=0;n<4;n++){final int f=n;Button btn=button(new String[]{"เต็มตัว","ครึ่งตัว","ช่วงอก","ใบหน้า"}[n],false,()->quickFrame(f));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.rightMargin=dp(3);framing.addView(btn,lp);}add(scene,framing,6);
+        action(scene,"จัดเฟรมใหม่",false,()->quickFrame(0));
+        action(scene,"ใช้เฟรมนี้กับหน้าต่างลอย",true,()->{String id=selectedModel();ModelDisplay.copyToOverlay(this,id);if(AvatarService.running&&id.equals(AvatarService.activeModel))sendControl("UPDATE_VIEW");toast("บันทึกเฟรมหน้าต่างลอยแล้ว");});
+        test=button("ทดสอบสีหน้า",false,()->{
+            if(!previewReady||preview==null)return;demoPose=!demoPose;
+            preview.evaluateJavascript(demoPose?"window.setPose(14,-4,7,0,.7,.75,.8,.3,-.2,.6,.5,.1,.2,5,65,55,-45,-65,.8,.1)":"window.setPose(0,0,0,0,0,0,0)",null);
+            test.setText(demoPose?"คืนสีหน้าปกติ":"ทดสอบสีหน้า");
+        });add(scene,test,8);
+        if(ModelLibrary.mesh(selectedModel()))action(scene,"Rig Lab · ทดสอบพารามิเตอร์",false,()->showRigLab(scene));
+        action(scene,"ตั้งค่าขั้นสูง",false,this::customizeModel);
+        try{previewModel=selectedModel();ModelLibrary.load(this,preview,previewModel,prefs.getBoolean("physics",true),false);}catch(Exception e){toast("เปิดตัวอย่างไม่ได้");}}
+    }
+    private void showRigLab(LinearLayout host){
+        if(!previewReady||preview==null||AvatarService.running){toast("รอ Preview พร้อมและหยุดเซสชันก่อน");return;}
+        View old=host.findViewWithTag("rigLab");if(old!=null){host.removeView(old);preview.evaluateJavascript("window.setPose()",null);return;}
+        LinearLayout lab=column();lab.setTag("rigLab");add(host,lab,8);add(lab,text("Rig Lab · ทดลองกับตัวละครจริง (ไม่ใช้กล้อง)",15,INK,true),8);
+        final int[] data={0,0,0,0,0,0,0,0,0,0,0,0,0};final SeekBar[] bars=new SeekBar[13];final TextView[] values=new TextView[13];
+        final int[] min={-30,-25,-25,0,0,0,0,-100,-100,-100,-100,0,0},max={30,25,25,100,100,100,100,100,100,100,100,100,100};
+        String[] names={"หันซ้าย–ขวา","ก้ม–เงย","เอียงศีรษะ","ปิดตาซ้าย","ปิดตาขวา","เปิดปาก","ยิ้ม","มองแนวนอน","มองแนวตั้ง","คิ้วซ้าย","คิ้วขวา","ห่อปาก","ปากกลม"};
+        Runnable apply=()->{if(preview==null||!previewReady||AvatarService.running)return;StringBuilder js=new StringBuilder("window.setPose(");for(int i=0;i<13;i++){if(i>0)js.append(',');js.append(i<3?Integer.toString(data[i]):String.format(Locale.US,"%.3f",data[i]/100f));}preview.evaluateJavascript(js.append(')').toString(),null);};
+        for(int i=0;i<13;i++){final int q=i;values[i]=text(names[i]+"  0",13,INK,true);add(lab,values[i],0);SeekBar bar=new SeekBar(this);bars[i]=bar;bar.setMax(max[i]-min[i]);bar.setProgress(-min[i]);bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int v,boolean user){data[q]=v+min[q];values[q].setText(names[q]+"  "+data[q]);if(user)apply.run();}});add(lab,bar,4);}
+        String[] presets={"ปกติ","ยิ้ม","ประหลาดใจ","พูดเบา","หลับตา"};
+        int[][] poses={{},{0,0,0,0,0,12,85},{0,0,0,0,0,85,0,0,0,80,80,0,70},{0,0,0,0,0,8},{0,0,0,100,100}};
+        for(int k=0;k<presets.length;k++){final int index=k;action(lab,presets[k],false,()->{for(int q=0;q<data.length;q++){data[q]=q<poses[index].length?poses[index][q]:0;bars[q].setProgress(data[q]-min[q]);}apply.run();});}
+        add(lab,text("ใช้ทดสอบการตอบสนองเท่านั้น ยังไม่ใช่เครื่องมือแก้ Vertex หรือบันทึก Keyform",12,MUTED,false),0);
+    }
+    private void pollPreview(WebView target){
+        if(closed||target!=preview||!resumed)return;
+        if(RendererGate.expired(previewStarted,android.os.SystemClock.uptimeMillis())){if(previewStatus!=null)previewStatus.setText("หมดเวลาโหลดโมเดล · เปิด Studio ใหม่");return;}
+        target.evaluateJavascript(RendererGate.READY_PROBE,value->{
+            if(closed||target!=preview||!resumed)return;int code=RendererGate.parse(value);
+            if(RendererGate.ready(code)){previewReady=true;if(previewStatus!=null)previewStatus.setText("พร้อมจัดเฟรม");ModelDisplay.apply(this,target,selectedModel(),false);ui.removeCallbacks(animation);ui.post(animation);}
+            else if(code==-2||code==-3){if(previewStatus!=null)previewStatus.setText("โหลดตัวละครไม่สำเร็จ · เปิด Studio ใหม่");}
+            else ui.postDelayed(()->pollPreview(target),250);
+        });
+    }
+    private void models(){
+        heading(content,"คลังโมเดล","ต้นแบบ SBR และไฟล์ที่คุณยืนยันสิทธิ์");
+        LinearLayout library=card(content);List<String> ids=ModelLibrary.ids(this);add(library,text("คลังตัวละคร  ·  "+ids.size()+" ตัว",17,INK,true),12);
+        String selected=selectedModel();
+        for(String id:ids){
+            LinearLayout item=row();item.setPadding(dp(12),dp(8),dp(12),dp(8));item.setBackground(shape(id.equals(selected)?PALE:BG,12,id.equals(selected)?PURPLE:LINE));
+            LinearLayout labels=column();add(labels,text(ModelLibrary.label(id),15,INK,true),3);add(labels,text(ModelLibrary.custom(id)?"นำเข้า · ผู้ใช้ยืนยันสิทธิ์เอง":ModelLibrary.mesh(id)?"Mesh · ตัวละครทดสอบ":"SBR Original · ต้นแบบ",12,MUTED,false),0);item.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            Button select=button(id.equals(selected)?"เลือกแล้ว":"เลือก",id.equals(selected),()->{prefs.edit().putString("model",id).apply();showTab(1);});select.setEnabled(!id.equals(selected));item.addView(select);add(library,item,8);
+        }
+        action(library,"เปิดตัวอย่างใน Studio",false,()->showTab(0));
+        if(ModelLibrary.custom(selected)&&ModelLibrary.mesh(selected))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
+        if(ModelLibrary.custom(selected))action(library,"ลบโมเดลที่เลือก",false,()->confirmDelete(selected));
+        LinearLayout manage=card(content);add(manage,text("จัดการโมเดล",17,INK,true),8);
+        action(manage,"เปิด Creator",true,()->showTab(3));
+        action(manage,"นำเข้า SBR Mesh (.sbrmesh)",false,()->pickOwned(47));
+        action(manage,"นำเข้า SVG ของเรา",false,()->pickOwned(41));
+        add(manage,text("SBR Mesh V1–V14 · PNG แยกชิ้นส่วน, Keyform, Mask และ Physics · ไม่มีสคริปต์จากโมเดล",13,MUTED,false),8);
+        action(manage,"นำเข้า PNGTuber ของเรา",false,()->pickOwned(44));
+        action(manage,"คู่มือจัดไฟล์ PNGTuber",false,()->new AlertDialog.Builder(this).setTitle("PNGTuber · 4 สีหน้า").setMessage("ตั้งชื่อภาพ PNG ให้ตรงตามนี้ แล้วบีบอัดเป็น ZIP:\n\nmouth_close_eyes_open.png\nmouth_close_eyes_close.png\nmouth_open_eyes_open.png\nmouth_open_eyes_close.png\n\nทุกภาพขนาดเท่ากัน สูงสุด 2048×2048, 2 MB ต่อภาพ และ 8 ล้านพิกเซลรวม ใช้ภาพโปร่งใสที่คุณมีสิทธิ์ใช้").setPositiveButton("ตกลง",null).show());
+        action(manage,"ส่งออกแม่แบบ SVG",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("image/svg+xml");i.putExtra(Intent.EXTRA_TITLE,"SBR-model.svg");startActivityForResult(i,42);});
+        if(ModelLibrary.custom(selected))action(manage,"สำรองโมเดลที่เลือก",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(ModelLibrary.mesh(selected)?"application/json":ModelLibrary.pngt(selected)?"application/zip":"image/svg+xml");i.putExtra(Intent.EXTRA_TITLE,ModelLibrary.pngt(selected)?selected.substring(0,selected.length()-5)+".zip":selected);startActivityForResult(i,43);});
+        add(manage,text("ภาพ PNG โปร่งใสต้องฝัง Base64 ในกลุ่มชิ้นส่วนที่ขยับได้ · สูงสุด 32 ภาพ / 2048×2048 ต่อภาพ / 8 ล้านพิกเซลรวม",13,MUTED,false),8);
+        add(manage,text("รองรับ SVG ตามแม่แบบ SBR และภาพ PNG ฝังใน SVG (สูงสุด 5 MB ต่อโมเดล / 20 โมเดล) ยังไม่รองรับ .moc3, .model3.json หรือ .iki",13,MUTED,false),8);
+        add(manage,text("Foundation ไม่บรรจุ Cubism หรือโมเดลตัวอย่างบุคคลอื่น · นำเข้าเฉพาะงานที่มีสิทธิ์ใช้และดัดแปลงเชิงพาณิชย์",13,MUTED,false),8);
+        if(ModelLibrary.custom(selected))action(manage,"ดูบันทึกสิทธิ์ของโมเดล",false,()->new AlertDialog.Builder(this).setTitle("บันทึกผู้ใช้ · ไม่ใช่การรับรองทางกฎหมาย").setMessage(ModelLibrary.rights(this,selected)).setPositiveButton("ปิด",null).show());
+        add(manage,text("หลังเปลี่ยนโมเดล ให้กลับ Studio แล้วเริ่มตัวละครใหม่เพื่อใช้กับหน้าต่างลอย",13,MUTED,false),0);
+    }
+    private void openVoiceStudio(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนจัดการโมเดลเสียง");return;}startActivityForResult(new Intent(this,VoiceStudioActivity.class),65);}
+    private void creator(){
+        heading(content,"Creator Studio","สร้างโมเดลออฟไลน์ · เชื่อม Hub แบบผู้ใช้เริ่มเอง");
+        LinearLayout hub=card(content);add(hub,text("SBR Connect Hub",17,INK,true),8);add(hub,text("เปิดเว็บ Creator, จับคู่ผ่าน encrypted bootstrap และตรวจ Health · ไม่มี background sync",13,MUTED,false),8);
+        action(hub,"Connect Hub",true,this::openHub);
+        action(hub,"นำเข้า .sbrmesh ที่ดาวน์โหลดจาก Hub",false,()->{if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนนำเข้า");return;}pickOwned(47);});
+        add(hub,text("Export โมเดลจากเว็บในเบราว์เซอร์ก่อน แล้วเลือกไฟล์จากเครื่อง · ตรวจความเข้ากันได้และยืนยันก่อนบันทึกสำเนาใหม่",12,MUTED,false),0);
+        LinearLayout ai=card(content);add(ai,text("Image & Mask Creator",17,INK,true),8);add(ai,text("Polygon · นำเข้า PNG Mask · จัดเลเยอร์ · ใช้ ChatGPT ผ่าน Connect Hub เมื่อจับคู่แล้ว",13,MUTED,false),8);
+        action(ai,"Image & Mask Editor",true,this::openImageCutout);
+        if(BuildConfig.LEGACY_IMAGE_AI)action(ai,"Local AI Model Center (Legacy)",false,this::openAiModelCenter);
+        add(ai,text("4 ขั้นตอน · บันทึกโปรเจกต์และกู้คืนเวอร์ชัน · ซูม 1–8×",12,MUTED,false),0);
+        LinearLayout build=card(content);add(build,text("สร้างจากเลเยอร์ที่เตรียมไว้",17,INK,true),8);
+        add(build,text("นำเข้า PSD แบบ Raster หรือ ZIP ของ PNG โปร่งใสบนผืนภาพขนาดเดียวกัน ระบบจัดตำแหน่งและเลือก Grid อัตโนมัติ จากนั้นปรับ Rig และบันทึกเข้าคลัง",13,MUTED,false),8);
+        action(build,"นำเข้าเลเยอร์ / สร้าง Rig พื้นฐาน",true,()->openMeshEditor(null));
+        add(build,text("PSD จำกัด RGB 8-bit / RAW-RLE / Normal raster · แยกภาพด้วยมือใน Image & Mask Editor · ไม่โหลด AI เพิ่ม",12,MUTED,false),0);
+        String selected=selectedModel();if(ModelLibrary.mesh(selected)&&ModelLibrary.custom(selected)){LinearLayout edit=card(content);add(edit,text("แก้ไขโมเดลที่เลือก",17,INK,true),8);add(edit,text(ModelLibrary.label(selected),13,MUTED,false),8);action(edit,"เปิด Model Editor",false,()->openMeshEditor(selected));}
+    }
+    private void openImageCutout(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Image Editor");return;}startActivity(new Intent(this,ImageCutoutActivity.class));}
+    private void openAiModelCenter(){if(!BuildConfig.LEGACY_IMAGE_AI){toast("Local Image AI ปิดใน Build นี้");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Model Center");return;}startActivity(new Intent(this,AiModelCenterActivity.class));}
+    private void openHub(){if(!HubBootstrap.enabled()){toast("Connect ยังไม่ได้ตั้งค่าใน Build นี้ · Studio ออฟไลน์ใช้ได้ตามปกติ");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Connect Hub");return;}startActivity(new Intent(this,HubConnectActivity.class));}
+    private void openMeshEditor(String id){
+        if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดตัวละคร การบันทึก และเสียง AI ก่อนเปิด Creator");return;}
+        Intent i=new Intent(this,MeshEditorActivity.class);if(id!=null)i.putExtra("model",id);startActivityForResult(i,64);
+    }
+    private String pendingRights="";
+    private void pickOwned(int req){
+        if(fileBusy||AvatarService.running){toast("หยุดเซสชันก่อนนำเข้า");return;}
+        EditText evidence=new EditText(this);evidence.setHint("ชื่อผู้สร้าง / ที่มา / หลักฐานสิทธิ์");evidence.setMaxLines(4);
+        LinearLayout wrapper=column();wrapper.setPadding(dp(18),dp(4),dp(18),dp(4));add(wrapper,evidence,8);
+        CheckBox agree=new CheckBox(this);agree.setText("ยืนยันว่ามีสิทธิ์ใช้และดัดแปลงเชิงพาณิชย์");add(wrapper,agree,4);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("บันทึกที่มาของโมเดล").setView(wrapper).setNegativeButton("ยกเลิก",null).setPositiveButton("เลือกไฟล์",null).create();
+        d.setOnShowListener(x->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{String note=evidence.getText().toString().trim();if(note.length()<5||note.length()>2000||!agree.isChecked()){toast("ระบุที่มาและยืนยันสิทธิ์ก่อน");return;}pendingRights=note;d.dismiss();Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);in.setType("*/*");startActivityForResult(in,req);}));
+        d.show();
+    }
+    private void quickFrame(int frame){
+        if(preview==null||!previewReady){toast("โมเดลยังไม่พร้อม");return;}
+        String id=selectedModel(),key=ModelDisplay.key(id,false);prefs.edit().putInt(key+"frame",frame).putInt(key+"zoom",100).putInt(key+"x",0).putInt(key+"y",0).apply();ModelDisplay.apply(this,preview,id,false);
+    }
+    private void customizeModel(){
+        String model=selectedModel();LinearLayout form=column();form.setPadding(dp(16),dp(4),dp(16),dp(8));ScrollView scroll=new ScrollView(this);scroll.addView(form);
+        if(ModelLibrary.mesh(model)){selector(form,"ความละเอียดตาข่ายอัตโนมัติ","meshQuality",new String[]{"ประหยัด · 4×4","สมดุล · 4/8×8","ละเอียด · 6/12×12"},1,false);add(form,text("ใช้กับตัวทดสอบและแพ็ก V1 · V2/V3 ใช้ตาข่ายที่ผู้สร้างกำหนด",12,MUTED,false),8);}
+        for(boolean overlay:new boolean[]{false,true}){
+            String key=ModelDisplay.key(model,overlay);
+            add(form,text(overlay?"หน้าต่างลอย":"ตัวอย่าง Studio",17,INK,true),12);
+            
+            
+            selector(form,"ความละเอียด Renderer",key+"dpr",ModelDisplay.QUALITY,2,false);
+            selector(form,"เพดาน Render FPS",key+"fps",ModelDisplay.FPS_LABELS,1,false);
+            if(!ModelLibrary.pngt(model)&&!ModelLibrary.mesh(model))toggle(form,"ขยับแขนจาก Tracking (SVG)",key+"arms",false);
+        }
+        add(form,text("ปรับค่ารายโมเดล · FPS คือเพดาน ไม่รับประกันความเร็วจริง · โมเดลครึ่งตัวจะไม่สร้างส่วนขาที่ไม่มีอยู่",13,MUTED,false),8);
+        new AlertDialog.Builder(this).setTitle(ModelLibrary.label(model)).setView(scroll).setNeutralButton("คืนค่า",(d,b)->{SharedPreferences.Editor e=prefs.edit();for(boolean o:new boolean[]{false,true})for(String f:new String[]{"frame","zoom","x","y","dpr","fps","arms"})e.remove(ModelDisplay.key(model,o)+f);e.apply();showTab(0);}).setPositiveButton("ใช้ค่า / เปิด Studio",(d,b)->{showTab(0);if(AvatarService.running)toast("กดเริ่มใหม่เพื่อใช้ค่ากับหน้าต่างลอย");}).show();
+    }
+    private void streamPage(){
+        heading(content,"บันทึกภาพ","ภาพหน้าจอ ตัวละคร และเสียงไมค์ (เลือกได้)");
+        LinearLayout scene=card(content);add(scene,text("Game Capture + Avatar",17,INK,true),10);
+        add(scene,text("โมเดล: "+ModelLibrary.label(selectedModel()),15,INK,false),8);
+        action(scene,"เลือกตัวละคร",false,()->showTab(1));
+        add(scene,text("Output: H.264 · 30 FPS เป้าหมาย · MP4 · สูงสุด 5 นาที (AI เลือกได้สูงสุด 2 นาที)",14,MUTED,false),12);
+        selector(scene,"สัดส่วนภาพ","streamAspect",new String[]{"อัตโนมัติตามจอ (แนะนำ)","16:9 · รักษาสัดส่วนภาพเกม"},0,false);
+        selector(scene,"คุณภาพ Output","streamQuality",new String[]{"720p · 4.5 Mbps · ประหยัด","960p · 6.5 Mbps · สมดุล","1080p · 10 Mbps · คมชัด"},0,false);
+        selector(scene,"เฟรมตัวละคร","streamFrame",ModelDisplay.FRAME_LABELS,1,false);
+        selector(scene,"การจับใบหน้า","streamTracking",new String[]{"15 FPS · ประหยัด","22 FPS · สมดุล","30 FPS · ตอบสนองเร็ว"},1,false);
+        selector(scene,"สีตัดพื้นหลัง (เลือกสีที่ไม่ตรงกับโมเดล)","streamKey",new String[]{"เขียว","ม่วงแดง","น้ำเงิน"},0,false);
+        selector(scene,"ตำแหน่งในวิดีโอ","streamCorner",new String[]{"ล่างขวา","ล่างซ้าย","บนขวา","บนซ้าย"},0,false);
+        slider(scene,"ขนาดตัวละครในวิดีโอ","streamSize",12,35,20,12,"%");
+        action(scene,"จัดตำแหน่งตัวละครใน Scene",false,()->{if(AvatarService.running||AvatarService.streamFinalizing){toast("หยุด Stream หรือตัวละครลอยก่อน");return;}startActivityForResult(new Intent(this,StreamSceneActivity.class).putExtra("model",selectedModel()),63);});
+        action(scene,"คืนตำแหน่งตามมุมที่เลือก",false,()->{prefs.edit().remove("streamX").remove("streamY").apply();toast("คืนตำแหน่งแล้ว");});
+        toggle(scene,"ทดสอบแบบไม่เปิดกล้อง","streamDemo",false);
+        selector(scene,"เสียงในวิดีโอ","streamAudioMode",new String[]{"ไม่มีเสียง","เสียงไมโครโฟน","เสียง AI · แปลงหลังบันทึก"},0,false);
+        java.io.File[] packs=StreamVoice.list(getFilesDir());String[] voices=new String[packs.length+1];voices[0]="ยังไม่ได้เลือก";
+        for(int n=0;n<packs.length;n++)voices[n+1]=VoicePack.label(packs[n]);
+        add(scene,text("โมเดลเสียง AI",14,INK,true),4);Spinner voiceSelect=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,voices);voiceSelect.setAdapter(adapter);
+        int choice=0;for(int n=0;n<packs.length;n++)if(packs[n].getName().equals(prefs.getString("streamVoicePack","")))choice=n+1;voiceSelect.setSelection(choice);
+        voiceSelect.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int index,long id){prefs.edit().putString("streamVoicePack",index>0&&index<=packs.length?packs[index-1].getName():"").apply();}});add(scene,voiceSelect,8);
+        selector(scene,"การประมวลผล AI","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · สูงสุด 3 threads","เร็ว · สูงสุด 4 threads"},1,false);
+        selector(scene,"ระยะเวลาสูงสุดเมื่อใช้เสียง AI","streamVoiceDuration",new String[]{"30 วินาที · แนะนำ","1 นาที · ทดลอง","2 นาที · ทดลอง"},0,false);
+        add(scene,text("คลิปยาวขึ้นใช้เวลาแปลงเสียงและพื้นที่เพิ่ม · ยังไม่ใช่การแปลงเสียงสด",13,MUTED,false),8);
+        slider(scene,"Pitch เสียง AI","streamVoicePitch",-12,12,12,-12," semitones");
+        action(scene,"จัดการและทดสอบโมเดลเสียง",false,this::openVoiceStudio);
+        slider(scene,"ระดับเสียงไมค์ (เมื่อเปิดไมค์)","streamMicGain",0,200,100,0,"%");toggle(scene,"ลดเสียงรบกวน (หากเครื่องรองรับ)","streamNoise",true);
+        add(scene,text("เสียง AI จะแปลงหลังหยุดบันทึกเท่านั้น · หากแปลงล้มเหลวจะเก็บวิดีโอไม่มีเสียง ไม่ใช้เสียงจริงแทน · ไม่บันทึกเสียงภายในเกม",13,MUTED,false),8);
+        streamInfo=text(AvatarService.streamStatus,14,INK,true);add(scene,streamInfo,10);
+        action(scene,"เริ่มทดลองบันทึก Output",true,this::requestStream);
+        action(scene,"ปรับเทียบใบหน้า / ปิดปากตามธรรมชาติ",false,()->{if(AvatarService.streamActive&&AvatarService.faceSession)sendControl("CALIBRATE");else toast("เริ่มบันทึกพร้อมกล้องก่อน");});
+        action(scene,"หยุดและบันทึก MP4",false,()->{if(AvatarService.streamActive)sendControl("STOP");else toast("ไม่มี Stream ที่กำลังทำงาน");});
+        action(scene,"ส่งออก MP4 ล่าสุด",false,this::exportStream);
+        add(scene,text("Android จะถามสิทธิ์จับภาพทุกครั้ง เลือกเกมที่ต้องการเมื่อระบบรองรับ รุ่นนี้บันทึกเฉพาะในเครื่อง ยังไม่ส่งภาพเข้า Discord และไม่ใช่ไมโครโฟนเสมือน",13,MUTED,false),8);
+        add(scene,text("รุ่นทดลอง: การจัดเฟรมจะจำกัดความกว้างเพื่อป้องกันหมวกถูกตัด · PNGTuber ใช้เฟรมเต็มเพื่อรักษาขอบ · สีที่ตรงกับ Chroma Key อาจถูกตัดร่วมด้วย · หมุนจอหรือจับแอปที่สัดส่วนต่างกันอาจมีขอบดำ",13,MUTED,false),0);
+    }
+    private void requestStream(){
+        if(BackgroundVoiceService.busy){toast("หยุดเสียง AI เบื้องหลังก่อนบันทึก");return;}
+        if(AvatarService.running||AvatarService.streamFinalizing){toast("หยุดตัวละครลอยหรือ Stream เดิมก่อน");return;}
+        if(!prefs.getBoolean("streamDemo",false)&&!cameraAllowed()){cameraPermission();toast("อนุญาตกล้องแล้วเริ่มใหม่");return;}
+        int mode=prefs.getInt("streamAudioMode",0);if(mode==2)try{StreamVoice.resolve(getFilesDir(),prefs.getString("streamVoicePack",""));}catch(Exception e){toast("เลือกแพ็กเสียง AI ก่อน");return;}
+        if(mode!=0&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},86);toast("อนุญาตไมค์แล้วเริ่มใหม่");return;}
+        android.media.projection.MediaProjectionManager pm=getSystemService(android.media.projection.MediaProjectionManager.class);
+        if(pm==null){toast("เครื่องไม่รองรับ MediaProjection");return;}
+        try{startActivityForResult(pm.createScreenCaptureIntent(),CAPTURE_REQUEST);}catch(Exception e){toast("เปิดหน้าต่างขอสิทธิ์จับภาพไม่ได้");}
+    }
+    private java.io.File lastStream(){
+        String name=prefs.getString("lastStreamFile","");if(!name.matches("SBR-[0-9]+\\.mp4"))return null;
+        java.io.File f=new java.io.File(new java.io.File(getFilesDir(),"streams"),name);return f.isFile()?f:null;
+    }
+    private void exportStream(){
+        if(lastStream()==null){toast("ยังไม่มี MP4 ที่บันทึกสำเร็จ");return;}
+        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/mp4").putExtra(Intent.EXTRA_TITLE,lastStream().getName());
+        startActivityForResult(i,EXPORT_STREAM);
+    }
+    private void settings(){
+        heading(content,"ตั้งค่า","ประสิทธิภาพ การจับใบหน้า และข้อมูลสิทธิ์");
+        LinearLayout preset=card(content);add(preset,text("โปรไฟล์การใช้งาน",17,INK,true),8);
+        for(int n=0;n<PerformanceBudget.NAMES.length;n++){final int profile=n;action(preset,PerformanceBudget.NAMES[n]+(prefs.getInt("performanceProfile",2)==n?" · ใช้อยู่":""),false,()->applyPreset(profile));}
+        add(preset,text("โปรไฟล์ตั้งเพดานกล้องและการวาดของโมเดลที่เลือก · ปิดการจับแขน/มือเป็นค่าเริ่มต้น · กดเริ่มใหม่เพื่อใช้ค่า",13,MUTED,false),0);
+        LinearLayout track=card(content);add(track,text("การจับการเคลื่อนไหว",17,INK,true),12);
+        add(track,text("Face tracking · เปิดเมื่อเริ่มโหมดกล้อง",14,INK,false),8);
+        toggle(track,"การเคลื่อนไหวเส้นผม","physics",true);
+        toggle(track,"ค้างท่าล่าสุดเมื่อไม่พบใบหน้า (Stay at Pose)",TrackingContinuity.KEY,true);
+        add(track,text("ค้างภาพและ Physics จนกว่าจะกลับเข้ากล้อง · ไม่ต้องปรับเทียบใหม่ · เริ่มเซสชันใหม่หลังเปลี่ยนค่า",13,MUTED,false),8);
+        toggle(track,"ปรับ FPS / Tracking อัตโนมัติ",PerformanceBudget.ADAPTIVE_KEY,false);
+        add(track,text("ปิดเป็นค่าเริ่มต้น · เปิดเมื่อยอมให้ลด FPS หรือความถี่ Tracking ตามภาระและความร้อน · เริ่มเซสชันใหม่เพื่อใช้ค่า",13,MUTED,false),8);
+        toggle(track,"ลดความละเอียด Mesh อัตโนมัติ (Adaptive Mesh)","adaptiveMeshV3",false);
+        add(track,text("แยกจาก FPS / Tracking · ลด Grid เมื่อเครื่องร้อนหรือใช้เสียง AI เฉพาะ Overlay · ไม่แตะ Keyform, Mask, Physics · เริ่มเซสชันใหม่เพื่อใช้ค่า",13,MUTED,false),8);
+        toggle(track,"จับไหล่และแขน","body",false);toggle(track,"จับมือ / กำมือ","hands",false);
+        slider(track,"ความไวปาก","lipSensitivity",50,400,200,50,"%");
+        add(track,text("ใช้ค่าร่วมกันทั้งสองโหมด · ปรับเทียบโดยปิดปากตามธรรมชาติ · เริ่มเซสชันใหม่หลังเปลี่ยนค่า",13,MUTED,false),8);
+        slider(track,"ความไวของศีรษะ","head",50,150,100,50,"%");
+        slider(track,"ความไวของการกลอกตา","eye",50,150,100,50,"%");
+        selector(track,"โหมดประมวลผล","trackingQualityRC9",new String[]{"10 FPS","15 FPS","22 FPS","30 FPS","45 FPS (ทดลอง)","60 FPS (ทดลอง)"},3,false);
+        action(track,"ปรับ FPS ภาพและเฟรมรายโมเดล",false,this::customizeModel);
+        add(track,text("ขณะเล่นเกมแนะนำปิดไหล่และมือก่อน · FPS เป็นเพดานการวิเคราะห์ ไม่ใช่เฟรมจริงที่รับประกัน",13,MUTED,false),0);
+        LinearLayout overlay=card(content);add(overlay,text("หน้าต่างลอย",17,INK,true),12);
+        slider(overlay,"ขนาดตัวละคร","size",20,40,30,20,"%");
+        selector(overlay,"ตำแหน่งเริ่มต้น","corner",new String[]{"ล่างขวา","ล่างซ้าย","บนขวา","บนซ้าย"},0,true);
+        toggle(overlay,"กรอบตามสัดส่วนโมเดล","smartBounds",true);
+        add(overlay,text("ลากหน้าต่างลอยลงเลยขอบล่างได้บางส่วน · จีบสองนิ้วเพื่อซูมเมื่อปลดล็อก · กดติดขอบล่างใน Studio",13,MUTED,false),8);
+        toggle(overlay,"ล็อกตำแหน่ง / ให้สัมผัสผ่าน","locked",false);
+        add(overlay,text("โหมดสัมผัสผ่านจะลดความทึบตามข้อจำกัด Android",13,MUTED,false),10);
+        action(overlay,"จัดกลางหน้าจอ",false,()->sendControl("CENTER_POSITION"));
+        action(overlay,"คืนตำแหน่งเริ่มต้น",false,()->{SharedPreferences.Editor e=prefs.edit().remove("posX").remove("posY");for(String k:prefs.getAll().keySet())if(k.startsWith("overlay93:"+selectedModel()+":"))e.remove(k);e.apply();if(AvatarService.running)sendControl("RESET_POSITION");else toast("คืนตำแหน่งเริ่มต้นแล้ว");});
+        LinearLayout other=card(content);add(other,text("การบันทึกและการใช้งาน",17,INK,true),8);
+        add(other,text("บันทึกค่าอัตโนมัติ การเปลี่ยนค่า Tracking และหน้าต่างลอยจะใช้เมื่อกดเริ่มใน Studio อีกครั้ง",14,MUTED,false),10);
+        action(other,"การตั้งค่าแอป Android",false,()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
+        action(other,"Diagnostics & Performance Center",false,()->startActivity(new Intent(this,DiagnosticsActivity.class)));
+        add(other,text("HyperOS: หากหน้าต่างลอยหาย ให้ตรวจสิทธิ์แสดงทับแอปอื่นและการประหยัดแบตเตอรี่ของ SBR Avatar Studio โดยเฉพาะ · ไม่ต้องปิดระบบรักษาความปลอดภัย",13,MUTED,false),8);
+        action(other,"ส่วนประกอบและสิทธิ์",false,()->{String notice;try(java.io.InputStream in=getAssets().open("licenses/COMPONENTS.txt")){java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)data.write(buf,0,n);notice=new String(data.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);}catch(Exception e){notice="ไม่พบรายการส่วนประกอบ";}new AlertDialog.Builder(this).setTitle("Unified Studio · Beta 1").setMessage(notice).setPositiveButton("ปิด",null).show();});
+        action(other,"กลับ Studio",true,()->showTab(0));
+    }
+    private void applyPreset(int mode){
+        int[] tracking={0,1,3,3,5};String key=ModelDisplay.key(selectedModel(),true);
+        prefs.edit().putInt("performanceProfile",mode).putInt("trackingQualityRC9",tracking[mode]).putBoolean("body",false).putBoolean("hands",false).putBoolean("physics",mode>1).putInt(key+"fps",PerformanceBudget.FPS_INDEX[mode]).putInt(key+"dpr",PerformanceBudget.QUALITY_INDEX[mode]).apply();
+        showTab(2);toast("ใช้โปรไฟล์แล้ว · เริ่มใหม่ใน Studio");
+    }
+    private void sendControl(String action){
+        if(!AvatarService.running){toast("เริ่มตัวละครก่อน");return;}
+        if(("CALIBRATE".equals(action)||"RESET_CALIBRATION".equals(action))&&!AvatarService.faceSession){toast("ต้องใช้โหมดจับใบหน้า");return;}
+        try{startService(new Intent(this,AvatarService.class).setAction(action));}catch(Exception e){toast("ส่งคำสั่งไม่สำเร็จ");}
+    }
+    private void toggle(LinearLayout l,String label,String key,boolean def){
+        Switch v=new Switch(this);v.setText(label);v.setTextColor(INK);v.setTextSize(14);v.setMinHeight(dp(48));v.setChecked(prefs.getBoolean(key,def));
+        int[][] states={{android.R.attr.state_checked},{}};v.setThumbTintList(new ColorStateList(states,new int[]{PURPLE,0xffa7a3b2}));v.setTrackTintList(new ColorStateList(states,new int[]{0xffd2c3f4,LINE}));
+        v.setOnCheckedChangeListener((b,value)->prefs.edit().putBoolean(key,value).apply());add(l,v,4);
+    }
+    private void slider(LinearLayout l,String label,String key,int min,int max,int def,int offset,String suffix){
+        TextView title=text(label+"  "+prefs.getInt(key,def)+suffix,14,INK,true);add(l,title,2);SeekBar bar=new SeekBar(this);bar.setMax(max-min);bar.setProgress(Math.max(0,Math.min(max-min,prefs.getInt(key,def)-offset)));bar.setProgressTintList(ColorStateList.valueOf(PURPLE));bar.setThumbTintList(ColorStateList.valueOf(PURPLE));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int p,boolean user){int value=p+offset;title.setText(label+"  "+value+suffix);if(user)prefs.edit().putInt(key,value).apply();}});add(l,bar,12);
+    }
+    private void selector(LinearLayout l,String label,String key,String[] values,int def,boolean clearPosition){
+        add(l,text(label,14,INK,true),4);Spinner sp=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);sp.setAdapter(adapter);sp.setSelection(Math.max(0,Math.min(values.length-1,prefs.getInt(key,def))));
+        sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View view,int pos,long id){if(prefs.getInt(key,def)==pos)return;SharedPreferences.Editor e=prefs.edit().putInt(key,pos);if(key.equals("streamCorner"))e.remove("streamX").remove("streamY");if(clearPosition){e.remove("posX").remove("posY");for(String k:prefs.getAll().keySet())if(k.startsWith("overlay93:"+selectedModel()+":"))e.remove(k);}e.apply();}});add(l,sp,12);
+    }
+    private void overlayPermission(){toast("เลือก SBR Avatar Studio แล้วเปิดอนุญาตแสดงทับแอปอื่น");try{startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));}}
+    private void cameraPermission(){if(Build.VERSION.SDK_INT>=33)requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.POST_NOTIFICATIONS},10);else requestPermissions(new String[]{Manifest.permission.CAMERA},10);}
+    private boolean cameraAllowed(){return checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED;}
+    private boolean notificationsAllowed(){return Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED;}
+    private void startAvatar(boolean demo){
+        if(AvatarService.streamActive||AvatarService.streamFinalizing){toast("หยุด Stream ก่อน");return;}
+        if(!AvatarService.running&&!previewReady){toast("โมเดลยังไม่พร้อม · ตรวจสอบตัวอย่างก่อน");return;}
+        if(!Settings.canDrawOverlays(this)){toast("อนุญาตหน้าต่างลอยก่อน");overlayPermission();return;}
+        if(!demo&&!cameraAllowed()){cameraPermission();toast("อนุญาตแล้วกดเริ่มอีกครั้ง");return;}
+        String model=selectedModel();prefs.edit().putString("model",model).apply();Intent i=new Intent(this,AvatarService.class);i.putExtra("demo",demo);i.putExtra("lipGain",prefs.getInt("lipSensitivity",200)/100f);i.putExtra("interval",new int[]{100,67,45,33,22,16}[Math.max(0,Math.min(5,prefs.getInt("trackingQualityRC9",3)))]);i.putExtra("size",prefs.getInt("size",30));i.putExtra("corner",prefs.getInt("corner",0));i.putExtra("locked",prefs.getBoolean("locked",false));
+        try{startForegroundService(i);toast("ส่งคำสั่งเริ่มตัวละครแล้ว");}catch(Exception e){toast("เริ่มไม่ได้ · ตรวจสอบสิทธิ์");}updateStatus();
+    }
+    private void updateStatus(){
+        if(streamInfo!=null)streamInfo.setText(AvatarService.streamStatus+(AvatarService.streamFinalizing?" · กำลังปิดไฟล์":"")+(AvatarService.streamActive&&AvatarService.faceSession?String.format(Locale.US,"\nTracking %.1f FPS · ปาก %.0f%%",AvatarService.actualFps,AvatarService.mouthOutput*100):"")+(AvatarService.calibrationStatus.isEmpty()?"":"\n"+AvatarService.calibrationStatus));
+        if(AvatarService.streamActive&&state!=null){state.setText("Stream Lab กำลังทำงาน · หยุดใน Studio");}
+        if(tab==0&&studioWithOverlay!=AvatarService.running){refreshPreview();}
+        if(state!=null){state.setText(AvatarService.status+(AvatarService.calibrationStatus.isEmpty()?"":"\n"+AvatarService.calibrationStatus)+(AvatarService.overlayHidden?(AvatarService.faceSession?"\nซ่อนตัวละคร · กล้องยังเปิด แต่พักการวิเคราะห์":"\nซ่อนตัวละคร · โหมดไม่ใช้กล้อง"):"")+(AvatarService.running&&AvatarService.actualFps>0?String.format(Locale.US,"\nTracking %.1f FPS · %.0f ms/เฟรม%s",AvatarService.actualFps,AvatarService.inferenceMs,AvatarService.heatLimited?" · จำกัดความร้อน":""):"")+(AvatarService.running&&!selectedModel().equals(AvatarService.activeModel)?"\nโมเดลที่เลือกเปลี่ยนแล้ว · กดเริ่มใหม่":""));if(AvatarService.running)state.append("\n"+(AvatarService.renderFps<0?"Render: ยังไม่มีค่าที่วัดได้":String.format(Locale.US,"Render: %.1f updates/s",AvatarService.renderFps))+" · เพดาน "+AvatarService.renderCap+" FPS\nRAM กระบวนการหลัก "+AvatarService.appPssMb+" MB · Thermal "+AvatarService.thermalState+"\n"+(AvatarService.overlayHidden?"ซ่อน · พักการวิเคราะห์":"Renderer หลัก 1 ชุด"));state.setTextColor(AvatarService.running?PURPLE:MUTED);}
+        if(permissions!=null)permissions.setText("หน้าต่างลอย: "+(Settings.canDrawOverlays(this)?"อนุญาต":"ยังไม่อนุญาต")+"  ·  กล้อง: "+(cameraAllowed()?"อนุญาต":"ยังไม่อนุญาต")+"\nแจ้งเตือน: "+(notificationsAllowed()?"อนุญาต":"ยังไม่อนุญาต"));
+        if(start!=null){start.setEnabled(AvatarService.running||previewReady);start.setText(AvatarService.running?"เริ่มใหม่ / ใช้การตั้งค่าล่าสุด":"เริ่มตัวละครลอย + กล้อง");}
+        if(stop!=null)stop.setEnabled(AvatarService.running&&!AvatarService.streamActive&&!AvatarService.streamFinalizing);
+        if(discordOpen!=null)discordOpen.setEnabled(discordReady());
+        boolean voiceBusy=BackgroundVoiceService.busy, recording=AvatarService.streamActive||AvatarService.streamFinalizing;
+        if(gamingVoiceStatus!=null){String value=BackgroundVoiceService.status;if(!value.contentEquals(gamingVoiceStatus.getText()))gamingVoiceStatus.setText(value);}
+        if(gamingVoicePack!=null)gamingVoicePack.setEnabled(!voiceBusy&&!recording);
+        if(voiceStart!=null)voiceStart.setEnabled(!voiceBusy&&!recording&&!fileBusy&&voicePackSelected());
+        if(voiceStop!=null)voiceStop.setEnabled(voiceBusy);
+        if(startBoth!=null)startBoth.setEnabled(!voiceBusy&&!recording&&!fileBusy&&voicePackSelected()&&(previewReady||AvatarService.running));
+        if(stopBoth!=null)stopBoth.setEnabled(!recording&&(voiceBusy||AvatarService.running));
+        if(test!=null)test.setEnabled(!AvatarService.running&&previewReady);
+        if(calibration!=null)calibration.setEnabled(AvatarService.running&&AvatarService.faceSession);
+        if(lockControl!=null){lockControl.setEnabled(AvatarService.running);lockControl.setText(AvatarService.overlayLocked?"ปลดล็อกตัวละคร":"ล็อกตัวละคร");}
+        if(hideControl!=null){hideControl.setEnabled(AvatarService.running);hideControl.setText(AvatarService.overlayHidden?"แสดงตัวละคร":AvatarService.faceSession?"ซ่อนตัวละคร (กล้องยังเปิด)":"ซ่อนตัวละคร");}
+    }
+    private void confirmDelete(String id){
+        if(AvatarService.running&&id.equals(AvatarService.activeModel)){toast("หยุดตัวละครก่อนลบโมเดลที่กำลังใช้งาน");return;}
+        new AlertDialog.Builder(this).setTitle("ลบ "+ModelLibrary.label(id)+"?").setMessage("ลบเฉพาะสำเนาในแอป").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->{try{if(!ModelLibrary.delete(this,id))throw new java.io.IOException("ลบไม่ได้");prefs.edit().putString("model",ModelLibrary.DEFAULT).apply();showTab(1);}catch(Exception e){toast(e.getMessage());}}).show();
+    }
+    @Override protected void onActivityResult(int req,int result,Intent data){
+        super.onActivityResult(req,result,data);
+        if(req==63||req==65){if(tab==0)showTab(0);return;}
+        if(req==64){if(result==RESULT_OK&&data!=null){String id=data.getStringExtra("model");if(id!=null&&ModelLibrary.ids(this).contains(id))prefs.edit().putString("model",id).apply();}showTab(1);return;}
+        if(req==CAPTURE_REQUEST){if(BackgroundVoiceService.busy){toast("หยุดเสียง AI เบื้องหลังก่อนบันทึก");return;}if(result==RESULT_OK&&data!=null&&!AvatarService.running&&!AvatarService.streamFinalizing){Intent i=new Intent(this,AvatarService.class).setAction("START_STREAM").putExtra("projectionData",data).putExtra("projectionResult",result).putExtra("model",selectedModel()).putExtra("demo",prefs.getBoolean("streamDemo",false)).putExtra("streamCorner",prefs.getInt("streamCorner",0)).putExtra("streamSize",prefs.getInt("streamSize",20)).putExtra("streamQuality",prefs.getInt("streamQuality",0)).putExtra("streamAspect",prefs.getInt("streamAspect",0)).putExtra("streamFrame",prefs.getInt("streamFrame",1)).putExtra("streamKey",prefs.getInt("streamKey",0)).putExtra("streamX",prefs.getInt("streamX",-1)).putExtra("streamY",prefs.getInt("streamY",-1)).putExtra("streamAudioMode",prefs.getInt("streamAudioMode",0)).putExtra("streamVoicePack",prefs.getInt("streamAudioMode",0)==2?prefs.getString("streamVoicePack",""):"").putExtra("streamVoicePitch",prefs.getInt("streamVoicePitch",12)).putExtra("streamMicGain",prefs.getInt("streamMicGain",100)).putExtra("streamNoise",prefs.getBoolean("streamNoise",true)).putExtra("lipGain",prefs.getInt("lipSensitivity",200)/100f).putExtra("interval",new int[]{67,45,33}[StreamGeometry.clamp(prefs.getInt("streamTracking",1),0,2)]);try{startForegroundService(i);}catch(Exception e){toast("เริ่ม Stream ไม่ได้: "+e.getMessage());}}return;}
+        if(req==EXPORT_STREAM){if(result==RESULT_OK&&data!=null&&data.getData()!=null){java.io.File src=lastStream();Uri dest=data.getData();if(src!=null)files.execute(()->{String message="ส่งออก MP4 สำเร็จ";try(java.io.InputStream in=new java.io.FileInputStream(src);java.io.OutputStream out=getContentResolver().openOutputStream(dest,"w")){if(out==null)throw new java.io.IOException();byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}catch(Exception e){message="ส่งออกไม่สำเร็จ";}final String resultText=message;runOnUiThread(()->{if(!closed)toast(resultText);});});}return;}
+        if(result!=RESULT_OK||data==null||data.getData()==null||(req!=41&&req!=42&&req!=43&&req!=44&&req!=47)||fileBusy)return;Uri uri=data.getData();String exporting=selectedModel();fileBusy=true;toast("กำลังอ่านไฟล์");
+        final String declaration=pendingRights;pendingRights="";
+        if((req==41||req==44||req==47)&&(declaration.length()<5||declaration.length()>2000)){fileBusy=false;toast("ต้องบันทึกสิทธิ์ก่อนนำเข้า");return;}
+        if(req==47){reviewMeshImport(uri,declaration);return;}
+        files.execute(()->{String selected=null,error=null;try{if(req==44)selected=ModelLibrary.importPngTuber(this,uri,declaration);else if(req==41)selected=ModelLibrary.importModel(this,uri,declaration);else if(req==43)ModelLibrary.exportModel(this,exporting,uri);else ModelLibrary.exportTemplate(this,uri);}catch(Exception e){error=e.getMessage();if(error==null)error="ไม่สามารถเปิดไฟล์";}
+            final String id=selected,msg=error;runOnUiThread(()->{fileBusy=false;if(closed)return;if(msg!=null){new AlertDialog.Builder(this).setTitle("ดำเนินการไม่สำเร็จ").setMessage(msg).setPositiveButton("ตกลง",null).show();return;}if(id!=null){prefs.edit().putString("model",id).apply();showTab(1);}toast((req==41||req==44||req==47)?"นำเข้าโมเดลแล้ว":req==43?"สำรองโมเดลแล้ว":"บันทึกแม่แบบแล้ว");});});
+    }
+    private boolean meshImportIdle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
+    private void reviewMeshImport(Uri uri,String declaration){
+        if(!meshImportIdle()){fileBusy=false;toast("หยุดเซสชันก่อนนำเข้า");return;}
+        files.execute(()->{
+            MeshImportReview review=null;String error=null,duplicate=null;
+            try{review=ModelLibrary.reviewMesh(this,uri);duplicate=ModelLibrary.duplicateMesh(this,review);}catch(Exception e){error=e.getMessage()==null?"ไฟล์ Mesh ไม่ผ่านการตรวจสอบ":e.getMessage();}
+            final MeshImportReview result=review;final String message=error,existing=duplicate;
+            runOnUiThread(()->{
+                if(closed||isFinishing()){fileBusy=false;return;}
+                if(result==null||message!=null){fileBusy=false;new AlertDialog.Builder(this).setTitle("ไฟล์ไม่ผ่านการตรวจสอบ").setMessage(message).setPositiveButton("ตกลง",null).show();return;}
+                if(!meshImportIdle()){fileBusy=false;toast("หยุดเซสชันก่อนนำเข้า");return;}
+                if(existing!=null){
+                    AlertDialog duplicateDialog=new AlertDialog.Builder(this).setTitle("มีโมเดลเนื้อหาเดียวกันแล้ว")
+                        .setMessage(ModelLibrary.label(existing)+"\nSHA-256 ตรงกับไฟล์ที่ตรวจสอบ · ไม่ต้องสร้างสำเนาซ้ำ")
+                        .setNegativeButton("ยกเลิก",(dialog,which)->fileBusy=false)
+                        .setPositiveButton("เลือกโมเดลเดิม",(dialog,which)->{fileBusy=false;if(meshImportIdle()&&ModelLibrary.ids(this).contains(existing)){prefs.edit().putString("model",existing).apply();showTab(1);}else toast("ไม่สามารถเลือกโมเดลได้");}).create();
+                    duplicateDialog.setOnCancelListener(dialog->fileBusy=false);duplicateDialog.show();return;
+                }
+                AlertDialog reviewDialog=new AlertDialog.Builder(this).setTitle("ตรวจสอบ SBR Mesh ก่อนนำเข้า")
+                    .setMessage(result.summary()+"\n\nผ่านการตรวจโครงสร้างข้อมูล · ยังไม่ได้ทดสอบการแสดงผลจริง\nบันทึกเป็นโมเดลใหม่ ไม่เขียนทับของเดิม")
+                    .setNegativeButton("ยกเลิก",(dialog,which)->fileBusy=false)
+                    .setNeutralButton("ระบุรุ่นก่อนหน้า",(dialog,which)->chooseMeshParent(result,declaration))
+                    .setPositiveButton("นำเข้าสำเนา",(dialog,which)->commitMeshImport(result,declaration,null)).create();
+                reviewDialog.setOnCancelListener(dialog->fileBusy=false);reviewDialog.show();
+            });
+        });
+    }
+    private void chooseMeshParent(MeshImportReview review,String declaration){
+        List<String> parents=ModelLibrary.localMeshIds(this);
+        if(parents.isEmpty()){fileBusy=false;toast("ยังไม่มีโมเดลรุ่นก่อนหน้า · นำเข้าใหม่โดยไม่ระบุรุ่น");return;}
+        String[] labels=new String[parents.size()];for(int i=0;i<labels.length;i++)labels[i]=ModelLibrary.label(parents.get(i));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("เลือกโมเดลรุ่นก่อนหน้าในเครื่อง")
+            .setItems(labels,(dlg,index)->confirmMeshParent(review,declaration,parents.get(index)))
+            .setNegativeButton("ยกเลิก",(dlg,which)->fileBusy=false).create();
+        dialog.setOnCancelListener(dlg->fileBusy=false);dialog.show();
+    }
+    private void confirmMeshParent(MeshImportReview review,String declaration,String parent){
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ยืนยันบันทึกรุ่นใหม่")
+            .setMessage("รุ่นก่อนหน้า: "+ModelLibrary.label(parent)+"\nรุ่นใหม่: "+review.name+"\nไม่แก้หรือเขียนทับรุ่นก่อนหน้า · ประวัตินี้ระบุโดยผู้ใช้ ไม่ใช่ Revision จาก Hub")
+            .setNegativeButton("ยกเลิก",(dlg,which)->fileBusy=false)
+            .setPositiveButton("บันทึกรุ่นใหม่",(dlg,which)->commitMeshImport(review,declaration,parent)).create();
+        dialog.setOnCancelListener(dlg->fileBusy=false);dialog.show();
+    }
+    private void commitMeshImport(MeshImportReview review,String declaration,String parent){
+        if(closed||!meshImportIdle()){fileBusy=false;toast("หยุดเซสชันก่อนนำเข้า");return;}
+        files.execute(()->{
+            String selected=null,error=null;
+            try{selected=ModelLibrary.storeReviewedMesh(this,review,declaration,parent);}catch(Exception e){error=e.getMessage()==null?"บันทึกโมเดลไม่ได้":e.getMessage();}
+            final String id=selected,msg=error;
+            runOnUiThread(()->{fileBusy=false;if(closed)return;if(msg!=null){new AlertDialog.Builder(this).setTitle("นำเข้าไม่สำเร็จ").setMessage(msg).setPositiveButton("ตกลง",null).show();return;}prefs.edit().putString("model",id).apply();showTab(1);toast("นำเข้าสำเนาโมเดลแล้ว");});
+        });
+    }
+    private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    private void disposePreview(){ui.removeCallbacks(animation);previewReady=false;demoPose=false;previewBusy=false;renderedPose=null;if(preview!=null){android.view.ViewParent p=preview.getParent();if(p instanceof ViewGroup)((ViewGroup)p).removeView(preview);preview.stopLoading();preview.destroy();preview=null;}}
+    @Override protected void onSaveInstanceState(Bundle b){b.putInt("tab",tab);b.putString("pendingRights",pendingRights);super.onSaveInstanceState(b);}
+    @Override protected void onResume(){super.onResume();resumed=true;if(tab==0&&(previewReleased||studioWithOverlay!=AvatarService.running))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
+    @Override protected void onPause(){resumed=false;if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}
+    @Override protected void onDestroy(){closed=true;ui.removeCallbacksAndMessages(null);disposePreview();files.shutdown();super.onDestroy();}
+}

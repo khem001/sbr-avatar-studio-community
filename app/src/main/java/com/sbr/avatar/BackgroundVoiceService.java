@@ -1,0 +1,65 @@
+package com.sbr.avatar;
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.media.AudioDeviceInfo;
+import android.os.*;
+import java.io.File;
+/** Explicit user-started short microphone experiment; never restarts automatically. */
+public final class BackgroundVoiceService extends Service{
+ static volatile boolean busy=false;
+ static volatile String status="ยังไม่ได้เริ่มเสียงเบื้องหลัง";
+ private static final String CHANNEL="sbr_background_voice";
+ private static final int NOTIFICATION=23;
+ private final Handler main=new Handler(Looper.getMainLooper());
+ private volatile boolean destroyed=false;
+ private LiveVoiceEngine.LiveSession session;
+ private Thread worker;
+ private NotificationManager manager;
+ @Override public IBinder onBind(Intent i){return null;}
+ private Notification notification(String text){
+  PendingIntent stop=PendingIntent.getService(this,23,new Intent(this,BackgroundVoiceService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
+  PendingIntent open=PendingIntent.getActivity(this,24,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
+  return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("SBR · ทดลองเสียง AI เบื้องหลัง").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุดเสียง AI",stop).build()).build();
+ }
+ private void report(String text){
+  status=text;
+  main.post(()->{if(!destroyed&&manager!=null&&session!=null)try{manager.notify(NOTIFICATION,notification(text));}catch(SecurityException ignored){}});
+ }
+ private void stopSession(){
+  if(session!=null){session.cancelled=true;report("กำลังหยุด · รอ AI คืนทรัพยากร");}
+  else{busy=false;stopSelf();}
+ }
+ @Override public int onStartCommand(Intent intent,int flags,int startId){
+  if(intent==null||"STOP".equals(intent.getAction())){stopSession();return START_NOT_STICKY;}
+  if(session!=null)return START_NOT_STICKY;
+  busy=true;
+  try{
+   if(!"START".equals(intent.getAction()))throw new IllegalArgumentException("คำสั่งไม่ถูกต้อง");
+   if(AvatarService.streamActive||AvatarService.streamFinalizing)throw new IllegalStateException("หยุด Recording Studio ก่อน");
+   if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)throw new SecurityException("ไม่ได้รับสิทธิ์ไมค์");
+   manager=getSystemService(NotificationManager.class);
+   if(manager==null||!manager.areNotificationsEnabled())throw new SecurityException("ต้องเปิดการแจ้งเตือน");
+   manager.createNotificationChannel(new NotificationChannel(CHANNEL,"เสียง AI เบื้องหลัง",NotificationManager.IMPORTANCE_LOW));
+   NotificationChannel channel=manager.getNotificationChannel(CHANNEL);
+   if(channel==null||channel.getImportance()==NotificationManager.IMPORTANCE_NONE)throw new SecurityException("เปิดช่องแจ้งเตือนเสียง AI ก่อน");
+   startForeground(NOTIFICATION,notification("กำลังเตรียมโมเดล · กดหยุดได้"),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE|ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+   File pack=StreamVoice.resolve(getFilesDir(),intent.getStringExtra("pack"));
+   AudioDeviceInfo route=LiveVoiceEngine.wiredHeadset(this);
+   if(route==null)throw new IllegalStateException("ต่อหูฟังสายหรือ USB ก่อน");
+   LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing,this::report,()->main.post(this::complete));
+   session=engine.new LiveSession(pack,Math.max(-12,Math.min(12,intent.getIntExtra("pitch",0))),VoiceMath.profile(intent.getIntExtra("profile",0)),route,true);
+   worker=new Thread(session::run,"SBR-BackgroundVoice");worker.start();
+   report("กำลังโหลดโมเดลเสียง · ทดลอง 60 วินาทีหลังเปิดไมค์");
+  }catch(Exception|LinkageError e){status="เริ่มเสียงเบื้องหลังไม่ได้: "+e.getMessage();session=null;busy=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
+  return START_NOT_STICKY;
+ }
+ private void complete(){
+  session=null;worker=null;busy=false;
+  if(!destroyed){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
+ }
+ @Override public void onTaskRemoved(Intent rootIntent){stopSession();super.onTaskRemoved(rootIntent);}
+ @Override public void onDestroy(){destroyed=true;if(session!=null)session.cancelled=true;else busy=false;stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+}

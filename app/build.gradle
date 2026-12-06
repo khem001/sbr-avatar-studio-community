@@ -1,0 +1,113 @@
+plugins { id 'com.android.application' }
+def legacyImageAi = providers.gradleProperty('sbrLegacyImageAi').orElse('false').get() == 'true'
+def personalBuild = providers.gradleProperty('sbrPersonal').orElse('false').get() == 'true'
+def firebaseEnabled = providers.gradleProperty('sbrFirebase').orElse('false').get() == 'true'
+def hubOrigin = providers.gradleProperty('sbrHubOrigin').orElse('').get()
+if (hubOrigin && !(hubOrigin ==~ /https:\/\/[a-zA-Z0-9.-]+/ && new URI(hubOrigin).host != null)) {
+    throw new GradleException('sbrHubOrigin must be a bare HTTPS DNS origin, without path, port, credentials or query')
+}
+if (System.getenv('SBR_COMMUNITY_CI') == 'true' && (personalBuild || firebaseEnabled || hubOrigin)) {
+    throw new GradleException('Community CI must use the default configuration-free profile')
+}
+if (personalBuild && !hubOrigin) throw new GradleException('Personal build requires sbrHubOrigin')
+if (firebaseEnabled && (!hubOrigin || !file('google-services.json').isFile())) {
+    throw new GradleException('FCM requires sbrHubOrigin and a local app/google-services.json')
+}
+if (firebaseEnabled) apply plugin: 'com.google.gms.google-services'
+android {
+    namespace 'com.sbr.avatar'
+    compileSdk 35
+    defaultConfig {
+        applicationId = personalBuild ? 'com.sbr.avatar.foundation' : 'com.sbr.avatar.community'
+        minSdk 29; targetSdk 35; versionCode 76; versionName '4.3.2'
+        buildConfigField 'String', 'HUB_ORIGIN', '"' + hubOrigin + '"'
+        buildConfigField 'boolean', 'FIREBASE_ENABLED', firebaseEnabled.toString()
+        buildConfigField 'boolean', 'LEGACY_IMAGE_AI', legacyImageAi.toString()
+    }
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets {
+        main.assets.srcDir(layout.buildDirectory.dir('generated/faceAssets'))
+        main.assets.exclude 'inochi/**', 'cubism/**', 'miko.html'
+    }
+    androidResources { noCompress += ['task'] }
+}
+dependencies {
+    implementation 'com.google.firebase:firebase-messaging:24.1.2'
+    implementation 'androidx.camera:camera-core:1.4.2'
+    implementation 'androidx.camera:camera-camera2:1.4.2'
+    implementation 'androidx.camera:camera-lifecycle:1.4.2'
+    implementation 'androidx.lifecycle:lifecycle-service:2.8.7'
+    implementation 'com.google.mediapipe:tasks-vision:0.10.21'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0'
+}
+def faceModel = layout.buildDirectory.file('generated/faceAssets/face_landmarker.task')
+tasks.register('downloadFaceModel') {
+    outputs.file(faceModel)
+    doLast {
+        def out = faceModel.get().asFile
+        out.parentFile.mkdirs()
+        def tmp = new File(out.parentFile, 'model.download')
+        new URL('https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task').withInputStream { input -> tmp.withOutputStream { it << input } }
+        if (tmp.length() < 100000) throw new GradleException('Invalid model download')
+        java.nio.file.Files.move(tmp.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'downloadFaceModel' }
+
+def upperModels = [
+    'pose_landmarker_lite.task':'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+    'hand_landmarker.task':'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'
+]
+tasks.register('downloadUpperModels') {
+    upperModels.each { name, url -> outputs.file(layout.buildDirectory.file("generated/faceAssets/" + name)) }
+    doLast {
+        upperModels.each { name, url ->
+            def out = layout.buildDirectory.file("generated/faceAssets/" + name).get().asFile
+            out.parentFile.mkdirs()
+            def tmp = new File(out.parentFile, name + '.download')
+            new URL(url).withInputStream { input -> tmp.withOutputStream { it << input } }
+            if (tmp.length() < 100000) throw new GradleException('Invalid model: ' + name)
+            java.nio.file.Files.move(tmp.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'downloadUpperModels' }
+
+/* Read legal files from the exact resolved Android runtime, not a moving repository URL.
+   A missing notice is recorded and blocks public distribution, not internal compilation. */
+tasks.register('inventoryVoiceRuntime') {
+    doLast {
+        def out = layout.buildDirectory.dir('generated/faceAssets/licenses').get().asFile
+        out.mkdirs()
+        def artifact = configurations.debugRuntimeClasspath.resolvedConfiguration.resolvedArtifacts.find {
+            it.moduleVersion.id.group == 'com.microsoft.onnxruntime' && it.name == 'onnxruntime-android'
+        }
+        if (artifact == null) throw new GradleException('ONNX Runtime Android artifact missing')
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        artifact.file.withInputStream { stream ->
+            byte[] buf = new byte[65536]; int n
+            while ((n=stream.read(buf)) != -1) digest.update(buf,0,n)
+        }
+        def report = new StringBuilder("Artifact: "+artifact.moduleVersion.id+"\nSHA-256: "+digest.digest().encodeHex().toString()+"\n")
+        def exactLicense = false
+        def exactNotice = false
+        new java.util.zip.ZipFile(artifact.file).withCloseable { zip ->
+            zip.entries().each { entry ->
+                String name = entry.name.tokenize('/').last().toLowerCase(java.util.Locale.ROOT)
+                if (!entry.directory && entry.size <= 2000000 && entry.size > 0) {
+                    if (name == 'license' || name == 'license.txt' || name == 'license.md') {
+                        if (!exactLicense) { new File(out,'ONNXRuntime-AAR-LICENSE.txt').bytes = zip.getInputStream(entry).withCloseable { it.bytes }; exactLicense = true; report.append("AAR license entry: "+entry.name+"\n") }
+                    }
+                    if (name == 'thirdpartynotices.txt' || name == 'third_party_notices.txt' || name == 'thirdpartynotices' || name == 'third-party-notices.txt') {
+                        if (!exactNotice) { new File(out,'ONNXRuntime-ThirdPartyNotices.txt').bytes = zip.getInputStream(entry).withCloseable { it.bytes }; exactNotice = true; report.append("AAR notice entry: "+entry.name+"\n") }
+                    }
+                }
+            }
+        }
+        report.append("Exact AAR license found: "+exactLicense+"\nExact AAR third-party notices found: "+exactNotice+"\n")
+        report.append("Release rights review: PENDING — inspect all binaries, model weights and exact upstream notices before distribution.\n")
+        new File(out,'ONNXRuntime-audit.txt').text=report.toString()
+        println(report)
+    }
+}

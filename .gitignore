@@ -1,0 +1,19 @@
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+
+# Build-local configuration, credentials and signing material
+**/google-services.json
+**/service-account*.json
+**/firebase-adminsdk*.json
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+secrets/

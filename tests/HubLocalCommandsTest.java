@@ -1,0 +1,36 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import org.json.*;
+public class HubLocalCommandsTest {
+ static void check(boolean x){if(!x)throw new AssertionError();}
+ static String req(String op,JSONObject args,long expiry)throws Exception{return new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","qa-1").put("operation",op).put("expires_at",expiry).put("args",args).toString();}
+ static void reject(String raw)throws Exception{boolean rejected=false;try{HubLocalCommands.parse(raw,1000);}catch(Exception e){rejected=true;}check(rejected);}
+ public static void main(String[] args)throws Exception{
+  File temp=Files.createTempDirectory("hub-local-test").toFile();
+  CreatorProjectStore images=new CreatorProjectStore(new File(temp,"images"),1024,8192),rigs=new CreatorProjectStore(new File(temp,"rigs"),1024,8192);
+  String id=CreatorProjectStore.newId(),rig=CreatorProjectStore.newId();
+  images.save(id,file->Files.write(file.toPath(),new byte[]{1,2,3}));images.save(id,file->Files.write(file.toPath(),new byte[]{4}));rigs.save(rig,file->Files.write(file.toPath(),new byte[]{5}));
+  String mesh=BenchmarkFixture.model(24);HubLocalCommands.Models models=new HubLocalCommands.Models(){
+   public List<String> ids(){return Collections.singletonList("QA.sbrmesh");}
+   public MeshImportReview inspect(String id)throws Exception{return MeshImportReview.prepare(id,mesh);}
+  };
+  try{
+   JSONObject empty=new JSONObject();
+   JSONObject list=HubLocalCommands.execute(HubLocalCommands.parse(req("project.list",empty,1100),1000),1001,images,rigs,models);
+   check(list.getString("source").equals("android-local"));check(list.getJSONObject("result").getJSONArray("projects").length()==2);
+   JSONObject revisions=HubLocalCommands.execute(HubLocalCommands.parse(req("project.revisions",new JSONObject().put("kind","image").put("project_id",id),1100),1000),1001,images,rigs,models);
+   check(revisions.getJSONObject("result").getJSONArray("revisions").getJSONObject(0).getInt("revision")==2);
+   JSONObject ml=HubLocalCommands.execute(HubLocalCommands.parse(req("model.list",empty,1100),1000),1001,images,rigs,models);
+   check(ml.getJSONObject("result").getJSONArray("models").length()==1);
+   JSONObject inspect=HubLocalCommands.execute(HubLocalCommands.parse(req("model.inspect",new JSONObject().put("model_id","QA.sbrmesh"),1100),1000),1001,images,rigs,models);
+   check(inspect.getJSONObject("result").getInt("layers")==24);check(inspect.getJSONObject("result").getString("normalized_sha256").length()==64);check(!inspect.toString().contains("data:image"));check(!list.toString().contains(temp.getAbsolutePath()));
+   reject(req("project.delete",empty,1100));reject(req("project.list",new JSONObject().put("path","/"),1100));reject(req("model.inspect",new JSONObject().put("model_id","../a.sbrmesh"),1100));
+   reject(req("project.list",empty,1000));reject(req("project.list",empty,1601));reject("x".repeat(8193));
+   HubLocalCommands.Request expired=HubLocalCommands.parse(req("project.list",empty,1100),1000);boolean rejected=false;try{HubLocalCommands.execute(expired,1100,images,rigs,models);}catch(Exception e){rejected=true;}check(rejected);
+   check(images.revisions(id).size()==2&&rigs.revisions(rig).size()==1);
+  }finally{images.delete(id);rigs.delete(rig);images.root.delete();rigs.root.delete();temp.delete();}
+  System.out.println("Local Avatar read-only commands: real revision store, validated Mesh, expiry and allowlist passed");
+ }
+}

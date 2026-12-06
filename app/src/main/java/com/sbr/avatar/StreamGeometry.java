@@ -1,0 +1,31 @@
+package com.sbr.avatar;
+final class StreamGeometry{
+ static final int[] SHORT={720,960,1080},BUFFER={432,540,720},BITRATE={4500000,6500000,10000000};
+ static int clamp(int n,int a,int b){return Math.max(a,Math.min(b,n));}
+ static int profile(int p){return clamp(p,0,2);}
+ static int[] fit(int sw,int sh,int w,int h){
+  double k=Math.min(w/(double)Math.max(1,sw),h/(double)Math.max(1,sh));
+  return new int[]{Math.max(2,((int)(sw*k))&~1),Math.max(2,((int)(sh*k))&~1)};
+ }
+ static int align(double n,int a){return Math.max(a,(int)Math.round(n/a)*a);}
+ static int[] output(int sw,int sh,int p,int aspect,int aw,int ah){
+  boolean land=sw>=sh;double ratio=aspect==1?16.0/9:Math.max(1,Math.max(sw,sh)/(double)Math.max(1,Math.min(sw,sh)));
+  int shortSide=SHORT[profile(p)];double longSide=Math.min(1920,shortSide*ratio);double shortActual=longSide/ratio;
+  return new int[]{align(land?longSide:shortActual,aw),align(land?shortActual:longSide,ah)};
+ }
+ static int[] buffer(int p,int frame){
+  int b=BUFFER[profile(p)];return new int[]{b,align(frame==0?b*1.27:frame==1?b:b*.82,2)};
+ }
+ // Coordinates: OpenGL bottom-left. Normalized offsets within available movement, not screen absolute.
+ static int[] scene(int w,int h,int contentW,int contentH,int pct,int corner,int nx,int ny,int bw,int bh){
+  int left=(w-contentW)/2,bottom=(h-contentH)/2;
+  int side=Math.max(2,(int)Math.round(contentW*.018)),top=Math.max(2,(int)Math.round(contentH*.025));
+  int aw=Math.max(2,Math.min((int)(contentW*clamp(pct,12,35)/100f),Math.min(contentW-2*side,(int)((contentH-top)*bw/(double)bh))));
+  int aH=Math.max(2,(int)Math.round(aw*bh/(double)bw));
+  int mx=Math.max(0,contentW-2*side-aw),my=Math.max(0,contentH-top-aH);
+  int x=nx<0?((corner==1||corner==3)?0:1000):clamp(nx,0,1000);
+  int y=ny<0?(corner>=2?1000:0):clamp(ny,0,1000);
+  return new int[]{left+side+Math.round(mx*x/1000f),bottom+Math.round(my*y/1000f),aw,aH};
+ }
+ static int[] avatar(int w,int h,int pct,int corner){return scene(w,h,w,h,pct,corner,-1,-1,360,456);}
+}

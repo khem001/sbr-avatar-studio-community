@@ -1,0 +1,31 @@
+SBR Avatar Unified Studio — development build, NOT a commercial rights certification.
+
+SBR SVG renderer, original SVG prototype and Stream Engine: existing project source. The three colors are variants of one prototype; preserve creation history and confirm artwork rights before commercial release.
+
+User-imported SVG/PNGT/Mesh: requires the user's rights declaration and provenance; SHA-256 recorded at import. This does not validate the declared legal rights.
+
+MediaPipe Tasks Vision 0.10.21: Apache-2.0 code
+https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE
+AndroidX CameraX 1.4.2 and Lifecycle 2.8.7: Apache-2.0
+https://source.android.com/docs/setup/about/licenses
+See bundled runtime-dependencies.txt and Apache-2.0.txt. Transitive notices and exact model asset redistribution terms must be reviewed before public release.
+
+MediaPipe Face Landmarker, Pose Landmarker Lite, Hand Landmarker tasks: Google official versioned model bundles; recorded SHA-256 in model-sha256.txt. Code license is not blanket proof of the rights of every weight/metadata file.
+https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker
+https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker
+https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker
+
+Cubism SDK and all sample characters, Miko, Aka/Midori, Inochi runtime, MicMask integration and voice model weights: NOT bundled in Foundation. V1.3 personal branch retained. Inochi2D may be integrated later with audited runtime and original artwork (BSD-2-Clause project).
+https://github.com/Inochi2D/inochi2d/wiki/Legal-Info
+
+Local batch voice conversion is under development. No MP4 audio yet. Discord overlay capture is device-dependent. Debug signing is temporary; production signing requires owner-controlled keystore outside source control.
+
+SBR Mesh v1: project-authored WebGL1 renderer and procedural rig-test art. No Inochi2D SDK; no new runtime dependencies. Final original character still needs documented authorship. Imported .sbrmesh requires provenance declaration.
+
+V1.6: project-owned parameter/keyform interpolation, variable grids, binary alpha stencil masking, per-layer spring physics and preview-only Rig Lab. No new runtime dependency. Chroma Key remains in Android Stream compositor.
+
+Unified Studio voice milestone: ONNX Runtime 1.20.0 (MIT; MIT notice included, exact AAR inventory and any embedded notices recorded by CI; missing exact notices block public release); RVCPreview is existing SBR project code. No pretrained weights, MicMask or GPL voice model packs bundled. All three ONNX weights supplied by user and subject to independent rights review. ZIP contract uses data-only root filenames and records SHA-256; no PTH deserialization. Not verified for live audio/Discord or production commercial release.
+
+Stream microphone milestone: Android AudioRecord, NoiseSuppressor (if available), MediaCodec AAC and MediaMuxer. No new third-party code; microphone audio stored locally during recording, temporary PCM/AAC removed on finalization. Original microphone only. Actual sync and permission behavior need device test.
+
+Community Test Bot A and B: newly authored geometric SVG fixtures using basic shapes; no third-party images, fonts or model files. Legacy starter asset filenames are retained for compatibility. Earlier starter character artwork is not included.

@@ -1,0 +1,64 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONObject;
+
+/** Fixed-origin authenticated HTTPS. Queue routes require negotiated capability at caller. No redirects or token logging. */
+final class HubTransport {
+ static final int MAX_REPLY=64*1024;
+ static JSONObject pair(JSONObject bootstrap,String deviceName)throws Exception{
+  JSONObject body=new JSONObject().put("app_id",HubBootstrap.APP).put("code",bootstrap.getString("pairing_code")).put("name",deviceName);
+  JSONObject result=post("/api/connect/pair",bootstrap.getString("service_token"),null,body);
+  JSONObject credential=new JSONObject().put("origin",HubBootstrap.ORIGIN).put("app_id",result.getString("app_id")).put("protocol",HubBootstrap.PROTOCOL)
+    .put("installation_id",result.getString("installation_id")).put("installation_token",result.getString("installation_token"))
+    .put("service_token",bootstrap.getString("service_token")).put("expires_at",result.getLong("expires_at"));
+  HubCredentials.validate(credential);return credential;
+ }
+ static JSONObject health(JSONObject credential)throws Exception{
+  HubCredentials.validate(credential);
+  JSONObject reply=post("/api/connect/health",credential.getString("service_token"),credential.getString("installation_token"),new JSONObject());
+  if(reply.has("app_id")&&!HubBootstrap.APP.equals(reply.getString("app_id")))throw new IOException("Wrong app");
+  if(reply.has("installation_id")&&!credential.getString("installation_id").equals(reply.getString("installation_id")))throw new IOException("Wrong installation");
+  if(reply.has("protocol")&&!HubBootstrap.PROTOCOL.equals(reply.getString("protocol")))throw new IOException("Wrong protocol");
+  if(reply.has("error")||reply.has("ok")&&!reply.optBoolean("ok",false))throw new IOException("Health rejected");
+  return reply;
+ }
+ static byte[] read(InputStream raw,int max)throws IOException{
+  if(raw==null)throw new IOException("Missing stream");try(InputStream in=raw;ByteArrayOutputStream out=new ByteArrayOutputStream()){
+   byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(n>max-out.size())throw new IOException("Input too large");out.write(b,0,n);}return out.toByteArray();
+  }
+ }
+ static JSONObject poll(JSONObject credential,String scope)throws Exception{
+  HubCredentials.validate(credential);
+  return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.pollBody(credential.getString("installation_id"),scope));
+ }
+ static JSONObject complete(JSONObject credential,HubQueueContract.Lease lease,JSONObject result)throws Exception{
+  HubCredentials.validate(credential);
+  return post("/api/connect/avatar/complete",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.completion(credential.getString("installation_id"),lease,result));
+ }
+ static JSONObject registerPush(JSONObject credential,String token,String scope)throws Exception{
+  HubCredentials.validate(credential);
+  return post("/api/connect/avatar/push/register",credential.getString("service_token"),credential.getString("installation_token"),HubWakePolicy.registration(credential.getString("installation_id"),token,scope));
+ }
+ private static JSONObject post(String route,String service,String installation,JSONObject body)throws Exception{
+  if(!HubBootstrap.enabled())throw new IOException("Connect not configured");
+  boolean queue=route.equals("/api/connect/avatar/poll")||route.equals("/api/connect/avatar/complete")||route.equals("/api/connect/avatar/push/register");
+  if(!queue&&!route.equals("/api/connect/pair")&&!route.equals("/api/connect/health"))throw new IOException("Route not allowed");
+  if(queue&&installation==null)throw new IOException("Installation required");
+  if(!HubBootstrap.token(service)||(installation!=null&&!HubBootstrap.token(installation)))throw new IOException("Invalid authentication");
+  byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);if(bytes.length>(queue?HubLocalCommands.MAX_RESULT+4096:4096))throw new IOException("Request too large");
+  HttpsURLConnection c=(HttpsURLConnection)new URL(HubBootstrap.ORIGIN+route).openConnection();
+  try{
+   c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(15000);c.setUseCaches(false);c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(bytes.length);
+   c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Accept","application/json");c.setRequestProperty("OAI-Sites-Authorization","Bearer "+service);
+   if(installation!=null)c.setRequestProperty("Authorization","Bearer "+installation);
+   try(OutputStream out=c.getOutputStream()){out.write(bytes);}
+   int code=c.getResponseCode();if(code<200||code>=300)throw new IOException("Hub HTTP "+code);
+   String contentType=c.getContentType();if(contentType==null||!contentType.toLowerCase(java.util.Locale.ROOT).startsWith("application/json"))throw new IOException("Hub did not return JSON");
+   JSONObject result=new JSONObject(new String(read(c.getInputStream(),MAX_REPLY),StandardCharsets.UTF_8));if(result.has("error")||result.has("ok")&&!result.optBoolean("ok",false))throw new IOException("Hub rejected request");
+   return result;
+  }finally{c.disconnect();}
+ }
+}

@@ -1,0 +1,33 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.util.*;
+import org.json.*;
+/** Normalized pose input, actual renderer units, revision-bound chunked PNG output. */
+final class HubPreviewContract {
+ static final String[] BUILTIN={"yaw","pitch","roll","blinkL","blinkR","jaw","smile","gazeX","gazeY","browL","browR","pucker","funnel"};
+ static boolean signed(int i){return i<3||i>=7&&i<=10;}
+ static void validate(JSONObject pose)throws Exception{
+  if(pose.length()>160)throw new IOException("Pose count");
+  Iterator<String> keys=pose.keys();while(keys.hasNext()){String key=keys.next();int i=Arrays.asList(BUILTIN).indexOf(key);if(i<0&&!CustomParameters.validId(key))throw new IOException("Parameter name");Object o=pose.get(key);if(!(o instanceof Number))throw new IOException("Pose number");double n=((Number)o).doubleValue();if(!Double.isFinite(n)||n>1||n<(i<0||signed(i)?-1:0))throw new IOException("Pose range");}
+ }
+ static String command(JSONObject pose,String mesh)throws Exception{
+  validate(pose);JSONObject model=new JSONObject(mesh);JSONArray custom=model.optJSONArray("parameters");if(custom==null)custom=new JSONArray();
+  Set<String> allowed=new HashSet<>(Arrays.asList(BUILTIN));JSONArray base=new JSONArray(),manual=new JSONArray();
+  for(int i=0;i<BUILTIN.length;i++)base.put(pose.optDouble(BUILTIN[i],0)*(i==0?30:i<3?25:1));
+  for(int i=0;i<custom.length();i++){String id=custom.getJSONObject(i).getString("id");allowed.add(id);manual.put(pose.has(id)?pose.get(id):JSONObject.NULL);}
+  Iterator<String> keys=pose.keys();while(keys.hasNext())if(!allowed.contains(keys.next()))throw new IOException("Unknown custom parameter");
+  return "window.sbrCapturePose("+base.toString()+","+manual.toString()+")";
+ }
+ static final class Cache{
+  private byte[] bytes;private String project="",hash="";private long revision,expires;
+  synchronized JSONObject put(String project,long revision,byte[] png,long now)throws Exception{
+   PngLayer.inspect(png);this.project=project;this.revision=revision;this.bytes=png.clone();hash=MeshRevision.hash(new ByteArrayInputStream(bytes));expires=now+300;return read(project,revision,hash,0,now);
+  }
+  synchronized JSONObject read(String project,long revision,String hash,int offset,long now)throws Exception{
+   if(bytes==null||now>=expires||!this.project.equals(project)||this.revision!=revision||!this.hash.equals(hash)||offset<0||offset>bytes.length)throw new IOException("Preview missing or expired");
+   int end=Math.min(bytes.length,offset+24000);return new JSONObject().put("project_id",project).put("revision",revision).put("sha256",hash).put("mime_type","image/png").put("width",dimension(bytes,16)).put("height",dimension(bytes,20)).put("total_bytes",bytes.length).put("offset",offset).put("next_offset",end).put("done",end==bytes.length).put("base64",Base64.getEncoder().encodeToString(Arrays.copyOfRange(bytes,offset,end)));
+  }
+  synchronized void clear(){bytes=null;project=hash="";expires=0;}
+ }
+ private static int dimension(byte[] b,int p){return ((b[p]&255)<<24)|((b[p+1]&255)<<16)|((b[p+2]&255)<<8)|(b[p+3]&255);}
+}
