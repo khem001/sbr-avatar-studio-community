@@ -73,7 +73,7 @@ public final class MeshEditorActivity extends Activity {
   panel.addView(btn("บันทึก Rig Draft / เวอร์ชันใหม่",()->saveDraft(false)));panel.addView(btn("เปิด Rig Draft / กู้คืน",this::openDrafts));
   panel.addView(label("Draft บันทึกชิ้นส่วนที่ยังไม่ครบได้ · โมเดลเล่นจริงต้องผ่านตัวตรวจสอบ"));
   if(meshVersion<14)panel.addView(btn("อัปเกรดสำเนาเป็น Mesh V14 (320 เลเยอร์)",this::upgradeV3));
-  if(layers.isEmpty()){panel.addView(btn("นำเข้า ZIP เลเยอร์ / Auto Setup",this::pickAligned));panel.addView(btn("นำเข้า PSD แบบ Raster",this::pickPsd));panel.addView(btn("คู่มือชื่อไฟล์ ZIP / PSD",this::alignedHelp));}
+  if(layers.isEmpty()){panel.addView(btn("Advanced ZIP · หลายชิ้นส่วน",this::pickAdvancedAligned));panel.addView(btn("นำเข้า ZIP เลเยอร์ / Auto Setup",this::pickAligned));panel.addView(btn("นำเข้า PSD แบบ Raster",this::pickPsd));panel.addView(btn("คู่มือชื่อไฟล์ ZIP / PSD",this::alignedHelp));}
   panel.addView(btn("Custom Parameters · "+(PARAMS.length+customParameters.length())+" ตัว",this::parameterManager));
   panel.addView(btn("เพิ่มชิ้นส่วน PNG",this::pickKind));
   panel.addView(btn("นำเข้า PNG หลายภาพ (สูงสุด 16)",this::pickBatch));
@@ -513,8 +513,33 @@ public final class MeshEditorActivity extends Activity {
  private void alignedHelp(){new AlertDialog.Builder(this).setTitle("ZIP เลเยอร์พร้อมจัด Rig พื้นฐาน").setMessage("PNG โปร่งใสทุกไฟล์ต้องมีขนาดผืนภาพเท่ากัน (สูงสุด 2048×2048) และอยู่ตำแหน่งเดิมบนผืนภาพ ไม่ต้องตัดขอบเอง\n\nจำเป็น: body.png, face.png, eyeL.png, eyeR.png, mouth.png\n\nเสริม: hairBack.png, neck.png, irisL.png, irisR.png, browL.png, browR.png, hairFront.png, accessory.png\n\nไฟล์อยู่ระดับบนสุดของ ZIP ไม่ใส่โฟลเดอร์ ขนาด PNG ไม่เกิน 2 MB ต่อไฟล์ รวมก่อนตัดขอบไม่เกิน 12 MB · แพ็กสุดท้ายต้องผ่านงบ PNG เดิม\n\nPSD: RGB 8-bit, สูงสุด 24 MiB และ 2048×2048, Normal raster เท่านั้น, RAW/RLE, ชื่อเลเยอร์เหมือนชื่อ PNG แต่ไม่มี .png · ไม่รองรับกลุ่ม เอฟเฟกต์ clipping หรือ layer mask ที่ยังไม่ได้ Apply\n\nภาพปากควรเป็นท่าเปิด ตาควรเปิด แยกผมและใบหน้าที่ไม่ซ้อนรายละเอียดซ้ำ ระบบใช้การขยับตามชนิดเลเยอร์ ไม่ได้สร้างส่วนที่ถูกบังให้เอง").setPositiveButton("ตกลง",null).show();}
  private void pickAligned(){if(!layers.isEmpty())return;startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip"),71);}
  private void pickPsd(){if(!layers.isEmpty())return;startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),72);}
+ private void pickAdvancedAligned(){if(busy||!layers.isEmpty())return;new AlertDialog.Builder(this).setTitle("Advanced ZIP · หลายชิ้นส่วน").setMessage("PNG ผืนภาพเท่ากัน ระดับบนสุดของ ZIP\\nชื่อชนิดเดิม หรือ kind__ชื่อชิ้น เช่น hairFront__bangs.png\\nสูงสุด 320 ชิ้น ภายในงบเดิม · ขาดชิ้นส่วนได้ใน Draft\\nตา/ม่านตาหลายชิ้นใช้ suffix ตรงกัน · ไม่รองรับ PSD กลุ่มในโหมดนี้").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือก ZIP",(d,v)->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip"),74)).show();}
+ private void importAdvancedAligned(Uri uri){
+  if(busy||!layers.isEmpty())return;busy=true;status.setText("กำลังตรวจ Advanced ZIP และงบ Texture");
+  worker.execute(()->{
+   ArrayList<JSONObject> a=new ArrayList<>();ArrayList<Bitmap> b=new ArrayList<>();String report=null,error=null;
+   try{report=AdvancedAlignedImport.prepare(getContentResolver().openInputStream(uri),a,b);}
+   catch(Exception e){error=e.getMessage()==null?"ตรวจ ZIP ไม่สำเร็จ":e.getMessage();}
+   catch(OutOfMemoryError e){error="หน่วยความจำไม่พอ · ลดขนาดภาพแล้วลองใหม่";}
+   final String result=report,err=error;
+   runOnUiThread(()->{
+    if(closed||isFinishing()||err!=null){for(Bitmap image:b)if(!image.isRecycled())image.recycle();busy=false;if(!closed&&!isFinishing()){rebuild();msg(err);}return;}
+    final boolean[] adopted={false};
+    AlertDialog review=new AlertDialog.Builder(this).setTitle("ตรวจชุดเลเยอร์ก่อนนำเข้า").setMessage(result)
+      .setNegativeButton("ยกเลิก",null).setPositiveButton("นำเข้า Draft",(d,v)->{
+       if(closed||isFinishing()||!layers.isEmpty())return;
+       Map<String,LayerOrganization> labels=new LinkedHashMap<>();
+       try{for(JSONObject l:a){String id=l.getString("id"),kind=l.getString("kind");labels.put(id,new LayerOrganization(id,kind,false,false));}}
+       catch(Exception e){msg("จัดชื่อเลเยอร์ไม่สำเร็จ");return;}
+       layers.addAll(a);textures.addAll(b);organization.putAll(labels);adopted[0]=true;meshVersion=AdvancedAlignedSource.VERSION;sequence=layers.size()+1;selected=0;undoLayer=-1;dirty=true;draftDirty=true;
+      }).create();
+    review.setOnDismissListener(d->{if(!adopted[0])for(Bitmap image:b)if(!image.isRecycled())image.recycle();busy=false;if(!closed&&!isFinishing())rebuild();});
+    review.show();
+   });
+  });
+ }
  private void importAligned(Uri uri,boolean psd){if(busy||!layers.isEmpty())return;busy=true;status.setText("กำลังจัดเลเยอร์และตาข่าย");worker.execute(()->{ArrayList<JSONObject> a=new ArrayList<>();ArrayList<Bitmap> b=new ArrayList<>();String error=null;try{if(psd)PsdRigImport.prepare(getContentResolver().openInputStream(uri),a,b);else AlignedRigImport.prepare(getContentResolver().openInputStream(uri),a,b);}catch(Exception e){error=e.getMessage()==null?"จัดเลเยอร์ไม่สำเร็จ":e.getMessage();}catch(OutOfMemoryError e){error="หน่วยความจำไม่พอ · ลดขนาดภาพแล้วลองใหม่";}final String err=error;runOnUiThread(()->{busy=false;if(closed||err!=null){for(Bitmap image:b)image.recycle();if(!closed){rebuild();msg(err);}return;}layers.addAll(a);textures.addAll(b);sequence=layers.size()+1;selected=0;undoLayer=-1;dirty=true;draftDirty=true;rebuild();msg("จัดตาข่ายแล้ว · ตรวจตำแหน่งและบันทึกเป็นโมเดลใหม่");});});}
- @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req==73){if(res==RESULT_OK&&data!=null)importBatch(data);return;}if(req==71||req==72){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAligned(data.getData(),req==72);return;}if(req!=70||res!=RESULT_OK||data==null||data.getData()==null||importKind==null)return;
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req==74){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAdvancedAligned(data.getData());return;}if(req==73){if(res==RESULT_OK&&data!=null)importBatch(data);return;}if(req==71||req==72){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAligned(data.getData(),req==72);return;}if(req!=70||res!=RESULT_OK||data==null||data.getData()==null||importKind==null)return;
   final Uri uri=data.getData();final String kind=importKind;final ArrayList<String> existing=new ArrayList<>();for(JSONObject l:layers)existing.add(l.optString("png"));final int importVersion=meshVersion;busy=true;
   worker.execute(()->{Bitmap b=null;String png=null,error=null;try{PngLayer.Budget budget=new PngLayer.Budget(MeshLimits.layers(importVersion));for(String old:existing)budget.accept(old);png=budget.accept(PngLayer.PREFIX+java.util.Base64.getEncoder().encodeToString(read(getContentResolver().openInputStream(uri))));b=bitmap(png);}catch(OutOfMemoryError e){error="RAM ไม่พอ";}catch(Exception e){error=e.getMessage()==null?"นำเข้าภาพไม่ได้":e.getMessage();}
    final Bitmap image=b;final String encoded=png,err=error;runOnUiThread(()->{busy=false;if(closed){if(image!=null)image.recycle();return;}if(err!=null){if(image!=null)image.recycle();msg(err);return;}try{

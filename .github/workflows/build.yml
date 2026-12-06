@@ -103,6 +103,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.RigEditorMathTest
           javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PngLayer.java app/src/main/java/com/sbr/avatar/AlignedRigSource.java tests/AlignedRigSourceTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.AlignedRigSourceTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/AdvancedAlignedSource.java tests/AdvancedAlignedSourceTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.AdvancedAlignedSourceTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PsdRigSource.java tests/PsdRigSourceTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.PsdRigSourceTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/fixtures/com/sbr/avatar/BuildConfig.java app/src/main/java/com/sbr/avatar/HubBootstrap.java tests/HubBootstrapTest.java
