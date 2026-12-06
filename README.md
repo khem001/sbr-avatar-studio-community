@@ -2,9 +2,10 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.4.1 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
+**V4.4.2 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
+- Smart Auto Rig: optional starter roll compensation and shared hair spring groups, based on layer bounds; requires a saved, complete, unrigged draft.
 - Adaptive Auto Mesh: alpha-cell geometry with conservative one-pixel margin, preview and existing vertex budget for eligible unrigged layers.
 - Advanced ZIP: explicit multi-part aligned PNG import, bounded grid planning and resource review before adopting a draft. Legacy ZIP and PSD unchanged.
 - Image & Mask Creator: polygon selection, feather, import aligned grayscale/alpha PNG masks, layer export and versioned local projects.

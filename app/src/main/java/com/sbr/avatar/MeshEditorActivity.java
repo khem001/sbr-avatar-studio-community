@@ -82,6 +82,7 @@ public final class MeshEditorActivity extends Activity {
    panel.addView(btn("Layer Manager · "+layers.size()+" ชิ้น",this::layerManager));
    panel.addView(label("เลือก: "+layerTitle(layer())));
    panel.addView(btn("ชื่อ / กลุ่ม / ซ่อน / ล็อก",this::organizeSelected));
+   panel.addView(btn("Smart Auto Rig · สร้าง Rig เริ่มต้น",this::smartRigDialog));
    panel.addView(btn("Deformer · "+deformers.length()+" กลุ่มเคลื่อนไหว",this::deformerManager));
    panel.addView(label("Deformer ของชิ้นที่เลือก: "+layer().optString("deformer","ไม่มี")+" · ทดลองผลใน Studio"));
    panel.addView(btn("Physics Groups · ดูสมาชิกและค่าร่วม",this::showPhysicsGroups));
@@ -195,6 +196,38 @@ public final class MeshEditorActivity extends Activity {
  }
  private String[] nodeNames(){
   String[] a=new String[deformers.length()+1];a[0]="ไม่มี / Root";for(int i=0;i<deformers.length();i++)a[i+1]=deformers.optJSONObject(i).optString("id");return a;
+ }
+ private void smartRigDialog(){
+  if(busy||closed||layers.isEmpty())return;
+  if(draftDirty||draftId==null){msg("บันทึก Rig Draft ก่อน เพื่อย้อนกลับไปก่อน Auto Rig ได้");return;}
+  if(meshVersion<10){msg("อัปเกรดสำเนาเป็น Mesh V14 แล้วบันทึก Draft ก่อน");return;}
+  stage.cancelDrag();
+  final String raw;final Set<String> locked=new HashSet<>();final int version=meshVersion;
+  try{JSONArray a=new JSONArray();for(JSONObject l:layers){a.put(l);if(org(l).locked)locked.add(l.getString("id"));}raw=withGraph(new JSONObject().put("version",version).put("layers",a),version).toString();}
+  catch(Exception e){problem(e);return;}
+  busy=true;status.setText("กำลังวิเคราะห์ตำแหน่งและกลุ่ม Rig");
+  worker.execute(()->{
+   SmartRigPlanner.Plan plan=null;String error=null;
+   try{plan=SmartRigPlanner.plan(raw,locked,()->closed);}
+   catch(OutOfMemoryError e){error="RAM ไม่พอ · ยังไม่เปลี่ยน Draft";}
+   catch(Exception e){error=e.getMessage()==null?"สร้าง Rig ไม่สำเร็จ":e.getMessage();}
+   final SmartRigPlanner.Plan result=plan;final String err=error;
+   runOnUiThread(()->{
+    if(closed||isFinishing())return;
+    if(err!=null){busy=false;updateDraftStatus();msg(err);return;}
+    String report=String.format(Locale.US,"จุดอ้างอิงศีรษะ: %.1f, %.1f\\nชดเชยการเอียง: X %.2f / Y %.2f (ไม่หมุนซ้ำ)\\nชิ้นส่วนศีรษะ: %d\\nผม: %d ชิ้น / %d Physics Groups\\nเครื่องประดับที่ตามศีรษะ: %d\\nตา ปาก และการขยับเดิมยังทำงาน · ไม่สร้าง Keyform ใหม่\\nเป็นค่าเริ่มต้นจากกรอบเลเยอร์ ไม่ใช่การตรวจจุดใบหน้าด้วย AI\\nตรวจ Pose หลังใช้ก่อนบันทึกเวอร์ชันใหม่",result.pivotX,result.pivotY,result.tx,result.ty,result.headParts,result.hairParts,result.physicsGroups,result.accessories);
+    AlertDialog review=new AlertDialog.Builder(this).setTitle("ตรวจแผน Smart Auto Rig").setMessage(report).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้กับ Draft",(d,v)->{
+     if(closed||isFinishing())return;
+     try{
+      JSONArray list=result.model.getJSONArray("layers");ArrayList<JSONObject> next=new ArrayList<>();
+      if(list.length()!=layers.size())throw new IOException("จำนวนเลเยอร์เปลี่ยน");
+      for(int i=0;i<list.length();i++){JSONObject l=list.getJSONObject(i);if(!l.getString("id").equals(layers.get(i).getString("id")))throw new IOException("ลำดับเลเยอร์เปลี่ยน");next.add(l);}
+      JSONArray graph=result.model.getJSONArray("deformers");layers.clear();layers.addAll(next);deformers=graph;undoLayer=-1;undoTarget=null;dirty=true;draftDirty=true;
+     }catch(Exception e){problem(e);}
+    }).create();
+    review.setOnDismissListener(d->{busy=false;if(!closed&&!isFinishing())rebuild();});review.show();
+   });
+  });
  }
  private void deformerManager(){
   if(busy||layer()==null)return;
