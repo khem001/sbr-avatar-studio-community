@@ -75,6 +75,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.ContourMeshTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/MeshRefinement.java tests/MeshRefinementTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.MeshRefinementTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/AdaptiveAlphaMesh.java tests/AdaptiveAlphaMeshTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.AdaptiveAlphaMeshTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LayerOrganization.java tests/LayerOrganizationTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.LayerOrganizationTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/CustomParameters.java app/src/main/java/com/sbr/avatar/DeformerGraph.java tests/DeformerGraphTest.java tests/CustomParametersTest.java

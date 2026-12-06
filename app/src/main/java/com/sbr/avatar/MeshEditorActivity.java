@@ -88,6 +88,7 @@ public final class MeshEditorActivity extends Activity {
    LinearLayout row=new LinearLayout(this);row.addView(btn("ไปด้านหลัง",()->moveLayer(-1)),new LinearLayout.LayoutParams(0,-2,1));row.addView(btn("ไปด้านหน้า",()->moveLayer(1)),new LinearLayout.LayoutParams(0,-2,1));panel.addView(row);
    panel.addView(btn("ตำแหน่ง / Mesh / Mask / Blend / Physics",this::properties));
    panel.addView(btn("แปลง Grid ของชิ้นที่เลือกเป็น Indexed",this::convertSelected));
+   panel.addView(btn("Adaptive Auto Mesh · ขอบเว้า / ช่องว่าง",this::adaptiveDialog));
    panel.addView(btn("Contour Auto Mesh · ขอบ Alpha",this::contourDialog));
    panel.addView(btn("เพิ่ม Vertex เฉพาะจุด · Split Triangle",this::refineDialog));
    panel.addView(label("Indexed: ลากจุด Keyform ได้ · เพิ่มจุดภายในสามเหลี่ยมที่เลือกได้ · แก้ UV ผ่านดัชนี Vertex · ลบจุดภายในได้เมื่อขอบช่องเป็นวงนูนปิด"));panel.addView(btn("ลบชิ้นส่วน",this::removeLayer));
@@ -426,6 +427,41 @@ public final class MeshEditorActivity extends Activity {
   if(l.has("pairKeyform"))return false;JSONArray keys=l.optJSONArray("keyforms");if(keys!=null&&keys.length()>0)return false;
   for(JSONObject a:layers)if(l.optString("id").equals(a.optString("mask")))return false;
   return true;
+ }
+ private boolean adaptiveAllowed(JSONObject l){
+  if(l==null||l.has("mesh")||l.has("deformer")||l.has("mask")||l.has("physics")||l.has("pairKeyform"))return false;
+  JSONArray keys=l.optJSONArray("keyforms");if(keys!=null&&keys.length()>0)return false;
+  for(JSONObject a:layers)if(l.optString("id").equals(a.optString("mask")))return false;
+  // Face/hair nonlinear procedural motion remains subject to dedicated pose QA.
+  return Arrays.asList("body","neck","accessory").contains(l.optString("kind"));
+ }
+ private void adaptiveDialog(){
+  JSONObject l=layer();if(busy||!editable(l))return;
+  if(!adaptiveAllowed(l)){msg("เริ่มจาก Grid ของ body / neck / accessory ที่ยังไม่มี Rig, Mask หรือ Physics");return;}
+  int old=vertexCountUnchecked(l);
+  new AlertDialog.Builder(this).setTitle("Adaptive Auto Mesh").setMessage("ตรวจ Alpha พร้อมขอบเผื่อ 1 พิกเซล · ใช้ Grid สูงสุด 12 แล้วตัดช่องว่างออก · ไม่เกิน "+old+" Vertex เดิม · ไม่แก้ภาพหรือ Keyform เดิม\\nใช้กับชิ้นส่วนที่ยังไม่ Rig เท่านั้น").setNegativeButton("ยกเลิก",null).setPositiveButton("สร้าง",(d,v)->runAdaptive(l,old)).show();
+ }
+ private void runAdaptive(JSONObject l,int cap){
+  if(busy||l!=layer()||!editable(l)||!adaptiveAllowed(l))return;
+  stage.cancelDrag();final Bitmap image=textures.get(selected);busy=true;status.setText("กำลังตรวจ Alpha และงบ Vertex");
+  worker.execute(()->{
+   AdaptiveAlphaMesh.Result result=null;String error=null;
+   try{int w=image.getWidth(),h=image.getHeight();result=AdaptiveAlphaMesh.build(w,h,cap,12,(y,row)->image.getPixels(row,0,w,0,y,w,1),()->closed);}
+   catch(OutOfMemoryError e){error="RAM ไม่พอ · เก็บตาข่ายเดิม";}
+   catch(Exception e){error=e.getMessage()==null?"สร้าง Mesh ไม่สำเร็จ":e.getMessage();}
+   final AdaptiveAlphaMesh.Result r=result;final String err=error;
+   runOnUiThread(()->{
+    if(closed||isFinishing())return;busy=false;updateDraftStatus();
+    if(err!=null){msg(err);return;}if(l!=layer()||!editable(l)||!adaptiveAllowed(l))return;
+    int oldGrid=l.optInt("grid",4);
+    if(r.grid==oldGrid&&r.occupied==oldGrid*oldGrid){msg("ตาข่ายเดิมเหมาะสมอยู่แล้ว");return;}
+    ContourPreview preview=new ContourPreview(image,r.mesh);
+    new AlertDialog.Builder(this).setTitle("ตรวจ Adaptive Mesh ก่อนใช้").setMessage("Vertex "+cap+" → "+r.mesh.uv.length/2+" · Triangle "+(2*oldGrid*oldGrid)+" → "+r.mesh.triangles.length/3+"\\nGrid "+r.grid+" · เก็บ "+r.occupied+" / "+(r.grid*r.grid)+" ช่อง\\nตรวจพื้นที่โปร่งใสและขอบเผื่อแล้ว · ตรวจภาพท่ากลางก่อนใช้").setView(preview).setNegativeButton("เก็บเดิม",null).setPositiveButton("ใช้ Mesh",(d,v)->{
+     if(busy||l!=layer()||!editable(l)||!adaptiveAllowed(l))return;
+     try{JSONObject candidate=new JSONObject(l.toString());candidate.remove("grid");candidate.put("mesh",MeshPack.indexedJson(r.mesh));commitPrecision(l,candidate,Math.max(4,meshVersion));}catch(Exception e){problem(e);}
+    }).show();
+   });
+  });
  }
  private void contourDialog(){if(!editable(layer()))return;
   JSONObject l=layer();if(busy||l==null)return;
