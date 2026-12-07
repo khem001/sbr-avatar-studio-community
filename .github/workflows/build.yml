@@ -166,6 +166,8 @@ jobs:
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshPrecisionTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshTopologyTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshPoseInspectorTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/ModelQualityInspector.java tests/ModelQualityInspectorTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.ModelQualityInspectorTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.PairKeyformTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.RigMirrorTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubPreviewContractTest

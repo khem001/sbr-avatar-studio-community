@@ -82,6 +82,7 @@ public final class MeshEditorActivity extends Activity {
    panel.addView(btn("Layer Manager · "+layers.size()+" ชิ้น",this::layerManager));
    panel.addView(label("เลือก: "+layerTitle(layer())));
    panel.addView(btn("ชื่อ / กลุ่ม / ซ่อน / ล็อก",this::organizeSelected));
+   panel.addView(btn("Model Quality Inspector · ตรวจทั้งโมเดล",this::modelQualityDialog));
    panel.addView(btn("Smart Auto Rig · สร้าง Rig เริ่มต้น",this::smartRigDialog));
    panel.addView(btn("Deformer · "+deformers.length()+" กลุ่มเคลื่อนไหว",this::deformerManager));
    panel.addView(label("Deformer ของชิ้นที่เลือก: "+layer().optString("deformer","ไม่มี")+" · ทดลองผลใน Studio"));
@@ -694,6 +695,38 @@ public final class MeshEditorActivity extends Activity {
    dialog.setOnShowListener(z->{dialog.getButton(-1).setOnClickListener(v->{try{if(layer()!=l||busy||!editable(l))return;double n=num(index,0,count-1);if(n!=(int)n)throw new IOException("Vertex ID ต้องเป็นจำนวนเต็ม");JSONObject candidate=new JSONObject(l.toString());PairKeyform.setVertex(candidate,a.getSelectedItem().toString(),b.getSelectedItem().toString(),x.getSelectedItemPosition()==0?1:-1,y.getSelectedItemPosition()==0?1:-1,(int)n,num(dx,-40,40),num(dy,-40,40));dialog.dismiss();commitPrecision(l,candidate,15);}catch(Exception ex){problem(ex);}});
     dialog.getButton(-3).setEnabled(pair!=null);dialog.getButton(-3).setOnClickListener(v->{if(layer()!=l||busy||!editable(l))return;new AlertDialog.Builder(this).setMessage("ล้างค่าชดเชยสองแกนทั้งหมด? Keyform เดิมไม่เปลี่ยน").setNegativeButton("ยกเลิก",null).setPositiveButton("ล้าง",(zz,kk)->{try{JSONObject candidate=new JSONObject(l.toString());candidate.remove("pairKeyform");dialog.dismiss();commitPrecision(l,candidate,meshVersion);}catch(Exception ex){problem(ex);}}).show();});});dialog.show();
   }catch(Exception ex){problem(ex);}
+ }
+ private void modelQualityDialog(){
+  if(busy||closed||layers.isEmpty())return;
+  stage.cancelDrag();final String raw;
+  try{JSONArray a=new JSONArray();for(JSONObject l:layers)a.put(l);raw=withGraph(new JSONObject().put("version",meshVersion).put("layers",a),meshVersion).toString();}
+  catch(Exception e){problem(e);return;}
+  busy=true;status.setText("กำลังตรวจโครงสร้างและ Keyform ทั้งโมเดล");
+  worker.execute(()->{
+   ModelQualityInspector.Report report=null;String error=null;
+   try{report=ModelQualityInspector.inspect(raw,()->!closed);}
+   catch(OutOfMemoryError e){error="RAM ไม่พอ · ไม่ได้แก้โมเดล";}
+   catch(Exception e){error=e.getMessage()==null?"ตรวจไม่สำเร็จ":e.getMessage();}
+   final ModelQualityInspector.Report result=report;final String err=error;
+   runOnUiThread(()->{
+    if(closed||isFinishing())return;busy=false;updateDraftStatus();
+    if(err!=null){new AlertDialog.Builder(this).setTitle("ตรวจโครงสร้างไม่ผ่าน").setMessage(err).setPositiveButton("ปิด",null).show();return;}
+    try{new AlertDialog.Builder(this).setTitle("Model Quality Inspector").setMessage(result.summary())
+     .setNegativeButton("ปิด",null).setNeutralButton("ดูคำเตือน",(d,v)->qualityIssues(result))
+     .setPositiveButton("ทดลอง Pose",(d,v)->previewPose()).show();}
+    catch(Exception e){problem(e);}
+   });
+  });
+ }
+ private void qualityIssues(ModelQualityInspector.Report report){
+  if(closed||busy)return;if(report.issues.length()==0){msg("ไม่พบคำเตือนจากขอบเขตที่ตรวจ");return;}
+  ArrayList<String> titles=new ArrayList<>();
+  for(int i=0;i<report.issues.length();i++){JSONObject q=report.issues.optJSONObject(i);String id=q.optString("layer");titles.add((q.optString("severity").equals("blocker")?"ขาด / ไม่พร้อม":"คำเตือน")+" · "+q.optString("code")+(id.isEmpty()?"":" · "+id));}
+  new AlertDialog.Builder(this).setTitle("รายละเอียด "+report.issues.length()+" รายการ").setItems(titles.toArray(new String[0]),(d,i)->{
+   JSONObject q=report.issues.optJSONObject(i);String id=q.optString("layer");AlertDialog.Builder detail=new AlertDialog.Builder(this).setTitle(titles.get(i)).setMessage(q.optString("detail")).setNegativeButton("กลับ",(a,b)->qualityIssues(report));
+   if(!id.isEmpty())detail.setPositiveButton("ไปที่เลเยอร์",(a,b)->{if(busy||closed)return;int index=indexOf(id);if(index>=0){selected=index;stage.cancelDrag();rebuild();}});
+   else detail.setPositiveButton("ปิด",null);detail.show();
+  }).setNegativeButton("ปิด",null).show();
  }
  private void combinedInspect(){
   if(busy||layer()==null)return;stage.cancelDrag();final JSONObject snapshot;final JSONArray custom;
