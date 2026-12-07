@@ -17,7 +17,7 @@ import org.json.JSONObject;
 public final class HubConnectActivity extends Activity {
  private static final int REQUEST_FILE=81,RESPONSE_FILE=82;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
- private HubCredentials credentials;private HubBootstrap pending;private LinearLayout page;private TextView status;
+ private HubCredentials credentials;private HubBootstrap pending;private LinearLayout page,sections;private TextView status;
  private Button request,accept,health,forget,grant,connect,disconnect,creatorGrant,publishGrant;
  private HubPosePreview posePreview;
  private TextView queueState;private Switch fallbackSwitch;private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -26,23 +26,24 @@ public final class HubConnectActivity extends Activity {
  private String notice="";
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private TextView label(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xff292638);v.setPadding(0,dp(5),0,dp(8));page.addView(v);return v;}
- private Button btn(String s,Runnable run){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{if(!busy)run.run();});page.addView(b);return b;}
+ private Button btn(String s,Runnable run){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->{if(!busy)run.run();});page.addView(b);StudioStyle.sectionButton(b,false);return b;}
+ private void section(String title){page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(14),dp(10),dp(14),dp(12));StudioStyle.panel(page);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);sections.addView(page,p);label(title,19).setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);}
  private void browser(String path){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(HubBootstrap.ORIGIN+path)));}catch(Exception e){show("ไม่พบเบราว์เซอร์");}}
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
  @Override public void onCreate(Bundle saved){super.onCreate(saved);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   if(!HubBootstrap.enabled()){finish();return;}
   credentials=new HubCredentials(this);if(!idle()){finish();return;}
-  ScrollView scroll=new ScrollView(this);page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(14),dp(18),dp(16));page.setBackgroundColor(0xfff6f5f9);scroll.addView(page);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);FrameLayout previewHost=new FrameLayout(this);previewHost.setVisibility(android.view.View.GONE);LinearLayout.LayoutParams previewSize=new LinearLayout.LayoutParams(dp(280),dp(355));previewSize.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,previewSize);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);posePreview=new HubPosePreview(this,previewHost);
-  label("Connect Hub",25);label("SBR Connect Hub · Avatar · sbr-hub/1",14);status=label("",16);
+  ScrollView scroll=new ScrollView(this);page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(14),dp(18),dp(16));page.setBackgroundColor(0xfff6f5f9);scroll.addView(page);sections=page;LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);FrameLayout previewHost=new FrameLayout(this);previewHost.setVisibility(android.view.View.GONE);LinearLayout.LayoutParams previewSize=new LinearLayout.LayoutParams(dp(280),dp(355));previewSize.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,previewSize);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);posePreview=new HubPosePreview(this,previewHost);
+  section("SBR Connect Hub");label("Avatar · sbr-hub/1",14);status=label("",16);
   btn("เปิด Avatar Creator Studio",()->browser("/avatar"));btn("เปิด Device Manager",()->browser("/devices"));
-  label("จับคู่อุปกรณ์ · ไฟล์เข้ารหัส",19);
+  section("จับคู่อุปกรณ์ · ไฟล์เข้ารหัส");
   label("1. สร้างไฟล์คำขอที่มีเฉพาะ public key และ challenge\n2. ใช้หน้าเจ้าของ Hub เพื่อส่งคำขอไป bootstrap\n3. นำไฟล์ตอบกลับที่เข้ารหัสกลับมาแอปนี้ภายใน 10 นาที\n4. ยืนยัน installation ใน Device Manager แล้วกด Health",14);
   label("หน้าเว็บต้องรองรับการส่งออก encrypted bootstrap สำหรับ Avatar ตาม Contract 1 · ยังไม่ได้ยืนยันว่าหน้า production มีปุ่มนี้",13);
   request=btn("สร้างและส่งออกคำขอจับคู่",this::makeRequest);
   accept=btn("นำเข้า encrypted bootstrap (.json)",this::pickResponse);
   health=btn("ตรวจสอบ Health ผ่าน HTTPS",this::checkHealth);
   forget=btn("ลืมการจับคู่ในแอป",this::forgetDialog);
-  label("SBR Connect · สิทธิ์ที่บันทึกไว้",19);
+  section("สิทธิ์และการเชื่อมต่อ");
   queueState=label("",15);
   label("อนุญาตครั้งเดียวสำหรับอ่านรายชื่อโปรเจกต์ รุ่น และสรุป Mesh จากเครื่อง · ส่งผลกลับอัตโนมัติเมื่อ Hub รองรับคิว · สิทธิ์อ่านพื้นฐานไม่รวมภาพ ไมค์ หรือการเขียนทับไฟล์",14);
   grant=btn("อนุญาตสิทธิ์อ่าน",this::toggleGrant);
@@ -53,7 +54,8 @@ public final class HubConnectActivity extends Activity {
   label("AI หลัก: ChatGPT ผ่านปลั๊กอิน · แอปใช้เครื่องมือพิกเซลและ Rig ตามคำสั่ง · Local Image AI เป็นทางเลือก Legacy ตอน Build เท่านั้น ไม่เรียกผ่าน Connect",14);
   connect=btn("เปิด Connect",()->{if(!idle()||!credentials.readGranted())return;try{startForegroundService(new Intent(this,HubQueueService.class).setAction("START"));show("กำลังเปิด Connect");}catch(Exception e){show("เริ่ม Connect ไม่สำเร็จ");}});
   disconnect=btn("ปิด Connect",()->{stopService(new Intent(this,HubQueueService.class));show("ปิด Connect แล้ว");});
-  fallbackSwitch=new Switch(this);fallbackSwitch.setText("Polling สำรองทุก 60 วินาที (ค่าเริ่มต้นปิด)");fallbackSwitch.setChecked(credentials.fallbackPolling());page.addView(fallbackSwitch);
+  StudioStyle.button(connect,true);
+  section("การรับคำสั่ง");fallbackSwitch=new Switch(this);fallbackSwitch.setText("Polling สำรองทุก 60 วินาที (ค่าเริ่มต้นปิด)");fallbackSwitch.setChecked(credentials.fallbackPolling());page.addView(fallbackSwitch);
   fallbackSwitch.setOnCheckedChangeListener((v,checked)->{credentials.fallbackPolling(checked);HubQueueService.signal();});
   label("FCM เป็นหลัก · ดึงคิวเมื่อมีสัญญาณหรือเปิด Connect · ไม่ตรวจต่อเนื่องเมื่อคิวว่างและปิด Polling สำรอง · ต้องอาศัย Hub ที่รองรับ FCM",13);
   label("Connect ยังใช้บริการที่มีการแจ้งเตือนเมื่อสลับแอป · ไม่เริ่มเองหลังรีบูตหรือถูกระบบปิด",13);

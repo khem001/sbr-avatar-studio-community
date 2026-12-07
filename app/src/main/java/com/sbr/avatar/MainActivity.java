@@ -324,20 +324,25 @@ public class MainActivity extends Activity {
     }
     private void openVoiceStudio(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนจัดการโมเดลเสียง");return;}startActivityForResult(new Intent(this,VoiceStudioActivity.class),65);}
     private void creator(){
-        heading(content,"Creator Studio","สร้างโมเดลออฟไลน์ · เชื่อม Hub แบบผู้ใช้เริ่มเอง");
-        LinearLayout hub=card(content);add(hub,text("SBR Connect Hub",17,INK,true),8);add(hub,text("จับคู่ผ่าน encrypted bootstrap · ตรวจ Health · รับคำสั่งเมื่อเปิด Connect และมีสิทธิ์",13,MUTED,false),8);
+        heading(content,"Creator Studio","สร้างและแก้โมเดลในเครื่อง · ใช้ ChatGPT ผ่าน Hub ที่จับคู่");
+        LinearLayout work=content,connection=content;
+        if(StudioLayout.split(workspaceWidth())){
+            LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);work=column();connection=column();
+            LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1.4f);left.rightMargin=dp(12);split.addView(work,left);split.addView(connection,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        LinearLayout hub=card(connection);add(hub,text("SBR Connect Hub",17,INK,true),8);add(hub,text("จับคู่ผ่าน encrypted bootstrap · ตรวจ Health · รับคำสั่งเมื่อเปิด Connect และมีสิทธิ์",13,MUTED,false),8);
         action(hub,"Connect Hub",true,this::openHub);
         action(hub,"นำเข้า .sbrmesh ที่ดาวน์โหลดจาก Hub",false,()->{if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนนำเข้า");return;}pickOwned(47);});
         add(hub,text("นำเข้าไฟล์ .sbrmesh ที่มีอยู่จากเครื่อง · ตรวจความเข้ากันได้และยืนยันก่อนบันทึกสำเนาใหม่",12,MUTED,false),0);
-        LinearLayout ai=card(content);add(ai,text("Image & Mask Creator",17,INK,true),8);add(ai,text("Polygon · นำเข้า PNG Mask · จัดเลเยอร์ · ใช้ ChatGPT ผ่าน Connect Hub เมื่อจับคู่แล้ว",13,MUTED,false),8);
+        LinearLayout ai=card(work);add(ai,text("01 · Image & Mask Creator",17,INK,true),8);add(ai,text("Polygon · นำเข้า PNG Mask · จัดเลเยอร์ · ใช้ ChatGPT ผ่าน Connect Hub เมื่อจับคู่แล้ว",13,MUTED,false),8);
         action(ai,"Image & Mask Editor",true,this::openImageCutout);
         if(BuildConfig.LEGACY_IMAGE_AI)action(ai,"Local AI Model Center (Legacy)",false,this::openAiModelCenter);
         add(ai,text("4 ขั้นตอน · บันทึกโปรเจกต์และกู้คืนเวอร์ชัน · ซูม 1–8×",12,MUTED,false),0);
-        LinearLayout build=card(content);add(build,text("สร้างจากเลเยอร์ที่เตรียมไว้",17,INK,true),8);
+        LinearLayout build=card(work);add(build,text("02 · สร้างจากเลเยอร์ที่เตรียมไว้",17,INK,true),8);
         add(build,text("นำเข้า PSD แบบ Raster หรือ ZIP ของ PNG โปร่งใสบนผืนภาพขนาดเดียวกัน ระบบจัดตำแหน่งและเลือก Grid อัตโนมัติ จากนั้นปรับ Rig และบันทึกเข้าคลัง",13,MUTED,false),8);
         action(build,"นำเข้าเลเยอร์ / สร้าง Rig พื้นฐาน",true,()->openMeshEditor(null));
         add(build,text("PSD จำกัด RGB 8-bit / RAW-RLE / Normal raster · แยกภาพด้วยมือใน Image & Mask Editor · ไม่โหลด AI เพิ่ม",12,MUTED,false),0);
-        String selected=selectedModel();if(ModelLibrary.mesh(selected)&&ModelLibrary.custom(selected)){LinearLayout edit=card(content);add(edit,text("แก้ไขโมเดลที่เลือก",17,INK,true),8);add(edit,text(ModelLibrary.label(selected),13,MUTED,false),8);action(edit,"เปิด Model Editor",false,()->openMeshEditor(selected));}
+        String selected=selectedModel();if(ModelLibrary.mesh(selected)&&ModelLibrary.custom(selected)){LinearLayout edit=card(work);add(edit,text("03 · แก้ไขโมเดลที่เลือก",17,INK,true),8);add(edit,text(ModelLibrary.label(selected),13,MUTED,false),8);action(edit,"เปิด Model Editor",false,()->openMeshEditor(selected));}
     }
     private void openImageCutout(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Image Editor");return;}startActivity(new Intent(this,ImageCutoutActivity.class));}
     private void openAiModelCenter(){if(!BuildConfig.LEGACY_IMAGE_AI){toast("Local Image AI ปิดใน Build นี้");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Model Center");return;}startActivity(new Intent(this,AiModelCenterActivity.class));}

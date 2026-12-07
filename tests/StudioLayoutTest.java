@@ -8,6 +8,8 @@ public final class StudioLayoutTest{
   ok(StudioLayout.split(824)&&!StudioLayout.split(640));
   ok(StudioLayout.columns(368)==1&&StudioLayout.columns(824)==2&&StudioLayout.columns(924)==3);
   ok(StudioLayout.previewHeight(600,true)==410&&StudioLayout.previewHeight(1000,true)==480&&StudioLayout.previewHeight(400,false)==230);
+  ok(StudioLayout.threePane(1200,800)&&!StudioLayout.threePane(1024,600)&&!StudioLayout.threePane(1200,400));
+  ok(StudioLayout.layerWidth(1080)==216&&StudioLayout.layerWidth(1600)==240&&StudioLayout.imageInspectorWidth(840)==319&&StudioLayout.imageInspectorWidth(1600)==420);
   System.out.println("Studio layout breakpoints, rail budget, columns and preview height passed");
  }
 }

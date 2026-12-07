@@ -19,5 +19,7 @@ final class StudioStyle {
   b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{primary?0xffddd5ef:0xff898393,primary?StudioLayout.WHITE:StudioLayout.PURPLE}));
   b.setBackground(ripple(c,primary?StudioLayout.PURPLE:StudioLayout.PALE,12,0));
  }
+ static void sectionButton(Button b,boolean primary){button(b,primary);android.view.ViewGroup.LayoutParams raw=b.getLayoutParams();if(raw instanceof android.widget.LinearLayout.LayoutParams){android.widget.LinearLayout.LayoutParams p=(android.widget.LinearLayout.LayoutParams)raw;p.bottomMargin=dp(b.getContext(),6);b.setLayoutParams(p);}}
+ static void panel(android.view.View v){v.setBackground(shape(v.getContext(),StudioLayout.WHITE,14,StudioLayout.LINE));}
  private StudioStyle(){}
 }

@@ -32,12 +32,12 @@ public final class ImageCutoutActivity extends Activity {
  private LinearLayout common;
  private CreatorProjectStore projectStore;private String projectId,projectName;private long projectRevision;
  private TextView projectStatus;private Spinner modeSelector;private boolean restoring;
- private LinearLayout page,controls;private CutView canvas;private TextView status,layerStatus,featherLabel;
+ private LinearLayout page,controls,workspace,canvasPane;private ScrollView toolsScroll;private CutView canvas;private TextView status,layerStatus,featherLabel;
  private Spinner kind;private CheckBox invert;private SeekBar feather;private Button cancel;private boolean showResult;
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private boolean idle(){if(busy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){status.setText("หยุด Studio หรืองานที่กำลังทำก่อน");return false;}return true;}
  private TextView label(LinearLayout l,String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xff292638);v.setPadding(0,dp(5),0,dp(5));l.addView(v);return v;}
- private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->{if(idle())r.run();});l.addView(b);return b;}
+ private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->{if(idle())r.run();});l.addView(b);StudioStyle.sectionButton(b,false);return b;}
  private void setEnabledTree(View v,boolean enabled){v.setEnabled(enabled);if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)setEnabledTree(g.getChildAt(i),enabled);}}
  private void busy(boolean b,String s){busy=b;status.setText(s);setEnabledTree(controls,!b);setEnabledTree(common,!b);cancel.setEnabled(b);canvas.invalidate();}
  private LinearLayout column(LinearLayout parent){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);parent.addView(l);return l;}
@@ -47,16 +47,21 @@ public final class ImageCutoutActivity extends Activity {
  @Override public void onCreate(Bundle state){super.onCreate(state);if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
   projectStore=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
   work=new File(getCacheDir(),"cutout-"+UUID.randomUUID());if(!work.mkdir()){finish();return;}
-  ScrollView scroll=new ScrollView(this);page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(16),dp(12),dp(16),dp(18));page.setBackgroundColor(0xfff6f5f9);scroll.addView(page);setContentView(scroll);
-  label(page,"Image & Mask Editor",24);label(page,"แก้ภาพในเครื่อง · Polygon / PNG Mask / เลเยอร์ · ผลจาก Hub ต้องนำเข้าด้วยตนเอง",13);
-  status=label(page,"เลือกภาพต้นฉบับ",15);canvas=new CutView();page.addView(canvas,new LinearLayout.LayoutParams(-1,dp(360)));
-  cancel=new Button(this);cancel.setText("ยกเลิกงาน");cancel.setAllCaps(false);cancel.setEnabled(false);cancel.setOnClickListener(v->{cancelled=true;status.setText("กำลังยกเลิก");});page.addView(cancel);
+  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(StudioLayout.BG);
+  label(root,"Image & Mask Editor",24).setTypeface(Typeface.DEFAULT,Typeface.BOLD);status=label(root,"เลือกภาพต้นฉบับ",15);
+  workspace=new LinearLayout(this);root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
+  canvasPane=new LinearLayout(this);canvasPane.setOrientation(LinearLayout.VERTICAL);canvasPane.setPadding(dp(4),dp(4),dp(4),dp(4));canvasPane.setBackground(StudioStyle.shape(this,StudioLayout.RAIL,12,0));workspace.addView(canvasPane);
+  canvas=new CutView();canvasPane.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));
+  LinearLayout zoomBar=new LinearLayout(this);zoomBar.setOrientation(LinearLayout.HORIZONTAL);canvasPane.addView(zoomBar,new LinearLayout.LayoutParams(-1,-2));
+  Button zoomOut=new Button(this);zoomOut.setText("−");StudioStyle.button(zoomOut,false);zoomBar.addView(zoomOut,new LinearLayout.LayoutParams(0,dp(48),1));zoomOut.setOnClickListener(v->{if(idle())canvas.zoomBy(1/1.5f);});
+  zoomLabel=new TextView(this);zoomLabel.setGravity(Gravity.CENTER);zoomLabel.setTextColor(Color.WHITE);zoomLabel.setText("1.0×");zoomBar.addView(zoomLabel,new LinearLayout.LayoutParams(0,dp(48),1));
+  Button zoomIn=new Button(this);zoomIn.setText("+");StudioStyle.button(zoomIn,false);zoomBar.addView(zoomIn,new LinearLayout.LayoutParams(0,dp(48),1));zoomIn.setOnClickListener(v->{if(idle())canvas.zoomBy(1.5f);});
+  Button fit=new Button(this);fit.setText("Fit");StudioStyle.button(fit,false);zoomBar.addView(fit,new LinearLayout.LayoutParams(0,dp(48),1));fit.setOnClickListener(v->{if(idle())resetZoom();});
+  toolsScroll=new ScrollView(this);toolsScroll.setFillViewport(true);workspace.addView(toolsScroll);
+  page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(12),dp(8),dp(12),dp(12));StudioStyle.panel(page);toolsScroll.addView(page);
+  label(page,"เครื่องมือ · Polygon / PNG Mask / เลเยอร์",16).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+  cancel=new Button(this);cancel.setText("ยกเลิกงาน");StudioStyle.button(cancel,false);cancel.setEnabled(false);cancel.setOnClickListener(v->{cancelled=true;status.setText("กำลังยกเลิก");});root.addView(cancel);
   common=column(page);
-  LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);common.addView(nav);
-  Button zoomOut=new Button(this);zoomOut.setText("−");nav.addView(zoomOut,new LinearLayout.LayoutParams(0,-2,1));zoomOut.setOnClickListener(v->{if(idle())canvas.zoomBy(1/1.5f);});
-  zoomLabel=new TextView(this);zoomLabel.setGravity(Gravity.CENTER);zoomLabel.setText("1.0×");nav.addView(zoomLabel,new LinearLayout.LayoutParams(0,-1,1));
-  Button zoomIn=new Button(this);zoomIn.setText("+");nav.addView(zoomIn,new LinearLayout.LayoutParams(0,-2,1));zoomIn.setOnClickListener(v->{if(idle())canvas.zoomBy(1.5f);});
-  Button fit=new Button(this);fit.setAllCaps(false);fit.setText("Fit");nav.addView(fit,new LinearLayout.LayoutParams(0,-2,1));fit.setOnClickListener(v->{if(idle())resetZoom();});
   label(common,"บีบสองนิ้วเพื่อซูม · ลากเพื่อเลื่อนเมื่อซูม · แตะเพื่อเลือกจุด",12);
   projectStatus=label(common,"โปรเจกต์: ยังไม่ได้บันทึก",14);
   btn(common,"บันทึกโปรเจกต์ / เวอร์ชันใหม่",this::saveProject);
@@ -115,8 +120,16 @@ public final class ImageCutoutActivity extends Activity {
   stageSelector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){showStage(i);}});showStage(0);
   if(BuildConfig.LEGACY_IMAGE_AI)btn(controls,"คืน RAM ของ MobileSAM",()->{samCache.clear();status.setText("ล้างผลวิเคราะห์ภาพชั่วคราวแล้ว");});
   btn(controls,"กลับ Creator",this::onBackPressed);
+  layoutWorkspace(getResources().getConfiguration());setContentView(root);
   worker.execute(()->{try{projectStore.cleanup();}catch(Exception ignored){}});
  }
+ private void layoutWorkspace(android.content.res.Configuration c){
+  if(workspace==null)return;boolean wide=StudioLayout.rail(c.screenWidthDp,c.screenHeightDp);workspace.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+  LinearLayout.LayoutParams canvasSize=wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1.2f);
+  if(wide)canvasSize.rightMargin=dp(8);else canvasSize.bottomMargin=dp(8);
+  canvasPane.setLayoutParams(canvasSize);toolsScroll.setLayoutParams(wide?new LinearLayout.LayoutParams(dp(StudioLayout.imageInspectorWidth(c.screenWidthDp)),-1):new LinearLayout.LayoutParams(-1,0,1));
+ }
+ @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);if(canvas!=null){canvas.tap=false;canvas.multi=true;canvas.dragging=false;}layoutWorkspace(c);}
  private void updateProjectLabel(){projectStatus.setText(projectId==null?"โปรเจกต์: ยังไม่ได้บันทึก":"โปรเจกต์: "+projectName+" · เวอร์ชันที่เปิด "+projectRevision+" (บันทึกอีกครั้งเพื่อเก็บการเปลี่ยนแปลง)");}
  private static float[] floats(ArrayList<Float> list){float[] a=new float[list.size()];for(int i=0;i<a.length;i++)a[i]=list.get(i);return a;}
  private static void copyPoints(ArrayList<Float> dest,float[] a){dest.clear();for(float f:a)dest.add(f);}
@@ -352,7 +365,7 @@ public final class ImageCutoutActivity extends Activity {
   CutView(){super(ImageCutoutActivity.this);setContentDescription("พื้นที่เลือกจุดและซูมภาพ");pinch=new ScaleGestureDetector(ImageCutoutActivity.this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){public boolean onScale(ScaleGestureDetector d){viewport.zoomAt(d.getScaleFactor(),d.getFocusX(),d.getFocusY());updateZoom();invalidate();return true;}});pinch.setQuickScaleEnabled(false);}
   void layoutImage(){if(source!=null){viewport.layout(getWidth(),getHeight(),source.getWidth(),source.getHeight());area.set(viewport.left,viewport.top,viewport.left+viewport.width,viewport.top+viewport.height);}}
   void zoomBy(float factor){if(source==null)return;layoutImage();viewport.zoomAt(factor,getWidth()/2f,getHeight()/2f);updateZoom();invalidate();}
-  @Override protected void onDraw(Canvas c){super.onDraw(c);c.drawColor(0xffe4e0eb);Bitmap b=showResult&&result!=null?result:source;if(b==null)return;
+  @Override protected void onDraw(Canvas c){super.onDraw(c);c.drawColor(StudioLayout.RAIL);Bitmap b=showResult&&result!=null?result:source;if(b==null)return;
    layoutImage();float scale=viewport.scale;
    int save=c.save();c.clipRect(area);int step=Math.max(1,dp(12));for(int y=Math.max(0,(int)area.top);y<Math.min(getHeight(),area.bottom);y+=step)for(int x=Math.max(0,(int)area.left);x<Math.min(getWidth(),area.right);x+=step){paint.setColor(((x/step+y/step)&1)==0?0xffffffff:0xffdcd9e3);c.drawRect(x,y,x+step,y+step,paint);}
    paint.setColor(0xffffffff);c.drawBitmap(b,null,area,paint);

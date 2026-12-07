@@ -20,7 +20,7 @@ public final class MeshEditorActivity extends Activity {
  private final ArrayList<Bitmap> textures=new ArrayList<>();
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
- private LinearLayout workspaceBody,inspector,sectionHost,keyformControls;
+ private LinearLayout workspaceBody,inspector,sectionHost,keyformControls,layerPane;private ListView layerList;private TextView layerCount;private Button layerToggle;private boolean layerPaneHidden;private final ArrayList<Integer> layerRows=new ArrayList<>();private ArrayAdapter<String> layerAdapter;
  private ScrollView toolsScroll;private HorizontalScrollView tabsScroll;
  private Stage stage;private TextView status;private Spinner param,endpoint;private String endpointAxis="";
  private EditorWorkspace.Tab activeTab=EditorWorkspace.Tab.LAYERS;
@@ -52,6 +52,12 @@ public final class MeshEditorActivity extends Activity {
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(0xfff6f5f9);
   TextView title=label("Model Editor");title.setTextSize(23);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);root.addView(title);status=label("สร้างจากภาพ PNG โปร่งใส · บันทึกเป็นสำเนา");root.addView(status);
   workspaceBody=new LinearLayout(this);root.addView(workspaceBody,new LinearLayout.LayoutParams(-1,0,1));
+  layerPane=new LinearLayout(this);layerPane.setOrientation(LinearLayout.VERTICAL);layerPane.setPadding(dp(8),dp(8),dp(8),dp(8));StudioStyle.panel(layerPane);workspaceBody.addView(layerPane);
+  layerCount=label("Layers");layerCount.setTypeface(Typeface.DEFAULT,Typeface.BOLD);layerPane.addView(layerCount);
+  layerList=new ListView(this);layerList.setDividerHeight(dp(1));layerList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+  layerAdapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_activated_1,new ArrayList<String>());layerList.setAdapter(layerAdapter);layerPane.addView(layerList,new LinearLayout.LayoutParams(-1,0,1));
+  layerList.setOnItemClickListener((p,v,pos,id)->{if(busy||closed||pos>=layerRows.size())return;int next=layerRows.get(pos);if(next>=0&&next<layers.size()&&next!=selected){stage.cancelDrag();selected=next;rebuild();}});
+  layerPane.addView(btn("ค้นหา / จัดการเลเยอร์",this::layerManager));
   stage=new Stage();workspaceBody.addView(stage);
   inspector=new LinearLayout(this);inspector.setOrientation(LinearLayout.VERTICAL);inspector.setPadding(dp(6),dp(4),dp(6),0);inspector.setBackgroundColor(Color.WHITE);workspaceBody.addView(inspector);
   tabsScroll=new HorizontalScrollView(this);tabsScroll.setHorizontalScrollBarEnabled(false);inspector.addView(tabsScroll,new LinearLayout.LayoutParams(-1,-2));
@@ -62,6 +68,8 @@ public final class MeshEditorActivity extends Activity {
   keyformControls=new LinearLayout(this);keyformControls.setOrientation(LinearLayout.VERTICAL);inspector.addView(keyformControls,new LinearLayout.LayoutParams(-1,-2));
   toolsScroll=new ScrollView(this);toolsScroll.setFillViewport(true);inspector.addView(toolsScroll,new LinearLayout.LayoutParams(-1,0,1));
   sectionHost=new LinearLayout(this);sectionHost.setOrientation(LinearLayout.VERTICAL);toolsScroll.addView(sectionHost,new ScrollView.LayoutParams(-1,-2));
+  layerToggle=btn("ซ่อน Layers",()->{layerPaneHidden=!layerPaneHidden;stage.cancelDrag();applyWorkspaceLayout(getResources().getConfiguration());});
+  root.addView(layerToggle,2,new LinearLayout.LayoutParams(-1,-2));
   applyWorkspaceLayout(getResources().getConfiguration());
   LinearLayout bottom=new LinearLayout(this);bottom.addView(btn("ยกเลิก",this::leave),new LinearLayout.LayoutParams(0,-2,1));Button saveModel=btn("บันทึกเป็นโมเดล",this::saveDialog);StudioStyle.button(saveModel,true);bottom.addView(saveModel,new LinearLayout.LayoutParams(0,-2,1));root.addView(bottom);setContentView(root);
   sourceId=getIntent().getStringExtra("model");rebuild();worker.execute(()->{try{drafts.cleanup();}catch(Exception ignored){}});if(sourceId!=null)loadExisting();
@@ -97,8 +105,11 @@ public final class MeshEditorActivity extends Activity {
   if(workspaceBody==null)return;
   boolean wide=EditorWorkspace.wide(c.screenWidthDp,c.screenHeightDp);
   workspaceBody.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+  boolean three=StudioLayout.threePane(c.screenWidthDp,c.screenHeightDp);boolean show=three&&!layerPaneHidden;layerPane.setVisibility(show?View.VISIBLE:View.GONE);
+  layerToggle.setVisibility(three?View.VISIBLE:View.GONE);layerToggle.setText(layerPaneHidden?"แสดง Layers":"ซ่อน Layers");
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(StudioLayout.layerWidth(c.screenWidthDp)),-1);lp.rightMargin=dp(8);layerPane.setLayoutParams(lp);
   stage.setLayoutParams(wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1.25f));
-  inspector.setLayoutParams(wide?new LinearLayout.LayoutParams(dp(EditorWorkspace.inspectorWidth(c.screenWidthDp)),-1):new LinearLayout.LayoutParams(-1,0,1));
+  LinearLayout.LayoutParams ip=wide?new LinearLayout.LayoutParams(dp(EditorWorkspace.inspectorWidth(c.screenWidthDp)),-1):new LinearLayout.LayoutParams(-1,0,1);if(wide)ip.leftMargin=dp(8);else ip.topMargin=dp(8);inspector.setLayoutParams(ip);
   stage.invalidate();
  }
  @Override public void onConfigurationChanged(android.content.res.Configuration c){
@@ -119,6 +130,11 @@ public final class MeshEditorActivity extends Activity {
   }
   Button chosen=tabButtons.get(activeTab);if(chosen!=null)tabsScroll.post(()->{if(!closed&&tabButtons.get(activeTab)==chosen)tabsScroll.smoothScrollTo(Math.max(0,chosen.getLeft()-dp(8)),0);});
   if(resetScroll)toolsScroll.scrollTo(0,0);
+ }
+ private void refreshLayerPane(){
+  layerRows.clear();layerAdapter.setNotifyOnChange(false);layerAdapter.clear();int chosen=-1;
+  for(int i=layers.size()-1;i>=0;i--){if(i==selected)chosen=layerRows.size();layerRows.add(i);layerAdapter.add((i==selected?"✓ ":"")+layerTitle(layers.get(i)));}
+  layerAdapter.notifyDataSetChanged();layerList.clearChoices();if(chosen>=0)layerList.setItemChecked(chosen,true);layerCount.setText("Layers · "+layers.size());
  }
  private void rebuild(){
   String prev=parameter();double end=at();rebuilding=true;stage.cancelDrag();sectionHost.removeAllViews();sections.clear();keyformControls.removeAllViews();updateDraftStatus();
@@ -160,7 +176,7 @@ public final class MeshEditorActivity extends Activity {
    param=null;endpoint=null;keyformControls.setVisibility(View.GONE);parts.addView(label("เพิ่มอย่างน้อย body, face, eyeL, eyeR และ mouth ก่อนบันทึกเป็นโมเดล"));
    for(LinearLayout g:new LinearLayout[]{mesh,rig,physics,test})g.addView(label("เพิ่มเลเยอร์ใน Layers ก่อน"));
   }
-  rebuilding=false;indexedCache.clear();stage.resetSelection();boolean indexed=false;for(JSONObject l:layers)if(l.has("mesh")){indexed=true;break;}stage.setLayerType(indexed?View.LAYER_TYPE_SOFTWARE:View.LAYER_TYPE_NONE,null);refreshWorkspace(false);stage.invalidate();
+  rebuilding=false;indexedCache.clear();stage.resetSelection();boolean indexed=false;for(JSONObject l:layers)if(l.has("mesh")){indexed=true;break;}stage.setLayerType(indexed?View.LAYER_TYPE_SOFTWARE:View.LAYER_TYPE_NONE,null);refreshWorkspace(false);refreshLayerPane();stage.invalidate();
  }
  private LayerOrganization org(JSONObject l){if(l==null)return DEFAULT_ORG;LayerOrganization o=organization.get(l.optString("id"));return o==null?DEFAULT_ORG:o;}
  private String groupOf(JSONObject l){LayerOrganization o=org(l);return o.group.isEmpty()?l.optString("kind"):o.group;}
@@ -972,7 +988,7 @@ public final class MeshEditorActivity extends Activity {
   private void endDrag(){drag=-1;dragLayer=null;dragBase=dragWeights=null;dragBefore=null;moved=false;}
   void selectionDialog(){cancelDrag();LinearLayout form=new LinearLayout(MeshEditorActivity.this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(16),0,dp(16),0);Spinner choice=spin(new String[]{"ลากจุดเดียว","แตะเลือกหลายจุด","ลากกลุ่มที่เลือก","Soft Selection","Lasso · วาดล้อมจุด"});choice.setSelection(mode);form.addView(choice);TextView hint=label("รัศมี Soft Selection: "+Math.round(radius)+" หน่วย Stage");form.addView(hint);SeekBar slider=new SeekBar(MeshEditorActivity.this);slider.setMax(145);slider.setProgress(Math.round(radius)-5);form.addView(slider);slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int p,boolean user){hint.setText("รัศมี Soft Selection: "+(p+5)+" หน่วย Stage");}});form.addView(label("แตะเลือกหลายจุดก่อนสลับเป็นลากกลุ่ม · Soft Selection เลือกจุดศูนย์กลางแล้วลาก · จุดใกล้ขยับมากกว่าจุดไกล · Lasso วาดล้อมจุดแล้วสลับเป็นลากกลุ่ม"));new AlertDialog.Builder(MeshEditorActivity.this).setTitle("Vertex Selection").setView(form).setNeutralButton("ล้างจุดที่เลือก",(dialog,v)->resetSelection()).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้",(dialog,v)->{mode=choice.getSelectedItemPosition();radius=slider.getProgress()+5;invalidate();}).show();}
   float[] vertices(JSONObject l,boolean active){if(l.has("mesh"))try{IndexedMesh m=indexed(l);return m.positions((float)l.optDouble("x"),(float)l.optDouble("y"),(float)l.optDouble("w"),(float)l.optDouble("h"),active?offsets(l):new float[m.uv.length]);}catch(Exception e){return new float[0];}int g=l.optInt("grid",4);float[] off=active?offsets(l):new float[2*(g+1)*(g+1)],v=new float[off.length];for(int i=0;i<v.length/2;i++){float[] p=RigEditorMath.vertex(g,i,(float)l.optDouble("x"),(float)l.optDouble("y"),(float)l.optDouble("w"),(float)l.optDouble("h"),off);v[2*i]=p[0];v[2*i+1]=p[1];}return v;}
-  @Override protected void onDraw(Canvas c){super.onDraw(c);scale=Math.max(.001f,Math.min(getWidth()/280f,getHeight()/350f));ox=(getWidth()-260*scale)/2;oy=(getHeight()-330*scale)/2;c.drawColor(0xffe6e3ed);c.save();c.translate(ox,oy);c.scale(scale,scale);paint.setColor(Color.WHITE);c.drawRect(0,0,260,330,paint);
+  @Override protected void onDraw(Canvas c){super.onDraw(c);scale=Math.max(.001f,Math.min(getWidth()/280f,getHeight()/350f));ox=(getWidth()-260*scale)/2;oy=(getHeight()-330*scale)/2;c.drawColor(StudioLayout.RAIL);c.save();c.translate(ox,oy);c.scale(scale,scale);paint.setColor(Color.WHITE);c.drawRect(0,0,260,330,paint);
    for(int i=0;i<layers.size();i++){JSONObject l=layers.get(i);if(org(l).hidden)continue;int g=l.optInt("grid",4);float[] v=vertices(l,i==selected);paint.setAlpha(Math.round(255*(float)l.optDouble("opacity",1)));if(l.has("mesh"))drawIndexed(c,l,textures.get(i),v);else c.drawBitmapMesh(textures.get(i),g,g,v,0,null,0,paint);}
    paint.setAlpha(255);JSONObject l=layer();if(l!=null&&(activeTab==EditorWorkspace.Tab.MESH||EditorWorkspace.editKeyforms(activeTab))&&!org(l).hidden&&!org(l).locked){int g=l.optInt("grid",4);float[] v=vertices(l,true);paint.setColor(0xff6545bd);paint.setStrokeWidth(1/scale);if(l.has("mesh")){try{short[] tri=indexed(l).triangles;for(int i=0;i<tri.length;i+=3)for(int j=0;j<3;j++){int a=tri[i+j]*2,b=tri[i+(j+1)%3]*2;c.drawLine(v[a],v[a+1],v[b],v[b+1],paint);}for(int i=0;i<v.length;i+=2)c.drawCircle(v[i],v[i+1],3.5f/scale,paint);}catch(Exception ignored){}}else for(int i=0;i<v.length/2;i++){int col=i%(g+1),row=i/(g+1);if(col<g)c.drawLine(v[2*i],v[2*i+1],v[2*i+2],v[2*i+3],paint);if(row<g)c.drawLine(v[2*i],v[2*i+1],v[2*(i+g+1)],v[2*(i+g+1)+1],paint);c.drawCircle(v[2*i],v[2*i+1],3.5f/scale,paint);}}
    if(l!=null&&EditorWorkspace.editKeyforms(activeTab)&&!org(l).hidden&&!org(l).locked){float[] v=vertices(l,true);paint.setColor(0xffe48b22);for(int i:selectedVertices)if(i>=0&&2*i+1<v.length)c.drawCircle(v[2*i],v[2*i+1],5.5f/scale,paint);if(dragWeights!=null&&mode==3){for(int i=0;i<dragWeights.length&&2*i+1<v.length;i++)if(dragWeights[i]>0){paint.setAlpha(Math.round(70+185*dragWeights[i]));c.drawCircle(v[2*i],v[2*i+1],(3+3*dragWeights[i])/scale,paint);}paint.setAlpha(255);}if(showVertexIds){paint.setTextSize(10/scale);paint.setColor(0xff252039);for(int i=0;i<v.length/2;i++)c.drawText(Integer.toString(i),v[2*i]+4/scale,v[2*i+1]-4/scale,paint);}}if(lassoActive&&lassoPath.size()>=4){paint.setColor(0xffe48b22);paint.setStrokeWidth(1.5f/scale);for(int i=2;i<lassoPath.size();i+=2)c.drawLine(lassoPath.get(i-2),lassoPath.get(i-1),lassoPath.get(i),lassoPath.get(i+1),paint);}c.restore();
