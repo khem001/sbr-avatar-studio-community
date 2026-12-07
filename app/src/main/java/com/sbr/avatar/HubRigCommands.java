@@ -4,12 +4,13 @@ import java.util.*;
 import org.json.*;
 /** Explicit ChatGPT-authored rig changes using shared editor math and schema. */
 final class HubRigCommands {
- static boolean allowed(String type){return Arrays.asList("mesh.indexed","mesh.refine","keyform.vertices","keyform.affine","keyform.translate","keyform.clear","mesh.uv","mesh.insert","mesh.remove_interior","keyform.lasso_translate","keyform.pair_set","keyform.pair_clear").contains(type);}
+ static boolean allowed(String type){return Arrays.asList("mesh.indexed","mesh.refine","keyform.vertices","keyform.affine","keyform.translate","keyform.clear","mesh.uv","mesh.insert","mesh.remove_interior","keyform.lasso_translate","keyform.pair_set","keyform.pair_clear","keyform.insert").contains(type);}
  private static double num(JSONObject a,String key,double min,double max)throws Exception{Object o=a.get(key);if(!(o instanceof Number))throw new IOException("Numeric field");double x=((Number)o).doubleValue();if(!Double.isFinite(x)||x<min||x>max)throw new IOException("Numeric range");return x;}
  private static String parameter(JSONObject o)throws Exception{return HubLocalCommands.string(o,"param",40);}
  private static double endpoint(JSONObject o)throws Exception{double at=num(o,"at",-1,1);if(at==0)throw new IOException("Neutral stays zero");return at;}
  static void apply(JSONObject layer,JSONObject o,String type)throws Exception{
   switch(type){
+   case "keyform.insert":{HubLocalCommands.keys(o,"type","layer_id","param","at");KeyformSheet.insert(layer,parameter(o),endpoint(o));break;}
    case "keyform.pair_clear":HubLocalCommands.keys(o,"type","layer_id");layer.remove("pairKeyform");break;
    case "keyform.pair_set":{HubLocalCommands.keys(o,"type","layer_id","a","b","x","y","vertices");String a=HubLocalCommands.string(o,"a",40),b=HubLocalCommands.string(o,"b",40);int x=PairKeyform.sign(o.get("x")),y=PairKeyform.sign(o.get("y"));JSONArray vertices=o.getJSONArray("vertices");int count=RigKeyforms.vertexCount(layer);if(vertices.length()<1||vertices.length()>count)throw new IOException("Pair vertex count");Set<Integer> seen=new HashSet<>();for(int z=0;z<vertices.length();z++){JSONObject v=vertices.getJSONObject(z);HubLocalCommands.keys(v,"index","dx","dy");int index=(int)HubDraftCommands.integer(v,"index",0,count-1);if(!seen.add(index))throw new IOException("Duplicate vertex");PairKeyform.setVertex(layer,a,b,x,y,index,num(v,"dx",-40,40),num(v,"dy",-40,40));}break;}
    case "mesh.indexed":HubLocalCommands.keys(o,"type","layer_id");RigKeyforms.indexed(layer);break;

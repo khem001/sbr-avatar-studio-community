@@ -8,7 +8,7 @@ import org.json.*;
 /** Existing RigDraftArchive + MeshPack, not a second renderer. No destructive file operations. */
 final class HubDraftCommands {
  static final String CAPABILITY="sbr-avatar-creator/1";
- private static final Set<String> OPS=new HashSet<>(Arrays.asList("asset.append","asset.status","asset.release","draft.create_asset","draft.create","draft.create_image","draft.get","draft.layer","draft.mesh_inspect","draft.pose_inspect","draft.texture","draft.graph","draft.preview","draft.preview_read","draft.validate","draft.publish","draft.patch","draft.restore","draft.export"));
+ private static final Set<String> OPS=new HashSet<>(Arrays.asList("asset.append","asset.status","asset.release","draft.create_asset","draft.create","draft.create_image","draft.get","draft.layer","draft.mesh_inspect","draft.pose_inspect","draft.quality_inspect","draft.texture","draft.graph","draft.preview","draft.preview_read","draft.validate","draft.publish","draft.patch","draft.restore","draft.export"));
  private static final Set<String> LAYER_FIELDS=new HashSet<>(Arrays.asList("kind","x","y","w","h","opacity","mask","reverseMask","blend","physics","deformer","grid","mesh","keyforms"));
  static boolean allowed(String op){return OPS.contains(op);}
  private static String str(JSONObject a,String k,int n)throws Exception{return HubLocalCommands.string(a,k,n);}
@@ -27,6 +27,7 @@ final class HubDraftCommands {
    case "draft.create_image":keys(a,"image_project_id","image_revision","entry","name","layer_id","kind");String image=str(a,"image_project_id",36);if(!image.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))throw new IOException("Image project ID");integer(a,"image_revision",1,Long.MAX_VALUE);String entry=str(a,"entry",30);if(!Arrays.asList("source","original","result").contains(entry))throw new IOException("Image entry");str(a,"name",80);layerId(a,"layer_id");str(a,"kind",20);return;
    case "draft.get":keys(a,"project_id","revision","offset");integer(a,"offset",0,320);break;
    case "draft.pose_inspect":keys(a,"project_id","revision","layer_id","poses");layerId(a,"layer_id");if(a.get("poses")!=JSONObject.NULL)MeshPoseInspector.validatePoses(a.getJSONArray("poses"));break;
+   case "draft.quality_inspect":keys(a,"project_id","revision","offset");integer(a,"offset",0,ModelQualityInspector.MAX_DETAILS);break;
    case "draft.mesh_inspect":keys(a,"project_id","revision","layer_id");layerId(a,"layer_id");break;
    case "draft.layer":keys(a,"project_id","revision","layer_id","offset");layerId(a,"layer_id");integer(a,"offset",0,MeshPack.MAX);break;
    case "draft.texture":keys(a,"project_id","revision","layer_id","offset");layerId(a,"layer_id");integer(a,"offset",0,MeshPack.MAX);break;
@@ -65,6 +66,15 @@ final class HubDraftCommands {
   JSONObject data=new JSONObject(MeshPack.validateDraft(mesh));JSONArray list=data.getJSONArray("layers");
   for(int n=0;n<ops.length();n++){JSONObject o=ops.getJSONObject(n);String type=str(o,"type",40);
    switch(type){
+    case "rig.smart_setup":case "physics.group_set":{
+     if(ops.length()!=1)throw new IOException("Whole-draft operation must be standalone");
+     // Direct pure patch tests may omit transport; real execution must have an active grant.
+     if(models!=null&&!permitted.getAsBoolean())throw new IOException("Creator permission");
+     Set<String> locked=new HashSet<>();for(int i=0;i<list.length();i++){String layer=list.getJSONObject(i).getString("id");JSONObject org=m.optJSONObject("organization");JSONArray entry=org==null?null:org.optJSONArray(layer);if(entry!=null&&entry.getBoolean(3))locked.add(layer);}
+     if(type.equals("rig.smart_setup")){keys(o,"type");data=SmartRigPlanner.plan(data.toString(),locked,()->models!=null&&!permitted.getAsBoolean()).model;}
+     else{keys(o,"type","layer_id","stiffness","damping","weight");data=new JSONObject(PhysicsGroupEdit.prepare(data.toString(),layerId(o,"layer_id"),locked,HubCreatorAssist.number(o,"stiffness",20,180),HubCreatorAssist.number(o,"damping",4,25),HubCreatorAssist.number(o,"weight",0,2)));}
+     if(models!=null&&!permitted.getAsBoolean())throw new IOException("Creator permission");list=data.getJSONArray("layers");break;
+    }
     case "keyform.mirror":case "keyform.pair_mirror":{
      boolean pair=type.equals("keyform.pair_mirror");if(pair)keys(o,"type","source_layer_id","layer_id","a","b","x","y","target_x","target_y","replace");else keys(o,"type","source_layer_id","layer_id","source_param","source_at","target_param","target_at","replace");String id=layerId(o,"layer_id"),sourceId=layerId(o,"source_layer_id");unlocked(m,id);Object flag=o.get("replace");if(!(flag instanceof Boolean))throw new IOException("Replace flag");JSONObject source=list.getJSONObject(index(list,sourceId)),target=list.getJSONObject(index(list,id));
      if(pair){RigMirror.transferPair(source,target,str(o,"a",40),str(o,"b",40),PairKeyform.sign(o.get("x")),PairKeyform.sign(o.get("y")),PairKeyform.sign(o.get("target_x")),PairKeyform.sign(o.get("target_y")),(Boolean)flag);data.put("version",15);}else RigMirror.transfer(source,target,str(o,"source_param",40),RigMirror.endpoint(o,"source_at"),str(o,"target_param",40),RigMirror.endpoint(o,"target_at"),(Boolean)flag);break;
@@ -137,6 +147,7 @@ final class HubDraftCommands {
     for(int i=offset;i<end;i++){JSONObject layer=list.getJSONObject(i),v=new JSONObject().put("id",layer.getString("id")).put("kind",layer.getString("kind")).put("index",i);for(String k:Arrays.asList("x","y","w","h","opacity","mask","blend","grid","deformer","physics"))if(layer.has(k))v.put(k,layer.get(k));if(org!=null&&org.has(layer.getString("id")))v.put("organization",org.get(layer.getString("id")));out.put(v);}
     return receipt(row,mesh).put("name",m.getString("name")).put("mesh_version",model.getInt("version")).put("layer_count",list.length()).put("next_offset",end).put("layers",out);
    }
+   case "draft.quality_inspect":return HubCreatorAssist.quality(mesh,(int)integer(a,"offset",0,ModelQualityInspector.MAX_DETAILS),permitted).put("project_id",id).put("revision",revision).put("normalized_sha256",MeshRevision.hash(mesh));
    case "draft.pose_inspect":return MeshPoseInspector.inspect(list.getJSONObject(index(list,layerId(a,"layer_id"))),model.optJSONArray("parameters"),a.isNull("poses")?null:a.getJSONArray("poses"),permitted).put("project_id",id).put("revision",revision).put("layer_id",layerId(a,"layer_id"));
    case "draft.mesh_inspect":return MeshPrecision.inspect(list.getJSONObject(index(list,layerId(a,"layer_id")))).put("project_id",id).put("revision",revision).put("layer_id",layerId(a,"layer_id"));
    case "draft.layer":case "draft.texture":{
