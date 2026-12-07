@@ -33,7 +33,7 @@ public final class ImageCutoutActivity extends Activity {
  private LinearLayout page,controls,workspace,canvasPane;private ScrollView toolsScroll;private CutView canvas;private TextView status,layerStatus,featherLabel;
  private Spinner kind;private CheckBox invert;private SeekBar feather;private Button cancel;private boolean showResult;
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
- private boolean idle(){if(busy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){status.setText("หยุด Studio หรืองานที่กำลังทำก่อน");return false;}return true;}
+ private boolean idle(){if(busy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){status.setText("หยุด Studio หรืองานที่กำลังทำก่อน");return false;}return true;}
  private TextView label(LinearLayout l,String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xff292638);v.setPadding(0,dp(5),0,dp(5));l.addView(v);return v;}
  private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->{if(idle())r.run();});l.addView(b);StudioStyle.sectionButton(b,false);return b;}
  private void setEnabledTree(View v,boolean enabled){v.setEnabled(enabled);if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)setEnabledTree(g.getChildAt(i),enabled);}}
@@ -42,7 +42,7 @@ public final class ImageCutoutActivity extends Activity {
  private void showStage(int n){if(stages==null)return;for(int i=0;i<stages.length;i++)stages[i].setVisibility(i==n?View.VISIBLE:View.GONE);}
  private void updateZoom(){if(zoomLabel!=null)zoomLabel.setText(String.format(Locale.US,"%.1f×",viewport.zoom));}
  private void resetZoom(){viewport.reset();updateZoom();if(canvas!=null)canvas.invalidate();}
- @Override public void onCreate(Bundle state){super.onCreate(state);if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
+ @Override public void onCreate(Bundle state){super.onCreate(state);if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
   projectStore=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
   work=new File(getCacheDir(),"cutout-"+UUID.randomUUID());if(!work.mkdir()){finish();return;}
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(StudioLayout.BG);

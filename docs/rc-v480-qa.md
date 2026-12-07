@@ -1,0 +1,9 @@
+# V4.8.0-rc.1 — source candidate, not device-certified release
+Source hardening: block editor entry while Connect running; preserve catalog query/filter/sort on recreation; return to originating tab when no model published; enable and highlight actual expression controls only when preview ready; independent visual capture generations prevent old callback clearing a newer capture; thermal retry; explicit cancel generation for SAF MP4 copying; commit visual before pruning; favorites tab independent of stale type filter. No engine or protocol replacement. Partial destination files are possible if document provider copy is cancelled; UI tells user to check. The local editor entry check is not a cross-process transaction lock.
+## Acceptance checklist (pending physical device)
+- Xiaomi Pad 7 Pro: landscape and portrait, touch targets, sidebars, scrolling, Thai labels, compare three reference images; confirm layer thumbnails, project and favorite filtering, real inspector and expression response.
+- Import valid mesh, PNGTuber and SVG, open retained image/rig drafts, edit/export and restore; verify legacy mask data; confirm rights flow.
+- Live Creator with paired private Hub: actual permission changes, reconnect and FCM, stop, revision isolation, visual opt-in, 24 frames, cancellation and resource release.
+- Replay: retained archive fallback, saved frames, actual H.264 export and cancelled SAF destination, thermal stress, low storage.
+- Tracking and recording/voice: check camera/mic release, frame pacing, RAM and temperatures under real workload. No claimed numbers without measurement.
+- Remaining reference gaps: Mesh expression thumbnails (pose tests work), full inline authored mesh mutation (Model Editor is separate), no trash restore, no continuous drawing video, no global theme toggle. No APK requested or published. CI result and device QA must be checked before final release.

@@ -19,7 +19,7 @@ final class LiveRevisionWorkspace {
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final Handler main=new Handler(Looper.getMainLooper());
  private LiveRevisionRef wanted,loaded;private Data data;private boolean busy,closed,paused,poseVisible;private int page;
- private volatile boolean recordEnabled;private volatile long recordEpoch;private LiveRevisionRef captured;private boolean recording;private long captureDeadline;
+ private volatile boolean recordEnabled;private volatile long recordEpoch;private long activeCapture;private LiveRevisionRef captured;private boolean recording;private long captureDeadline;
  private WebView web;private long started;
  private static final class Layer {
   String id,name,kind,group;boolean hidden,locked,requested;Bitmap thumb;
@@ -34,7 +34,7 @@ final class LiveRevisionWorkspace {
   layerSearch=new EditText(a);layerSearch.setSingleLine(true);layerSearch.setTextSize(13);layerSearch.setTextColor(StudioLayout.DARK_TEXT);layerSearch.setHintTextColor(StudioLayout.DARK_MUTED);layerSearch.setHint("ค้นหาเลเยอร์ / กลุ่ม");layerSearch.setBackground(StudioStyle.shape(a,StudioLayout.DARK_BG,8,StudioLayout.DARK_LINE));layerSearch.setPadding(dp(8),dp(6),dp(8),dp(6));layerPanel.addView(layerSearch);
   notice=text("รอคำสั่งสร้างหรือบันทึก Draft จริง",12);layerPanel.addView(notice);
   recordHistory=new CheckBox(a);recordHistory.setText("เก็บประวัติภาพ Revision");recordHistory.setTextColor(0xffeee5fb);layerPanel.addView(recordHistory);historyStatus=text("ปิด · เก็บเฉพาะภาพที่เรนเดอร์จริงเมื่อเปิดใช้งาน",11);layerPanel.addView(historyStatus);
-  recordHistory.setOnCheckedChangeListener((button,on)->{recordEnabled=on;recordEpoch++;historyStatus.setText(on?"เปิด · สูงสุด 24 ภาพต่อโปรเจกต์":"ปิดการเก็บภาพใหม่");if(on&&web!=null){captured=null;main.post(probe);}});
+  recordHistory.setOnCheckedChangeListener((button,on)->{recordEnabled=on;recordEpoch++;activeCapture=0;recording=false;historyStatus.setText(on?"เปิด · สูงสุด 24 ภาพต่อโปรเจกต์":"ปิดการเก็บภาพใหม่");if(on&&web!=null){captured=null;main.post(probe);}});
   ScrollView scroll=new ScrollView(a);rows=new LinearLayout(a);rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);layerPanel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout buttons=new LinearLayout(a);prev=new Button(a);next=new Button(a);prev.setText("‹");next.setText("›");prev.setContentDescription("เลเยอร์หน้าก่อน");next.setContentDescription("เลเยอร์หน้าถัดไป");StudioStyle.darkButton(prev,false);StudioStyle.darkButton(next,false);buttons.addView(prev,new LinearLayout.LayoutParams(0,-2,1));buttons.addView(next,new LinearLayout.LayoutParams(0,-2,1));layerPanel.addView(buttons);
   prev.setOnClickListener(v->{if(page>0){page--;drawRows();}});next.setOnClickListener(v->{if((page+1)*PAGE<filtered().size()){page++;drawRows();}});layerSearch.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){page=0;drawRows();}public void afterTextChanged(android.text.Editable e){}});drawRows();
@@ -89,7 +89,7 @@ final class LiveRevisionWorkspace {
  }
  private void showWeb(){
   if(closed||paused||poseVisible||data==null||web!=null||data.html==null)return;
-  PowerManager pm=activity.getSystemService(PowerManager.class);if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE){notice.setText("พัก Renderer · อุณหภูมิสูง");data.html=null;return;}
+  PowerManager pm=activity.getSystemService(PowerManager.class);if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE){notice.setText("พัก Renderer · อุณหภูมิสูง");return;}
   try{web=RendererHost.create(activity);web.setWebViewClient(new WebViewClient(){@Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==web)failRender();return true;}});canvas.addView(web,1,new FrameLayout.LayoutParams(-1,-1));started=SystemClock.elapsedRealtime();RendererHost.load(web,"https://sbr.invalid/connect-preview?fps=15&dpr=1&frame=full&physics=0",data.html);main.postDelayed(probe,300);}catch(Exception|OutOfMemoryError e){failRender();}
  }
  private final Runnable probe=new Runnable(){public void run(){
@@ -105,14 +105,14 @@ final class LiveRevisionWorkspace {
   if(!recordEnabled||recording||loaded==null||captured==loaded||data==null||poseVisible)return;
   PowerManager pm=activity.getSystemService(PowerManager.class);if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE){historyStatus.setText("พักเก็บภาพ · อุณหภูมิสูง");return;}
   LiveRevisionRef ref=loaded;long ticket=recordEpoch;if(!captureAllowed(ref,ticket))return;
-  captured=ref;recording=true;captureDeadline=SystemClock.elapsedRealtime()+10000;historyStatus.setText("กำลังเก็บภาพ R"+ref.revision);
-  target.evaluateJavascript(data.command,ack->{if(target!=web){recording=false;return;}if(!"true".equals(ack)){recording=false;historyStatus.setText("เก็บภาพไม่สำเร็จ");return;}readCapture(target,ref,ticket);});
+  captured=ref;recording=true;activeCapture=ticket;captureDeadline=SystemClock.elapsedRealtime()+10000;historyStatus.setText("กำลังเก็บภาพ R"+ref.revision);
+  target.evaluateJavascript(data.command,ack->{if(target!=web||activeCapture!=ticket||!captureAllowed(ref,ticket))return;if(!"true".equals(ack)){recording=false;historyStatus.setText("เก็บภาพไม่สำเร็จ");return;}readCapture(target,ref,ticket);});
  }
  private void readCapture(WebView target,LiveRevisionRef ref,long ticket){
-  if(target!=web||closed||paused||poseVisible||!captureAllowed(ref,ticket)||SystemClock.elapsedRealtime()>captureDeadline){recording=false;return;}
+  if(target!=web||activeCapture!=ticket)return;if(closed||paused||poseVisible||!captureAllowed(ref,ticket)||SystemClock.elapsedRealtime()>captureDeadline){recording=false;historyStatus.setText("หยุดเก็บภาพ Revision");return;}
   PowerManager pm=activity.getSystemService(PowerManager.class);if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE){recording=false;historyStatus.setText("พักเก็บภาพ · อุณหภูมิสูง");return;}
   target.evaluateJavascript("window.sbrCaptureResult||null",value->{
-   if(target!=web||!captureAllowed(ref,ticket)){recording=false;return;}
+   if(target!=web||activeCapture!=ticket||!captureAllowed(ref,ticket))return;
    if(value==null||"null".equals(value)){main.postDelayed(()->readCapture(target,ref,ticket),200);return;}
    if(value.length()>PngLayer.PREFIX.length()+((PngLayer.MAX_BYTES+2)/3)*4+16){recording=false;historyStatus.setText("ภาพประวัติเกินขนาด");return;}
    worker.execute(()->{boolean saved=false;try{
@@ -121,11 +121,11 @@ final class LiveRevisionWorkspace {
     CreatorProjectStore store=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
     saved=store.saveVisual(ref.project,ref.revision,small,()->captureAllowed(ref,ticket));
    }catch(Exception|OutOfMemoryError ignored){}final boolean ok=saved;
-   main.post(()->{recording=false;if(!closed&&recordEpoch==ticket&&loaded==ref){historyStatus.setText(ok?"เก็บภาพ R"+ref.revision+" แล้ว":"ไม่เก็บภาพ · Revision เปลี่ยนหรือเกินขอบเขต");}if(!closed&&web!=null)main.post(probe);});});
+   main.post(()->{if(activeCapture!=ticket)return;recording=false;if(!closed&&recordEpoch==ticket&&loaded==ref){historyStatus.setText(ok?"เก็บภาพ R"+ref.revision+" แล้ว":"ไม่เก็บภาพ · Revision เปลี่ยนหรือเกินขอบเขต");}if(!closed&&web!=null)main.post(probe);});});
   });
  }
  private void failRender(){destroyWeb();if(data!=null)data.html=null;notice.setText("Renderer ไม่พร้อม · ยังดูเลเยอร์จริงได้");}
- private void destroyWeb(){recording=false;main.removeCallbacks(probe);WebView old=web;web=null;RendererHost.release(old);}
+ private void destroyWeb(){recordEpoch++;activeCapture=0;recording=false;main.removeCallbacks(probe);WebView old=web;web=null;RendererHost.release(old);}
  void pause(){paused=true;recordEpoch++;recordHistory.setChecked(false);destroyWeb();wanted=null;loaded=null;clearData();page=0;drawRows();}
  void resume(){paused=false;}
  void close(){closed=true;pause();worker.shutdownNow();}

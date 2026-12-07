@@ -16,8 +16,8 @@ import org.json.JSONObject;
 public final class ReplayActivity extends Activity {
  private static final int SAVE_MP4=93;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
- private volatile boolean visible,closed;private volatile long epoch;
- private boolean busy,choosingFile;private File prepared;
+ private volatile boolean visible,closed;private volatile long epoch,copyEpoch;
+ private boolean busy,choosingFile,copying;private File prepared;
  private CreatorProjectStore store;private HubPosePreview renderer;
  private TextView title,state;private ImageView image;private Bitmap displayed;private Button choose,prev,next,play,export,cancel,clearHistory;
  private String requestedProject,project="";private long[] revisions=new long[0];private int selected;
@@ -35,7 +35,7 @@ public final class ReplayActivity extends Activity {
   FrameLayout host=new FrameLayout(this);host.setVisibility(View.GONE);int w=Math.min(480,getResources().getDisplayMetrics().widthPixels),h=Math.min(640,getResources().getDisplayMetrics().heightPixels/2);FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(w,h,Gravity.CENTER);canvas.addView(host,hp);renderer=new HubPosePreview(this,host);
   LinearLayout nav=new LinearLayout(this);prev=button("ก่อนหน้า",()->showRevision(selected-1));next=button("ถัดไป",()->showRevision(selected+1));play=button("เล่นย้อนหลัง",this::play);for(Button v:new Button[]{prev,next,play})nav.addView(v,new LinearLayout.LayoutParams(0,-2,1));root.addView(nav);
   clearHistory=button("ล้างเฉพาะภาพประวัติ",this::confirmClearHistory);root.addView(clearHistory);
-  export=button("ส่งออก Time-lapse MP4",this::exportVideo);StudioStyle.button(export,true);root.addView(export);cancel=button("ยกเลิกงาน",()->{epoch++;state.setText("กำลังหยุดงาน…");});root.addView(cancel);
+  export=button("ส่งออก Time-lapse MP4",this::exportVideo);StudioStyle.button(export,true);root.addView(export);cancel=button("ยกเลิกงาน",()->{epoch++;copyEpoch++;state.setText("กำลังหยุดงาน…");});root.addView(cancel);
   Button back=button("กลับ",this::finish);root.addView(back);setContentView(root);controls();
  }
  private TextView label(String s,int size){TextView t=new TextView(this);t.setTextColor(0xffeee5fb);t.setTextSize(size);t.setText(s);t.setPadding(0,dp(3),0,dp(3));return t;}
@@ -43,7 +43,7 @@ public final class ReplayActivity extends Activity {
  private void controls(){if(choose==null)return;boolean ready=!busy&&!choosingFile&&visible&&idle();choose.setEnabled(ready);prev.setEnabled(ready&&selected>0);next.setEnabled(ready&&selected+1<revisions.length);play.setEnabled(ready&&revisions.length>=2);export.setEnabled(ready&&revisions.length>=2);cancel.setEnabled(busy&&!choosingFile);clearHistory.setEnabled(ready&&!project.isEmpty());}
  @Override protected void onResume(){super.onResume();visible=true;if(renderer!=null)renderer.attachLocal();controls();if(ProjectSelection.valid(requestedProject)){String id=requestedProject;requestedProject=null;loadProject(id);}}
  @Override protected void onPause(){visible=false;epoch++;if(renderer!=null)renderer.detach();super.onPause();}
- @Override protected void onDestroy(){closed=true;visible=false;epoch++;if(renderer!=null)renderer.detach();worker.shutdownNow();replaceImage(null);if(prepared!=null)prepared.delete();super.onDestroy();}
+ @Override protected void onDestroy(){closed=true;visible=false;epoch++;copyEpoch++;if(renderer!=null)renderer.detach();worker.shutdownNow();replaceImage(null);if(prepared!=null)prepared.delete();super.onDestroy();}
  private long begin(String message){busy=true;long t=++epoch;state.setText(message);controls();return t;}
  private void finishJob(long ticket,String message){runOnUiThread(()->{if(closed)return;busy=false;if(epoch==ticket)state.setText(message);else state.setText("หยุดงานแล้ว");controls();});}
  private void chooseProject(){
@@ -84,6 +84,6 @@ public final class ReplayActivity extends Activity {
   }catch(Exception|OutOfMemoryError e){if(file!=null)file.delete();finishJob(t,"ส่งออกไม่สำเร็จ · ตรวจ Renderer, AVC encoder และพื้นที่ว่าง");}});
  }
  @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req!=SAVE_MP4)return;choosingFile=false;File file=prepared;prepared=null;if(file==null){controls();return;}if(result!=RESULT_OK||data==null||data.getData()==null){file.delete();state.setText("ยกเลิกบันทึก MP4");controls();return;}
-  Uri dest=data.getData();busy=true;state.setText("บันทึก MP4");controls();worker.execute(()->{boolean ok=false;try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(dest,"wt")){if(out==null)throw new IOException("Output unavailable");byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){if(closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");out.write(buffer,0,n);}out.flush();ok=true;}catch(Exception e){}finally{file.delete();}final boolean saved=ok;runOnUiThread(()->{if(!closed){busy=false;state.setText(saved?"บันทึก Time-lapse MP4 สำเร็จ":"บันทึกไม่สำเร็จ · ตรวจไฟล์ปลายทาง");controls();}});});
+  Uri dest=data.getData();busy=true;copying=true;long ticket=++copyEpoch;state.setText("บันทึก MP4");controls();worker.execute(()->{boolean ok=false;try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(dest,"wt")){if(out==null)throw new IOException("Output unavailable");byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){if(!ReplayCopyGate.allowed(closed,ticket,copyEpoch,Thread.currentThread().isInterrupted()))throw new InterruptedIOException("Cancelled");out.write(buffer,0,n);}out.flush();ok=ReplayCopyGate.allowed(closed,ticket,copyEpoch,Thread.currentThread().isInterrupted());}catch(Exception e){}finally{file.delete();}final boolean saved=ok;runOnUiThread(()->{if(!closed){busy=false;copying=false;state.setText(saved&&ticket==copyEpoch?"บันทึก Time-lapse MP4 สำเร็จ":"หยุดหรือบันทึกไม่สำเร็จ · ไฟล์ปลายทางอาจไม่สมบูรณ์");controls();}});});
  }
 }

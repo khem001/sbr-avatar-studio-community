@@ -103,8 +103,10 @@ final class CreatorProjectStore {
    try(FileOutputStream out=new FileOutputStream(stage)){out.write(png);out.getFD().sync();}
    if(!allowed.getAsBoolean())return false;
    File[] existing=visualFiles(d);Arrays.sort(existing,Comparator.comparingLong(CreatorProjectStore::visualNumber));int count=0;for(File file:existing)if(!file.equals(dest))count++;
+   // Commit new data before pruning old derived history, like editable revisions.
+   Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
    for(File old:existing)if(count>=VISUAL_KEEP&&!old.equals(dest)){Files.deleteIfExists(old.toPath());count--;}
-   Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);return true;
+   return true;
   }finally{stage.delete();}
  }}
  void clearVisual(String id)throws IOException{synchronized(LOCK){for(File f:visualFiles(dir(id)))Files.deleteIfExists(f.toPath());}}

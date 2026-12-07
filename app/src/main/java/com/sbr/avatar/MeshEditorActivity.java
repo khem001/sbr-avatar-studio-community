@@ -47,7 +47,7 @@ public final class MeshEditorActivity extends Activity {
  private Button btn(String s,Runnable action){Button b=new Button(this);b.setText(s);StudioStyle.button(b,false);b.setOnClickListener(v->{if(!busy)action.run();});return b;}
  private Spinner spin(String[] a){Spinner s=new Spinner(this);ArrayAdapter<String> ad=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,a);s.setAdapter(ad);return s;}
  @Override public void onCreate(Bundle state){
-  super.onCreate(state);if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
+  super.onCreate(state);if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
   drafts=new CreatorProjectStore(new File(getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(0xfff6f5f9);
   TextView title=label("Model Editor");title.setTextSize(23);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);root.addView(title);status=label("สร้างจากภาพ PNG โปร่งใส · บันทึกเป็นสำเนา");root.addView(status);

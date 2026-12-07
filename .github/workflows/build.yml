@@ -151,6 +151,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.WorkspaceDesignTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StudioProperties.java tests/StudioPropertiesTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.StudioPropertiesTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ReplayCopyGate.java tests/ReplayCopyGateTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ReplayCopyGateTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LiveCreatorJournal.java tests/LiveCreatorJournalTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.LiveCreatorJournalTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LiveRevisionRef.java tests/LiveRevisionRefTest.java
