@@ -2,9 +2,10 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.8.0-rc.1 source release candidate — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
+**V4.8.0-rc.2 source release candidate — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
+- RC.2: explicit real Mesh expression gallery with shared pose presets, one capture renderer at a time, main preview suspended, and selected-layer navigation to Model Editor. See [RC.2 notes](docs/rc-v480-expression-gallery.md).
 - RC.1: release-candidate hardening of editor access during Connect, expression selection, library state restoration, visual capture cancellation and replay SAF copy. See [release checklist](docs/rc-v480-qa.md).
 - Beta.6: native Studio inspector with actual Mesh layer details and thumbnails, live display zoom/frame/position controls, recent stored revision images, project-targeted Replay and actual PNGTuber source expression images. See [Studio inspector notes](docs/ui-refresh-v480-beta6.md).
 - Beta.5: reference-aligned light Library and Studio, dark Live Creator; expanded real navigation, library tabs and overview/recent projects, working editor-mode shortcuts, neutral/blink/jaw/smile/turn test inputs, dark searchable grouped layer monitor. See [reference UI scope](docs/ui-refresh-v480-beta5.md).
