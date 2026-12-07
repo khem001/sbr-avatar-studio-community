@@ -1,0 +1,6 @@
+# Live Creator Monitor — V4.8.0-alpha.3
+Source alpha, based on the dark Live Creator reference. Creator > Live Creator Monitor opens Connect in monitor mode. Wide displays put the existing Pose Preview host beside current command and journal; compact displays stack them. Canvas waits for actual supported preview commands. Settings stay in Connect, preserving the existing preview lifecycle.
+
+Queue records validated lease received, execution or cache reuse, local result, Hub acknowledgement and unconfirmed completion on early exit. Acknowledgement means Hub received result, not operation success. No invented percentages, plans, layers, or intermediate visual frames. Journal holds 60 events in process memory, cleared on new session, pairing change or read revocation. No payload, request IDs, tokens, images or raw errors. Local UI refresh reuses existing timer; no extra network polling. Stop Connect is not transactional cancellation or rollback.
+
+Community default is offline; private Hub configuration and existing grants are required for live traffic. No protocol, FCM, renderer, storage or publication changes. No APK distribution or private deployment. Next: revision-backed canvas, layer thumbnails, visual review, replay/export. Real tablet validation and CI are separate.

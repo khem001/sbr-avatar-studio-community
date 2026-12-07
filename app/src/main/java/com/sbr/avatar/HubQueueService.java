@@ -14,6 +14,10 @@ public final class HubQueueService extends Service {
  static volatile boolean running=false;
  private static volatile HubQueueService active;
  static void signal(){HubQueueService service=active;if(service!=null)service.wake();}
+ private final LiveCreatorJournal journal=new LiveCreatorJournal();
+ private static volatile LiveCreatorJournal visibleJournal=new LiveCreatorJournal();
+ static LiveCreatorJournal.Snapshot monitorSnapshot(){return visibleJournal.snapshot();}
+ static void clearMonitor(){visibleJournal.clear();}
  static volatile String status="Connect ปิดอยู่";
  private static final int NOTIFICATION=31;
  private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
@@ -44,7 +48,7 @@ public final class HubQueueService extends Service {
   credentials=new HubCredentials(this);status="กำลังตรวจสิทธิ์และ Hub";
   try{startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}catch(Exception e){end("เริ่ม Connect ไม่สำเร็จ");return START_NOT_STICKY;}
   if(!credentials.readGranted()){end("ยังไม่ได้อนุญาตสิทธิ์อ่าน");return START_NOT_STICKY;}
-  running=true;active=this;wake();return START_NOT_STICKY;
+  visibleJournal=journal;running=true;active=this;wake();return START_NOT_STICKY;
  }
  private boolean permitted(){return !stopped&&credentials!=null&&credentials.readGranted();}
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
@@ -62,7 +66,7 @@ public final class HubQueueService extends Service {
  private void runCycle(long epoch){
   synchronized(this){if(stopped||epoch!=scheduleEpoch)return;scheduled=null;inFlight=true;}
   long delay=HubWakePolicy.WAIT;
-  try{delay=cycle();}finally{synchronized(this){inFlight=false;if(wakePending){wakePending=false;delay=delay<0?2:Math.min(delay,2);}schedule(delay);}}
+  try{delay=cycle();}finally{journal.interrupt(System.currentTimeMillis());if(stopped&&credentials!=null&&!credentials.readGranted())journal.clear();synchronized(this){inFlight=false;if(wakePending){wakePending=false;delay=delay<0?2:Math.min(delay,2);}schedule(delay);}}
  }
  private long cycle(){
   if(!permitted()){end("Connect ปิด · สิทธิ์ถูกยกเลิก");return HubWakePolicy.WAIT;}
@@ -77,7 +81,7 @@ public final class HubQueueService extends Service {
     JSONObject health=HubTransport.health(credential);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
-    if(!id.equals(installation)){registeredToken="";replay.clear();previewCache.clear();}
+    if(!id.equals(installation)){registeredToken="";replay.clear();previewCache.clear();journal.clear();}
     installation=id;pushSupported=HubWakePolicy.supported(health);creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
    }
    if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported){end("Hub ยังไม่รองรับ Creator scope · ปิดสิทธิ์ Creator เพื่อใช้โหมดอ่าน");return HubWakePolicy.WAIT;}
@@ -105,9 +109,11 @@ public final class HubQueueService extends Service {
    }
    if(!idle())return 15;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
+   long monitorTicket=journal.begin(lease.request.op,System.currentTimeMillis());
    JSONObject result;
    try{
     result=replay.find(id,scope,lease.request,System.currentTimeMillis()/1000);
+    journal.running(monitorTicket,result!=null,System.currentTimeMillis());
     if(result==null){
     CreatorProjectStore images=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
     CreatorProjectStore rigs=new CreatorProjectStore(new File(getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
@@ -133,6 +139,7 @@ public final class HubQueueService extends Service {
     replay.remember(id,scope,lease.request,result,System.currentTimeMillis()/1000);
     }
    }catch(Exception|OutOfMemoryError e){result=HubQueueContract.failure(lease);}
+   journal.local(monitorTicket,"ok".equals(result.optString("status")),System.currentTimeMillis());
    if(!permitted())return HubWakePolicy.WAIT;
    if(System.currentTimeMillis()/1000>=lease.request.expires){update("คำสั่งหมดอายุ · ไม่ส่งผล");return 2;}
    if(!id.equals(credentials.read().getString("installation_id"))){end("การจับคู่เปลี่ยนแล้ว");return HubWakePolicy.WAIT;}
@@ -141,6 +148,7 @@ public final class HubQueueService extends Service {
    if("draft.publish".equals(lease.request.op)&&!credentials.publishGranted()&&"ok".equals(result.optString("status")))return 2;
    JSONObject receipt=HubTransport.complete(credential,lease,result);
    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");
+   journal.acknowledged(monitorTicket,System.currentTimeMillis());
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Drain only until the queue is empty.
   }catch(Exception e){
    if(stopped)return HubWakePolicy.WAIT;
@@ -152,7 +160,7 @@ public final class HubQueueService extends Service {
    return retry;
   }
  }
- private void end(String message){stopped=true;status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
+ private void end(String message){stopped=true;journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
  @Override public void onTimeout(int startId,int fgsType){end("Connect ถึงขีดจำกัดเวลาของ Android");}
- @Override public void onDestroy(){stopped=true;previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){stopped=true;journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

@@ -332,6 +332,7 @@ public class MainActivity extends Activity {
         }
         LinearLayout hub=card(connection);add(hub,text("SBR Connect Hub",17,INK,true),8);add(hub,text("จับคู่ผ่าน encrypted bootstrap · ตรวจ Health · รับคำสั่งเมื่อเปิด Connect และมีสิทธิ์",13,MUTED,false),8);
         action(hub,"Connect Hub",true,this::openHub);
+        action(hub,"Live Creator Monitor",false,()->openHub(true));
         action(hub,"นำเข้า .sbrmesh ที่ดาวน์โหลดจาก Hub",false,()->{if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนนำเข้า");return;}pickOwned(47);});
         add(hub,text("นำเข้าไฟล์ .sbrmesh ที่มีอยู่จากเครื่อง · ตรวจความเข้ากันได้และยืนยันก่อนบันทึกสำเนาใหม่",12,MUTED,false),0);
         LinearLayout ai=card(work);add(ai,text("01 · Image & Mask Creator",17,INK,true),8);add(ai,text("Polygon · นำเข้า PNG Mask · จัดเลเยอร์ · ใช้ ChatGPT ผ่าน Connect Hub เมื่อจับคู่แล้ว",13,MUTED,false),8);
@@ -346,7 +347,8 @@ public class MainActivity extends Activity {
     }
     private void openImageCutout(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Image Editor");return;}startActivity(new Intent(this,ImageCutoutActivity.class));}
     private void openAiModelCenter(){if(!BuildConfig.LEGACY_IMAGE_AI){toast("Local Image AI ปิดใน Build นี้");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Model Center");return;}startActivity(new Intent(this,AiModelCenterActivity.class));}
-    private void openHub(){if(!HubBootstrap.enabled()){toast("Connect ยังไม่ได้ตั้งค่าใน Build นี้ · Studio ออฟไลน์ใช้ได้ตามปกติ");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Connect Hub");return;}startActivity(new Intent(this,HubConnectActivity.class));}
+    private void openHub(){openHub(false);}
+    private void openHub(boolean monitor){if(!HubBootstrap.enabled()){toast("Connect ยังไม่ได้ตั้งค่าใน Build นี้ · Studio ออฟไลน์ใช้ได้ตามปกติ");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Connect Hub");return;}startActivity(new Intent(this,HubConnectActivity.class).putExtra("live_monitor",monitor));}
     private void openMeshEditor(String id){
         if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดตัวละคร การบันทึก และเสียง AI ก่อนเปิด Creator");return;}
         Intent i=new Intent(this,MeshEditorActivity.class);if(id!=null)i.putExtra("model",id);startActivityForResult(i,64);

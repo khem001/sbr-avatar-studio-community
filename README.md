@@ -2,11 +2,12 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.8.0-alpha.2 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
+**V4.8.0-alpha.3 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
+- Live Creator Monitor stage 1: dark local queue lifecycle workspace with existing real Pose Preview, bounded in-memory event history and no additional network calls. Live revision canvas and MP4 replay remain pending. See [monitor scope](docs/live-creator-v480-alpha3.md).
 - Native UI refresh stage 2: persistent canvas and zoom bar in Image Editor, optional wide layer list in Model Editor, Creator columns and Connect sections. Existing callbacks and security remain.
-- Native UI refresh stage 1: responsive collapsible navigation rail, shared button styling, larger Studio preview and model library grid. No new live creator features yet.
+- Native UI refresh stage 1: responsive collapsible navigation rail, shared button styling, larger Studio preview and model library grid.
 - Creator workflow: revision-bound plan, dry-run patch, adaptive pixel mesh, exact warp controls and bounded real-render preview suite; device readiness is separate.
 - Creator Assist: local Connect contract for whole-draft quality, smart starter rig, shared physics edit and intermediate keys. Private Hub routing is not deployed by Community.
 - Physics Lab: sampled analytic spring response, starter presets and validated shared-group coefficient editing without runtime changes.
