@@ -30,7 +30,11 @@ public final class MeshEditorActivity extends Activity {
  private final IdentityHashMap<JSONObject,IndexedMesh> indexedCache=new IdentityHashMap<>();
  private int selected=-1,sequence=1;private boolean dirty=false,busy=false,rebuilding=false;private volatile boolean closed=false;
  private CreatorProjectStore drafts;private String draftId,draftName;private long draftRevision,draftBase;private boolean draftDirty;
- private String sourceId,importKind;private int undoLayer=-1;private JSONObject undoTarget;private String undoBefore,undoAfter;
+ private String sourceId,importKind;
+ private final KeyformHistory history=new KeyformHistory();
+ private final android.os.Handler recoveryHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+ private boolean recoveryEnabled=true,recoverySaved=false,resumed=false;
+ private final Runnable recoveryTask=this::autoRecover;
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private void msg(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
  private void problem(Exception e){msg(e.getMessage()==null?"ดำเนินการไม่สำเร็จ":e.getMessage());}
@@ -71,6 +75,7 @@ public final class MeshEditorActivity extends Activity {
  private void rebuild(){
   String prev=parameter();double end=at();rebuilding=true;panel.removeAllViews();updateDraftStatus();
   panel.addView(btn("บันทึก Rig Draft / เวอร์ชันใหม่",()->saveDraft(false)));panel.addView(btn("เปิด Rig Draft / กู้คืน",this::openDrafts));
+  panel.addView(btn("Autosave · "+(recoveryEnabled?"เปิด":"ปิด"),this::toggleRecovery));
   panel.addView(label("Draft บันทึกชิ้นส่วนที่ยังไม่ครบได้ · โมเดลเล่นจริงต้องผ่านตัวตรวจสอบ"));
   if(meshVersion<14)panel.addView(btn("อัปเกรดสำเนาเป็น Mesh V14 (320 เลเยอร์)",this::upgradeV3));
   if(layers.isEmpty()){panel.addView(btn("Advanced ZIP · หลายชิ้นส่วน",this::pickAdvancedAligned));panel.addView(btn("นำเข้า ZIP เลเยอร์ / Auto Setup",this::pickAligned));panel.addView(btn("นำเข้า PSD แบบ Raster",this::pickPsd));panel.addView(btn("คู่มือชื่อไฟล์ ZIP / PSD",this::alignedHelp));}
@@ -107,7 +112,7 @@ public final class MeshEditorActivity extends Activity {
    panel.addView(btn("Keyform 2 แกน · Pair Correction",this::pairDialog));
    panel.addView(btn("สะท้อน Keyform ซ้าย–ขวา",this::mirrorDialog));
    panel.addView(btn("เพิ่ม Vertex ตาม UV / ลบจุดภายใน",this::topologyDialog));
-   panel.addView(btn("ย้อนการลากล่าสุดทั้งกลุ่ม",this::undo));panel.addView(btn("ล้าง Keyform พารามิเตอร์นี้",this::clearChannel));
+   panel.addView(btn("Undo Keyform · ย้อนหลายขั้น",()->applyHistory(false)));panel.addView(btn("Redo Keyform · ทำซ้ำ",()->applyHistory(true)));panel.addView(btn("ล้าง Keyform พารามิเตอร์นี้",this::clearChannel));
    panel.addView(label("ภาพแก้ไขแสดงเฉพาะ offset ของ Keyform ที่เลือก ไม่ใช่ภาพผลลัพธ์ Tracking/Mask จริง · บันทึกแล้วทดลองใน Studio"));
   }else{param=null;endpoint=null;panel.addView(label("เพิ่มอย่างน้อย body, face, eyeL, eyeR และ mouth ก่อนบันทึก"));}
   rebuilding=false;indexedCache.clear();stage.cancelDrag();stage.resetSelection();boolean indexed=false;for(JSONObject l:layers)if(l.has("mesh")){indexed=true;break;}stage.setLayerType(indexed?View.LAYER_TYPE_SOFTWARE:View.LAYER_TYPE_NONE,null);stage.invalidate();
@@ -132,7 +137,7 @@ public final class MeshEditorActivity extends Activity {
   search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){refresh.run();}public void afterTextChanged(android.text.Editable e){}});
   group.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View item,int i,long id){refresh.run();}});
   AlertDialog d=new AlertDialog.Builder(this).setTitle("Layer Manager").setView(form).setNegativeButton("ปิด",null).create();
-  list.setOnItemClickListener((parent,v,pos,id)->{if(busy||pos>=indices.size())return;selected=indices.get(pos);undoLayer=-1;stage.cancelDrag();draftDirty=dirty=true;d.dismiss();rebuild();});
+  list.setOnItemClickListener((parent,v,pos,id)->{if(busy||pos>=indices.size())return;stage.cancelDrag();selected=indices.get(pos);d.dismiss();rebuild();});
   d.show();refresh.run();
  }
  private void organizeSelected(){
@@ -144,7 +149,7 @@ public final class MeshEditorActivity extends Activity {
   form.addView(label("ชื่อ กลุ่ม ซ่อน และล็อก เก็บใน Rig Draft เท่านั้น · ไม่เปลี่ยนการแสดงผลใน Studio"));
   AlertDialog d=new AlertDialog.Builder(this).setTitle("จัดระเบียบชิ้นส่วน").setView(form).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ค่า",null).create();
   d.setOnShowListener(v->d.getButton(-1).setOnClickListener(b->{try{if(busy||l!=layer())return;
-   organization.put(l.optString("id"),new LayerOrganization(name.getText().toString(),group.getText().toString(),hide.isChecked(),lock.isChecked()));undoLayer=-1;stage.cancelDrag();changed();d.dismiss();rebuild();
+   organization.put(l.optString("id"),new LayerOrganization(name.getText().toString(),group.getText().toString(),hide.isChecked(),lock.isChecked()));history.clear();stage.cancelDrag();changed();d.dismiss();rebuild();
   }catch(Exception e){problem(e);}}));d.show();
  }
  private static JSONObject orgJson(Map<String,LayerOrganization> map,List<JSONObject> items)throws Exception{
@@ -174,7 +179,7 @@ public final class MeshEditorActivity extends Activity {
  private void chooseParameter(boolean delete){
   ArrayList<String> names=new ArrayList<>();ArrayList<Integer> indices=new ArrayList<>();for(int i=0;i<customParameters.length();i++){String id=customParameters.optJSONObject(i).optString("id");if(!delete||!parameterUsed(id)){names.add(id);indices.add(i);}}
   if(names.isEmpty()){msg(delete?"ไม่มี Parameter ที่ลบได้":"ยังไม่มี Custom Parameter");return;}
-  new AlertDialog.Builder(this).setTitle(delete?"ลบ Parameter ที่ไม่ถูกใช้":"เลือก Parameter").setItems(names.toArray(new String[0]),(d,i)->{int index=indices.get(i);if(!delete){editParameter(index);return;}new AlertDialog.Builder(this).setTitle("ลบ "+names.get(i)+"?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(a,v)->{if(!busy&&!parameterUsed(names.get(i))&&names.get(i).equals(customParameters.optJSONObject(index).optString("id"))){customParameters.remove(index);undoLayer=-1;changed();rebuild();}}).show();}).setNegativeButton("ปิด",null).show();
+  new AlertDialog.Builder(this).setTitle(delete?"ลบ Parameter ที่ไม่ถูกใช้":"เลือก Parameter").setItems(names.toArray(new String[0]),(d,i)->{int index=indices.get(i);if(!delete){editParameter(index);return;}new AlertDialog.Builder(this).setTitle("ลบ "+names.get(i)+"?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(a,v)->{if(!busy&&!parameterUsed(names.get(i))&&names.get(i).equals(customParameters.optJSONObject(index).optString("id"))){customParameters.remove(index);history.clear();changed();rebuild();}}).show();}).setNegativeButton("ปิด",null).show();
  }
  private void editParameter(int index){
   if(busy)return;final JSONObject old=index<0?null:customParameters.optJSONObject(index);if(old==null&&customParameters.length()>=CustomParameters.MAX){msg("สูงสุด 147 Custom Parameters");return;}
@@ -192,7 +197,7 @@ public final class MeshEditorActivity extends Activity {
    // Editing a shared driver may change locked layers indirectly. Conservative guard.
    if(old!=null&&parameterUsed(old.optString("id")))for(JSONObject l:layers)if(org(l).locked)throw new IOException("ปลดล็อกเลเยอร์ก่อนแก้แหล่งของ Parameter ที่ถูกใช้");
    JSONArray next=new JSONArray(customParameters.toString());JSONObject a=new JSONObject().put("id",id.getText().toString().trim()).put("source",source.getSelectedItemPosition()==0?"":names[source.getSelectedItemPosition()]).put("gain",num(gain,-1,1));
-   if(old==null)next.put(a);else next.put(index,a);customParameters=MeshPack.cleanParameters(next);meshVersion=Math.max(8,meshVersion);undoLayer=-1;changed();d.dismiss();rebuild();
+   if(old==null)next.put(a);else next.put(index,a);customParameters=MeshPack.cleanParameters(next);meshVersion=Math.max(8,meshVersion);history.clear();changed();d.dismiss();rebuild();
   }catch(Exception e){problem(e);}}));d.show();
  }
  private String[] nodeNames(){
@@ -223,7 +228,7 @@ public final class MeshEditorActivity extends Activity {
       JSONArray list=result.model.getJSONArray("layers");ArrayList<JSONObject> next=new ArrayList<>();
       if(list.length()!=layers.size())throw new IOException("จำนวนเลเยอร์เปลี่ยน");
       for(int i=0;i<list.length();i++){JSONObject l=list.getJSONObject(i);if(!l.getString("id").equals(layers.get(i).getString("id")))throw new IOException("ลำดับเลเยอร์เปลี่ยน");next.add(l);}
-      JSONArray graph=result.model.getJSONArray("deformers");layers.clear();layers.addAll(next);deformers=graph;undoLayer=-1;undoTarget=null;dirty=true;draftDirty=true;
+      JSONArray graph=result.model.getJSONArray("deformers");layers.clear();layers.addAll(next);deformers=graph;changed();
      }catch(Exception e){problem(e);}
     }).create();
     review.setOnDismissListener(d->{busy=false;if(!closed&&!isFinishing())rebuild();});review.show();
@@ -347,7 +352,8 @@ public final class MeshEditorActivity extends Activity {
   AlertDialog d=poseDialog;poseDialog=null;android.webkit.WebView w=poseWeb;poseWeb=null;
   if(d!=null&&d.isShowing())d.dismiss();if(w!=null){android.view.ViewParent parent=w.getParent();if(parent instanceof android.view.ViewGroup)((android.view.ViewGroup)parent).removeView(w);w.stopLoading();w.destroy();}
  }
- @Override protected void onPause(){closePose();super.onPause();}
+ @Override protected void onResume(){super.onResume();resumed=true;scheduleRecovery();}
+ @Override protected void onPause(){resumed=false;recoveryHandler.removeCallbacks(recoveryTask);if(stage!=null)stage.cancelDrag();closePose();super.onPause();}
  private void assignDeformer(){
   if(!editable(layer()))return;JSONObject target=layer();
   LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(16),0,dp(16),0);Spinner choice=spin(nodeNames());form.addView(choice);
@@ -369,8 +375,36 @@ public final class MeshEditorActivity extends Activity {
   if(unused.isEmpty()){msg("ไม่มี Deformer ที่ลบได้ · ยกเลิกการผูกและลบลูกก่อน");return;}
   new AlertDialog.Builder(this).setTitle("ลบ Deformer ที่ไม่ถูกใช้").setItems(unused.toArray(new String[0]),(d,i)->{for(int j=0;j<deformers.length();j++)if(unused.get(i).equals(deformers.optJSONObject(j).optString("id"))){deformers.remove(j);changed();rebuild();break;}}).setNegativeButton("ยกเลิก",null).show();
  }
- private void updateDraftStatus(){status.setText("V"+meshVersion+" · "+layers.size()+" / "+MeshLimits.layers(meshVersion)+" ชิ้น · "+(draftId==null?(dirty?"ยังไม่ได้บันทึก":"แก้ไขแบบสำเนา"):draftName+" v"+draftRevision+(draftDirty?" · มีการแก้ไขใหม่":" · เก็บ Draft แล้ว")));}
- private void changed(){dirty=true;draftDirty=true;updateDraftStatus();stage.invalidate();}
+ private void updateDraftStatus(){status.setText("V"+meshVersion+" · "+layers.size()+" / "+MeshLimits.layers(meshVersion)+" ชิ้น · "+(draftId==null?(dirty?"ยังไม่ได้บันทึก":"แก้ไขแบบสำเนา"):draftName+" v"+draftRevision+(draftDirty?(recoverySaved?" · มีไฟล์กู้คืน":" · มีการแก้ไขใหม่"):" · เก็บ Draft แล้ว")));}
+ private void changed(){history.clear();changedKeyform();}
+ private void changedKeyform(){dirty=true;draftDirty=true;recoverySaved=false;updateDraftStatus();stage.invalidate();scheduleRecovery();}
+ private void toggleRecovery(){
+  if(busy)return;recoveryEnabled=!recoveryEnabled;if(recoveryEnabled)scheduleRecovery();else recoveryHandler.removeCallbacks(recoveryTask);rebuild();
+ }
+ private void scheduleRecovery(){
+  recoveryHandler.removeCallbacks(recoveryTask);
+  if(resumed&&recoveryEnabled&&!closed&&draftId!=null&&draftRevision==draftBase&&draftDirty&&!recoverySaved&&!layers.isEmpty())recoveryHandler.postDelayed(recoveryTask,30000);
+ }
+ private void autoRecover(){
+  if(closed||!resumed||!recoveryEnabled||!draftDirty||recoverySaved||draftId==null||draftRevision!=draftBase||layers.isEmpty())return;
+  if(busy||!hasWindowFocus()||stage.dragLayer!=null||stage.lassoActive){recoveryHandler.postDelayed(recoveryTask,5000);return;}
+  final String id=draftId,name=draftName,pr=parameter();final long base=draftBase;final int version=meshVersion,chosen=selected;final double endpointValue=at();
+  final ArrayList<JSONObject> snapshot=new ArrayList<>(layers);final LinkedHashMap<String,LayerOrganization> orgSnapshot=new LinkedHashMap<>(organization);
+  final JSONArray graph=deformers,custom=customParameters;
+  busy=true;status.setText("กำลังบันทึกไฟล์กู้คืนอัตโนมัติ");
+  worker.execute(()->{
+   String error=null;
+   try{
+    JSONArray a=new JSONArray();for(JSONObject l:snapshot)a.put(l);
+    JSONObject raw=new JSONObject().put("version",version).put("layers",a);if(version>=6)raw.put("deformers",graph);if(version>=8)raw.put("parameters",custom);
+    String clean=MeshPack.validateDraft(raw.toString());
+    String meta=new JSONObject().put("version",1).put("type","sbr-rig-draft").put("name",name).put("selected",chosen).put("param",pr).put("endpoint",endpointValue).put("organization",orgJson(orgSnapshot,snapshot)).toString();
+    if(closed)throw new InterruptedIOException("Cancelled");
+    drafts.saveRecovery(id,base,file->{RigDraftArchive.save(file,meta,clean);if(closed)throw new InterruptedIOException("Cancelled");});
+   }catch(Exception|OutOfMemoryError e){error=e.getMessage()==null?"Autosave failed":e.getMessage();}
+   final String err=error;runOnUiThread(()->{if(closed)return;busy=false;recoverySaved=err==null;updateDraftStatus();if(err!=null)msg("Autosave ไม่สำเร็จ · "+err+" · บันทึก Draft ด้วยตนเอง");});
+  });
+ }
  private void upgradeV3(){if(busy||meshVersion==14)return;new AlertDialog.Builder(this).setTitle("อัปเกรดสำเนาเป็น Mesh V14?").setMessage("รองรับ 320 เลเยอร์ · งบ Vertex และ Texture รวมเท่าเดิม · โมเดลต้นฉบับและ Draft เดิมไม่ถูกเขียนทับ").setNegativeButton("ยกเลิก",null).setPositiveButton("อัปเกรด",(d,v)->{meshVersion=14;changed();rebuild();}).show();}
  private IndexedMesh indexed(JSONObject l)throws Exception{
   JSONObject data=l.getJSONObject("mesh");IndexedMesh m=indexedCache.get(data);if(m==null){m=MeshPack.readIndexed(data);indexedCache.put(data,m);}return m;
@@ -380,7 +414,7 @@ public final class MeshEditorActivity extends Activity {
   JSONObject l=layer();if(busy||l==null)return;if(l.has("mesh")){msg("ชิ้นนี้เป็น Indexed อยู่แล้ว");return;}
   new AlertDialog.Builder(this).setTitle("แปลง Grid เป็น Indexed?").setMessage("รักษาพิกัด UV, ลำดับ Vertex, สามเหลี่ยม และ Keyform ทุกช่องเดิม · ไม่ตัดภาพ · เก็บเวอร์ชันปัจจุบัน (อย่างต่ำ V4)").setNegativeButton("ยกเลิก",null).setPositiveButton("แปลง",(d,v)->{
    if(busy||l!=layer())return;
-   try{RigKeyforms.indexed(l);IndexedMesh m=MeshPack.readIndexed(l.getJSONObject("mesh"));meshVersion=Math.max(4,meshVersion);undoLayer=-1;changed();rebuild();msg("แปลงแล้ว · "+m.uv.length/2+" Vertex · "+m.triangles.length/3+" triangles");}catch(Exception e){problem(e);}
+   try{RigKeyforms.indexed(l);IndexedMesh m=MeshPack.readIndexed(l.getJSONObject("mesh"));meshVersion=Math.max(4,meshVersion);history.clear();changed();rebuild();msg("แปลงแล้ว · "+m.uv.length/2+" Vertex · "+m.triangles.length/3+" triangles");}catch(Exception e){problem(e);}
   }).show();
  }
  private void refineDialog(){if(!editable(layer()))return;
@@ -423,7 +457,7 @@ public final class MeshEditorActivity extends Activity {
    runOnUiThread(()->{if(closed)return;busy=false;
     if(err!=null||result==null){rebuild();msg(err==null?"แบ่งสามเหลี่ยมไม่สำเร็จ":err);return;}
     if(index>=layers.size()||layers.get(index)!=original){rebuild();msg("ชิ้นส่วนเปลี่ยน · ไม่ใช้ผล");return;}
-    layers.set(index,result);selected=index;meshVersion=Math.max(4,meshVersion);undoLayer=-1;changed();rebuild();
+    layers.set(index,result);selected=index;meshVersion=Math.max(4,meshVersion);history.clear();changed();rebuild();
     msg("Vertex "+change.oldVertices+" → "+change.mesh.uv.length/2+" · เก็บ Keyform เดิมและเพิ่มค่าให้จุดใหม่แล้ว");
    });
   });
@@ -518,7 +552,7 @@ public final class MeshEditorActivity extends Activity {
     ContourPreview preview=new ContourPreview(image,m);
     new AlertDialog.Builder(this).setTitle("ตรวจ Contour ก่อนใช้").setMessage("Vertex "+old+" → "+m.uv.length/2+" · "+m.triangles.length/3+" triangles\nตรวจพื้นที่ Alpha พร้อมขอบเผื่อแล้ว · ยังไม่แก้ไฟล์ต้นฉบับ").setView(preview).setNegativeButton("เก็บ Grid เดิม",null).setPositiveButton("ใช้ Contour",(d,v)->{
      if(busy||l!=layer()||!contourAllowed(l))return;
-     try{int total=0;for(JSONObject a:layers)total=MeshLimits.addVertexCount(Math.max(4,meshVersion),total,a==l?m.uv.length/2:vertexCount(a));l.put("mesh",MeshPack.indexedJson(m));l.remove("grid");meshVersion=Math.max(4,meshVersion);undoLayer=-1;changed();rebuild();}catch(Exception e){problem(e);}
+     try{int total=0;for(JSONObject a:layers)total=MeshLimits.addVertexCount(Math.max(4,meshVersion),total,a==l?m.uv.length/2:vertexCount(a));l.put("mesh",MeshPack.indexedJson(m));l.remove("grid");meshVersion=Math.max(4,meshVersion);history.clear();changed();rebuild();}catch(Exception e){problem(e);}
     }).show();
    });
   });
@@ -575,7 +609,7 @@ public final class MeshEditorActivity extends Activity {
    log.job(ticket,DiagnosticLog.Event.BATCH_LAYER_IMPORT,outcome,started,0,0);
    final String err=error;final int next=seq;
    runOnUiThread(()->{if(closed||err!=null){for(Bitmap b:images)b.recycle();if(!closed){busy=false;rebuild();msg(err);}return;}
-    layers.addAll(added);textures.addAll(images);organization.putAll(labels);sequence=next;selected=layers.size()-1;undoLayer=-1;busy=false;changed();rebuild();msg("นำเข้า "+added.size()+" ภาพแล้ว · จัดตำแหน่งและบันทึก Draft");
+    layers.addAll(added);textures.addAll(images);organization.putAll(labels);sequence=next;selected=layers.size()-1;history.clear();busy=false;changed();rebuild();msg("นำเข้า "+added.size()+" ภาพแล้ว · จัดตำแหน่งและบันทึก Draft");
    });
   });
  }
@@ -601,27 +635,27 @@ public final class MeshEditorActivity extends Activity {
        Map<String,LayerOrganization> labels=new LinkedHashMap<>();
        try{for(JSONObject l:a){String id=l.getString("id"),kind=l.getString("kind");labels.put(id,new LayerOrganization(id,kind,false,false));}}
        catch(Exception e){msg("จัดชื่อเลเยอร์ไม่สำเร็จ");return;}
-       layers.addAll(a);textures.addAll(b);organization.putAll(labels);adopted[0]=true;meshVersion=AdvancedAlignedSource.VERSION;sequence=layers.size()+1;selected=0;undoLayer=-1;dirty=true;draftDirty=true;
+       layers.addAll(a);textures.addAll(b);organization.putAll(labels);adopted[0]=true;meshVersion=AdvancedAlignedSource.VERSION;sequence=layers.size()+1;selected=0;history.clear();dirty=true;draftDirty=true;
       }).create();
     review.setOnDismissListener(d->{if(!adopted[0])for(Bitmap image:b)if(!image.isRecycled())image.recycle();busy=false;if(!closed&&!isFinishing())rebuild();});
     review.show();
    });
   });
  }
- private void importAligned(Uri uri,boolean psd){if(busy||!layers.isEmpty())return;busy=true;status.setText("กำลังจัดเลเยอร์และตาข่าย");worker.execute(()->{ArrayList<JSONObject> a=new ArrayList<>();ArrayList<Bitmap> b=new ArrayList<>();String error=null;try{if(psd)PsdRigImport.prepare(getContentResolver().openInputStream(uri),a,b);else AlignedRigImport.prepare(getContentResolver().openInputStream(uri),a,b);}catch(Exception e){error=e.getMessage()==null?"จัดเลเยอร์ไม่สำเร็จ":e.getMessage();}catch(OutOfMemoryError e){error="หน่วยความจำไม่พอ · ลดขนาดภาพแล้วลองใหม่";}final String err=error;runOnUiThread(()->{busy=false;if(closed||err!=null){for(Bitmap image:b)image.recycle();if(!closed){rebuild();msg(err);}return;}layers.addAll(a);textures.addAll(b);sequence=layers.size()+1;selected=0;undoLayer=-1;dirty=true;draftDirty=true;rebuild();msg("จัดตาข่ายแล้ว · ตรวจตำแหน่งและบันทึกเป็นโมเดลใหม่");});});}
+ private void importAligned(Uri uri,boolean psd){if(busy||!layers.isEmpty())return;busy=true;status.setText("กำลังจัดเลเยอร์และตาข่าย");worker.execute(()->{ArrayList<JSONObject> a=new ArrayList<>();ArrayList<Bitmap> b=new ArrayList<>();String error=null;try{if(psd)PsdRigImport.prepare(getContentResolver().openInputStream(uri),a,b);else AlignedRigImport.prepare(getContentResolver().openInputStream(uri),a,b);}catch(Exception e){error=e.getMessage()==null?"จัดเลเยอร์ไม่สำเร็จ":e.getMessage();}catch(OutOfMemoryError e){error="หน่วยความจำไม่พอ · ลดขนาดภาพแล้วลองใหม่";}final String err=error;runOnUiThread(()->{busy=false;if(closed||err!=null){for(Bitmap image:b)image.recycle();if(!closed){rebuild();msg(err);}return;}layers.addAll(a);textures.addAll(b);sequence=layers.size()+1;selected=0;history.clear();dirty=true;draftDirty=true;rebuild();msg("จัดตาข่ายแล้ว · ตรวจตำแหน่งและบันทึกเป็นโมเดลใหม่");});});}
  @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req==74){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAdvancedAligned(data.getData());return;}if(req==73){if(res==RESULT_OK&&data!=null)importBatch(data);return;}if(req==71||req==72){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAligned(data.getData(),req==72);return;}if(req!=70||res!=RESULT_OK||data==null||data.getData()==null||importKind==null)return;
   final Uri uri=data.getData();final String kind=importKind;final ArrayList<String> existing=new ArrayList<>();for(JSONObject l:layers)existing.add(l.optString("png"));final int importVersion=meshVersion;busy=true;
   worker.execute(()->{Bitmap b=null;String png=null,error=null;try{PngLayer.Budget budget=new PngLayer.Budget(MeshLimits.layers(importVersion));for(String old:existing)budget.accept(old);png=budget.accept(PngLayer.PREFIX+java.util.Base64.getEncoder().encodeToString(read(getContentResolver().openInputStream(uri))));b=bitmap(png);}catch(OutOfMemoryError e){error="RAM ไม่พอ";}catch(Exception e){error=e.getMessage()==null?"นำเข้าภาพไม่ได้":e.getMessage();}
    final Bitmap image=b;final String encoded=png,err=error;runOnUiThread(()->{busy=false;if(closed){if(image!=null)image.recycle();return;}if(err!=null){if(image!=null)image.recycle();msg(err);return;}try{
     if(meshVersion>=3){int total=0;for(JSONObject a:layers)total=MeshLimits.addVertexCount(meshVersion,total,vertexCount(a));MeshLimits.addVertices(meshVersion,total,4);}
     JSONObject l=new JSONObject();String id;do{id="layer"+sequence++;}while(indexOf(id)>=0);l.put("id",id);l.put("kind",kind);l.put("grid",4);double[] r=LayerOrganization.placement(image.getWidth(),image.getHeight());
-    l.put("x",r[0]);l.put("y",r[1]);l.put("w",r[2]);l.put("h",r[3]);l.put("png",encoded);layers.add(l);textures.add(image);selected=layers.size()-1;undoLayer=-1;changed();rebuild();
+    l.put("x",r[0]);l.put("y",r[1]);l.put("w",r[2]);l.put("h",r[3]);l.put("png",encoded);layers.add(l);textures.add(image);selected=layers.size()-1;history.clear();changed();rebuild();
    }catch(Exception e){image.recycle();problem(e);}});});
  }
  private int indexOf(String id){for(int i=0;i<layers.size();i++)if(id.equals(layers.get(i).optString("id")))return i;return -1;}
  private boolean orderValid(){Set<String> prev=new HashSet<>();for(JSONObject l:layers){if(l.has("mask")&&!prev.contains(l.optString("mask")))return false;prev.add(l.optString("id"));}return true;}
- private void moveLayer(int d){int dest=selected+d;if(!editable(layer())||dest<0||dest>=layers.size()||!editable(layers.get(dest)))return;Collections.swap(layers,selected,dest);if(!orderValid()){Collections.swap(layers,selected,dest);msg("Mask ต้องอยู่ด้านหลังชิ้นที่ถูกตัด");return;}Collections.swap(textures,selected,dest);selected=dest;undoLayer=-1;changed();rebuild();}
- private void removeLayer(){if(!editable(layer()))return;JSONObject l=layer();if(l==null)return;for(JSONObject a:layers)if(l.optString("id").equals(a.optString("mask"))){msg("ยกเลิก Mask ที่อ้างชิ้นนี้ก่อน");return;}new AlertDialog.Builder(this).setMessage("ลบชิ้นส่วนที่เลือกออกจากสำเนา?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,b)->{organization.remove(l.optString("id"));layers.remove(selected);textures.remove(selected).recycle();selected=Math.min(selected,layers.size()-1);undoLayer=-1;changed();rebuild();}).show();}
+ private void moveLayer(int d){int dest=selected+d;if(!editable(layer())||dest<0||dest>=layers.size()||!editable(layers.get(dest)))return;Collections.swap(layers,selected,dest);if(!orderValid()){Collections.swap(layers,selected,dest);msg("Mask ต้องอยู่ด้านหลังชิ้นที่ถูกตัด");return;}Collections.swap(textures,selected,dest);selected=dest;history.clear();changed();rebuild();}
+ private void removeLayer(){if(!editable(layer()))return;JSONObject l=layer();if(l==null)return;for(JSONObject a:layers)if(l.optString("id").equals(a.optString("mask"))){msg("ยกเลิก Mask ที่อ้างชิ้นนี้ก่อน");return;}new AlertDialog.Builder(this).setMessage("ลบชิ้นส่วนที่เลือกออกจากสำเนา?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,b)->{organization.remove(l.optString("id"));layers.remove(selected);textures.remove(selected).recycle();selected=Math.min(selected,layers.size()-1);history.clear();changed();rebuild();}).show();}
  private EditText field(LinearLayout box,String name,String value){box.addView(label(name));EditText e=new EditText(this);e.setSingleLine(true);e.setText(value);box.addView(e);return e;}
  private double num(EditText e,double lo,double hi)throws Exception{double v=Double.parseDouble(e.getText().toString().trim());if(!Double.isFinite(v)||v<lo||v>hi)throw new IOException("ค่าตัวเลขเกินช่วง");return v;}
  private void showPhysicsGroups(){
@@ -645,7 +679,7 @@ public final class MeshEditorActivity extends Activity {
    int blendChoice=blend.getSelectedItemPosition();if(blendChoice==2){int count=1;for(JSONObject a:layers)if(a!=l&&"multiply".equals(a.optString("blend")))count++;if(count>4)throw new IOException("Multiply สูงสุด 4 เลเยอร์");}
    String mk=masks.get(mask.getSelectedItemPosition());if(reverse.isChecked()&&mk.equals("ไม่มี"))throw new IOException("เลือก Mask ก่อนเปิด Reverse");if(!mk.equals("ไม่มี"))for(JSONObject a:layers)if(l.optString("id").equals(a.optString("mask")))throw new IOException("ไม่รองรับ Mask ซ้อน");
    JSONObject config=null;if(physics.isChecked()){config=new JSONObject();config.put("weight",num(weight,0,2));config.put("stiffness",num(stiff,20,180));config.put("damping",num(damp,4,25));String id=group.getText().toString().trim();if(!id.isEmpty()){PhysicsGroups check=new PhysicsGroups();for(JSONObject a:layers){if(a==l)continue;JSONObject other=a.optJSONObject("physics");if(other!=null&&other.has("group"))check.accept(other.getString("group"),other.getDouble("stiffness"),other.getDouble("damping"));}check.accept(id,config.getDouble("stiffness"),config.getDouble("damping"));config.put("group",id);}}else if(!group.getText().toString().trim().isEmpty())throw new IOException("เปิด Physics เองก่อนเลือกกลุ่ม หรือเว้น ID ว่าง");
-   l.put("x",xx);l.put("y",yy);l.put("w",ww);l.put("h",hh);if(!l.has("mesh"))l.put("grid",(int)gg);l.put("opacity",op);if(mk.equals("ไม่มี"))l.remove("mask");else l.put("mask",mk);if(reverse.isChecked())l.put("reverseMask",true);else l.remove("reverseMask");if(blendChoice==1)l.put("blend","add");else if(blendChoice==2)l.put("blend","multiply");else l.remove("blend");if(blendChoice==2)meshVersion=Math.max(11,meshVersion);else if(reverse.isChecked()||blendChoice==1)meshVersion=Math.max(9,meshVersion);if(config==null)l.remove("physics");else{l.put("physics",config);if(config.has("group"))meshVersion=Math.max(10,meshVersion);}undoLayer=-1;changed();dialog.dismiss();
+   l.put("x",xx);l.put("y",yy);l.put("w",ww);l.put("h",hh);if(!l.has("mesh"))l.put("grid",(int)gg);l.put("opacity",op);if(mk.equals("ไม่มี"))l.remove("mask");else l.put("mask",mk);if(reverse.isChecked())l.put("reverseMask",true);else l.remove("reverseMask");if(blendChoice==1)l.put("blend","add");else if(blendChoice==2)l.put("blend","multiply");else l.remove("blend");if(blendChoice==2)meshVersion=Math.max(11,meshVersion);else if(reverse.isChecked()||blendChoice==1)meshVersion=Math.max(9,meshVersion);if(config==null)l.remove("physics");else{l.put("physics",config);if(config.has("group"))meshVersion=Math.max(10,meshVersion);}history.clear();changed();dialog.dismiss();
   }catch(Exception e){problem(e);}}));dialog.show();
  }
  private void topologyDialog(){
@@ -741,14 +775,22 @@ public final class MeshEditorActivity extends Activity {
  }
  private void commitPrecision(JSONObject original,JSONObject candidate,int version){
   if(busy||layer()!=original||!editable(original))return;stage.cancelDrag();busy=true;final int index=selected;final ArrayList<JSONObject> snapshot=new ArrayList<>(layers);status.setText("กำลังตรวจ Mesh");
-  worker.execute(()->{JSONObject clean=null;String error=null;try{JSONArray all=new JSONArray();for(int i=0;i<snapshot.size();i++)all.put(i==index?candidate:snapshot.get(i));clean=new JSONObject(MeshPack.validateDraft(withGraph(new JSONObject().put("version",version).put("layers",all),version).toString())).getJSONArray("layers").getJSONObject(index);}catch(Exception|OutOfMemoryError ex){error="ตรวจ Mesh ไม่ผ่าน: "+ex.getMessage();}final JSONObject result=clean;final String err=error;runOnUiThread(()->{if(closed)return;busy=false;if(err!=null){updateDraftStatus();msg(err);return;}if(selected!=index||layer()!=original)return;layers.set(index,result);meshVersion=version;undoLayer=-1;changed();rebuild();msg("ปรับ Mesh แล้ว · บันทึก Draft เพื่อเก็บเวอร์ชัน");});});
+  worker.execute(()->{JSONObject clean=null;String error=null;try{JSONArray all=new JSONArray();for(int i=0;i<snapshot.size();i++)all.put(i==index?candidate:snapshot.get(i));clean=new JSONObject(MeshPack.validateDraft(withGraph(new JSONObject().put("version",version).put("layers",all),version).toString())).getJSONArray("layers").getJSONObject(index);}catch(Exception|OutOfMemoryError ex){error="ตรวจ Mesh ไม่ผ่าน: "+ex.getMessage();}final JSONObject result=clean;final String err=error;runOnUiThread(()->{if(closed)return;busy=false;if(err!=null){updateDraftStatus();msg(err);return;}if(selected!=index||layer()!=original)return;layers.set(index,result);meshVersion=version;history.clear();changed();rebuild();msg("ปรับ Mesh แล้ว · บันทึก Draft เพื่อเก็บเวอร์ชัน");});});
  }
  private JSONArray channel(JSONObject l,String name,double endpoint,boolean create)throws Exception{return RigKeyforms.channel(l,name,endpoint,create);}
  private float[] offsets(JSONObject l){int count;try{count=vertexCount(l);}catch(Exception e){return new float[0];}float[] values=new float[2*count];try{JSONArray a=channel(l,parameter(),at(),false);if(a!=null)for(int n=0;n<values.length;n++)values[n]=(float)a.getDouble(n);}catch(Exception ignored){}return values;}
- private void clearChannel(){if(!editable(layer()))return;JSONObject l=layer();if(l==null)return;new AlertDialog.Builder(this).setMessage("ล้างทุก Keyform ของ "+parameter()+" ในชิ้นนี้?").setNegativeButton("ยกเลิก",null).setPositiveButton("ล้าง",(d,v)->{JSONArray a=l.optJSONArray("keyforms");if(a!=null)for(int i=a.length()-1;i>=0;i--)if(parameter().equals(a.optJSONObject(i).optString("param")))a.remove(i);undoLayer=-1;changed();}).show();}
+ private void clearChannel(){if(!editable(layer()))return;JSONObject l=layer();if(l==null)return;new AlertDialog.Builder(this).setMessage("ล้างทุก Keyform ของ "+parameter()+" ในชิ้นนี้?").setNegativeButton("ยกเลิก",null).setPositiveButton("ล้าง",(d,v)->{JSONArray a=l.optJSONArray("keyforms");if(a!=null)for(int i=a.length()-1;i>=0;i--)if(parameter().equals(a.optJSONObject(i).optString("param")))a.remove(i);history.clear();changed();}).show();}
  private static String keysSnapshot(JSONObject l){JSONArray a=l.optJSONArray("keyforms");return a==null?null:a.toString();}
  private static void restoreKeys(JSONObject l,String snapshot)throws Exception{if(snapshot==null)l.remove("keyforms");else l.put("keyforms",new JSONArray(snapshot));}
- private void undo(){if(!editable(layer()))return;if(undoLayer!=selected||undoLayer<0||layer()!=undoTarget||!Objects.equals(keysSnapshot(layer()),undoAfter)){msg("ไม่มีการลากล่าสุดที่ย้อนคืนได้");return;}try{restoreKeys(layer(),undoBefore);undoLayer=-1;undoTarget=null;changed();}catch(Exception e){problem(e);}}
+ private void applyHistory(boolean redo){
+  if(busy||closed)return;stage.cancelDrag();KeyformHistory.Edit e=history.peek(redo);
+  if(e==null){msg(redo?"ไม่มี Keyform ให้ทำซ้ำ":"ไม่มี Keyform ให้ย้อน");return;}
+  int index=indexOf(e.id);if(index<0){history.clear();msg("โครงสร้างเลเยอร์เปลี่ยนแล้ว");return;}
+  JSONObject l=layers.get(index);if(!editable(l))return;
+  if(!Objects.equals(keysSnapshot(l),redo?e.before:e.after)){history.clear();msg("Keyform ถูกแก้จากเครื่องมืออื่น");return;}
+  try{restoreKeys(l,redo?e.after:e.before);history.applied(redo,e);selected=index;changedKeyform();rebuild();}
+  catch(Exception ex){problem(ex);}
+ }
  private final class Stage extends View{
   private boolean showVertexIds=false;
   private final ArrayList<Float> lassoPath=new ArrayList<>();private boolean lassoActive=false;
@@ -786,7 +828,7 @@ public final class MeshEditorActivity extends Activity {
     }
     case MotionEvent.ACTION_UP:{
      if(lassoActive){try{lassoPath.add(x);lassoPath.add(y);float[] polygon=new float[lassoPath.size()];for(int i=0;i<polygon.length;i++)polygon[i]=lassoPath.get(i);int[] picked=MeshSelection.lasso(vertices(layer(),true),polygon);selectedVertices.clear();for(int i:picked)selectedVertices.add(i);msg("เลือก "+picked.length+" จุด · สลับโหมดลากกลุ่มเพื่อแก้");}catch(Exception err){problem(err);}finally{lassoPath.clear();lassoActive=false;invalidate();}performClick();return true;}
-     if(dragLayer!=null&&moved){undoLayer=selected;undoTarget=dragLayer;undoBefore=dragBefore;undoAfter=keysSnapshot(dragLayer);changed();}endDrag();invalidate();performClick();return true;
+     if(dragLayer!=null&&moved){String after=keysSnapshot(dragLayer);if(!Objects.equals(dragBefore,after)){history.record(dragLayer.optString("id"),dragBefore,after);changedKeyform();}}endDrag();invalidate();performClick();return true;
     }
     case MotionEvent.ACTION_CANCEL:case MotionEvent.ACTION_POINTER_DOWN:cancelDrag();return true;
     default:return true;
@@ -807,7 +849,7 @@ public final class MeshEditorActivity extends Activity {
   d.setOnShowListener(v->d.getButton(-1).setOnClickListener(b->{String n=name.getText().toString().trim();if(n.isEmpty()){name.setError("ระบุชื่อ");return;}d.dismiss();writeDraft(CreatorProjectStore.newId(),n,exit);}));d.show();
  }
  private void writeDraft(String id,String name,boolean exit){
-  if(busy||layers.isEmpty())return;busy=true;status.setText("กำลังตรวจและบันทึก Rig Draft");
+  if(busy||layers.isEmpty())return;stage.cancelDrag();recoveryHandler.removeCallbacks(recoveryTask);busy=true;status.setText("กำลังตรวจและบันทึก Rig Draft");
   final String paramName=parameter();final double endpointValue=at();final int chosen=selected,version=meshVersion;
   final long expected=draftId==null?0:draftBase;
   final ArrayList<JSONObject> snapshot=new ArrayList<>(layers);final LinkedHashMap<String,LayerOrganization> orgSnapshot=new LinkedHashMap<>(organization);
@@ -822,7 +864,7 @@ public final class MeshEditorActivity extends Activity {
    }catch(InterruptedIOException e){outcome=DiagnosticLog.Outcome.CANCELLED;err="ยกเลิก";}catch(OutOfMemoryError e){outcome=DiagnosticLog.Outcome.OOM;err="RAM ไม่พอ";}catch(Exception e){outcome=DiagnosticLog.Outcome.ERROR;err=e.getMessage()==null?"บันทึก Draft ไม่ได้":e.getMessage();}
    log.job(ticket,DiagnosticLog.Event.RIG_DRAFT_SAVE,outcome,started,0,0);
    final CreatorProjectStore.Revision rev=saved;final String error=err;
-   runOnUiThread(()->{if(closed)return;busy=false;if(error!=null){updateDraftStatus();msg(error);return;}draftId=id;draftName=name;draftRevision=draftBase=rev.number;draftDirty=false;updateDraftStatus();if(exit)finish();else msg("บันทึก Rig Draft v"+rev.number+" แล้ว");});
+   runOnUiThread(()->{if(closed)return;busy=false;if(error!=null){updateDraftStatus();msg(error);return;}draftId=id;draftName=name;draftRevision=draftBase=rev.number;draftDirty=false;recoverySaved=false;updateDraftStatus();if(exit)finish();else msg("บันทึก Rig Draft v"+rev.number+" แล้ว");});
   });
  }
  private void openDrafts(){
@@ -842,23 +884,23 @@ public final class MeshEditorActivity extends Activity {
  }
  private void deleteDraft(String id){
   if(busy)return;busy=true;worker.execute(()->{boolean ok;try{drafts.delete(id);ok=true;}catch(Exception e){ok=false;}final boolean success=ok;
-   runOnUiThread(()->{if(closed)return;busy=false;if(success&&id.equals(draftId)){draftId=draftName=null;draftRevision=draftBase=0;draftDirty=dirty=true;}updateDraftStatus();msg(success?"ลบ Draft แล้ว":"ลบไม่สำเร็จ");});});
+   runOnUiThread(()->{if(closed)return;busy=false;if(success&&id.equals(draftId)){draftId=draftName=null;draftRevision=draftBase=0;recoverySaved=false;recoveryHandler.removeCallbacks(recoveryTask);draftDirty=dirty=true;}updateDraftStatus();msg(success?"ลบ Draft แล้ว":"ลบไม่สำเร็จ");});});
  }
  private void chooseDraftRevision(String id){
   if(busy)return;busy=true;worker.execute(()->{
-   try{List<CreatorProjectStore.Revision> list=drafts.revisions(id);String[] names=new String[list.size()];for(int i=0;i<names.length;i++)names[i]="เวอร์ชัน "+list.get(i).number+(i==0?" · ล่าสุด":"");
+   try{List<CreatorProjectStore.Revision> list=drafts.revisions(id);CreatorProjectStore.Revision recovery=drafts.recovery(id);ArrayList<CreatorProjectStore.Revision> options=new ArrayList<>(list);ArrayList<String> labels=new ArrayList<>();for(int i=0;i<list.size();i++)labels.add("เวอร์ชัน "+list.get(i).number+(i==0?" · ล่าสุด":""));if(recovery!=null){options.add(0,recovery);labels.add(0,"กู้คืน Autosave · ฐาน v"+recovery.number);}String[] names=labels.toArray(new String[0]);
     runOnUiThread(()->{if(closed)return;busy=false;if(list.isEmpty()){msg("ไม่มีเวอร์ชัน");return;}new AlertDialog.Builder(this).setTitle("เลือกเวอร์ชันที่จะเปิด").setItems(names,(d,i)->{
-      new AlertDialog.Builder(this).setTitle("เปิดเวอร์ชัน "+list.get(i).number+"?").setMessage("งานที่ยังไม่ได้บันทึกจะถูกแทนที่เมื่อเปิดสำเร็จ").setNegativeButton("ยกเลิก",null).setPositiveButton("เปิด",(a,b)->loadDraft(list.get(i))).show();
+      new AlertDialog.Builder(this).setTitle("เปิด "+names[i]+"?").setMessage("งานที่ยังไม่ได้บันทึกจะถูกแทนที่เมื่อเปิดสำเร็จ").setNegativeButton("ยกเลิก",null).setPositiveButton("เปิด",(a,b)->loadDraft(options.get(i))).show();
     }).setNegativeButton("ปิด",null).show();});
    }catch(Exception e){runOnUiThread(()->{if(!closed){busy=false;msg("อ่านประวัติไม่ได้");}});}
   });
  }
  private void loadDraft(CreatorProjectStore.Revision rev){
-  if(busy)return;busy=true;status.setText("กำลังตรวจ Rig Draft");
+  if(busy)return;stage.cancelDrag();recoveryHandler.removeCallbacks(recoveryTask);final boolean recovering=rev.file.getName().startsWith("recovery-");busy=true;status.setText("กำลังตรวจ Rig Draft");
   DiagnosticLog log=DiagnosticLog.get(this);long ticket=log.ticket(),started=android.os.SystemClock.elapsedRealtime();
   worker.execute(()->{ArrayList<JSONObject> a=new ArrayList<>();ArrayList<Bitmap> b=new ArrayList<>();String error=null,name="",parameter="jaw";LinkedHashMap<String,LayerOrganization> restored=new LinkedHashMap<>();JSONArray graph=new JSONArray(),custom=new JSONArray();int sel=0,version=3;long base=0;double end=1;DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.OK;
    try{
-    List<CreatorProjectStore.Revision> current=drafts.revisions(rev.id);if(current.isEmpty())throw new IOException("Draft missing");base=current.get(0).number;
+    List<CreatorProjectStore.Revision> current=drafts.revisions(rev.id);if(current.isEmpty())throw new IOException("Draft missing");base=current.get(0).number;if(recovering&&base!=rev.number)throw new IOException("Autosave base changed");
     RigDraftArchive.Data data=RigDraftArchive.load(rev.file);JSONObject m=metadata(data.meta);name=m.getString("name");parameter=m.getString("param");sel=m.getInt("selected");end=m.getDouble("endpoint");
     if(end!=1&&end!=-1)throw new IOException("Invalid editor settings");
     JSONObject validated=new JSONObject(MeshPack.validateDraft(data.mesh));version=validated.getInt("version");custom=MeshPack.cleanParameters(validated.optJSONArray("parameters")==null?new JSONArray():validated.getJSONArray("parameters"));Set<String> allowed=MeshPack.parameterNames(custom);if(!allowed.contains(parameter))throw new IOException("Invalid editor parameter");graph=MeshPack.cleanDeformers(validated.optJSONArray("deformers")==null?new JSONArray():validated.getJSONArray("deformers"),allowed);JSONArray list=validated.getJSONArray("layers");
@@ -868,8 +910,8 @@ public final class MeshEditorActivity extends Activity {
    log.job(ticket,DiagnosticLog.Event.RIG_DRAFT_OPEN,outcome,started,0,0);
    final String err=error,title=name,pr=parameter;final int index=sel,loadedVersion=version;final long loadedBase=base;final double ep=end;final LinkedHashMap<String,LayerOrganization> loadedOrg=restored;final JSONArray loadedGraph=graph,loadedCustom=custom;
    runOnUiThread(()->{if(closed||err!=null){for(Bitmap image:b)image.recycle();if(!closed){busy=false;updateDraftStatus();msg(err);}return;}
-    for(Bitmap old:textures)old.recycle();layers.clear();textures.clear();organization.clear();organization.putAll(loadedOrg);layers.addAll(a);textures.addAll(b);sequence=layers.size()+1;selected=index;meshVersion=loadedVersion;deformers=loadedGraph;customParameters=loadedCustom;undoLayer=-1;draftId=rev.id;draftName=title;draftRevision=rev.number;draftBase=loadedBase;sourceId=null;dirty=true;draftDirty=false;busy=false;
-    rebuild();if(param!=null)param.setSelection(Math.max(0,Arrays.asList(parameterOptions()).indexOf(pr)));if(endpoint!=null)endpoint.setSelection(ep<0?1:0);stage.invalidate();msg("เปิด Rig Draft v"+rev.number+" แล้ว");
+    for(Bitmap old:textures)old.recycle();layers.clear();textures.clear();organization.clear();organization.putAll(loadedOrg);layers.addAll(a);textures.addAll(b);sequence=layers.size()+1;selected=index;meshVersion=loadedVersion;deformers=loadedGraph;customParameters=loadedCustom;history.clear();draftId=rev.id;draftName=title;draftRevision=rev.number;draftBase=loadedBase;sourceId=null;dirty=true;draftDirty=recovering;recoverySaved=recovering;busy=false;
+    rebuild();if(param!=null)param.setSelection(Math.max(0,Arrays.asList(parameterOptions()).indexOf(pr)));if(endpoint!=null)endpoint.setSelection(ep<0?1:0);stage.invalidate();msg(recovering?"กู้คืน Autosave แล้ว · บันทึกเป็น Revision ใหม่เมื่อพร้อม":"เปิด Rig Draft v"+rev.number+" แล้ว");
    });
   });
  }
@@ -912,7 +954,7 @@ public final class MeshEditorActivity extends Activity {
  private void save(String title,String note){stage.cancelDrag();busy=true;status.setText("กำลังตรวจสอบแพ็ก");final String raw;try{JSONObject data=new JSONObject();data.put("version",meshVersion);JSONArray list=new JSONArray();for(JSONObject l:layers)list.put(l);data.put("layers",list);withGraph(data,meshVersion);raw=data.toString();}catch(Exception e){busy=false;problem(e);return;}
   worker.execute(()->{String id=null,err=null;try{id=ModelLibrary.storeMesh(this,title,raw,note);}catch(Exception e){err=e.getMessage()==null?"บันทึกไม่ได้":e.getMessage();}final String saved=id,error=err;runOnUiThread(()->{if(closed)return;busy=false;if(error!=null){status.setText("ตรวจสอบไม่ผ่าน · แก้ไขได้");msg(error);return;}dirty=false;setResult(RESULT_OK,new Intent().putExtra("model",saved));finish();});});
  }
- private void leave(){if(busy)return;if(!dirty||(!draftDirty&&draftId!=null)){finish();return;}new AlertDialog.Builder(this).setTitle("ออกจาก Model Editor?").setMessage("บันทึก Draft เพื่อกลับมาทำต่อได้ แม้ชิ้นส่วนยังไม่ครบ · เวอร์ชันที่เคยบันทึกจะไม่ถูกลบ").setNegativeButton("แก้ไขต่อ",null).setNeutralButton("ทิ้งการแก้ไขล่าสุด",(d,v)->finish()).setPositiveButton("บันทึก Draft แล้วออก",(d,v)->saveDraft(true)).show();}
+ private void leave(){if(busy)return;if(!dirty||(!draftDirty&&draftId!=null)){finish();return;}new AlertDialog.Builder(this).setTitle("ออกจาก Model Editor?").setMessage("บันทึก Draft เพื่อกลับมาทำต่อได้ · หากออกโดยไม่บันทึกเพิ่ม ไฟล์ Autosave ที่มีอยู่ยังคงอยู่").setNegativeButton("แก้ไขต่อ",null).setNeutralButton("ออกโดยไม่บันทึกเพิ่ม",(d,v)->finish()).setPositiveButton("บันทึก Draft แล้วออก",(d,v)->saveDraft(true)).show();}
  @Override public void onBackPressed(){leave();}
- @Override protected void onDestroy(){closed=true;closePose();ArrayList<Bitmap> release=new ArrayList<>(textures);textures.clear();worker.execute(()->{for(Bitmap b:release)if(!b.isRecycled())b.recycle();});worker.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){closed=true;recoveryHandler.removeCallbacks(recoveryTask);history.clear();closePose();ArrayList<Bitmap> release=new ArrayList<>(textures);textures.clear();worker.execute(()->{for(Bitmap b:release)if(!b.isRecycled())b.recycle();});worker.shutdown();super.onDestroy();}
 }

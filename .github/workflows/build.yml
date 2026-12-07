@@ -134,6 +134,9 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.CreatorProjectStoreTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RigDraftArchive.java tests/RigDraftArchiveTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.RigDraftArchiveTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/KeyformHistory.java tests/KeyformHistoryTest.java tests/RigRecoveryTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.KeyformHistoryTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.RigRecoveryTest
           javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/VoiceMath.java tests/VoiceMathTest.java app/src/main/java/com/sbr/avatar/VoicePack.java tests/VoicePackTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.VoiceMathTest
           java -cp /tmp/sbr-tests com.sbr.avatar.VoicePackTest

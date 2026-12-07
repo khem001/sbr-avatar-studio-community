@@ -2,9 +2,10 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.4.3 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
+**V4.4.4 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
+- Keyform gesture Undo/Redo and named-draft foreground autosave recovery, separate from manual revisions.
 - Model Quality Inspector: read-only whole-draft budget, mask, required-layer and sampled authored keyform report, with layer navigation.
 - Smart Auto Rig: optional starter roll compensation and shared hair spring groups, based on layer bounds; requires a saved, complete, unrigged draft.
 - Adaptive Auto Mesh: alpha-cell geometry with conservative one-pixel margin, preview and existing vertex budget for eligible unrigged layers.
