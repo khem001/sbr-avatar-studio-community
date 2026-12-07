@@ -154,7 +154,7 @@ public final class MeshEditorActivity extends Activity {
    rig.addView(btn("เครื่องมือเลือก Vertex / Soft Selection",stage::selectionDialog));rig.addView(btn("แสดง / ซ่อน Vertex ID",()->{stage.showVertexIds=!stage.showVertexIds;stage.invalidate();}));
    LinearLayout historyRow=new LinearLayout(this);historyRow.addView(btn("Undo",()->applyHistory(false)),new LinearLayout.LayoutParams(0,-2,1));historyRow.addView(btn("Redo",()->applyHistory(true)),new LinearLayout.LayoutParams(0,-2,1));rig.addView(historyRow);
    rig.addView(btn("Graphical Warp · ลากจุดควบคุม",this::chooseGraphicalWarp));rig.addView(btn("Keyform Sheet · เลือกและเพิ่ม Key",this::keyformSheetDialog));rig.addView(btn("Keyform 2 แกน · Pair Correction",this::pairDialog));rig.addView(btn("สะท้อน Keyform ซ้าย–ขวา",this::mirrorDialog));rig.addView(btn("ล้าง Keyform พารามิเตอร์นี้",this::clearChannel));
-   physics.addView(btn("Physics Groups · ดูสมาชิกและค่าร่วม",this::showPhysicsGroups));physics.addView(btn("ตั้งค่า Physics ของชิ้นที่เลือก",this::properties));
+   physics.addView(btn("Physics Lab · ทดลองและปรับกลุ่ม",this::physicsLab));physics.addView(btn("Physics Groups · ดูสมาชิกและค่าร่วม",this::showPhysicsGroups));physics.addView(btn("ตั้งค่า Physics ของชิ้นที่เลือก",this::properties));
    test.addView(btn("Model Quality Inspector · ตรวจทั้งโมเดล",this::modelQualityDialog));test.addView(btn("ตรวจ Mesh และ Keyform",this::precisionInspect));test.addView(btn("ตรวจท่าผสมหลาย Parameter",this::combinedInspect));test.addView(btn("Pose Preview · Renderer จริง",this::previewPose));
   }else{
    param=null;endpoint=null;keyformControls.setVisibility(View.GONE);parts.addView(label("เพิ่มอย่างน้อย body, face, eyeL, eyeR และ mouth ก่อนบันทึกเป็นโมเดล"));
@@ -755,6 +755,61 @@ public final class MeshEditorActivity extends Activity {
  private void removeLayer(){if(!editable(layer()))return;JSONObject l=layer();if(l==null)return;for(JSONObject a:layers)if(l.optString("id").equals(a.optString("mask"))){msg("ยกเลิก Mask ที่อ้างชิ้นนี้ก่อน");return;}new AlertDialog.Builder(this).setMessage("ลบชิ้นส่วนที่เลือกออกจากสำเนา?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,b)->{organization.remove(l.optString("id"));layers.remove(selected);textures.remove(selected).recycle();selected=Math.min(selected,layers.size()-1);history.clear();changed();rebuild();}).show();}
  private EditText field(LinearLayout box,String name,String value){box.addView(label(name));EditText e=new EditText(this);e.setSingleLine(true);e.setText(value);box.addView(e);return e;}
  private double num(EditText e,double lo,double hi)throws Exception{double v=Double.parseDouble(e.getText().toString().trim());if(!Double.isFinite(v)||v<lo||v>hi)throw new IOException("ค่าตัวเลขเกินช่วง");return v;}
+ private void physicsLab(){
+  JSONObject target=layer();if(busy||closed||!editable(target))return;stage.cancelDrag();
+  JSONObject ph=target.optJSONObject("physics");String group=ph==null?"":ph.optString("group","");
+  int members=0;for(JSONObject l:layers){JSONObject p=l.optJSONObject("physics");if(l==target||(!group.isEmpty()&&p!=null&&group.equals(p.optString("group")))){if(org(l).locked){msg("ปลดล็อกสมาชิก Physics Group ก่อน");return;}members++;}}
+  LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(12),dp(8),dp(12),dp(8));
+  form.addView(label("Physics Lab · "+layerTitle(target)+"\n"+(group.isEmpty()?"ชิ้นเดียว":"กลุ่ม "+group+" · "+members+" ชิ้น")+" · ค่าร่วม Stiffness / Damping · Weight เปลี่ยนเฉพาะชิ้นที่เลือก"));
+  PhysicsGraph graph=new PhysicsGraph();form.addView(graph,new LinearLayout.LayoutParams(-1,dp(150)));
+  TextView metrics=label("");form.addView(metrics);
+  TextView sl=label(""),dl=label(""),wl=label("");SeekBar stiffness=new SeekBar(this),damping=new SeekBar(this),weight=new SeekBar(this);
+  stiffness.setMax(160);damping.setMax(210);weight.setMax(200);
+  stiffness.setProgress((int)Math.round((ph==null?85:ph.optDouble("stiffness",85))-20));damping.setProgress((int)Math.round(((ph==null?9:ph.optDouble("damping",9))-4)*10));weight.setProgress((int)Math.round((ph==null?1:ph.optDouble("weight",1))*100));
+  form.addView(sl);form.addView(stiffness);form.addView(dl);form.addView(damping);form.addView(wl);form.addView(weight);
+  // Keep precise authored values until the corresponding slider is touched.
+  final double[] config={ph==null?85:ph.optDouble("stiffness",85),ph==null?9:ph.optDouble("damping",9),ph==null?1:ph.optDouble("weight",1)};
+  Runnable refresh=()->{try{
+   sl.setText(String.format(Locale.US,"Stiffness %.2f",config[0]));dl.setText(String.format(Locale.US,"Damping %.2f",config[1]));wl.setText(String.format(Locale.US,"Weight %.2f",config[2]));
+   graph.result=PhysicsResponse.sample(config[0],config[1],config[2]);graph.invalidate();
+   PhysicsResponse.Result r=graph.result;metrics.setText(String.format(Locale.US,"Peak %.2f · Overshoot %.2f · ค้างหลังปล่อย 2s %.3f\nDamping ratio %.2f · ทดลองแรงคงที่ 1s แล้วปล่อย 2s (60Hz)",r.peak,r.overshoot,r.residual,r.ratio));
+  }catch(Exception ex){problem(ex);}};
+  SeekBar.OnSeekBarChangeListener listener=new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){if(!user)return;if(s==stiffness)config[0]=20+v;else if(s==damping)config[1]=4+v/10.0;else config[2]=v/100.0;refresh.run();}};
+  stiffness.setOnSeekBarChangeListener(listener);damping.setOnSeekBarChangeListener(listener);weight.setOnSeekBarChangeListener(listener);
+  Spinner presets=spin(new String[]{"เลือก Preset","Soft · 45 / 7","Balanced · 85 / 9","Firm · 140 / 18","Damped · 100 / 20"});form.addView(presets);
+  presets.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View item,int i,long id){
+   if(i==0)return;double[][] p={{45,7},{85,9},{140,18},{100,20}};config[0]=p[i-1][0];config[1]=p[i-1][1];stiffness.setProgress((int)config[0]-20);damping.setProgress((int)((config[1]-4)*10));refresh.run();
+  }});
+  form.addView(label("กราฟแสดงการตอบสนองของสปริงและน้ำหนัก ณ ปลายชิ้นส่วน ไม่ใช่ภาพ Renderer จริง · Preset เป็นค่าเริ่มต้น ไม่ใช่ผลวัดบนเครื่อง"));
+  ScrollView scroll=new ScrollView(this);scroll.addView(form);AlertDialog d=new AlertDialog.Builder(this).setTitle("Physics Lab").setView(scroll).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ค่า",null).create();
+  d.setOnShowListener(v->{refresh.run();d.getButton(-1).setOnClickListener(b->{if(busy||closed||layer()!=target)return;d.dismiss();applyPhysicsLab(target,config[0],config[1],config[2]);});});d.show();
+ }
+ private final class PhysicsGraph extends View{
+  PhysicsResponse.Result result;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+  PhysicsGraph(){super(MeshEditorActivity.this);setContentDescription("กราฟการตอบสนองสปริงสามวินาที");}
+  @Override protected void onDraw(Canvas c){super.onDraw(c);c.drawColor(0xfff6f3fa);if(result==null)return;
+   float left=dp(12),right=getWidth()-dp(12),top=dp(8),bottom=getHeight()-dp(8),center=(top+bottom)/2,amplitude=(bottom-top)/2;
+   if(right<=left||amplitude<=0)return;
+   double max=Math.max(10,result.peak);p.setColor(0xffb9b1c7);p.setStrokeWidth(dp(1));c.drawLine(left,center,right,center,p);float release=left+(right-left)/3;c.drawLine(release,top,release,bottom,p);
+   p.setColor(0xff6545bd);p.setStrokeWidth(dp(2));for(int i=1;i<result.tip.length;i++){float x0=left+(right-left)*(i-1)/PhysicsResponse.FRAMES,x1=left+(right-left)*i/PhysicsResponse.FRAMES;c.drawLine(x0,center-(float)(result.tip[i-1]/max)*amplitude,x1,center-(float)(result.tip[i]/max)*amplitude,p);}
+  }
+ }
+ private void applyPhysicsLab(JSONObject target,double stiff,double damp,double weight){
+  if(busy||closed||layer()!=target||!editable(target))return;stage.cancelDrag();final String raw,id=target.optString("id");final Set<String> locked=new HashSet<>();final int version=meshVersion;
+  try{JSONArray a=new JSONArray();for(JSONObject l:layers){a.put(l);if(org(l).locked)locked.add(l.getString("id"));}raw=withGraph(new JSONObject().put("version",version).put("layers",a),version).toString();}catch(Exception e){problem(e);return;}
+  busy=true;status.setText("กำลังตรวจ Physics ทั้งกลุ่ม");
+  worker.execute(()->{
+   JSONArray candidate=null;String error=null;try{candidate=new JSONObject(PhysicsGroupEdit.prepare(raw,id,locked,stiff,damp,weight)).getJSONArray("layers");}
+   catch(Exception|OutOfMemoryError e){error=e.getMessage()==null?"ตรวจ Physics ไม่สำเร็จ":e.getMessage();}
+   final JSONArray next=candidate;final String err=error;runOnUiThread(()->{
+    if(closed||isFinishing())return;busy=false;updateDraftStatus();if(err!=null){msg(err);return;}
+    try{ArrayList<JSONObject> checked=new ArrayList<>();if(next.length()!=layers.size()||target!=layer())throw new IOException("Draft changed");
+     for(int i=0;i<next.length();i++){JSONObject l=next.getJSONObject(i);if(!l.getString("id").equals(layers.get(i).getString("id")))throw new IOException("Layer order changed");checked.add(l);}
+     layers.clear();layers.addAll(checked);changed();rebuild();msg("ปรับ Physics แล้ว · ทดลอง Pose ก่อนบันทึก");
+    }catch(Exception e){problem(e);}
+   });
+  });
+ }
  private void showPhysicsGroups(){
   TreeMap<String,Integer> counts=new TreeMap<>();Map<String,JSONObject> configs=new HashMap<>();int individual=0;
   for(JSONObject l:layers){JSONObject ph=l.optJSONObject("physics");String id=ph==null?"":ph.optString("group");if(id.isEmpty()){if(ph!=null||l.optString("kind").startsWith("hair"))individual++;continue;}counts.put(id,counts.containsKey(id)?counts.get(id)+1:1);configs.put(id,ph);}

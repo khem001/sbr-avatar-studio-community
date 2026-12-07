@@ -2,9 +2,10 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.5.1 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
+**V4.5.2 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
+- Physics Lab: sampled analytic spring response, starter presets and validated shared-group coefficient editing without runtime changes.
 - Graphical Warp controls on neutral reference art and Keyform Sheet with interpolated intermediate key insertion; existing renderer and numeric tools retained.
 - Tablet Editor: responsive canvas/inspector layout, six task tabs and shared selection/parameter controls; existing tools retained.
 - Keyform gesture Undo/Redo and named-draft foreground autosave recovery, separate from manual revisions.
