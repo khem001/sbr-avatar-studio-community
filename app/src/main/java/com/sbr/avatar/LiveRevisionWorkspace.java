@@ -42,13 +42,13 @@ final class LiveRevisionWorkspace {
   if(!allowed||ref==null){if(wanted!=null||loaded!=null){wanted=null;loaded=null;data=null;page=0;destroyWeb();drawRows();notice.setText("รอคำสั่งสร้างหรือบันทึก Draft จริง");}return;}
   if(wanted!=ref){wanted=ref;loaded=null;data=null;page=0;destroyWeb();drawRows();notice.setText("กำลังอ่าน Revision "+ref.revision+" ในเครื่อง");}
   if(!paused&&!busy&&loaded!=wanted)load();
-  if(web!=null){if(poseVisible&&web.getVisibility()!=View.GONE){web.onPause();web.setVisibility(View.GONE);}else if(!poseVisible&&web.getVisibility()!=View.VISIBLE){web.setVisibility(View.VISIBLE);web.onResume();}}
-  else if(!paused&&!poseVisible&&data!=null&&data.html!=null)showWeb();
+  if(web!=null&&poseVisible)destroyWeb();
+  else if(web==null&&!paused&&!poseVisible&&data!=null&&data.html!=null)showWeb();
  }
  private void load(){
   final LiveRevisionRef ref=wanted;if(ref==null)return;busy=true;
   worker.execute(()->{Data result=null;try{result=read(ref);}catch(Exception|OutOfMemoryError ignored){}final Data ready=result;
-   main.post(()->{busy=false;if(closed||paused||wanted!=ref||!new HubCredentials(activity).creatorGranted())return;loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+ref.operation));if(ready!=null&&!poseVisible)showWeb();});
+   main.post(()->{busy=false;if(closed||paused||wanted!=ref||!HubQueueService.running||HubQueueService.monitorRevision()!=ref||!new HubCredentials(activity).creatorGranted()){if(ready!=null)for(Layer layer:ready.layers)if(layer.thumb!=null)layer.thumb.recycle();return;}loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+ref.operation));if(ready!=null&&!poseVisible)showWeb();});
   });
  }
  private Data read(LiveRevisionRef ref)throws Exception{

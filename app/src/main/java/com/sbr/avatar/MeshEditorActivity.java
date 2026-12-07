@@ -72,7 +72,7 @@ public final class MeshEditorActivity extends Activity {
   root.addView(layerToggle,2,new LinearLayout.LayoutParams(-1,-2));
   applyWorkspaceLayout(getResources().getConfiguration());
   LinearLayout bottom=new LinearLayout(this);bottom.addView(btn("ยกเลิก",this::leave),new LinearLayout.LayoutParams(0,-2,1));Button saveModel=btn("บันทึกเป็นโมเดล",this::saveDialog);StudioStyle.button(saveModel,true);bottom.addView(saveModel,new LinearLayout.LayoutParams(0,-2,1));root.addView(bottom);setContentView(root);
-  sourceId=getIntent().getStringExtra("model");rebuild();worker.execute(()->{try{drafts.cleanup();}catch(Exception ignored){}});if(sourceId!=null)loadExisting();
+  sourceId=getIntent().getStringExtra("model");rebuild();worker.execute(()->{try{drafts.cleanup();}catch(Exception ignored){}});if(sourceId!=null)loadExisting();else{String requested=getIntent().getStringExtra("project_id");if(requested!=null){if(ProjectSelection.valid(requested))chooseDraftRevision(requested);else msg("รหัสโปรเจกต์ไม่ถูกต้อง");}}
  }
  private void loadExisting(){
   busy=true;status.setText("กำลังเปิดโมเดล");

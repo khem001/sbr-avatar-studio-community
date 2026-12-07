@@ -109,6 +109,7 @@ public final class ImageCutoutActivity extends Activity {
   btn(controls,"กลับ Creator",this::onBackPressed);
   layoutWorkspace(getResources().getConfiguration());setContentView(root);
   worker.execute(()->{try{projectStore.cleanup();}catch(Exception ignored){}});
+  String requested=getIntent().getStringExtra("project_id");if(requested!=null){if(ProjectSelection.valid(requested))chooseRevision(requested);else status.setText("รหัสโปรเจกต์ไม่ถูกต้อง");}
  }
  private void layoutWorkspace(android.content.res.Configuration c){
   if(workspace!=null)EditorLayoutViews.image(c,workspace,canvasPane,toolsScroll);

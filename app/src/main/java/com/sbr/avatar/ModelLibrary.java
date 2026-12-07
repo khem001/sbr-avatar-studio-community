@@ -79,10 +79,10 @@ final class ModelLibrary {
         return null;
     }
     static long modified(Context c,String id)throws IOException{return custom(id)?modelFile(c,id).lastModified():0;}
-    static byte[] libraryPng(Context c,String id)throws Exception{
+    static byte[] libraryPng(Context c,String id,org.json.JSONArray layers)throws Exception{
         if(!custom(id)||!ids(c).contains(id))return null;
         if(pngt(id))return PngTuberPack.read(new FileInputStream(modelFile(c,id)))[0];
-        if(mesh(id)){org.json.JSONArray layers=new org.json.JSONObject(editableMesh(c,id)).getJSONArray("layers");org.json.JSONObject selected=null;
+        if(mesh(id)&&layers!=null){org.json.JSONObject selected=null;
             for(int i=0;i<layers.length();i++){org.json.JSONObject layer=layers.getJSONObject(i);if(selected==null)selected=layer;if("face".equals(layer.optString("kind"))){selected=layer;break;}}
             if(selected!=null){String uri=selected.getString("png");if(uri.startsWith(PngLayer.PREFIX))return Base64.getDecoder().decode(uri.substring(PngLayer.PREFIX.length()));}
         }return null;
