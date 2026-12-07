@@ -2,9 +2,10 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.7.0 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
+**V4.8.0-alpha.1 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
+- Native UI refresh stage 1: responsive collapsible navigation rail, shared button styling, larger Studio preview and model library grid. No new live creator features yet.
 - Creator workflow: revision-bound plan, dry-run patch, adaptive pixel mesh, exact warp controls and bounded real-render preview suite; device readiness is separate.
 - Creator Assist: local Connect contract for whole-draft quality, smart starter rig, shared physics edit and intermediate keys. Private Hub routing is not deployed by Community.
 - Physics Lab: sampled analytic spring response, starter presets and validated shared-group coefficient editing without runtime changes.

@@ -1,0 +1,13 @@
+package com.sbr.avatar;
+public final class StudioLayoutTest{
+ static void ok(boolean v){if(!v)throw new AssertionError();}
+ public static void main(String[] args){
+  ok(StudioLayout.rail(1024,600)&&!StudioLayout.rail(600,1024)&&!StudioLayout.rail(839,500)&&!StudioLayout.rail(1000,359));
+  ok(StudioLayout.available(1024,600,false)==824&&StudioLayout.available(1024,600,true)==924);
+  ok(StudioLayout.available(400,800,false)==368);
+  ok(StudioLayout.split(824)&&!StudioLayout.split(640));
+  ok(StudioLayout.columns(368)==1&&StudioLayout.columns(824)==2&&StudioLayout.columns(924)==3);
+  ok(StudioLayout.previewHeight(600,true)==410&&StudioLayout.previewHeight(1000,true)==480&&StudioLayout.previewHeight(400,false)==230);
+  System.out.println("Studio layout breakpoints, rail budget, columns and preview height passed");
+ }
+}

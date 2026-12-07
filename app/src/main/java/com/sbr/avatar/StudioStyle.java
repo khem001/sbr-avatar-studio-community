@@ -1,0 +1,23 @@
+package com.sbr.avatar;
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.Drawable;
+import android.widget.Button;
+import android.graphics.Typeface;
+import android.view.Gravity;
+
+/** Shared lightweight native styling. No renderer or session state. */
+final class StudioStyle {
+ static int dp(Context c,float value){return Math.round(value*c.getResources().getDisplayMetrics().density);}
+ static GradientDrawable shape(Context c,int color,int radius,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(c,radius));if(stroke!=0)d.setStroke(dp(c,1),stroke);return d;}
+ static Drawable ripple(Context c,int color,int radius,int stroke){return new RippleDrawable(ColorStateList.valueOf(0x226545bd),shape(c,color,radius,stroke),shape(c,0xffffffff,radius,0));}
+ static void button(Button b,boolean primary){
+  Context c=b.getContext();b.setAllCaps(false);b.setTextSize(14);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setGravity(Gravity.CENTER);
+  b.setMinHeight(dp(c,48));b.setMinimumHeight(dp(c,48));b.setPadding(dp(c,10),dp(c,8),dp(c,10),dp(c,8));b.setBackgroundTintList(null);
+  b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{primary?0xffddd5ef:0xff898393,primary?StudioLayout.WHITE:StudioLayout.PURPLE}));
+  b.setBackground(ripple(c,primary?StudioLayout.PURPLE:StudioLayout.PALE,12,0));
+ }
+ private StudioStyle(){}
+}

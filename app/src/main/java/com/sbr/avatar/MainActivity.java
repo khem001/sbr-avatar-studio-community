@@ -28,9 +28,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private static final int BG=0xfff6f5f9, INK=0xff242230, MUTED=0xff686575, WHITE=Color.WHITE, PURPLE=0xff6545bd, PALE=0xffeee8fb, LINE=0xffe4e0eb;
+    private static final int BG=StudioLayout.BG, INK=StudioLayout.INK, MUTED=StudioLayout.MUTED, WHITE=StudioLayout.WHITE, PURPLE=StudioLayout.PURPLE, PALE=StudioLayout.PALE, LINE=StudioLayout.LINE;
     private SharedPreferences prefs;
-    private LinearLayout root, content, nav;
+    private LinearLayout root, content, nav, shell;private boolean wideRail,railCollapsed;private Button railToggle;
     private TextView state, modelTitle, permissions, streamInfo;private static final int CAPTURE_REQUEST=61, EXPORT_STREAM=62;
     private Button start, stop, test, calibration, lockControl, hideControl, discordOpen, voiceStart, voiceStop, startBoth, stopBoth;
     private TextView gamingVoiceStatus;
@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
         ui.postDelayed(this,100);
     }};
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private GradientDrawable shape(int c,int radius,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
+    private GradientDrawable shape(int c,int radius,int stroke){return StudioStyle.shape(this,c,radius,stroke);}
     private TextView text(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextColor(color);t.setTextSize(size);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
@@ -65,8 +65,7 @@ public class MainActivity extends Activity {
     private LinearLayout card(LinearLayout host){LinearLayout l=column();l.setPadding(dp(16),dp(16),dp(16),dp(16));l.setBackground(shape(WHITE,16,LINE));add(host,l,12);return l;}
     private void heading(LinearLayout l,String title,String sub){add(l,text(title,23,INK,true),4);add(l,text(sub,14,MUTED,false),16);}
     private Button button(String label,boolean primary,Runnable action){
-        Button b=new Button(this);b.setText(label);b.setTextSize(14);b.setAllCaps(false);b.setTextColor(primary?WHITE:PURPLE);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setPadding(dp(12),dp(9),dp(12),dp(9));
-        b.setBackground(shape(primary?PURPLE:PALE,12,0));b.setOnClickListener(v->action.run());return b;
+        Button b=new Button(this);b.setText(label);StudioStyle.button(b,primary);b.setOnClickListener(v->action.run());return b;
     }
     private void action(LinearLayout l,String label,boolean primary,Runnable run){add(l,button(label,primary,run),8);}
     private LinearLayout advanced(LinearLayout host,String title){
@@ -83,20 +82,44 @@ public class MainActivity extends Activity {
             else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;
         });
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(WHITE);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        LinearLayout header=row();header.setPadding(dp(20),dp(10),dp(20),dp(12));TextView brand=text("SBR Avatar Studio",22,INK,true);header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=text("2.0 Beta 1",12,PURPLE,true);version.setPadding(dp(10),dp(6),dp(10),dp(6));version.setBackground(shape(PALE,10,0));header.addView(version);root.addView(header);
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);content=column();content.setPadding(dp(20),dp(8),dp(20),dp(16));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        nav=row();nav.setPadding(dp(12),dp(8),dp(12),dp(8));nav.setBackgroundColor(WHITE);root.addView(nav,new LinearLayout.LayoutParams(-1,-2));
+        android.content.res.Configuration cfg=getResources().getConfiguration();wideRail=StudioLayout.rail(cfg.screenWidthDp,cfg.screenHeightDp);railCollapsed=prefs.getBoolean("studioRailCollapsed",false);
+        LinearLayout header=row();header.setPadding(dp(16),dp(8),dp(16),dp(10));
+        TextView brand=text("SBR Avatar Studio",22,INK,true);header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        TextView version=text("V"+BuildConfig.VERSION_NAME,12,PURPLE,true);version.setPadding(dp(10),dp(6),dp(10),dp(6));version.setBackground(shape(PALE,10,0));header.addView(version);root.addView(header);
+        shell=new LinearLayout(this);shell.setOrientation(wideRail?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);root.addView(shell,new LinearLayout.LayoutParams(-1,0,1));
+        nav=wideRail?column():row();nav.setPadding(dp(8),dp(8),dp(8),dp(8));nav.setBackgroundColor(wideRail?StudioLayout.RAIL:WHITE);
+        if(wideRail)shell.addView(nav,new LinearLayout.LayoutParams(dp(StudioLayout.railWidth(railCollapsed)),-1));
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);content=column();content.setPadding(dp(16),dp(8),dp(16),dp(16));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));shell.addView(scroll,wideRail?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1));
+        if(!wideRail)shell.addView(nav,new LinearLayout.LayoutParams(-1,-2));
         setContentView(root);root.requestApplyInsets();showTab(tab);
     }
     private void showTab(int index){
         tab=Math.max(0,Math.min(index,3));disposePreview();previewHost=null;previewStatus=null;content.removeAllViews();state=null;streamInfo=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;stopBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
-        String[] names={"Studio","โมเดล","Creator","ตั้งค่า"};
-        int[] destinations={0,1,3,2};
-        for(int i=0;i<4;i++){final int dest=destinations[i];Button b=button(names[i],tab==dest,()->showTab(dest));if(tab!=dest){b.setBackground(shape(WHITE,10,0));b.setTextColor(MUTED);}b.setSelected(tab==dest);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(3),0,dp(3),0);nav.addView(b,p);}
+        renderNavigation();
         if(tab==0){studioMode();if(prefs.getBoolean("studioStream",false))streamPage();else studio();}else if(tab==1)models();else if(tab==3)creator();else settings();
         if(content.getParent() instanceof ScrollView)((ScrollView)content.getParent()).scrollTo(0,0);
         updateStatus();
+    }
+    private int workspaceWidth(){android.content.res.Configuration c=getResources().getConfiguration();return StudioLayout.available(c.screenWidthDp,c.screenHeightDp,railCollapsed);}
+    private void renderNavigation(){
+        nav.removeAllViews();
+        if(wideRail){
+            railToggle=button(railCollapsed?"»":"«  ยุบเมนู",false,()->{railCollapsed=!railCollapsed;prefs.edit().putBoolean("studioRailCollapsed",railCollapsed).apply();nav.setLayoutParams(new LinearLayout.LayoutParams(dp(StudioLayout.railWidth(railCollapsed)),-1));renderNavigation();});
+            railToggle.setContentDescription(railCollapsed?"ขยายเมนู":"ยุบเมนู");add(nav,railToggle,12);
+        }
+        String[] names={"Studio","โมเดล","Creator","ตั้งค่า"};int[] destinations={0,1,3,2};
+        for(int i=0;i<4;i++){
+            final int dest=destinations[i];boolean active=tab==dest;
+            Button b=button(wideRail&&railCollapsed?"":names[i],active,()->{if(tab!=dest)showTab(dest);});
+            int color=active?WHITE:wideRail?0xffe4dfee:MUTED;
+            b.setBackground(StudioStyle.ripple(this,active?PURPLE:wideRail?StudioLayout.RAIL:WHITE,12,0));b.setTextColor(color);b.setSelected(active);b.setContentDescription(names[i]);
+            StudioNavIcon icon=new StudioNavIcon(i,dp(22),color);
+            if(wideRail&&!railCollapsed){b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);b.setCompoundDrawables(icon,null,null,null);b.setCompoundDrawablePadding(dp(10));}
+            else if(wideRail){b.setCompoundDrawables(null,icon,null,null);b.setGravity(Gravity.CENTER);b.setPadding(0,dp(12),0,dp(4));}
+            else{b.setCompoundDrawables(null,icon,null,null);b.setCompoundDrawablePadding(dp(2));b.setTextSize(12);}
+            LinearLayout.LayoutParams lp=wideRail?new LinearLayout.LayoutParams(-1,dp(56)):new LinearLayout.LayoutParams(0,dp(60),1);
+            lp.setMargins(dp(2),0,dp(2),wideRail?dp(6):0);nav.addView(b,lp);
+        }
     }
     private String selectedModel(){String id=prefs.getString("model",ModelLibrary.MESH);return ModelLibrary.ids(this).contains(id)?id:ModelLibrary.DEFAULT;}
     private void studioMode(){
@@ -107,7 +130,7 @@ public class MainActivity extends Activity {
         studioWithOverlay=AvatarService.running;previewReleased=false;
         heading(content,"Gaming & Discord","จัดตัวละครลอยสำหรับเล่นเกมและแชร์หน้าจอ");
         LinearLayout stage=content,controls=content;
-        if(getResources().getConfiguration().screenWidthDp>=700){LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);stage=column();controls=column();LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1.15f);left.rightMargin=dp(12);split.addView(stage,left);split.addView(controls,new LinearLayout.LayoutParams(0,-2,1));}
+        if(StudioLayout.split(workspaceWidth())){LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);stage=column();controls=column();LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1.6f);left.rightMargin=dp(12);split.addView(stage,left);split.addView(controls,new LinearLayout.LayoutParams(0,-2,1));}
         LinearLayout scene=card(stage);LinearLayout top=row();modelTitle=text(ModelLibrary.label(selectedModel()),16,INK,true);top.addView(modelTitle,new LinearLayout.LayoutParams(0,-2,1));Button choose=button("เปลี่ยน",false,()->showTab(1));top.addView(choose);add(scene,top,10);
         previewHost=column();add(scene,previewHost,0);refreshPreview();
         LinearLayout statusCard=card(controls);add(statusCard,text("การทำงาน",17,INK,true),8);state=text("หยุดแล้ว",15,MUTED,false);add(statusCard,state,12);
@@ -225,7 +248,7 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v,android.webkit.WebResourceRequest request){return true;}
             @Override public void onPageFinished(WebView v,String url){if(v!=preview)return;pollPreview(v);}
             @Override public boolean onRenderProcessGone(WebView v,android.webkit.RenderProcessGoneDetail detail){if(v==preview){disposePreview();if(previewStatus!=null)previewStatus.setText("ตัวอย่างหยุดทำงาน · เปิด Studio ใหม่");}return true;}});
-        int height=getResources().getConfiguration().screenHeightDp<520?230:320;
+        int height=StudioLayout.previewHeight(getResources().getConfiguration().screenHeightDp,wideRail);
         scene.addView(preview,new LinearLayout.LayoutParams(-1,dp(height)));
         ModelGestures gesture=new ModelGestures(this,preview,selectedModel());preview.setOnTouchListener((view,event)->previewReady&&gesture.onTouch(view,event));
         space(scene,6);add(scene,text("จีบสองนิ้วเพื่อซูม · ลากหนึ่งนิ้วเพื่อจัดตำแหน่ง",12,MUTED,false),8);
@@ -269,11 +292,18 @@ public class MainActivity extends Activity {
         heading(content,"คลังโมเดล","ต้นแบบ SBR และไฟล์ที่คุณยืนยันสิทธิ์");
         LinearLayout library=card(content);List<String> ids=ModelLibrary.ids(this);add(library,text("คลังตัวละคร  ·  "+ids.size()+" ตัว",17,INK,true),12);
         String selected=selectedModel();
+        int columns=StudioLayout.columns(workspaceWidth());LinearLayout line=null;int index=0;
         for(String id:ids){
-            LinearLayout item=row();item.setPadding(dp(12),dp(8),dp(12),dp(8));item.setBackground(shape(id.equals(selected)?PALE:BG,12,id.equals(selected)?PURPLE:LINE));
-            LinearLayout labels=column();add(labels,text(ModelLibrary.label(id),15,INK,true),3);add(labels,text(ModelLibrary.custom(id)?"นำเข้า · ผู้ใช้ยืนยันสิทธิ์เอง":ModelLibrary.mesh(id)?"Mesh · ตัวละครทดสอบ":"SBR Original · ต้นแบบ",12,MUTED,false),0);item.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            Button select=button(id.equals(selected)?"เลือกแล้ว":"เลือก",id.equals(selected),()->{prefs.edit().putString("model",id).apply();showTab(1);});select.setEnabled(!id.equals(selected));item.addView(select);add(library,item,8);
+            if(index%columns==0){line=row();line.setGravity(Gravity.TOP);add(library,line,8);}
+            LinearLayout item=column();item.setPadding(dp(12),dp(12),dp(12),dp(10));item.setBackground(shape(id.equals(selected)?PALE:BG,12,id.equals(selected)?PURPLE:LINE));
+            String format=ModelLibrary.mesh(id)?"SBR MESH":ModelLibrary.pngt(id)?"PNGTUBER":"SVG";
+            TextView type=text(format,12,PURPLE,true);add(item,type,6);
+            TextView title=text(ModelLibrary.label(id),16,INK,true);title.setMinLines(2);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);add(item,title,4);
+            add(item,text(ModelLibrary.custom(id)?"นำเข้า · ผู้ใช้ยืนยันสิทธิ์เอง":"SBR · ตัวละครทดสอบ",12,MUTED,false),8);
+            Button select=button(id.equals(selected)?"เลือกแล้ว":"เลือก",id.equals(selected),()->{prefs.edit().putString("model",id).apply();showTab(1);});select.setEnabled(!id.equals(selected));add(item,select,0);
+            LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-2,1);cell.setMargins(dp(4),0,dp(4),0);line.addView(item,cell);index++;
         }
+        if(line!=null&&index%columns!=0)for(int i=index%columns;i<columns;i++)line.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         action(library,"เปิดตัวอย่างใน Studio",false,()->showTab(0));
         if(ModelLibrary.custom(selected)&&ModelLibrary.mesh(selected))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
         if(ModelLibrary.custom(selected))action(library,"ลบโมเดลที่เลือก",false,()->confirmDelete(selected));
@@ -281,7 +311,7 @@ public class MainActivity extends Activity {
         action(manage,"เปิด Creator",true,()->showTab(3));
         action(manage,"นำเข้า SBR Mesh (.sbrmesh)",false,()->pickOwned(47));
         action(manage,"นำเข้า SVG ของเรา",false,()->pickOwned(41));
-        add(manage,text("SBR Mesh V1–V14 · PNG แยกชิ้นส่วน, Keyform, Mask และ Physics · ไม่มีสคริปต์จากโมเดล",13,MUTED,false),8);
+        add(manage,text("SBR Mesh V1–V15 · PNG แยกชิ้นส่วน, Keyform, Mask และ Physics · ไม่มีสคริปต์จากโมเดล",13,MUTED,false),8);
         action(manage,"นำเข้า PNGTuber ของเรา",false,()->pickOwned(44));
         action(manage,"คู่มือจัดไฟล์ PNGTuber",false,()->new AlertDialog.Builder(this).setTitle("PNGTuber · 4 สีหน้า").setMessage("ตั้งชื่อภาพ PNG ให้ตรงตามนี้ แล้วบีบอัดเป็น ZIP:\n\nmouth_close_eyes_open.png\nmouth_close_eyes_close.png\nmouth_open_eyes_open.png\nmouth_open_eyes_close.png\n\nทุกภาพขนาดเท่ากัน สูงสุด 2048×2048, 2 MB ต่อภาพ และ 8 ล้านพิกเซลรวม ใช้ภาพโปร่งใสที่คุณมีสิทธิ์ใช้").setPositiveButton("ตกลง",null).show());
         action(manage,"ส่งออกแม่แบบ SVG",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("image/svg+xml");i.putExtra(Intent.EXTRA_TITLE,"SBR-model.svg");startActivityForResult(i,42);});
@@ -295,10 +325,10 @@ public class MainActivity extends Activity {
     private void openVoiceStudio(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนจัดการโมเดลเสียง");return;}startActivityForResult(new Intent(this,VoiceStudioActivity.class),65);}
     private void creator(){
         heading(content,"Creator Studio","สร้างโมเดลออฟไลน์ · เชื่อม Hub แบบผู้ใช้เริ่มเอง");
-        LinearLayout hub=card(content);add(hub,text("SBR Connect Hub",17,INK,true),8);add(hub,text("เปิดเว็บ Creator, จับคู่ผ่าน encrypted bootstrap และตรวจ Health · ไม่มี background sync",13,MUTED,false),8);
+        LinearLayout hub=card(content);add(hub,text("SBR Connect Hub",17,INK,true),8);add(hub,text("จับคู่ผ่าน encrypted bootstrap · ตรวจ Health · รับคำสั่งเมื่อเปิด Connect และมีสิทธิ์",13,MUTED,false),8);
         action(hub,"Connect Hub",true,this::openHub);
         action(hub,"นำเข้า .sbrmesh ที่ดาวน์โหลดจาก Hub",false,()->{if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนนำเข้า");return;}pickOwned(47);});
-        add(hub,text("Export โมเดลจากเว็บในเบราว์เซอร์ก่อน แล้วเลือกไฟล์จากเครื่อง · ตรวจความเข้ากันได้และยืนยันก่อนบันทึกสำเนาใหม่",12,MUTED,false),0);
+        add(hub,text("นำเข้าไฟล์ .sbrmesh ที่มีอยู่จากเครื่อง · ตรวจความเข้ากันได้และยืนยันก่อนบันทึกสำเนาใหม่",12,MUTED,false),0);
         LinearLayout ai=card(content);add(ai,text("Image & Mask Creator",17,INK,true),8);add(ai,text("Polygon · นำเข้า PNG Mask · จัดเลเยอร์ · ใช้ ChatGPT ผ่าน Connect Hub เมื่อจับคู่แล้ว",13,MUTED,false),8);
         action(ai,"Image & Mask Editor",true,this::openImageCutout);
         if(BuildConfig.LEGACY_IMAGE_AI)action(ai,"Local AI Model Center (Legacy)",false,this::openAiModelCenter);

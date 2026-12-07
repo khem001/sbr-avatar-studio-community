@@ -44,13 +44,13 @@ public final class MeshEditorActivity extends Activity {
  private void msg(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
  private void problem(Exception e){msg(e.getMessage()==null?"ดำเนินการไม่สำเร็จ":e.getMessage());}
  private TextView label(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(0xff292638);t.setPadding(dp(4),dp(4),dp(4),dp(4));return t;}
- private Button btn(String s,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{if(!busy)action.run();});return b;}
+ private Button btn(String s,Runnable action){Button b=new Button(this);b.setText(s);StudioStyle.button(b,false);b.setOnClickListener(v->{if(!busy)action.run();});return b;}
  private Spinner spin(String[] a){Spinner s=new Spinner(this);ArrayAdapter<String> ad=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,a);s.setAdapter(ad);return s;}
  @Override public void onCreate(Bundle state){
   super.onCreate(state);if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
   drafts=new CreatorProjectStore(new File(getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(0xfff6f5f9);
-  TextView title=label("Model Editor");title.setTextSize(23);root.addView(title);status=label("สร้างจากภาพ PNG โปร่งใส · บันทึกเป็นสำเนา");root.addView(status);
+  TextView title=label("Model Editor");title.setTextSize(23);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);root.addView(title);status=label("สร้างจากภาพ PNG โปร่งใส · บันทึกเป็นสำเนา");root.addView(status);
   workspaceBody=new LinearLayout(this);root.addView(workspaceBody,new LinearLayout.LayoutParams(-1,0,1));
   stage=new Stage();workspaceBody.addView(stage);
   inspector=new LinearLayout(this);inspector.setOrientation(LinearLayout.VERTICAL);inspector.setPadding(dp(6),dp(4),dp(6),0);inspector.setBackgroundColor(Color.WHITE);workspaceBody.addView(inspector);
@@ -63,7 +63,7 @@ public final class MeshEditorActivity extends Activity {
   toolsScroll=new ScrollView(this);toolsScroll.setFillViewport(true);inspector.addView(toolsScroll,new LinearLayout.LayoutParams(-1,0,1));
   sectionHost=new LinearLayout(this);sectionHost.setOrientation(LinearLayout.VERTICAL);toolsScroll.addView(sectionHost,new ScrollView.LayoutParams(-1,-2));
   applyWorkspaceLayout(getResources().getConfiguration());
-  LinearLayout bottom=new LinearLayout(this);bottom.addView(btn("ยกเลิก",this::leave),new LinearLayout.LayoutParams(0,-2,1));bottom.addView(btn("บันทึกเป็นโมเดล",this::saveDialog),new LinearLayout.LayoutParams(0,-2,1));root.addView(bottom);setContentView(root);
+  LinearLayout bottom=new LinearLayout(this);bottom.addView(btn("ยกเลิก",this::leave),new LinearLayout.LayoutParams(0,-2,1));Button saveModel=btn("บันทึกเป็นโมเดล",this::saveDialog);StudioStyle.button(saveModel,true);bottom.addView(saveModel,new LinearLayout.LayoutParams(0,-2,1));root.addView(bottom);setContentView(root);
   sourceId=getIntent().getStringExtra("model");rebuild();worker.execute(()->{try{drafts.cleanup();}catch(Exception ignored){}});if(sourceId!=null)loadExisting();
  }
  private void loadExisting(){

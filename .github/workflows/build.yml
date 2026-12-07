@@ -143,6 +143,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.RigRecoveryTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/EditorWorkspace.java tests/EditorWorkspaceTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.EditorWorkspaceTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StudioLayout.java tests/StudioLayoutTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.StudioLayoutTest
           javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/VoiceMath.java tests/VoiceMathTest.java app/src/main/java/com/sbr/avatar/VoicePack.java tests/VoicePackTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.VoiceMathTest
           java -cp /tmp/sbr-tests com.sbr.avatar.VoicePackTest
