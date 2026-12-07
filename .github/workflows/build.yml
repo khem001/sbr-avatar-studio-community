@@ -102,6 +102,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.FacePoseMathTest
           java -cp /tmp/sbr-tests com.sbr.avatar.NeutralCalibrationTest
           java -cp /tmp/sbr-tests com.sbr.avatar.RendererGateTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RendererHtml.java tests/RendererHtmlTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.RendererHtmlTest
           java -cp /tmp/sbr-tests com.sbr.avatar.OverlayGeometryTest
           java -cp /tmp/sbr-tests com.sbr.avatar.StreamGeometryTest
           java -cp /tmp/sbr-tests com.sbr.avatar.LipTrackingTest

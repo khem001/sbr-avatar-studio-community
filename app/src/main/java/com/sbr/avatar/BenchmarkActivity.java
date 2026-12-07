@@ -39,9 +39,9 @@ public final class BenchmarkActivity extends Activity {
   worker.execute(()->{String html=null;try{html=ModelLibrary.benchmarkHtml(this,BenchmarkFixture.model(fixtureCount));}catch(Exception|OutOfMemoryError ignored){}
    final String page=html;main.post(()->{if(!running||closed||token!=generation)return;if(page==null){finishRun(DiagnosticLog.Outcome.ERROR,"สร้างโมเดลทดสอบไม่ได้");return;}
     if(conflict()||thermal()>=PowerManager.THERMAL_STATUS_SEVERE){finishRun(DiagnosticLog.Outcome.CANCELLED,"หยุดเพราะเครื่องร้อนหรือ Studio ทำงาน");return;}
-    try{web=new WebView(this);ModelLibrary.configure(web);web.setWebViewClient(new WebViewClient(){@Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==web)finishRun(DiagnosticLog.Outcome.ERROR,"WebView renderer หยุดทำงาน");return true;}});
+    try{web=RendererHost.create(this);web.setWebViewClient(new WebViewClient(){@Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==web)finishRun(DiagnosticLog.Outcome.ERROR,"WebView renderer หยุดทำงาน");return true;}});
      host.addView(web,new LinearLayout.LayoutParams(-1,-1));phase=1;phaseStart=SystemClock.elapsedRealtime();deadline=phaseStart+25000;status.setText("กำลังโหลด Renderer");
-     web.loadDataWithBaseURL("https://sbr.invalid/benchmark?fps=30&dpr=1&physics=1&frame=full&atlas="+(mode==0?0:1)+"&adaptiveMesh="+(mode==2?1:0),page,"text/html","UTF-8",null);
+     RendererHost.load(web,"https://sbr.invalid/benchmark?fps=30&dpr=1&physics=1&frame=full&atlas="+(mode==0?0:1)+"&adaptiveMesh="+(mode==2?1:0),page);
     }catch(Exception|OutOfMemoryError e){finishRun(DiagnosticLog.Outcome.ERROR,"เปิด Renderer ไม่ได้");}
    });
   });
@@ -80,7 +80,7 @@ public final class BenchmarkActivity extends Activity {
  private void finishRun(DiagnosticLog.Outcome outcome,String message){
   if(!running)return;running=false;generation++;pending=false;main.removeCallbacks(poll);
   if(outcome!=DiagnosticLog.Outcome.OK)DiagnosticLog.get(this).job(ticket,DiagnosticLog.Event.BENCHMARK_ABORT,outcome,phaseStart,0,0);
-  WebView old=web;web=null;if(old!=null){host.removeView(old);old.stopLoading();old.destroy();}
+  WebView old=web;web=null;RendererHost.release(old);
   counts.setEnabled(true);modes.setEnabled(true);start.setEnabled(true);stop.setEnabled(false);status.setText(message);
  }
  @Override protected void onResume(){super.onResume();resumed=true;}

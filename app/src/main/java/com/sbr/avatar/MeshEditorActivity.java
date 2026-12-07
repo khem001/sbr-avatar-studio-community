@@ -102,15 +102,7 @@ public final class MeshEditorActivity extends Activity {
   }catch(Exception e){problem(e);}
  }
  private void applyWorkspaceLayout(android.content.res.Configuration c){
-  if(workspaceBody==null)return;
-  boolean wide=EditorWorkspace.wide(c.screenWidthDp,c.screenHeightDp);
-  workspaceBody.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
-  boolean three=StudioLayout.threePane(c.screenWidthDp,c.screenHeightDp);boolean show=three&&!layerPaneHidden;layerPane.setVisibility(show?View.VISIBLE:View.GONE);
-  layerToggle.setVisibility(three?View.VISIBLE:View.GONE);layerToggle.setText(layerPaneHidden?"แสดง Layers":"ซ่อน Layers");
-  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(StudioLayout.layerWidth(c.screenWidthDp)),-1);lp.rightMargin=dp(8);layerPane.setLayoutParams(lp);
-  stage.setLayoutParams(wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1.25f));
-  LinearLayout.LayoutParams ip=wide?new LinearLayout.LayoutParams(dp(EditorWorkspace.inspectorWidth(c.screenWidthDp)),-1):new LinearLayout.LayoutParams(-1,0,1);if(wide)ip.leftMargin=dp(8);else ip.topMargin=dp(8);inspector.setLayoutParams(ip);
-  stage.invalidate();
+  if(workspaceBody!=null)EditorLayoutViews.mesh(c,workspaceBody,layerPane,layerToggle,stage,inspector,layerPaneHidden);
  }
  @Override public void onConfigurationChanged(android.content.res.Configuration c){
   super.onConfigurationChanged(c);
@@ -436,7 +428,7 @@ public final class MeshEditorActivity extends Activity {
   try{
    LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(12),0,dp(12),0);
    TextView info=label("กำลังโหลด Renderer · ไม่มีการเปิดกล้อง/ไมค์");form.addView(info);
-   android.webkit.WebView view=new android.webkit.WebView(this);poseWeb=view;ModelLibrary.configure(view);form.addView(view,new LinearLayout.LayoutParams(-1,dp(300)));
+   android.webkit.WebView view=RendererHost.create(this);poseWeb=view;form.addView(view,new LinearLayout.LayoutParams(-1,dp(300)));
    String[] previewOptions=parameterOptions();Spinner paramChoice=spin(previewOptions);form.addView(paramChoice);paramChoice.setSelection(2);
    SeekBar value=new SeekBar(this);value.setMax(200);value.setProgress(100);form.addView(value);TextView number=label("0.00");form.addView(number);
    value.setEnabled(false);paramChoice.setEnabled(false);
@@ -453,7 +445,7 @@ public final class MeshEditorActivity extends Activity {
    AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Pose Preview · Renderer จริง").setView(form).setPositiveButton("ปิด",null).create();poseDialog=dialog;
    dialog.setOnDismissListener(d->{if(poseDialog==dialog)closePose();});
    view.setWebViewClient(new android.webkit.WebViewClient(){@Override public boolean onRenderProcessGone(android.webkit.WebView v,android.webkit.RenderProcessGoneDetail detail){closePose();msg("Renderer หยุดทำงาน");return true;}});
-   dialog.show();view.loadDataWithBaseURL("https://sbr.invalid/mesh-preview?fps=30&dpr=1&physics=1&frame=full",html,"text/html","UTF-8",null);
+   dialog.show();RendererHost.load(view,"https://sbr.invalid/mesh-preview?fps=30&dpr=1&physics=1&frame=full",html);
    long start=android.os.SystemClock.elapsedRealtime();view.post(new Runnable(){public void run(){
     if(poseWeb!=view||closed)return;
     if(android.os.SystemClock.elapsedRealtime()-start>RendererGate.TIMEOUT_MS){info.setText("Renderer โหลดไม่ทัน · ปิดแล้วลองใหม่");return;}
@@ -463,7 +455,7 @@ public final class MeshEditorActivity extends Activity {
  }
  private void closePose(){
   AlertDialog d=poseDialog;poseDialog=null;android.webkit.WebView w=poseWeb;poseWeb=null;
-  if(d!=null&&d.isShowing())d.dismiss();if(w!=null){android.view.ViewParent parent=w.getParent();if(parent instanceof android.view.ViewGroup)((android.view.ViewGroup)parent).removeView(w);w.stopLoading();w.destroy();}
+  if(d!=null&&d.isShowing())d.dismiss();RendererHost.release(w);
  }
  @Override protected void onResume(){super.onResume();resumed=true;scheduleRecovery();}
  @Override protected void onPause(){resumed=false;recoveryHandler.removeCallbacks(recoveryTask);if(stage!=null)stage.cancelDrag();closePose();super.onPause();}

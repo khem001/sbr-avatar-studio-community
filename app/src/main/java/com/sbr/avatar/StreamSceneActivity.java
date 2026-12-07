@@ -25,10 +25,9 @@ public final class StreamSceneActivity extends Activity {
   hint=new TextView(this);hint.setText("ลากตัวละครไปยังตำแหน่งที่ต้องการ · พื้นเทาแทนภาพเกม (ไม่ใช่ภาพจับจอจริง)");root.addView(hint);
   FrameLayout area=new FrameLayout(this);root.addView(area,new LinearLayout.LayoutParams(-1,0,1));scene=new FrameLayout(this);scene.setBackgroundColor(0xff171920);FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(1,1,Gravity.CENTER);area.addView(scene,sp);
   View game=new View(this);game.setBackgroundColor(0xff52596a);scene.addView(game,new FrameLayout.LayoutParams(1,1));
-  web=new WebView(this);ModelLibrary.configure(web);web.setWebViewClient(new WebViewClient(){
-   @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest q){return RendererResourceGuard.intercept(q);}
+  web=RendererHost.create(this);web.setWebViewClient(new RendererResourceGuard.Client(){
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest q){return true;}
-   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web){scene.removeView(v);web=null;v.destroy();hint.setText("Renderer หยุดทำงาน · กลับไปเปิดใหม่");}return true;}
+   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web){web=null;RendererHost.release(v);hint.setText("Renderer หยุดทำงาน · กลับไปเปิดใหม่");}return true;}
   });scene.addView(web,new FrameLayout.LayoutParams(1,1));
   View touch=new View(this);touch.setContentDescription("ลากเพื่อจัดตำแหน่งตัวละคร");scene.addView(touch,new FrameLayout.LayoutParams(-1,-1));touch.setOnTouchListener((v,e)->move(e));
   SeekBar zoom=new SeekBar(this);zoom.setMax(23);zoom.setProgress(StreamGeometry.clamp(size,12,35)-12);root.addView(zoom);zoom.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar v){}public void onStopTrackingTouch(SeekBar v){save();}public void onProgressChanged(SeekBar v,int n,boolean user){size=n+12;place();}});
@@ -61,5 +60,5 @@ public final class StreamSceneActivity extends Activity {
  private void save(){if(p!=null)p.edit().putInt("streamX",nx).putInt("streamY",ny).putInt("streamSize",size).apply();}
  @Override protected void onPause(){save();if(web!=null)web.onPause();super.onPause();}
  @Override protected void onResume(){super.onResume();if(web!=null)web.onResume();}
- @Override protected void onDestroy(){closed=true;if(web!=null){scene.removeView(web);web.destroy();web=null;}super.onDestroy();}
+ @Override protected void onDestroy(){closed=true;if(web!=null){WebView old=web;web=null;RendererHost.release(old);}super.onDestroy();}
 }

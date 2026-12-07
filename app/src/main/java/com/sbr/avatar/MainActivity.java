@@ -244,7 +244,7 @@ public class MainActivity extends Activity {
         studioWithOverlay=AvatarService.running;previewReleased=false;LinearLayout scene=previewHost;
         if(studioWithOverlay){add(scene,text("กำลังใช้ตัวละครลอย · หยุด Preview เพื่อประหยัด RAM และ GPU",15,INK,true),8);add(scene,text("หยุดตัวละครลอยเพื่อจัดเฟรมด้วยนิ้วอีกครั้ง",13,MUTED,false),8);}else{
         previewStatus=text("กำลังโหลดโมเดล…",13,MUTED,false);add(scene,previewStatus,6);
-        previewStarted=android.os.SystemClock.uptimeMillis();preview=new WebView(this);ModelLibrary.configure(preview);preview.setBackgroundColor(0xffeae7f0);preview.setContentDescription("ตัวอย่างตัวละคร");preview.setWebViewClient(new android.webkit.WebViewClient(){@Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v,android.webkit.WebResourceRequest request){return RendererResourceGuard.intercept(request);}
+        previewStarted=android.os.SystemClock.uptimeMillis();preview=RendererHost.create(this);preview.setBackgroundColor(0xffeae7f0);preview.setContentDescription("ตัวอย่างตัวละคร");preview.setWebViewClient(new RendererResourceGuard.Client(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,android.webkit.WebResourceRequest request){return true;}
             @Override public void onPageFinished(WebView v,String url){if(v!=preview)return;pollPreview(v);}
             @Override public boolean onRenderProcessGone(WebView v,android.webkit.RenderProcessGoneDetail detail){if(v==preview){disposePreview();if(previewStatus!=null)previewStatus.setText("ตัวอย่างหยุดทำงาน · เปิด Studio ใหม่");}return true;}});
@@ -602,7 +602,7 @@ public class MainActivity extends Activity {
         });
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
-    private void disposePreview(){ui.removeCallbacks(animation);previewReady=false;demoPose=false;previewBusy=false;renderedPose=null;if(preview!=null){android.view.ViewParent p=preview.getParent();if(p instanceof ViewGroup)((ViewGroup)p).removeView(preview);preview.stopLoading();preview.destroy();preview=null;}}
+    private void disposePreview(){ui.removeCallbacks(animation);previewReady=false;demoPose=false;previewBusy=false;renderedPose=null;if(preview!=null){WebView old=preview;preview=null;RendererHost.release(old);}}
     @Override protected void onSaveInstanceState(Bundle b){b.putInt("tab",tab);b.putString("pendingRights",pendingRights);super.onSaveInstanceState(b);}
     @Override protected void onResume(){super.onResume();resumed=true;if(tab==0&&(previewReleased||studioWithOverlay!=AvatarService.running))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
     @Override protected void onPause(){resumed=false;if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}

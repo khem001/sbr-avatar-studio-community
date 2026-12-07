@@ -187,9 +187,8 @@ public class AvatarService extends LifecycleService {
                 @Override public void prepared(Presentation display){
                     if(dead||!running)return;
                     try{
-                        web=new WebView(display.getContext());ModelLibrary.configure(web);web.setBackgroundColor(StreamOutput.keyColor(key));ready=false;pageFinished=false;rendererStarted=SystemClock.uptimeMillis();
-                        web.setWebViewClient(new WebViewClient(){
-                            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest req){return RendererResourceGuard.intercept(req);}
+                        web=RendererHost.create(display.getContext());web.setBackgroundColor(StreamOutput.keyColor(key));ready=false;pageFinished=false;rendererStarted=SystemClock.uptimeMillis();
+                        web.setWebViewClient(new RendererResourceGuard.Client(){
                             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){return true;}
                             @Override public void onPageFinished(WebView v,String url){if(v==web)pageFinished=true;}
                             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web)fail(generation,"Stream Renderer หยุดทำงาน");return true;}
@@ -210,7 +209,7 @@ public class AvatarService extends LifecycleService {
         params=new WindowManager.LayoutParams(width,height,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,fl,PixelFormat.TRANSLUCENT);params.gravity=Gravity.TOP|Gravity.LEFT;if(Build.VERSION.SDK_INT>=30)params.setFitInsetsTypes(0);params.x=(corner==1||corner==3)?0:OverlayGeometry.maxX(screen.x,width);dockBottom=corner<2;params.y=dockBottom?OverlayGeometry.bottomY(screen.y,height,1,dragHandle()):0;params.alpha=locked?passThroughAlpha():1f;
         params.preferredRefreshRate=ModelDisplay.fps(this,activeModel,true);
         restorePosition(screen);
-        web=new WebView(this);ModelLibrary.configure(web);ready=false;pageFinished=false;rendererStarted=SystemClock.uptimeMillis();web.setWebViewClient(new WebViewClient(){@Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest request){return RendererResourceGuard.intercept(request);}
+        web=RendererHost.create(this);ready=false;pageFinished=false;rendererStarted=SystemClock.uptimeMillis();web.setWebViewClient(new RendererResourceGuard.Client(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){return true;}
             @Override public void onPageFinished(WebView v,String url){if(v==web){pageFinished=true;lastRenderCap=-1;}}
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web){removeOverlay();fail(generation,"ระบบแสดงตัวละครหยุดทำงาน · เปิดใหม่จาก Studio");}return true;}});android.content.SharedPreferences p=getSharedPreferences("avatar",MODE_PRIVATE);
@@ -390,6 +389,6 @@ public class AvatarService extends LifecycleService {
         FaceLandmarker old=tracker;tracker=null;UpperTracking oldUpper=upper;upper=null;
         if(old!=null||oldUpper!=null)executor.execute(()->{try{if(old!=null)old.close();}finally{if(oldUpper!=null)oldUpper.close();}});
     }
-    private void removeOverlay(){geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}old.stopLoading();old.destroy();}}
+    private void removeOverlay(){geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}RendererHost.release(old);}}
     @Override public void onDestroy(){telemetryWeb=null;DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_STOP,DiagnosticLog.Outcome.OK);dead=true;running=false;if(streamMode){streamActive=false;if(stream!=null){streamFinalizing=true;stream.close();stream=null;}}faceSession=false;overlayHidden=false;overlayLocked=false;calibrationStatus="";latestPose=null;activeModel="";if(status.startsWith("กำลังจับใบหน้า")||status.equals("กำลังเปิดกล้อง")||status.startsWith("ไม่พบ")||status.equals("โหมดจำลอง"))status="หยุดแล้ว";main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();executor.shutdown();if(power!=null&&thermalListener!=null)try{power.removeThermalStatusListener(thermalListener);}catch(Exception ignored){}actualFps=0;mouthOutput=0;inferenceMs=0;renderFps=-1;renderCap=0;heatLimited=false;removeOverlay();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

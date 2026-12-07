@@ -42,10 +42,10 @@ final class HubPosePreview {
   try{
    PowerManager pm=context.getSystemService(PowerManager.class);
    if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("Thermal guard");
-   host.setVisibility(View.VISIBLE);web=new WebView(context);ModelLibrary.configure(web);
+   host.setVisibility(View.VISIBLE);web=RendererHost.create(context);
    web.setWebViewClient(new WebViewClient(){@Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==web)finish(null,new IOException("Renderer stopped"));return true;}});
    host.addView(web,new FrameLayout.LayoutParams(-1,-1));
-   web.loadDataWithBaseURL("https://sbr.invalid/connect-preview?fps=30&dpr=1&frame=full&physics="+(physics?1:0),html,"text/html","UTF-8",null);
+   RendererHost.load(web,"https://sbr.invalid/connect-preview?fps=30&dpr=1&frame=full&physics="+(physics?1:0),html);
    MAIN.postDelayed(poll,250);
   }catch(Exception|OutOfMemoryError e){finish(null,new IOException("Preview initialization failed"));}
  }
@@ -68,7 +68,7 @@ final class HubPosePreview {
  }};
  private void finish(byte[] png,Exception error){
   MAIN.removeCallbacks(poll);WebView old=web;web=null;CompletableFuture<byte[]> result=pending;pending=null;command=null;permitted=null;
-  if(old!=null){host.removeView(old);try{old.stopLoading();old.destroy();}catch(Exception ignored){}}
+  RendererHost.release(old);
   host.setVisibility(View.GONE);
   if(result!=null){if(error==null&&png!=null)result.complete(png);else result.completeExceptionally(error==null?new IOException("Preview stopped"):error);}
  }

@@ -160,11 +160,9 @@ final class ModelLibrary {
         String js="<script>(function(){const p=new URLSearchParams(location.search),a=document.getElementById('stage');if(!a)return;const outer=document.createElement('div');outer.style.cssText='position:absolute;inset:0;transform-origin:50% 8%';a.parentNode.insertBefore(outer,a);outer.appendChild(a);window.sbrSetView=function(z,x,y,f){const q=p.get('stream')==='1'?1:({full:1,waist:1.45,bust:1.9,face:2.6}[f]||1);outer.style.transform='translate('+x+'%,'+y+'%) scale('+(q*z/100)+')';};window.sbrSetView(Number(p.get('zoom')||100),Number(p.get('x')||0),Number(p.get('y')||0),p.get('frame')||'full');window.sbrState='loading';Promise.all(Array.from(a.querySelectorAll('img'),img=>img.decode())).then(()=>requestAnimationFrame(()=>{window.sbrState='loaded';})).catch(()=>{window.sbrState='error';});})();</script>";
         return html.replace("</body>",js+"</body>");
     }
-    static void configure(WebView view){
-        view.setBackgroundColor(android.graphics.Color.TRANSPARENT);view.getSettings().setJavaScriptEnabled(true);view.getSettings().setAllowFileAccess(false);view.getSettings().setAllowContentAccess(false);view.getSettings().setBlockNetworkLoads(true);view.getSettings().setAllowFileAccessFromFileURLs(false);view.getSettings().setAllowUniversalAccessFromFileURLs(false);view.getSettings().setDomStorageEnabled(false);view.getSettings().setBuiltInZoomControls(false);view.getSettings().setSupportZoom(false);view.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
-    }
-    static String draftMonitorHtml(Context c,String model)throws Exception{return asset(c,"mesh.html").replace("<script src=\"mesh.js\"></script>","<script>"+asset(c,"mesh.js")+"</script>").replace("/*MODEL*/null",MeshPack.validateDraft(model));}
-    static String benchmarkHtml(Context c,String model)throws Exception{return asset(c,"mesh.html").replace("<script src=\"mesh.js\"></script>","<script>"+asset(c,"mesh.js")+"</script>").replace("/*MODEL*/null",MeshPack.validate(model));}
+    private static String meshPage(Context c,String validatedModel)throws IOException{return RendererHtml.mesh(asset(c,"mesh.html"),asset(c,"mesh.js"),validatedModel);}
+    static String draftMonitorHtml(Context c,String model)throws Exception{return meshPage(c,MeshPack.validateDraft(model));}
+    static String benchmarkHtml(Context c,String model)throws Exception{return meshPage(c,MeshPack.validate(model));}
     static void load(Context c,WebView view,String id,boolean physics,boolean overlay)throws Exception{
         loadOptions(c,view,id,ModelDisplay.query(c,id,overlay,physics));
     }
@@ -177,10 +175,10 @@ final class ModelLibrary {
         if(mesh(id)){
             options+="&meshQuality="+ModelDisplay.get(c,"meshQuality",1,0,2)+"&adaptiveMesh="+(c.getSharedPreferences("avatar",0).getBoolean("adaptiveMeshV3",false)?"1":"0");
             String data=MESH.equals(id)?"null":MeshPack.validate(read(new FileInputStream(modelFile(c,id)),MeshPack.MAX));
-            String html=asset(c,"mesh.html").replace("<script src=\"mesh.js\"></script>","<script>"+asset(c,"mesh.js")+"</script>").replace("/*MODEL*/null",data);
-            view.loadDataWithBaseURL("https://sbr.invalid/mesh?view=1"+options,html,"text/html","UTF-8",null);return;
+            String html=meshPage(c,data);
+            RendererHost.load(view,"https://sbr.invalid/mesh?view=1"+options,html);return;
         }
-        if(pngt(id)){String html=PngTuberPack.html(PngTuberPack.read(new FileInputStream(modelFile(c,id))));view.loadDataWithBaseURL("https://sbr.invalid/pngt?view=1"+options,frameSprite(html,options),"text/html","UTF-8",null);return;}
+        if(pngt(id)){String html=PngTuberPack.html(PngTuberPack.read(new FileInputStream(modelFile(c,id))));RendererHost.load(view,"https://sbr.invalid/pngt?view=1"+options,frameSprite(html,options));return;}
         String html=asset(c,"avatar.html");
         boolean external=custom(id)||starter(id);
         if(starter(id)){String svg=validate(asset(c,SORA.equals(id)?"starter-sora.svg":"starter-ren.svg"));html=html.replace(svgFrom(html),svg);}
@@ -191,6 +189,6 @@ final class ModelLibrary {
         String js=asset(c,"rig.js");
         html=html.replace("<script src=\"rig.js\"></script>","<script>"+js+"</script>");
         if(external)html=html.replace("AvatarRig.mount(document,window);","AvatarRig.mount(document,window,true);");
-        view.loadDataWithBaseURL("https://sbr.invalid/avatar?view=1"+options,html,"text/html","UTF-8",null);
+        RendererHost.load(view,"https://sbr.invalid/avatar?view=1"+options,html);
     }
 }

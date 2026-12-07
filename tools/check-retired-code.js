@@ -13,6 +13,13 @@ for(const p of java){
 const retired=/\b(?:AiModelBank|AiModelCenterActivity|AiModelFiles|AnimeMaskInference|AnimeMaskMath|SamMaskInference|SamMaskMath|SamEmbeddingCache|InpaintInference|InpaintMath|ImageAiRuntime|LEGACY_IMAGE_AI|InochiAssets)\b/;
 for(const p of java)assert(!retired.test(fs.readFileSync(p,'utf8')),'retired image runtime reference in '+path.relative(root,p));
 assert(!retired.test(fs.readFileSync(path.join(root,'AndroidManifest.xml'),'utf8')),'retired activity');
+for(const p of java){
+ const source=fs.readFileSync(p,'utf8'),name=path.basename(p);
+ if(name!=='RendererHost.java'){
+  assert(!/\bnew\s+(?:android\.webkit\.)?WebView\s*\(/.test(source),'use RendererHost.create: '+name);
+  assert(!/\.loadDataWithBaseURL\s*\(/.test(source),'use RendererHost.load: '+name);
+ }
+}
 const model=fs.readFileSync(path.join(root,'java/com/sbr/avatar/ModelLibrary.java'),'utf8');
 for(const n of ['reviewMesh','storeReviewedMesh','storeMesh'])assert(new RegExp('\\b'+n+'\\s*\\(').test(model),'required import path: '+n);
 console.log('Retired-code regression guard passed across '+java.length+' Java files');

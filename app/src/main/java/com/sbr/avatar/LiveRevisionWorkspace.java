@@ -83,7 +83,7 @@ final class LiveRevisionWorkspace {
  private void showWeb(){
   if(closed||paused||poseVisible||data==null||web!=null||data.html==null)return;
   PowerManager pm=activity.getSystemService(PowerManager.class);if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE){notice.setText("พัก Renderer · อุณหภูมิสูง");data.html=null;return;}
-  try{web=new WebView(activity);ModelLibrary.configure(web);web.setWebViewClient(new WebViewClient(){@Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==web)failRender();return true;}});canvas.addView(web,1,new FrameLayout.LayoutParams(-1,-1));started=SystemClock.elapsedRealtime();web.loadDataWithBaseURL("https://sbr.invalid/revision?fps=15&dpr=1&frame=full&physics=0",data.html,"text/html","UTF-8",null);main.postDelayed(probe,300);}catch(Exception|OutOfMemoryError e){failRender();}
+  try{web=RendererHost.create(activity);web.setWebViewClient(new WebViewClient(){@Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==web)failRender();return true;}});canvas.addView(web,1,new FrameLayout.LayoutParams(-1,-1));started=SystemClock.elapsedRealtime();RendererHost.load(web,"https://sbr.invalid/revision?fps=15&dpr=1&frame=full&physics=0",data.html);main.postDelayed(probe,300);}catch(Exception|OutOfMemoryError e){failRender();}
  }
  private final Runnable probe=new Runnable(){public void run(){
   WebView target=web;if(target==null||closed||paused)return;
@@ -92,7 +92,7 @@ final class LiveRevisionWorkspace {
   target.evaluateJavascript(RendererGate.READY_PROBE,value->{if(target!=web)return;int code=RendererGate.parse(value);if(RendererGate.ready(code))return;if(code==-2||code==-3||RendererGate.expired(started,SystemClock.elapsedRealtime())){failRender();return;}main.postDelayed(this,300);});
  }};
  private void failRender(){destroyWeb();if(data!=null)data.html=null;notice.setText("Renderer ไม่พร้อม · ยังดูเลเยอร์จริงได้");}
- private void destroyWeb(){main.removeCallbacks(probe);WebView old=web;web=null;if(old!=null){canvas.removeView(old);try{old.onPause();old.stopLoading();old.destroy();}catch(Exception ignored){}}}
+ private void destroyWeb(){main.removeCallbacks(probe);WebView old=web;web=null;RendererHost.release(old);}
  void pause(){paused=true;destroyWeb();wanted=null;loaded=null;data=null;page=0;drawRows();}
  void resume(){paused=false;}
  void close(){closed=true;pause();worker.shutdownNow();}

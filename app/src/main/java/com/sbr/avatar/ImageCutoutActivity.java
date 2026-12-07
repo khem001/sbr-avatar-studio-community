@@ -111,10 +111,7 @@ public final class ImageCutoutActivity extends Activity {
   worker.execute(()->{try{projectStore.cleanup();}catch(Exception ignored){}});
  }
  private void layoutWorkspace(android.content.res.Configuration c){
-  if(workspace==null)return;boolean wide=StudioLayout.rail(c.screenWidthDp,c.screenHeightDp);workspace.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
-  LinearLayout.LayoutParams canvasSize=wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1.2f);
-  if(wide)canvasSize.rightMargin=dp(8);else canvasSize.bottomMargin=dp(8);
-  canvasPane.setLayoutParams(canvasSize);toolsScroll.setLayoutParams(wide?new LinearLayout.LayoutParams(dp(StudioLayout.imageInspectorWidth(c.screenWidthDp)),-1):new LinearLayout.LayoutParams(-1,0,1));
+  if(workspace!=null)EditorLayoutViews.image(c,workspace,canvasPane,toolsScroll);
  }
  @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);if(canvas!=null){canvas.tap=false;canvas.multi=true;canvas.dragging=false;}layoutWorkspace(c);}
  private void updateProjectLabel(){projectStatus.setText(projectId==null?"โปรเจกต์: ยังไม่ได้บันทึก":"โปรเจกต์: "+projectName+" · เวอร์ชันที่เปิด "+projectRevision+" (บันทึกอีกครั้งเพื่อเก็บการเปลี่ยนแปลง)");}

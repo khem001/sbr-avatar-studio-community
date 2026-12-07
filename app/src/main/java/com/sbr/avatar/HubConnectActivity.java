@@ -20,7 +20,7 @@ public final class HubConnectActivity extends Activity {
  private HubCredentials credentials;private HubBootstrap pending;private LinearLayout page,sections;private TextView status;
  private Button request,accept,health,forget,grant,connect,disconnect,creatorGrant,publishGrant;
  private HubPosePreview posePreview;
- private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;
+ private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;private LiveCreatorShell monitorShell;
  private TextView queueState;private Switch fallbackSwitch;private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
  private final Runnable tick=new Runnable(){public void run(){if(!closed){refresh();ui.postDelayed(this,1000);}}};
  private volatile boolean closed=false;private boolean busy=false;
@@ -64,20 +64,14 @@ public final class HubConnectActivity extends Activity {
   btn("กลับ",this::onBackPressed);refresh();if(getIntent().getBooleanExtra("live_monitor",false))showMonitor(true);
  }
  private void showMonitor(boolean show){
-  if(monitorMode==show)return;monitorMode=show;if(revisionWorkspace!=null){revisionWorkspace.close();revisionWorkspace=null;}
+  if(monitorMode==show)return;monitorMode=show;monitorShell=null;if(revisionWorkspace!=null){revisionWorkspace.close();revisionWorkspace=null;}
   android.view.ViewGroup parent=(android.view.ViewGroup)previewHost.getParent();if(parent!=null)parent.removeView(previewHost);root.removeAllViews();
   root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(show?0xff13111e:0xfff6f5f9);
   if(!show){monitorPanel=null;LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(280),dp(355));size.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,size);root.addView(settingsScroll,new LinearLayout.LayoutParams(-1,0,1));refresh();return;}
-  boolean wide=getResources().getConfiguration().screenWidthDp>=840;
-  LinearLayout workspace=new LinearLayout(this);workspace.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);workspace.setPadding(dp(10),dp(10),dp(10),dp(10));root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
-  FrameLayout canvas=new FrameLayout(this);canvas.setBackground(StudioStyle.shape(this,0xff191625,14,0xff41354f));
-  TextView empty=new TextView(this);empty.setText("Canvas · Live Revision\nรอ Draft ที่บันทึกจริงหรือ Pose Preview");empty.setTextColor(0xffcbbbe7);empty.setTextSize(16);empty.setGravity(android.view.Gravity.CENTER);canvas.addView(empty,new FrameLayout.LayoutParams(-1,-1));canvas.addView(previewHost,new FrameLayout.LayoutParams(-1,-1));
-  revisionWorkspace=new LiveRevisionWorkspace(this,canvas);
-  if(wide){LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(0,-1,0.8f);side.rightMargin=dp(10);workspace.addView(revisionWorkspace.layers(),side);}
-  LinearLayout.LayoutParams canvasSize=wide?new LinearLayout.LayoutParams(0,-1,1.8f):new LinearLayout.LayoutParams(-1,0,1.2f);if(wide)canvasSize.rightMargin=dp(10);else canvasSize.bottomMargin=dp(6);workspace.addView(canvas,canvasSize);
-  if(!wide){LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(-1,0,1f);side.bottomMargin=dp(6);workspace.addView(revisionWorkspace.layers(),side);}
-  monitorPanel=new LiveCreatorPanel(this,()->showMonitor(false),()->{stopService(new Intent(this,HubQueueService.class));show("ปิด Connect แล้ว");},()->{if(HubQueueService.running||!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();return;}startActivity(new Intent(this,ReplayActivity.class));});workspace.addView(monitorPanel,wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1));refresh();
+  monitorShell=new LiveCreatorShell(this,previewHost,()->showMonitor(false),()->{stopService(new Intent(this,HubQueueService.class));show("ปิด Connect แล้ว");},()->{if(HubQueueService.running||!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();return;}startActivity(new Intent(this,ReplayActivity.class));});
+  revisionWorkspace=monitorShell.revision;monitorPanel=monitorShell.panel;root.addView(monitorShell,new LinearLayout.LayoutParams(-1,0,1));refresh();
  }
+ @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);if(monitorShell!=null)monitorShell.layout(c);}
  private void show(String s){notice=s;refresh();}
  private void refresh(){if(closed||status==null)return;String state=credentials.exists()?"มีข้อมูลจับคู่ในเครื่อง · ยังไม่รับรองสถานะบนเว็บ":"ยังไม่ได้จับคู่";
   if(pending!=null&&pending.fresh(System.currentTimeMillis()))state+="\nมีคำขอจับคู่รอตอบกลับ";
