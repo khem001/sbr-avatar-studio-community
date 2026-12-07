@@ -30,7 +30,7 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     private static final int BG=StudioLayout.BG, INK=StudioLayout.INK, MUTED=StudioLayout.MUTED, WHITE=StudioLayout.WHITE, PURPLE=StudioLayout.PURPLE, PALE=StudioLayout.PALE, LINE=StudioLayout.LINE;
     private SharedPreferences prefs;
-    private ModelLibraryView catalog;private String libraryQuery="";private int libraryFilter,librarySort;private LinearLayout root, content, nav, shell;private ScrollView railScroll;private TextView hubBadge,studioTask;private boolean wideRail,railCollapsed;private Button railToggle;
+    private StudioInspector inspector;private ModelLibraryView catalog;private String libraryQuery="";private int libraryFilter,librarySort;private LinearLayout root, content, nav, shell;private ScrollView railScroll;private TextView hubBadge,studioTask;private boolean wideRail,railCollapsed;private Button railToggle;
     private TextView state, modelTitle, permissions, streamInfo;private static final int CAPTURE_REQUEST=61, EXPORT_STREAM=62;
     private Button start, stop, test, calibration, lockControl, hideControl, discordOpen, voiceStart, voiceStop, startBoth, stopBoth;
     private TextView gamingVoiceStatus;
@@ -94,7 +94,7 @@ public class MainActivity extends Activity {
         setContentView(root);root.requestApplyInsets();showTab(tab);
     }
     private void showTab(int index){
-        tab=Math.max(0,Math.min(index,3));if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();previewHost=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;stopBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
+        tab=Math.max(0,Math.min(index,3));if(inspector!=null){inspector.close();inspector=null;}if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();previewHost=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;stopBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
         renderNavigation();
         if(tab==0){studioMode();if(prefs.getBoolean("studioStream",false))streamPage();else studio();}else if(tab==1)models();else if(tab==3)creator();else settings();
         if(content.getParent() instanceof ScrollView)((ScrollView)content.getParent()).scrollTo(0,0);
@@ -123,7 +123,7 @@ public class MainActivity extends Activity {
     }
     private void navigate(int kind){
         switch(kind){
-            case 0:if(tab==0&&!wideRail)return;switchStudio(false);break;
+            case 0:switchStudio(false);break;
             case 1:if(tab!=1)showTab(1);break;
             case 2:if(tab!=3)showTab(3);break;
             case 3:if(tab!=2)showTab(2);break;
@@ -136,8 +136,8 @@ public class MainActivity extends Activity {
         }
     }
     private void switchStudio(boolean stream){
-        if(prefs.getBoolean("studioStream",false)!=stream){if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดตัวละครและเสียง AI ก่อนเปลี่ยนโหมด");return;}prefs.edit().putBoolean("studioStream",stream).apply();}
-        if(tab!=0||previewHost==null||studioWithOverlay!=AvatarService.running||stream)showTab(0);else if(!stream&&streamInfo!=null)showTab(0);
+        boolean changed=prefs.getBoolean("studioStream",false)!=stream;if(changed){if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดตัวละครและเสียง AI ก่อนเปลี่ยนโหมด");return;}prefs.edit().putBoolean("studioStream",stream).apply();}
+        if(changed||tab!=0)showTab(0);
     }
     private void openSelectedEditor(EditorWorkspace.Tab target){
         String id=selectedModel();openMeshEditor(ModelLibrary.custom(id)&&ModelLibrary.mesh(id)?id:null,target);
@@ -151,12 +151,13 @@ public class MainActivity extends Activity {
         studioWithOverlay=AvatarService.running;previewReleased=false;
         heading(content,"Studio Workspace","พื้นที่ทำงานตัวละคร · Preview และเครื่องมือสร้าง");
         HorizontalScrollView toolScroll=new HorizontalScrollView(this);toolScroll.setHorizontalScrollBarEnabled(false);LinearLayout toolbar=row();toolScroll.addView(toolbar,new HorizontalScrollView.LayoutParams(-2,-2));
-        String[] toolsNames={"Preview","Edit ภาพ","Mesh","Rig","Physics","Live Creator"};Runnable[] toolActions={()->{if(previewHost!=null)previewHost.requestFocus();},this::openImageCutout,()->openSelectedEditor(EditorWorkspace.Tab.MESH),()->openSelectedEditor(EditorWorkspace.Tab.RIG),()->openSelectedEditor(EditorWorkspace.Tab.PHYSICS),()->openHub(true)};for(int i=0;i<toolsNames.length;i++){Button b=button(toolsNames[i],i==0,toolActions[i]);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(48));lp.rightMargin=dp(5);toolbar.addView(b,lp);}add(content,toolScroll,12);
+        String[] toolsNames={"Preview","Edit ภาพ","Mesh","Rig","Physics","Live Creator"};Runnable[] toolActions={()->{if(previewHost!=null){previewHost.requestRectangleOnScreen(new android.graphics.Rect(0,0,previewHost.getWidth(),Math.min(previewHost.getHeight(),dp(320))),true);}},this::openImageCutout,()->openSelectedEditor(EditorWorkspace.Tab.MESH),()->openSelectedEditor(EditorWorkspace.Tab.RIG),()->openSelectedEditor(EditorWorkspace.Tab.PHYSICS),()->openHub(true)};for(int i=0;i<toolsNames.length;i++){Button b=button(toolsNames[i],i==0,toolActions[i]);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(48));lp.rightMargin=dp(5);toolbar.addView(b,lp);}add(content,toolScroll,12);
         LinearLayout stage=content,controls=content;
         if(StudioLayout.split(workspaceWidth())){LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);stage=column();controls=column();LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1.6f);left.rightMargin=dp(12);split.addView(stage,left);split.addView(controls,new LinearLayout.LayoutParams(0,-2,1));}
         LinearLayout scene=card(stage);LinearLayout top=row();modelTitle=text(ModelLibrary.label(selectedModel()),16,INK,true);top.addView(modelTitle,new LinearLayout.LayoutParams(0,-2,1));Button choose=button("เปลี่ยน",false,()->showTab(1));top.addView(choose);add(scene,top,10);
         previewHost=column();add(scene,previewHost,0);refreshPreview();
         LinearLayout resources=card(stage);add(resources,text("ทรัพยากรอุปกรณ์",16,INK,true),4);TextView meters=text("",13,MUTED,false);add(resources,meters,4);Runnable readResources=()->{android.app.ActivityManager am=getSystemService(android.app.ActivityManager.class);android.app.ActivityManager.MemoryInfo info=new android.app.ActivityManager.MemoryInfo();if(am!=null)am.getMemoryInfo(info);android.os.StatFs disk=new android.os.StatFs(getFilesDir().getAbsolutePath());meters.setText(String.format(Locale.US,"RAM ว่าง %.1f / %.1f GiB · พื้นที่ว่าง %.1f GiB",info.availMem/1073741824d,info.totalMem/1073741824d,disk.getAvailableBytes()/1073741824d));};readResources.run();action(resources,"อัปเดตข้อมูลเครื่อง",false,readResources);
+        inspector=new StudioInspector(this,selectedModel(),new StudioInspector.Actions(){public void applyDisplay(){if(previewReady&&preview!=null)ModelDisplay.apply(MainActivity.this,preview,selectedModel(),false);}public void edit(){openSelectedEditor(EditorWorkspace.Tab.LAYERS);}public void replay(String id){openReplay(id);}});add(controls,inspector,12);
         LinearLayout task=card(controls);add(task,text("งานที่กำลังดำเนินการ",17,INK,true),6);studioTask=text("",13,MUTED,false);add(task,studioTask,8);action(task,"เปิด Live Monitor",true,()->openHub(true));
         LinearLayout statusCard=card(controls);add(statusCard,text("การทำงาน",17,INK,true),8);state=text("หยุดแล้ว",15,MUTED,false);add(statusCard,state,12);
         add(statusCard,text("โปรไฟล์: "+PerformanceBudget.NAMES[Math.max(0,Math.min(4,prefs.getInt("performanceProfile",2)))],13,MUTED,false),6);
@@ -175,7 +176,7 @@ public class MainActivity extends Activity {
         action(setup,"อนุญาตหน้าต่างลอย",false,this::overlayPermission);action(setup,"อนุญาตกล้อง",false,()->requestPermissions(new String[]{Manifest.permission.CAMERA},11));
         if(Build.VERSION.SDK_INT>=33)action(setup,"อนุญาตการแจ้งเตือน",false,()->requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},12));
         add(setup,text("ภาพจากกล้องประมวลผลบนเครื่อง ไม่บันทึกวิดีโอและไม่ใช้ไมโครโฟน",13,MUTED,false),0);
-        LinearLayout guide=card(controls);add(guide,text("Discord · แชร์ทั้งหน้าจอ",17,INK,true),8);
+        LinearLayout guide=advanced(controls,"คู่มือ Discord · แชร์หน้าจอ");
         add(guide,text("1. เริ่มตัวละครและกล้องใน Studio\n2. จัดตำแหน่งแล้วล็อกตัวละครเพื่อให้สัมผัสเกมได้\n3. เปิด Discord ปิดกล้องของ Discord แล้วเลือกแชร์ทั้งหน้าจอ\n4. เปิดเกม และให้ผู้รับยืนยันว่าเห็นตัวละคร",14,MUTED,false),10);
         discordOpen=button("เปิด Discord",true,this::openDiscord);add(guide,discordOpen,8);
         add(guide,text("เสียงปกติใช้ไมค์ Discord · เมื่อทดลองเสียง AI ให้ปิดไมค์ Discord และให้ผู้รับยืนยันเสียงจากการแชร์หน้าจอ · ยังไม่ใช่ไมโครโฟนเสมือน",13,MUTED,false),0);
@@ -365,7 +366,8 @@ public class MainActivity extends Activity {
         startActivityForResult(intent,rig?64:66);
     }
     private void openImageCutout(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Image Editor");return;}startActivity(new Intent(this,ImageCutoutActivity.class));}
-    private void openReplay(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และ Studio ก่อนเปิด Replay");return;}startActivity(new Intent(this,ReplayActivity.class));}
+    private void openReplay(){openReplay(null);}
+    private void openReplay(String project){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และ Studio ก่อนเปิด Replay");return;}Intent intent=new Intent(this,ReplayActivity.class);if(ProjectSelection.valid(project))intent.putExtra("project_id",project);startActivity(intent);}
     private void openHub(){openHub(false);}
     private void openHub(boolean monitor){if(!HubBootstrap.enabled()){toast("Connect ยังไม่ได้ตั้งค่าใน Build นี้ · Studio ออฟไลน์ใช้ได้ตามปกติ");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Connect Hub");return;}startActivity(new Intent(this,HubConnectActivity.class).putExtra("live_monitor",monitor));}
     private void openMeshEditor(String id){openMeshEditor(id,EditorWorkspace.Tab.LAYERS);}
@@ -533,6 +535,7 @@ public class MainActivity extends Activity {
         try{startForegroundService(i);toast("ส่งคำสั่งเริ่มตัวละครแล้ว");}catch(Exception e){toast("เริ่มไม่ได้ · ตรวจสอบสิทธิ์");}updateStatus();
     }
     private void updateStatus(){
+        if(inspector!=null)inspector.syncDisplay();
         if(hubBadge!=null){String status=HubBootstrap.enabled()?(HubQueueService.running?"Connect เปิดอยู่":"Connect ปิดอยู่"):"Local workspace";if(!status.contentEquals(hubBadge.getText()))hubBadge.setText(status);}
         if(studioTask!=null){String value="ยังไม่มีคำสั่งในเซสชันนี้";if(HubBootstrap.enabled()&&new HubCredentials(this).readGranted()){LiveCreatorJournal.Snapshot journal=HubQueueService.monitorSnapshot();if(!journal.operation.isEmpty())value=journal.operation+"\n"+LiveCreatorPanel.label(journal.phase);else if(HubQueueService.running)value="รอคำสั่งจาก Hub";}if(!value.contentEquals(studioTask.getText()))studioTask.setText(value);}
         if(streamInfo!=null)streamInfo.setText(AvatarService.streamStatus+(AvatarService.streamFinalizing?" · กำลังปิดไฟล์":"")+(AvatarService.streamActive&&AvatarService.faceSession?String.format(Locale.US,"\nTracking %.1f FPS · ปาก %.0f%%",AvatarService.actualFps,AvatarService.mouthOutput*100):"")+(AvatarService.calibrationStatus.isEmpty()?"":"\n"+AvatarService.calibrationStatus));
@@ -630,5 +633,5 @@ public class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle b){b.putInt("tab",tab);b.putString("pendingRights",pendingRights);super.onSaveInstanceState(b);}
     @Override protected void onResume(){super.onResume();resumed=true;if(catalog!=null)catalog.resume();if(tab==0&&(previewReleased||studioWithOverlay!=AvatarService.running))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
     @Override protected void onPause(){resumed=false;if(catalog!=null)catalog.pause();if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}
-    @Override protected void onDestroy(){closed=true;if(catalog!=null){catalog.close();catalog=null;}ui.removeCallbacksAndMessages(null);disposePreview();files.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closed=true;if(inspector!=null){inspector.close();inspector=null;}if(catalog!=null){catalog.close();catalog=null;}ui.removeCallbacksAndMessages(null);disposePreview();files.shutdown();super.onDestroy();}
 }

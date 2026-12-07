@@ -20,13 +20,13 @@ public final class ReplayActivity extends Activity {
  private boolean busy,choosingFile;private File prepared;
  private CreatorProjectStore store;private HubPosePreview renderer;
  private TextView title,state;private ImageView image;private Bitmap displayed;private Button choose,prev,next,play,export,cancel,clearHistory;
- private String project="";private long[] revisions=new long[0];private int selected;
+ private String requestedProject,project="";private long[] revisions=new long[0];private int selected;
  private int dp(int n){return StudioStyle.dp(this,n);}
  private boolean idle(){return !HubQueueService.running&&!AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
  private boolean allowed(long ticket){PowerManager pm=getSystemService(PowerManager.class);return !closed&&visible&&epoch==ticket&&idle()&&(pm==null||pm.getCurrentThermalStatus()<PowerManager.THERMAL_STATUS_SEVERE);}
  @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   if(!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();finish();return;}
-  store=new CreatorProjectStore(new File(getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
+  store=new CreatorProjectStore(new File(getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);requestedProject=getIntent().getStringExtra("project_id");
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(0xff13111e);
   title=label("Replay · Revision Timeline",20);root.addView(title);state=label("เลือกโปรเจกต์ในเครื่อง",13);root.addView(state);
   choose=button("เลือกโปรเจกต์",this::chooseProject);root.addView(choose);
@@ -41,7 +41,7 @@ public final class ReplayActivity extends Activity {
  private TextView label(String s,int size){TextView t=new TextView(this);t.setTextColor(0xffeee5fb);t.setTextSize(size);t.setText(s);t.setPadding(0,dp(3),0,dp(3));return t;}
  private Button button(String text,Runnable run){Button b=new Button(this);b.setText(text);StudioStyle.button(b,false);b.setOnClickListener(v->run.run());return b;}
  private void controls(){if(choose==null)return;boolean ready=!busy&&!choosingFile&&visible&&idle();choose.setEnabled(ready);prev.setEnabled(ready&&selected>0);next.setEnabled(ready&&selected+1<revisions.length);play.setEnabled(ready&&revisions.length>=2);export.setEnabled(ready&&revisions.length>=2);cancel.setEnabled(busy&&!choosingFile);clearHistory.setEnabled(ready&&!project.isEmpty());}
- @Override protected void onResume(){super.onResume();visible=true;if(renderer!=null)renderer.attachLocal();controls();}
+ @Override protected void onResume(){super.onResume();visible=true;if(renderer!=null)renderer.attachLocal();controls();if(ProjectSelection.valid(requestedProject)){String id=requestedProject;requestedProject=null;loadProject(id);}}
  @Override protected void onPause(){visible=false;epoch++;if(renderer!=null)renderer.detach();super.onPause();}
  @Override protected void onDestroy(){closed=true;visible=false;epoch++;if(renderer!=null)renderer.detach();worker.shutdownNow();replaceImage(null);if(prepared!=null)prepared.delete();super.onDestroy();}
  private long begin(String message){busy=true;long t=++epoch;state.setText(message);controls();return t;}

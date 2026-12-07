@@ -78,6 +78,7 @@ final class ModelLibrary {
         for(String id:localMeshIds(c)){File file=modelFile(c,id);long len=file.length();if(len==review.fileBytes&&MeshRevision.identical(len,MeshRevision.hash(new FileInputStream(file)),review.fileBytes,review.sha256))return id;}
         return null;
     }
+    static byte[][] expressionPngs(Context c,String id)throws Exception{if(!custom(id)||!pngt(id)||!ids(c).contains(id))throw new IOException("PNGTuber unavailable");return PngTuberPack.read(new FileInputStream(modelFile(c,id)));}
     static long modified(Context c,String id)throws IOException{return custom(id)?modelFile(c,id).lastModified():0;}
     static byte[] libraryPng(Context c,String id,org.json.JSONArray layers)throws Exception{
         if(!custom(id)||!ids(c).contains(id))return null;

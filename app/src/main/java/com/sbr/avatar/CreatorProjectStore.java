@@ -90,6 +90,7 @@ final class CreatorProjectStore {
   if(revisionsUnlocked(id).isEmpty())return Collections.emptyList();
   ArrayList<Long> out=new ArrayList<>();for(File f:visualFiles(dir(id)))if(f.isFile()&&f.length()>0&&f.length()<=VISUAL_MAX)out.add(visualNumber(f));out.sort(Collections.reverseOrder());return out;
  }}
+ long visualModified(String id,long revision)throws IOException{synchronized(LOCK){if(revision<1||revisionsUnlocked(id).isEmpty())return 0;return new File(dir(id),"visual-"+revision+".png").lastModified();}}
  byte[] readVisual(String id,long revision)throws IOException{synchronized(LOCK){
   if(revision<1||revisionsUnlocked(id).isEmpty())return null;
   File f=new File(dir(id),"visual-"+revision+".png");if(!f.isFile()||f.length()<1||f.length()>VISUAL_MAX)return null;return Files.readAllBytes(f.toPath());
