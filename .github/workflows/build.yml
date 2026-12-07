@@ -145,6 +145,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.LibraryQueryTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ProjectSelection.java tests/ProjectSelectionTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.ProjectSelectionTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ThumbnailKey.java tests/ThumbnailKeyTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ThumbnailKeyTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LiveCreatorJournal.java tests/LiveCreatorJournalTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.LiveCreatorJournalTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LiveRevisionRef.java tests/LiveRevisionRefTest.java

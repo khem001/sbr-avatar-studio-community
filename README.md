@@ -2,9 +2,10 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.8.0-beta.2 source beta — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
+**V4.8.0-beta.3 source beta — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
+- Beta.3: user-triggered actual neutral full-model Mesh thumbnail capture using one local renderer, bounded content-keyed cache, cancellation and stale model check; revision thumbnail disposal. See [thumbnail QA](docs/ui-refresh-v480-beta3.md).
 - Beta.2: fixes retired-code guard collision, direct local project revision navigation, catalog filter preservation and resize, single mesh parse for thumbnails, compact Live Creator scrolling and stale revision rejection. See [Beta.2 QA notes](docs/ui-refresh-v480-beta2.md).
 - Beta workspace: actual local model library search, format filters, favorites, grid/list, source PNG thumbnails, local draft summaries, Studio shortcuts and device RAM/storage snapshot, compact Live Creator panel switch. See [beta UI scope](docs/ui-refresh-v480-beta1.md).
 - Consolidated cleanup: shared renderer host and embedded HTML assembly, editor layout extraction, responsive Live Creator shell, bounded tracking-model downloader and historical README archive. See [cleanup report](docs/code-cleanup-v480-final.md).

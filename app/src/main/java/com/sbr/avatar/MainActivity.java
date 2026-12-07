@@ -295,7 +295,7 @@ public class MainActivity extends Activity {
         catalog=new ModelLibraryView(this,selectedModel(),StudioLayout.columns(workspaceWidth()),new ModelLibraryView.Actions(){
             public void select(String id){if(ModelLibrary.ids(MainActivity.this).contains(id)){prefs.edit().putString("model",id).apply();showTab(1);}}
             public void studio(){showTab(0);}public void creator(){showTab(3);}public void requestMeshImport(){pickOwned(47);}public void openProject(String id,boolean rig){openLibraryProject(id,rig);}
-        });catalog.restoreQuery(libraryQuery,libraryFilter,librarySort);add(content,catalog,12);
+        });catalog.restoreQuery(libraryQuery,libraryFilter,librarySort);if(resumed)catalog.resume();add(content,catalog,12);
         String selected=selectedModel();LinearLayout library=card(content);add(library,text("จัดการโมเดลที่เลือก · "+ModelLibrary.label(selected),16,INK,true),8);
         action(library,"เปิดตัวอย่างใน Studio",false,()->showTab(0));
         if(ModelLibrary.custom(selected)&&ModelLibrary.mesh(selected))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
@@ -604,7 +604,7 @@ public class MainActivity extends Activity {
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private void disposePreview(){ui.removeCallbacks(animation);previewReady=false;demoPose=false;previewBusy=false;renderedPose=null;if(preview!=null){WebView old=preview;preview=null;RendererHost.release(old);}}
     @Override protected void onSaveInstanceState(Bundle b){b.putInt("tab",tab);b.putString("pendingRights",pendingRights);super.onSaveInstanceState(b);}
-    @Override protected void onResume(){super.onResume();resumed=true;if(tab==0&&(previewReleased||studioWithOverlay!=AvatarService.running))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
-    @Override protected void onPause(){resumed=false;if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(catalog!=null)catalog.resume();if(tab==0&&(previewReleased||studioWithOverlay!=AvatarService.running))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
+    @Override protected void onPause(){resumed=false;if(catalog!=null)catalog.pause();if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}
     @Override protected void onDestroy(){closed=true;if(catalog!=null){catalog.close();catalog=null;}ui.removeCallbacksAndMessages(null);disposePreview();files.shutdown();super.onDestroy();}
 }

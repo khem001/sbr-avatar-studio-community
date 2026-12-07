@@ -25,6 +25,7 @@ final class LiveRevisionWorkspace {
  }
  private static final class Data {
   String name,html;final ArrayList<Layer> layers=new ArrayList<>();
+  void release(){for(Layer layer:layers)if(layer.thumb!=null&&!layer.thumb.isRecycled())layer.thumb.recycle();layers.clear();html=null;}
  }
  LiveRevisionWorkspace(Activity a,FrameLayout canvas){
   activity=a;this.canvas=canvas;layerPanel=new LinearLayout(a);layerPanel.setOrientation(LinearLayout.VERTICAL);layerPanel.setPadding(dp(10),dp(8),dp(10),dp(8));layerPanel.setBackground(StudioStyle.shape(a,0xff201c30,14,0xff41354f));
@@ -39,8 +40,8 @@ final class LiveRevisionWorkspace {
  private TextView text(String s,int size){TextView t=new TextView(activity);t.setText(s);t.setTextSize(size);t.setTextColor(0xffeee5fb);t.setPadding(dp(3),dp(4),dp(3),dp(4));return t;}
  void update(LiveRevisionRef ref,boolean allowed,boolean pose){
   if(closed)return;poseVisible=pose;
-  if(!allowed||ref==null){if(wanted!=null||loaded!=null){wanted=null;loaded=null;data=null;page=0;destroyWeb();drawRows();notice.setText("รอคำสั่งสร้างหรือบันทึก Draft จริง");}return;}
-  if(wanted!=ref){wanted=ref;loaded=null;data=null;page=0;destroyWeb();drawRows();notice.setText("กำลังอ่าน Revision "+ref.revision+" ในเครื่อง");}
+  if(!allowed||ref==null){if(wanted!=null||loaded!=null){wanted=null;loaded=null;clearData();page=0;destroyWeb();drawRows();notice.setText("รอคำสั่งสร้างหรือบันทึก Draft จริง");}return;}
+  if(wanted!=ref){wanted=ref;loaded=null;clearData();page=0;destroyWeb();drawRows();notice.setText("กำลังอ่าน Revision "+ref.revision+" ในเครื่อง");}
   if(!paused&&!busy&&loaded!=wanted)load();
   if(web!=null&&poseVisible)destroyWeb();
   else if(web==null&&!paused&&!poseVisible&&data!=null&&data.html!=null)showWeb();
@@ -48,7 +49,7 @@ final class LiveRevisionWorkspace {
  private void load(){
   final LiveRevisionRef ref=wanted;if(ref==null)return;busy=true;
   worker.execute(()->{Data result=null;try{result=read(ref);}catch(Exception|OutOfMemoryError ignored){}final Data ready=result;
-   main.post(()->{busy=false;if(closed||paused||wanted!=ref||!HubQueueService.running||HubQueueService.monitorRevision()!=ref||!new HubCredentials(activity).creatorGranted()){if(ready!=null)for(Layer layer:ready.layers)if(layer.thumb!=null)layer.thumb.recycle();return;}loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+ref.operation));if(ready!=null&&!poseVisible)showWeb();});
+   main.post(()->{busy=false;if(closed||paused||wanted!=ref||!HubQueueService.running||HubQueueService.monitorRevision()!=ref||!new HubCredentials(activity).creatorGranted()){if(ready!=null)ready.release();return;}loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+ref.operation));if(ready!=null&&!poseVisible)showWeb();});
   });
  }
  private Data read(LiveRevisionRef ref)throws Exception{
@@ -72,6 +73,7 @@ final class LiveRevisionWorkspace {
   o.inJustDecodeBounds=false;o.inPreferredConfig=Bitmap.Config.ARGB_8888;Bitmap source=BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);if(source==null)return null;
   float scale=Math.min(1f,(float)THUMB/Math.max(source.getWidth(),source.getHeight()));Bitmap small=Bitmap.createScaledBitmap(source,Math.max(1,Math.round(source.getWidth()*scale)),Math.max(1,Math.round(source.getHeight()*scale)),true);if(small!=source)source.recycle();return small;
  }
+ private void clearData(){rows.removeAllViews();Data old=data;data=null;if(old!=null)old.release();}
  private void drawRows(){
   rows.removeAllViews();prev.setEnabled(page>0);next.setEnabled(data!=null&&(page+1)*PAGE<data.layers.size());
   if(data==null){title.setText("Layers");return;}int start=page*PAGE,end=Math.min(data.layers.size(),start+PAGE);title.setText(data.name+" · Layers ("+data.layers.size()+")\n"+(start+1)+"–"+end);
@@ -93,7 +95,7 @@ final class LiveRevisionWorkspace {
  }};
  private void failRender(){destroyWeb();if(data!=null)data.html=null;notice.setText("Renderer ไม่พร้อม · ยังดูเลเยอร์จริงได้");}
  private void destroyWeb(){main.removeCallbacks(probe);WebView old=web;web=null;RendererHost.release(old);}
- void pause(){paused=true;destroyWeb();wanted=null;loaded=null;data=null;page=0;drawRows();}
+ void pause(){paused=true;destroyWeb();wanted=null;loaded=null;clearData();page=0;drawRows();}
  void resume(){paused=false;}
  void close(){closed=true;pause();worker.shutdownNow();}
 }

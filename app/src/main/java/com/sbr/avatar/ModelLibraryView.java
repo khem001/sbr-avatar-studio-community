@@ -1,5 +1,6 @@
 package com.sbr.avatar;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.*;
 import android.os.*;
@@ -14,15 +15,15 @@ import org.json.*;
 /** Real local model catalog; no network or background renderers. */
 final class ModelLibraryView extends LinearLayout {
  interface Actions{void select(String id);void studio();void creator();void requestMeshImport();void openProject(String id,boolean rig);}
- private final Activity activity;private final Actions actions;private final SharedPreferences prefs;
+ private final Activity activity;private final Actions actions;private final SharedPreferences prefs;private final ThumbnailCache thumbnails;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final ArrayList<Item> items=new ArrayList<>();private final ArrayList<Project> projects=new ArrayList<>();
  private final LinearLayout grid,projectList;private final TextView stats;private final EditText search;private final Spinner filter,sort;
- private final String selected;private int columns;private boolean closed,ready;private boolean list;private final Set<String> favorites;
+ private final String selected;private int columns;private volatile boolean closed,foreground;private boolean ready,capturing;private volatile long captureEpoch;private HubPosePreview localPreview;private AlertDialog captureDialog;private boolean list;private final Set<String> favorites;
  private static final class Project{final String id,name;final boolean rig;final long revision,modified;Project(String id,String name,boolean rig,long revision,long modified){this.id=id;this.name=name;this.rig=rig;this.revision=revision;this.modified=modified;}}
- private static final class Item{String id,label,format;long modified;int layers=-1;Bitmap thumb;}
+ private static final class Item{String id,label,format;long modified;int layers=-1;Bitmap thumb;boolean full;String key;}
  ModelLibraryView(Activity a,String selected,int columns,Actions actions){
-  super(a);activity=a;this.actions=actions;this.selected=selected;this.columns=columns;prefs=a.getSharedPreferences("avatar_library",0);favorites=new HashSet<>(prefs.getStringSet("favorites",Collections.emptySet()));list=prefs.getBoolean("list",false);
+  super(a);activity=a;this.actions=actions;this.selected=selected;this.columns=columns;prefs=a.getSharedPreferences("avatar_library",0);thumbnails=new ThumbnailCache(a.getCacheDir());favorites=new HashSet<>(prefs.getStringSet("favorites",Collections.emptySet()));list=prefs.getBoolean("list",false);
   setOrientation(VERTICAL);
   LinearLayout header=column();header.setBackground(StudioStyle.shape(a,StudioLayout.WHITE,16,StudioLayout.LINE));header.setPadding(dp(14),dp(12),dp(14),dp(12));addView(header);
   header.addView(label("Model & Project Library",22,true));stats=label("กำลังอ่านคลังในเครื่อง",13,false);header.addView(stats);
@@ -44,17 +45,17 @@ final class ModelLibraryView extends LinearLayout {
   ArrayList<Item> loaded=new ArrayList<>();ArrayList<Project> drafts=new ArrayList<>();
   try{
    for(String id:ModelLibrary.ids(activity)){
-    if(Thread.currentThread().isInterrupted())return;
+    if(Thread.currentThread().isInterrupted()){release(loaded);return;}
     Item item=new Item();item.id=id;item.label=ModelLibrary.label(id);item.format=ModelLibrary.mesh(id)?"SBR MESH":ModelLibrary.pngt(id)?"PNGTUBER":"SVG";
-    try{item.modified=ModelLibrary.modified(activity,id);JSONArray layers=null;if(ModelLibrary.custom(id)&&ModelLibrary.mesh(id)){layers=new JSONObject(ModelLibrary.editableMesh(activity,id)).getJSONArray("layers");item.layers=layers.length();}byte[] png=ModelLibrary.libraryPng(activity,id,layers);if(png!=null)item.thumb=LibraryThumbnail.decode(png,128);}catch(Exception|OutOfMemoryError ignored){}
+    try{item.modified=ModelLibrary.modified(activity,id);JSONArray layers=null;if(ModelLibrary.custom(id)&&ModelLibrary.mesh(id)){String normalized=ModelLibrary.editableMesh(activity,id);layers=new JSONObject(normalized).getJSONArray("layers");item.layers=layers.length();item.key=ThumbnailKey.of(normalized);item.thumb=thumbnails.read(item.key);item.full=item.thumb!=null;}if(item.thumb==null){byte[] png=ModelLibrary.libraryPng(activity,id,layers);if(png!=null)item.thumb=LibraryThumbnail.decode(png,128);}}catch(Exception|OutOfMemoryError ignored){}
     loaded.add(item);
    }
    CreatorProjectStore rigs=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
-   for(CreatorProjectStore.Revision row:rigs.projects()){if(Thread.currentThread().isInterrupted())return;try{JSONObject meta=new JSONObject(RigDraftArchive.load(row.file).meta);drafts.add(new Project(row.id,meta.optString("name","Draft"),true,row.number,row.file.lastModified()));}catch(Exception ignored){}}
+   for(CreatorProjectStore.Revision row:rigs.projects()){if(Thread.currentThread().isInterrupted()){release(loaded);return;}try{JSONObject meta=new JSONObject(RigDraftArchive.load(row.file).meta);drafts.add(new Project(row.id,meta.optString("name","Draft"),true,row.number,row.file.lastModified()));}catch(Exception ignored){}}
    CreatorProjectStore images=new CreatorProjectStore(new File(activity.getFilesDir(),"creator-projects-v1"));
-   for(CreatorProjectStore.Revision row:images.projects()){if(Thread.currentThread().isInterrupted())return;try{drafts.add(new Project(row.id,ImageProjectArchive.title(row.file),false,row.number,row.file.lastModified()));}catch(Exception ignored){}}
+   for(CreatorProjectStore.Revision row:images.projects()){if(Thread.currentThread().isInterrupted()){release(loaded);return;}try{drafts.add(new Project(row.id,ImageProjectArchive.title(row.file),false,row.number,row.file.lastModified()));}catch(Exception ignored){}}
   }catch(Exception|OutOfMemoryError ignored){}
-  activity.runOnUiThread(()->{if(closed){for(Item i:loaded)if(i.thumb!=null)i.thumb.recycle();return;}items.addAll(loaded);projects.addAll(drafts);projects.sort(Comparator.comparingLong((Project x)->x.modified).reversed());ready=true;redraw();drawProjects();});
+  activity.runOnUiThread(()->{if(closed){release(loaded);return;}items.addAll(loaded);projects.addAll(drafts);projects.sort(Comparator.comparingLong((Project x)->x.modified).reversed());ready=true;redraw();drawProjects();});
  }
  private void drawProjects(){
   projectList.removeAllViews();if(projects.isEmpty()){projectList.addView(label("ไม่พบโปรเจกต์ที่อ่านได้",13,false));return;}
@@ -75,17 +76,48 @@ final class ModelLibraryView extends LinearLayout {
   for(Item item:visible){
    if(index%cols==0){row=new LinearLayout(activity);row.setGravity(Gravity.TOP);grid.addView(row);}
    LinearLayout cell=column();cell.setPadding(dp(10),dp(8),dp(10),dp(8));boolean active=selected.equals(item.id);cell.setBackground(StudioStyle.shape(activity,active?StudioLayout.PALE:StudioLayout.WHITE,12,active?StudioLayout.PURPLE:StudioLayout.LINE));
-   if(item.thumb!=null){ImageView iv=new ImageView(activity);iv.setImageBitmap(item.thumb);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);iv.setContentDescription(item.format.equals("SBR MESH")?"ภาพชิ้นส่วนจริง":"ภาพ PNG จริง");iv.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(iv,new LayoutParams(-1,dp(116)));cell.addView(label(item.format.equals("SBR MESH")?"ภาพชิ้นส่วน · ไม่ใช่ภาพเรนเดอร์":"ภาพสีหน้าปกติ",11,false));}
+   if(item.thumb!=null){ImageView iv=new ImageView(activity);iv.setImageBitmap(item.thumb);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);iv.setContentDescription(item.full?"ภาพเรนเดอร์โมเดลจริง":item.format.equals("SBR MESH")?"ภาพชิ้นส่วนจริง":"ภาพ PNG จริง");iv.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(iv,new LayoutParams(-1,dp(116)));cell.addView(label(item.full?"ภาพเรนเดอร์จริง · ท่ากลาง":item.format.equals("SBR MESH")?"ภาพชิ้นส่วน · ไม่ใช่ภาพเรนเดอร์":"ภาพสีหน้าปกติ",11,false));}
    else{TextView placeholder=label(item.format+" · เปิด Studio เพื่อดูภาพ",13,false);placeholder.setGravity(Gravity.CENTER);placeholder.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(placeholder,new LayoutParams(-1,dp(116)));}
    cell.addView(label(item.label,15,true));cell.addView(label(item.format+(item.layers>=0?" · "+item.layers+" layers":"")+(active?" · เลือกแล้ว":""),12,false));
    cell.addView(label(item.modified>0?java.text.DateFormat.getDateTimeInstance().format(new Date(item.modified)):"โมเดลในตัวแอป",11,false));
    LinearLayout actionsRow=new LinearLayout(activity);Button select=button(active?"เปิด Studio":"เลือก",active,active?actions::studio:()->actions.select(item.id));actionsRow.addView(select,new LayoutParams(0,-2,1));Button star=button(favorites.contains(item.id)?"★":"☆",false,()->{if(!favorites.add(item.id))favorites.remove(item.id);prefs.edit().putStringSet("favorites",new HashSet<>(favorites)).apply();redraw();});star.setContentDescription("สลับรายการโปรด");actionsRow.addView(star,new LayoutParams(dp(48),-2));cell.addView(actionsRow);
+   if(item.key!=null){Button render=button(item.full?"สร้างภาพย่อใหม่":"สร้างภาพย่อเต็มตัว",false,()->capture(item));render.setEnabled(!capturing);cell.addView(render);}
    LayoutParams lp=new LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),dp(8));row.addView(cell,lp);index++;
   }
   if(row!=null&&index%cols!=0)for(int i=index%cols;i<cols;i++)row.addView(new View(activity),new LayoutParams(0,1,1));
  }
+ private static void release(List<Item> list){for(Item item:list)if(item.thumb!=null&&!item.thumb.isRecycled())item.thumb.recycle();}
+ private boolean studioIdle(){return !HubQueueService.running&&!AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
+ private boolean permit(long ticket){return !closed&&foreground&&captureEpoch==ticket&&studioIdle();}
+ void resume(){foreground=true;}
+ void pause(){foreground=false;cancelCapture();}
+ private void cancelCapture(){captureEpoch++;if(localPreview!=null){localPreview.detach();localPreview=null;}if(captureDialog!=null){AlertDialog d=captureDialog;captureDialog=null;d.dismiss();}}
+ private void capture(Item item){
+  if(closed||!foreground||capturing||item.key==null)return;
+  if(!studioIdle()){Toast.makeText(activity,"ปิด Connect และ Studio ก่อนสร้างภาพย่อ",Toast.LENGTH_LONG).show();return;}
+  capturing=true;long ticket=++captureEpoch;redraw();
+  FrameLayout host=new FrameLayout(activity);host.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(300)));LinearLayout wrapper=column();TextView status=label("กำลังเรนเดอร์โมเดลจริง · ท่ากลาง",14,false);wrapper.addView(status);wrapper.addView(host);
+  HubPosePreview renderer=new HubPosePreview(activity,host);localPreview=renderer;renderer.attachLocal();
+  AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(item.label).setView(wrapper).setNegativeButton("ยกเลิก",(d,w)->cancelCapture()).create();captureDialog=dialog;
+  dialog.setOnDismissListener(d->{if(captureDialog==dialog)cancelCapture();});dialog.show();
+  worker.execute(()->{Bitmap bitmap=null;String error=null;try{
+   String mesh=ModelLibrary.editableMesh(activity,item.id);String key=ThumbnailKey.of(mesh);if(!key.equals(item.key)||!permit(ticket))throw new java.io.IOException("โมเดลเปลี่ยนหรือยกเลิก");
+   byte[] png=renderer.captureLocal(ModelLibrary.benchmarkHtml(activity,mesh),HubPreviewContract.command(new JSONObject(),mesh),false,()->permit(ticket));
+   if(!permit(ticket))throw new java.io.IOException("ยกเลิก");
+   bitmap=LibraryThumbnail.decode(png,ThumbnailKey.SIDE);
+   if(!key.equals(ThumbnailKey.of(ModelLibrary.editableMesh(activity,item.id)))||!permit(ticket))throw new java.io.IOException("โมเดลเปลี่ยนหรือยกเลิก");
+   try{thumbnails.write(key,bitmap);}catch(Exception ignored){}
+  }catch(Exception|OutOfMemoryError e){error="สร้างภาพย่อไม่สำเร็จ · ตรวจ Renderer และอุณหภูมิ";}
+  final Bitmap result=bitmap;final String failure=error;
+  activity.runOnUiThread(()->{boolean accepted=permit(ticket)&&failure==null&&result!=null;if(captureDialog==dialog){captureDialog=null;dialog.dismiss();}if(localPreview==renderer){renderer.detach();localPreview=null;}capturing=false;
+   if(!accepted){if(result!=null)result.recycle();if(!closed&&permit(ticket)&&failure!=null)Toast.makeText(activity,failure,Toast.LENGTH_LONG).show();}
+   else{Bitmap previous=item.thumb;item.thumb=result;item.full=true;redraw();if(previous!=null)previous.recycle();}
+   if(!closed)redraw();
+  });
+  });
+ }
  String query(){return search.getText().toString();}int selectedFilter(){return filter.getSelectedItemPosition();}int selectedSort(){return sort.getSelectedItemPosition();}
  void restoreQuery(String q,int type,int order){search.setText(q);filter.setSelection(Math.max(0,Math.min(4,type)));sort.setSelection(Math.max(0,Math.min(1,order)));}
  void resize(int count){if(columns!=count){columns=count;redraw();}}
- void close(){closed=true;worker.shutdownNow();grid.removeAllViews();projectList.removeAllViews();for(Item item:items)if(item.thumb!=null&&!item.thumb.isRecycled())item.thumb.recycle();items.clear();projects.clear();}
+ void close(){closed=true;pause();worker.shutdownNow();grid.removeAllViews();projectList.removeAllViews();for(Item item:items)if(item.thumb!=null&&!item.thumb.isRecycled())item.thumb.recycle();items.clear();projects.clear();}
 }

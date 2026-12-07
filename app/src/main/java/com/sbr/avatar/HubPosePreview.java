@@ -20,7 +20,15 @@ final class HubPosePreview {
  private String command;private BooleanSupplier permitted;
  HubPosePreview(Activity context,FrameLayout host){this.context=context;this.host=host;}
  void attach(){attached=true;active=this;}
+ void attachLocal(){attached=true;}
  void detach(){attached=false;if(active==this)active=null;finish(null,new IOException("Connect page not visible"));}
+ byte[] captureLocal(String html,String command,boolean physics,BooleanSupplier permitted)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  CompletableFuture<byte[]> result=new CompletableFuture<>();
+  MAIN.post(()->{if(!attached||!permitted.getAsBoolean()){result.completeExceptionally(new IOException("Local preview closed"));return;}begin(html,command,physics,permitted,result);});
+  try{long end=SystemClock.elapsedRealtime()+35000;while(permitted.getAsBoolean()&&SystemClock.elapsedRealtime()<end){try{return result.get(250,TimeUnit.MILLISECONDS);}catch(TimeoutException ignored){}}throw new IOException("Preview cancelled or timed out");}
+  finally{result.cancel(false);MAIN.post(()->{if(pending==result)finish(null,new IOException("Preview cancelled"));});}
+ }
  static byte[] capture(String html,String command,boolean physics,BooleanSupplier permitted)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
   CompletableFuture<byte[]> result=new CompletableFuture<>();
