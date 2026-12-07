@@ -22,7 +22,7 @@ public final class MeshEditorActivity extends Activity {
  private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
  private LinearLayout workspaceBody,inspector,sectionHost,keyformControls;
  private ScrollView toolsScroll;private HorizontalScrollView tabsScroll;
- private Stage stage;private TextView status;private Spinner param,endpoint;
+ private Stage stage;private TextView status;private Spinner param,endpoint;private String endpointAxis="";
  private EditorWorkspace.Tab activeTab=EditorWorkspace.Tab.LAYERS;
  private final EnumMap<EditorWorkspace.Tab,LinearLayout> sections=new EnumMap<>(EditorWorkspace.Tab.class);
  private final EnumMap<EditorWorkspace.Tab,Button> tabButtons=new EnumMap<>(EditorWorkspace.Tab.class);
@@ -86,7 +86,13 @@ public final class MeshEditorActivity extends Activity {
  private JSONObject layer(){return selected>=0&&selected<layers.size()?layers.get(selected):null;}
  private String[] parameterOptions(){String[] a=Arrays.copyOf(PARAMS,PARAMS.length+customParameters.length());for(int i=0;i<customParameters.length();i++)a[PARAMS.length+i]=customParameters.optJSONObject(i).optString("id");return a;}
  private String parameter(){Object value=param==null?null:param.getSelectedItem();return value==null?"jaw":value.toString();}
- private double at(){String p=parameter();boolean signed=p.equals("yaw")||p.equals("pitch")||p.equals("roll")||p.startsWith("gaze")||p.startsWith("brow")||CustomParameters.validId(p);return !signed||endpoint==null||endpoint.getSelectedItemPosition()!=1?1:-1;}
+ private double at(){try{if(endpoint!=null&&endpoint.getSelectedItem()!=null){double value=Double.parseDouble(endpoint.getSelectedItem().toString());if(KeyformSheet.valid(parameter(),value))return value;}}catch(Exception ignored){}return 1;}
+ private void refreshKeyChoices(double preferred){
+  if(endpoint==null)return;String axis=parameter();try{
+   String[] options=KeyformSheet.choices(layer(),axis);endpointAxis=axis;ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,options);endpoint.setAdapter(adapter);
+   int index=Arrays.asList(options).indexOf(Double.toString(preferred));if(index<0)index=Arrays.asList(options).indexOf("1.0");endpoint.setSelection(Math.max(0,index));
+  }catch(Exception e){problem(e);}
+ }
  private void applyWorkspaceLayout(android.content.res.Configuration c){
   if(workspaceBody==null)return;
   boolean wide=EditorWorkspace.wide(c.screenWidthDp,c.screenHeightDp);
@@ -133,9 +139,9 @@ public final class MeshEditorActivity extends Activity {
    Button selectedLayer=btn("เลือก: "+layerTitle(layer()),this::layerManager);selectedLayer.setMaxLines(2);keyformControls.addView(selectedLayer,new LinearLayout.LayoutParams(-1,-2));
    LinearLayout parameters=new LinearLayout(this);parameters.setOrientation(LinearLayout.HORIZONTAL);
    String[] options=parameterOptions();param=spin(options);param.setSelection(Math.max(0,Arrays.asList(options).indexOf(prev)));parameters.addView(param,new LinearLayout.LayoutParams(0,dp(48),1));
-   endpoint=spin(new String[]{"+1","-1"});endpoint.setSelection(end<0?1:0);parameters.addView(endpoint,new LinearLayout.LayoutParams(dp(84),dp(48)));
+   endpoint=spin(new String[]{"1.0"});refreshKeyChoices(end);parameters.addView(endpoint,new LinearLayout.LayoutParams(dp(96),dp(48)));
    keyformControls.addView(parameters,new LinearLayout.LayoutParams(-1,-2));
-   AdapterView.OnItemSelectedListener redraw=new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View item,int i,long id){if(!rebuilding){stage.cancelDrag();stage.invalidate();}}};
+   AdapterView.OnItemSelectedListener redraw=new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View item,int i,long id){if(!rebuilding&&(v==param||v==endpoint)){stage.cancelDrag();if(v==param&&!parameter().equals(endpointAxis))refreshKeyChoices(1);stage.invalidate();}}};
    param.setOnItemSelectedListener(redraw);endpoint.setOnItemSelectedListener(redraw);
    TextView hint=label("ลาก Vertex ในแท็บ Rig · ภาพแก้ไขไม่ใช่ผล Tracking/Mask จริง");hint.setTextSize(12);keyformControls.addView(hint);
    parts.addView(btn("Layer Manager · "+layers.size()+" ชิ้น",this::layerManager));parts.addView(btn("ชื่อ / กลุ่ม / ซ่อน / ล็อก",this::organizeSelected));
@@ -147,7 +153,7 @@ public final class MeshEditorActivity extends Activity {
    rig.addView(btn("Smart Auto Rig · สร้าง Rig เริ่มต้น",this::smartRigDialog));rig.addView(btn("Deformer · "+deformers.length()+" กลุ่มเคลื่อนไหว",this::deformerManager));rig.addView(label("Deformer ของชิ้นที่เลือก: "+layer().optString("deformer","ไม่มี")));
    rig.addView(btn("เครื่องมือเลือก Vertex / Soft Selection",stage::selectionDialog));rig.addView(btn("แสดง / ซ่อน Vertex ID",()->{stage.showVertexIds=!stage.showVertexIds;stage.invalidate();}));
    LinearLayout historyRow=new LinearLayout(this);historyRow.addView(btn("Undo",()->applyHistory(false)),new LinearLayout.LayoutParams(0,-2,1));historyRow.addView(btn("Redo",()->applyHistory(true)),new LinearLayout.LayoutParams(0,-2,1));rig.addView(historyRow);
-   rig.addView(btn("Keyform 2 แกน · Pair Correction",this::pairDialog));rig.addView(btn("สะท้อน Keyform ซ้าย–ขวา",this::mirrorDialog));rig.addView(btn("ล้าง Keyform พารามิเตอร์นี้",this::clearChannel));
+   rig.addView(btn("Graphical Warp · ลากจุดควบคุม",this::chooseGraphicalWarp));rig.addView(btn("Keyform Sheet · เลือกและเพิ่ม Key",this::keyformSheetDialog));rig.addView(btn("Keyform 2 แกน · Pair Correction",this::pairDialog));rig.addView(btn("สะท้อน Keyform ซ้าย–ขวา",this::mirrorDialog));rig.addView(btn("ล้าง Keyform พารามิเตอร์นี้",this::clearChannel));
    physics.addView(btn("Physics Groups · ดูสมาชิกและค่าร่วม",this::showPhysicsGroups));physics.addView(btn("ตั้งค่า Physics ของชิ้นที่เลือก",this::properties));
    test.addView(btn("Model Quality Inspector · ตรวจทั้งโมเดล",this::modelQualityDialog));test.addView(btn("ตรวจ Mesh และ Keyform",this::precisionInspect));test.addView(btn("ตรวจท่าผสมหลาย Parameter",this::combinedInspect));test.addView(btn("Pose Preview · Renderer จริง",this::previewPose));
   }else{
@@ -302,6 +308,58 @@ public final class MeshEditorActivity extends Activity {
    JSONArray ordered=new JSONArray();for(String key:DeformerGraph.order(parents))ordered.put(byId.get(key));
    deformers=MeshPack.cleanDeformers(ordered,MeshPack.parameterNames(customParameters));meshVersion=Math.max(6,meshVersion);changed();d.dismiss();rebuild();
   }catch(Exception e){problem(e);}}));d.show();
+ }
+ private void chooseGraphicalWarp(){
+  if(busy||deformers.length()==0){msg("สร้าง Deformer ก่อน");return;}
+  String[] names=nodeNames();
+  new AlertDialog.Builder(this).setTitle("เลือก Deformer สำหรับ Graphical Warp").setItems(Arrays.copyOfRange(names,1,names.length),(d,i)->{
+   JSONObject node=deformers.optJSONObject(i);if(node==null||affectedLocked(node.optString("id"))){msg("ปลดล็อกชิ้นส่วนก่อน");return;}
+   try{WarpCage old=node.has("warp")?MeshPack.readWarp(node.getJSONObject("warp")):new WarpCage(0,0,260,330,new double[18]);
+    int[] sizes={3,5,7,9};new AlertDialog.Builder(this).setTitle("เลือก Grid").setItems(new String[]{"3×3","5×5","7×7","9×9"},(a,b)->{try{graphicalWarp(i,node,old.resample(sizes[b]));}catch(Exception e){problem(e);}}).setNegativeButton("ยกเลิก",null).show();
+   }catch(Exception e){problem(e);}
+  }).setNegativeButton("ปิด",null).show();
+ }
+ private void graphicalWarp(int index,JSONObject node,WarpCage cage){
+  if(busy||closed||deformers.optJSONObject(index)!=node||affectedLocked(node.optString("id")))return;
+  stage.cancelDrag();LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(12),dp(8),dp(12),dp(8));
+  TextView info=label("ลากจุดสีม่วง · ค่า +1 · ภาพอ้างอิงท่ากลาง ไม่ใช่ภาพ Warp จริง");form.addView(info);
+  WarpControlView view=new WarpControlView(cage,info);int height=Math.max(180,Math.min(360,getResources().getConfiguration().screenHeightDp-240));form.addView(view,new LinearLayout.LayoutParams(-1,dp(height)));
+  form.addView(btn("คืนค่าจุดทั้งหมดในตัวอย่าง",()->{view.current=cage;view.drag=-1;view.invalidate();info.setText("คืนค่าก่อนแก้แล้ว");}));
+  AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Graphical Warp · "+node.optString("id")).setView(form).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ Warp",null).create();
+  dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(b->{try{if(view.drag>=0)throw new IOException("ปล่อยจุดควบคุมก่อน");publishWarp(index,node,view.current);dialog.dismiss();}catch(Exception e){problem(e);}}));dialog.show();
+ }
+ private final class WarpControlView extends View{
+  WarpCage current,gesture;int drag=-1;float scale=1,ox,oy,startX,startY;final TextView info;
+  final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+  WarpControlView(WarpCage c,TextView t){super(MeshEditorActivity.this);current=c;info=t;setContentDescription("ลากจุดควบคุม Warp บนภาพอ้างอิง");}
+  private float x(int i){return (float)(current.x+current.w*(i%current.size)/(current.size-1)+current.offsets[2*i]);}
+  private float y(int i){return (float)(current.y+current.h*(i/current.size)/(current.size-1)+current.offsets[2*i+1]);}
+  @Override protected void onDraw(Canvas c){
+   super.onDraw(c);scale=Math.max(.001f,Math.min(getWidth()/310f,getHeight()/380f));ox=(getWidth()-260*scale)/2;oy=(getHeight()-330*scale)/2;
+   c.drawColor(0xffe6e3ed);c.save();c.translate(ox,oy);c.scale(scale,scale);p.setColor(Color.WHITE);c.drawRect(0,0,260,330,p);
+   if(!closed)for(int i=0;i<layers.size()&&i<textures.size();i++){JSONObject l=layers.get(i);Bitmap image=textures.get(i);if(org(l).hidden||image.isRecycled())continue;
+    float left=(float)l.optDouble("x"),top=(float)l.optDouble("y");p.setAlpha(Math.round(160*(float)l.optDouble("opacity",1)));c.drawBitmap(image,null,new RectF(left,top,left+(float)l.optDouble("w"),top+(float)l.optDouble("h")),p);
+   }
+   p.setAlpha(255);p.setColor(0xff6545bd);p.setStrokeWidth(dp(1)/scale);
+   for(int i=0;i<current.size*current.size;i++){if(i%current.size<current.size-1)c.drawLine(x(i),y(i),x(i+1),y(i+1),p);if(i/current.size<current.size-1)c.drawLine(x(i),y(i),x(i+current.size),y(i+current.size),p);}
+   for(int i=0;i<current.size*current.size;i++){p.setColor(i==drag?0xffe48b22:0xff6545bd);c.drawCircle(x(i),y(i),dp(4)/scale,p);}c.restore();
+  }
+  private void cancel(){if(drag>=0&&gesture!=null)current=gesture;drag=-1;gesture=null;invalidate();}
+  @Override protected void onSizeChanged(int w,int h,int ow,int oh){super.onSizeChanged(w,h,ow,oh);cancel();}
+  @Override public boolean onTouchEvent(MotionEvent e){
+   if(closed||busy){cancel();return true;}float px=(e.getX()-ox)/scale,py=(e.getY()-oy)/scale;
+   switch(e.getActionMasked()){
+    case MotionEvent.ACTION_DOWN:
+     cancel();double best=dp(22)/scale;for(int i=0;i<current.size*current.size;i++){double distance=Math.hypot(x(i)-px,y(i)-py);if(distance<best){best=distance;drag=i;}}
+     if(drag>=0){gesture=current;startX=px;startY=py;invalidate();}return true;
+    case MotionEvent.ACTION_MOVE:
+     if(drag>=0)try{current=WarpControlEdit.move(gesture,drag,gesture.offsets[2*drag]+px-startX,gesture.offsets[2*drag+1]+py-startY);info.setText(String.format(Locale.US,"จุด %d · ΔX %.2f · ΔY %.2f · จำกัดความชันอัตโนมัติ",drag+1,current.offsets[2*drag],current.offsets[2*drag+1]));invalidate();}catch(Exception ex){cancel();}return true;
+    case MotionEvent.ACTION_UP:drag=-1;gesture=null;invalidate();performClick();return true;
+    case MotionEvent.ACTION_CANCEL:case MotionEvent.ACTION_POINTER_DOWN:cancel();return true;
+    default:return true;
+   }
+  }
+  @Override public boolean performClick(){super.performClick();return true;}
  }
  private void chooseWarp(){
   if(busy||deformers.length()==0){msg("สร้าง Deformer ก่อน");return;}String[] names=nodeNames();
@@ -756,6 +814,29 @@ public final class MeshEditorActivity extends Activity {
    dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(b->{try{if(layer()!=target||busy||!editable(target))return;JSONObject source=sources.get(src.getSelectedItemPosition());if(!layers.contains(source))throw new IOException("Source changed");JSONObject candidate=new JSONObject(target.toString());RigMirror.transfer(source,candidate,from.getSelectedItem().toString(),num(sourceAt,-1,1),to.getSelectedItem().toString(),num(targetAt,-1,1),replace.isChecked());dialog.dismiss();commitPrecision(target,candidate,meshVersion);}catch(Exception ex){problem(ex);}}));dialog.show();
   }catch(Exception ex){problem(ex);}
  }
+ private void keyformSheetDialog(){
+  JSONObject l=layer();if(busy||!editable(l))return;stage.cancelDrag();
+  LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(12),dp(8),dp(12),dp(8));
+  form.addView(label("Keyform Sheet · "+layerTitle(l)+" · Neutral 0 แก้ไม่ได้ · สูงสุด 5 keys / 4 parameters"));
+  String[] names=parameterOptions();Spinner axis=spin(names);axis.setSelection(Math.max(0,Arrays.asList(names).indexOf(parameter())));form.addView(axis);
+  LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);form.addView(rows);
+  EditText value=field(form,"เพิ่ม Key (-1 ถึง +1 ไม่รวม 0)","0.5");
+  AlertDialog d=new AlertDialog.Builder(this).setTitle("Keyform Sheet").setView(form).setNegativeButton("ปิด",null).setPositiveButton("เพิ่ม Key",null).create();
+  Runnable refresh=()->{
+   rows.removeAllViews();String name=axis.getSelectedItem().toString();
+   try{
+    JSONArray keys=KeyformSheet.keys(l,name);TreeSet<Double> authored=new TreeSet<>();for(int i=0;i<keys.length();i++)authored.add(keys.getJSONObject(i).getDouble("at"));
+    rows.addView(label("Key ที่มี: "+authored.size()+" / 5 · 0 = neutral"));
+    for(String key:KeyformSheet.choices(l,name)){double at=Double.parseDouble(key);Button b=btn(key+(authored.contains(at)?" · มี Key":" · ยังไม่มี Key"),()->{
+     if(busy||layer()!=l)return;d.dismiss();selectWorkspace(EditorWorkspace.Tab.RIG);param.setSelection(Arrays.asList(parameterOptions()).indexOf(name));refreshKeyChoices(at);stage.invalidate();
+    });rows.addView(b);}
+   }catch(Exception ex){problem(ex);}
+  };
+  axis.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View item,int i,long id){refresh.run();}});
+  d.setOnShowListener(v->{refresh.run();d.getButton(-1).setOnClickListener(b->{try{
+   if(busy||layer()!=l||!editable(l))return;String name=axis.getSelectedItem().toString();JSONObject candidate=new JSONObject(l.toString());KeyformSheet.insert(candidate,name,num(value,-1,1));d.dismiss();commitPrecision(l,candidate,meshVersion);
+  }catch(Exception ex){problem(ex);}});});d.show();
+ }
  private void pairDialog(){
   JSONObject l=layer();if(!editable(l))return;
   try{JSONObject pair=l.optJSONObject("pairKeyform");String[] names=parameterOptions();LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(12),0,dp(12),0);
@@ -942,7 +1023,7 @@ public final class MeshEditorActivity extends Activity {
    try{
     List<CreatorProjectStore.Revision> current=drafts.revisions(rev.id);if(current.isEmpty())throw new IOException("Draft missing");base=current.get(0).number;if(recovering&&base!=rev.number)throw new IOException("Autosave base changed");
     RigDraftArchive.Data data=RigDraftArchive.load(rev.file);JSONObject m=metadata(data.meta);name=m.getString("name");parameter=m.getString("param");sel=m.getInt("selected");end=m.getDouble("endpoint");
-    if(end!=1&&end!=-1)throw new IOException("Invalid editor settings");
+    if(!KeyformSheet.valid(parameter,end))throw new IOException("Invalid editor settings");
     JSONObject validated=new JSONObject(MeshPack.validateDraft(data.mesh));version=validated.getInt("version");custom=MeshPack.cleanParameters(validated.optJSONArray("parameters")==null?new JSONArray():validated.getJSONArray("parameters"));Set<String> allowed=MeshPack.parameterNames(custom);if(!allowed.contains(parameter))throw new IOException("Invalid editor parameter");graph=MeshPack.cleanDeformers(validated.optJSONArray("deformers")==null?new JSONArray():validated.getJSONArray("deformers"),allowed);JSONArray list=validated.getJSONArray("layers");
     if(sel<0||sel>=list.length())throw new IOException("Invalid selected layer");restored=readOrganization(m,list);
     for(int i=0;i<list.length();i++){if(closed)throw new InterruptedIOException("ยกเลิก");JSONObject l=list.getJSONObject(i);a.add(l);b.add(bitmap(l.getString("png")));}
@@ -951,7 +1032,7 @@ public final class MeshEditorActivity extends Activity {
    final String err=error,title=name,pr=parameter;final int index=sel,loadedVersion=version;final long loadedBase=base;final double ep=end;final LinkedHashMap<String,LayerOrganization> loadedOrg=restored;final JSONArray loadedGraph=graph,loadedCustom=custom;
    runOnUiThread(()->{if(closed||err!=null){for(Bitmap image:b)image.recycle();if(!closed){busy=false;updateDraftStatus();msg(err);}return;}
     for(Bitmap old:textures)old.recycle();layers.clear();textures.clear();organization.clear();organization.putAll(loadedOrg);layers.addAll(a);textures.addAll(b);sequence=layers.size()+1;selected=index;meshVersion=loadedVersion;deformers=loadedGraph;customParameters=loadedCustom;history.clear();draftId=rev.id;draftName=title;draftRevision=rev.number;draftBase=loadedBase;sourceId=null;dirty=true;draftDirty=recovering;recoverySaved=recovering;busy=false;
-    rebuild();if(param!=null)param.setSelection(Math.max(0,Arrays.asList(parameterOptions()).indexOf(pr)));if(endpoint!=null)endpoint.setSelection(ep<0?1:0);stage.invalidate();msg(recovering?"กู้คืน Autosave แล้ว · บันทึกเป็น Revision ใหม่เมื่อพร้อม":"เปิด Rig Draft v"+rev.number+" แล้ว");
+    rebuild();if(param!=null)param.setSelection(Math.max(0,Arrays.asList(parameterOptions()).indexOf(pr)));if(endpoint!=null)refreshKeyChoices(ep);stage.invalidate();msg(recovering?"กู้คืน Autosave แล้ว · บันทึกเป็น Revision ใหม่เมื่อพร้อม":"เปิด Rig Draft v"+rev.number+" แล้ว");
    });
   });
  }

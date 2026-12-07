@@ -84,6 +84,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.CustomParametersTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/WarpCage.java tests/WarpCageTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.WarpCageTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/WarpControlEdit.java tests/WarpControlEditTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.WarpControlEditTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PhysicsGroups.java tests/PhysicsGroupsTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.PhysicsGroupsTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RendererMetrics.java tests/RendererMetricsTest.java
@@ -175,6 +177,8 @@ jobs:
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.ModelQualityInspectorTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.PairKeyformTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.RigMirrorTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/KeyformSheet.java tests/KeyformSheetTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.KeyformSheetTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubPreviewContractTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubPublishPolicyTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubReplayCacheTest
