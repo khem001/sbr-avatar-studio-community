@@ -1,0 +1,11 @@
+package com.sbr.avatar;
+import java.util.*;
+/** Pure library filtering; no fabricated states or dates. */
+final class LibraryQuery {
+ static final int ALL=0,MESH=1,PNG=2,SVG=3,FAVORITES=4;
+ static boolean includes(String label,String format,boolean favorite,int filter,String query){
+  if(filter==MESH&&!"SBR MESH".equals(format)||filter==PNG&&!"PNGTUBER".equals(format)||filter==SVG&&!"SVG".equals(format)||filter==FAVORITES&&!favorite)return false;
+  String q=query==null?"":query.trim().toLowerCase(Locale.ROOT);
+  return (label+" "+format).toLowerCase(Locale.ROOT).contains(q);
+ }
+}

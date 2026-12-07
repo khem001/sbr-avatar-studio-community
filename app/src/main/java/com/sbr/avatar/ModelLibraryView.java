@@ -1,0 +1,78 @@
+package com.sbr.avatar;
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.graphics.*;
+import android.os.*;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.io.File;
+import org.json.*;
+
+/** Real local model catalog; no network or background renderers. */
+final class ModelLibraryView extends LinearLayout {
+ interface Actions{void select(String id);void studio();void creator();void importMesh();}
+ private final Activity activity;private final Actions actions;private final SharedPreferences prefs;
+ private final ExecutorService worker=Executors.newSingleThreadExecutor();
+ private final ArrayList<Item> items=new ArrayList<>();private final ArrayList<String> projects=new ArrayList<>();
+ private final LinearLayout grid,projectList;private final TextView stats;private final EditText search;private final Spinner filter,sort;
+ private final String selected;private final int columns;private boolean closed,ready;private boolean list;private final Set<String> favorites;
+ private static final class Item{String id,label,format;long modified;int layers=-1;Bitmap thumb;}
+ ModelLibraryView(Activity a,String selected,int columns,Actions actions){
+  super(a);activity=a;this.actions=actions;this.selected=selected;this.columns=columns;prefs=a.getSharedPreferences("avatar_library",0);favorites=new HashSet<>(prefs.getStringSet("favorites",Collections.emptySet()));list=prefs.getBoolean("list",false);
+  setOrientation(VERTICAL);
+  LinearLayout header=column();header.setBackground(StudioStyle.shape(a,StudioLayout.WHITE,16,StudioLayout.LINE));header.setPadding(dp(14),dp(12),dp(14),dp(12));addView(header);
+  header.addView(label("Model & Project Library",22,true));stats=label("กำลังอ่านคลังในเครื่อง",13,false);header.addView(stats);
+  LinearLayout shortcuts=new LinearLayout(a);shortcuts.addView(button("สร้างโปรเจกต์",true,actions::creator),new LayoutParams(0,-2,1));shortcuts.addView(button("นำเข้า Mesh",false,actions::importMesh),new LayoutParams(0,-2,1));header.addView(shortcuts);
+  search=new EditText(a);search.setSingleLine(true);search.setTextSize(14);search.setHint("ค้นหาชื่อโมเดลหรือชนิดไฟล์");header.addView(search);
+  LinearLayout controls=new LinearLayout(a);filter=new Spinner(a);filter.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"ทั้งหมด","SBR Mesh","PNGTuber","SVG","รายการโปรด"}));controls.addView(filter,new LayoutParams(0,-2,1));
+  sort=new Spinner(a);sort.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"ชื่อ A–Z","แก้ไขล่าสุด"}));controls.addView(sort,new LayoutParams(0,-2,1));Button mode=button(list?"Grid":"List",false,()->{list=!list;prefs.edit().putBoolean("list",list).apply();redraw();});mode.setOnClickListener(v->{list=!list;prefs.edit().putBoolean("list",list).apply();mode.setText(list?"Grid":"List");redraw();});controls.addView(mode);header.addView(controls);
+  grid=column();grid.setPadding(0,dp(8),0,dp(8));addView(grid);
+  TextView projectTitle=label("โปรเจกต์ในเครื่อง",18,true);addView(projectTitle);projectList=column();addView(projectList);
+  search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){redraw();}public void afterTextChanged(Editable e){}});
+  AdapterView.OnItemSelectedListener listener=new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){redraw();}};filter.setOnItemSelectedListener(listener);sort.setOnItemSelectedListener(listener);
+  worker.execute(this::load);
+ }
+ private int dp(int n){return StudioStyle.dp(activity,n);}
+ private LinearLayout column(){LinearLayout l=new LinearLayout(activity);l.setOrientation(VERTICAL);return l;}
+ private TextView label(String value,int size,boolean bold){TextView t=new TextView(activity);t.setText(value);t.setTextSize(size);t.setTextColor(bold?StudioLayout.INK:StudioLayout.MUTED);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);t.setPadding(0,dp(4),0,dp(4));return t;}
+ private Button button(String title,boolean primary,Runnable run){Button b=new Button(activity);b.setText(title);StudioStyle.button(b,primary);b.setOnClickListener(v->run.run());return b;}
+ private void load(){
+  ArrayList<Item> loaded=new ArrayList<>();ArrayList<String> drafts=new ArrayList<>();
+  try{
+   for(String id:ModelLibrary.ids(activity)){
+    if(Thread.currentThread().isInterrupted())return;
+    Item item=new Item();item.id=id;item.label=ModelLibrary.label(id);item.format=ModelLibrary.mesh(id)?"SBR MESH":ModelLibrary.pngt(id)?"PNGTUBER":"SVG";
+    try{item.modified=ModelLibrary.modified(activity,id);if(ModelLibrary.custom(id)&&ModelLibrary.mesh(id))item.layers=new JSONObject(ModelLibrary.editableMesh(activity,id)).getJSONArray("layers").length;byte[] png=ModelLibrary.libraryPng(activity,id);if(png!=null)item.thumb=LibraryThumbnail.decode(png,128);}catch(Exception|OutOfMemoryError ignored){}
+    loaded.add(item);
+   }
+   CreatorProjectStore rigs=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
+   for(CreatorProjectStore.Revision row:rigs.projects()){if(Thread.currentThread().isInterrupted())return;try{JSONObject meta=new JSONObject(RigDraftArchive.load(row.file).meta);drafts.add(meta.optString("name","Draft")+" · Rig · R"+row.number);}catch(Exception ignored){}}
+   CreatorProjectStore images=new CreatorProjectStore(new File(activity.getFilesDir(),"creator-projects-v1"));
+   for(CreatorProjectStore.Revision row:images.projects()){if(Thread.currentThread().isInterrupted())return;try{drafts.add(ImageProjectArchive.title(row.file)+" · Image · R"+row.number);}catch(Exception ignored){}}
+  }catch(Exception|OutOfMemoryError ignored){}
+  activity.runOnUiThread(()->{if(closed)return;items.addAll(loaded);projects.addAll(drafts);ready=true;redraw();projectList.removeAllViews();if(projects.isEmpty())projectList.addView(label("ไม่พบโปรเจกต์ที่อ่านได้",13,false));else for(String name:projects)projectList.addView(label(name,14,false));projectList.addView(button("เปิด Creator เพื่อจัดการโปรเจกต์",false,actions::creator));});
+ }
+ private void redraw(){
+  if(closed||!ready)return;grid.removeAllViews();ArrayList<Item> visible=new ArrayList<>();
+  for(Item i:items)if(LibraryQuery.includes(i.label,i.format,favorites.contains(i.id),filter.getSelectedItemPosition(),search.getText().toString()))visible.add(i);
+  visible.sort(sort.getSelectedItemPosition()==1?Comparator.<Item>comparingLong(i->i.modified).reversed().thenComparing(i->i.label,String.CASE_INSENSITIVE_ORDER):Comparator.comparing(i->i.label,String.CASE_INSENSITIVE_ORDER));
+  stats.setText("โมเดล "+items.size()+" · โปรเจกต์ที่อ่านได้ "+projects.size()+" · แสดง "+visible.size());
+  if(visible.isEmpty()){grid.addView(label("ไม่พบโมเดลตามตัวกรอง",14,false));return;}
+  int cols=list?1:columns;LinearLayout row=null;int index=0;
+  for(Item item:visible){
+   if(index%cols==0){row=new LinearLayout(activity);row.setGravity(Gravity.TOP);grid.addView(row);}
+   LinearLayout cell=column();cell.setPadding(dp(10),dp(8),dp(10),dp(8));boolean active=selected.equals(item.id);cell.setBackground(StudioStyle.shape(activity,active?StudioLayout.PALE:StudioLayout.WHITE,12,active?StudioLayout.PURPLE:StudioLayout.LINE));
+   if(item.thumb!=null){ImageView iv=new ImageView(activity);iv.setImageBitmap(item.thumb);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);iv.setContentDescription(item.format.equals("SBR MESH")?"ภาพชิ้นส่วนจริง":"ภาพ PNG จริง");iv.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(iv,new LayoutParams(-1,dp(116)));cell.addView(label(item.format.equals("SBR MESH")?"ภาพชิ้นส่วน · ไม่ใช่ภาพเรนเดอร์":"ภาพสีหน้าปกติ",11,false));}
+   else{TextView placeholder=label(item.format+" · เปิด Studio เพื่อดูภาพ",13,false);placeholder.setGravity(Gravity.CENTER);placeholder.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(placeholder,new LayoutParams(-1,dp(116)));}
+   cell.addView(label(item.label,15,true));cell.addView(label(item.format+(item.layers>=0?" · "+item.layers+" layers":"")+(active?" · เลือกแล้ว":""),12,false));
+   cell.addView(label(item.modified>0?java.text.DateFormat.getDateTimeInstance().format(new Date(item.modified)):"โมเดลในตัวแอป",11,false));
+   LinearLayout actionsRow=new LinearLayout(activity);Button select=button(active?"เปิด Studio":"เลือก",active,active?actions::studio:()->actions.select(item.id));actionsRow.addView(select,new LayoutParams(0,-2,1));Button star=button(favorites.contains(item.id)?"★":"☆",false,()->{if(!favorites.add(item.id))favorites.remove(item.id);prefs.edit().putStringSet("favorites",new HashSet<>(favorites)).apply();redraw();});star.setContentDescription("สลับรายการโปรด");actionsRow.addView(star,new LayoutParams(dp(48),-2));cell.addView(actionsRow);
+   LayoutParams lp=new LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),dp(8));row.addView(cell,lp);index++;
+  }
+  if(row!=null&&index%cols!=0)for(int i=index%cols;i<cols;i++)row.addView(new View(activity),new LayoutParams(0,1,1));
+ }
+ void close(){closed=true;worker.shutdownNow();items.clear();projects.clear();grid.removeAllViews();}
+}

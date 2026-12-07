@@ -20,9 +20,10 @@ final class LiveCreatorPanel extends LinearLayout {
   LinearLayout bar=new LinearLayout(c);String[] names={"เหตุการณ์","แผนงาน","ตรวจคุณภาพ"};for(int i=0;i<tabs.length;i++){final int index=i;Button b=new Button(c);tabs[i]=b;b.setText(names[i]);StudioStyle.button(b,i==0);b.setTextSize(11);b.setPadding(0,0,0,0);b.setOnClickListener(v->{tab=index;for(int j=0;j<tabs.length;j++){StudioStyle.button(tabs[j],j==tab);tabs[j].setTextSize(11);tabs[j].setPadding(0,0,0,0);}showTab();});bar.addView(b,new LayoutParams(0,-2,1));}addView(bar);
   reportHeading=text("",12,0xffe1caff);addView(reportHeading);history=text("",13,0xffe9e1f7);history.setTextIsSelectable(true);
   ScrollView scroll=new ScrollView(c);scroll.addView(history);addView(scroll,new LayoutParams(-1,0,1));
-  Button settingsButton=new Button(c);settingsButton.setText("ตั้งค่า Connect");StudioStyle.button(settingsButton,false);settingsButton.setOnClickListener(v->settings.run());addView(settingsButton);
-  Button replayButton=new Button(c);replayButton.setText("Replay / Time-lapse");StudioStyle.button(replayButton,false);replayButton.setOnClickListener(v->replay.run());addView(replayButton);
-  Button stopButton=new Button(c);stopButton.setText("ปิด Connect");StudioStyle.button(stopButton,true);stopButton.setOnClickListener(v->stop.run());addView(stopButton);
+  LinearLayout footer=new LinearLayout(c);footer.setOrientation(VERTICAL);addView(footer);
+  Button settingsButton=new Button(c);settingsButton.setText("ตั้งค่า Connect");StudioStyle.button(settingsButton,false);settingsButton.setOnClickListener(v->settings.run());footer.addView(settingsButton);
+  Button replayButton=new Button(c);replayButton.setText("Replay / Time-lapse");StudioStyle.button(replayButton,false);replayButton.setOnClickListener(v->replay.run());footer.addView(replayButton);
+  Button stopButton=new Button(c);stopButton.setText("ปิด Connect");StudioStyle.button(stopButton,true);stopButton.setOnClickListener(v->stop.run());footer.addView(stopButton);
  }
  private int dp(int n){return StudioStyle.dp(getContext(),n);}
  private TextView text(String value,int size,int color){TextView t=new TextView(getContext());t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(6),0,dp(6));return t;}

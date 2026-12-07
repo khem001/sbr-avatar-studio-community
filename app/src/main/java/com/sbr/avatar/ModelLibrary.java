@@ -78,6 +78,15 @@ final class ModelLibrary {
         for(String id:localMeshIds(c)){File file=modelFile(c,id);long len=file.length();if(len==review.fileBytes&&MeshRevision.identical(len,MeshRevision.hash(new FileInputStream(file)),review.fileBytes,review.sha256))return id;}
         return null;
     }
+    static long modified(Context c,String id)throws IOException{return custom(id)?modelFile(c,id).lastModified():0;}
+    static byte[] libraryPng(Context c,String id)throws Exception{
+        if(!custom(id)||!ids(c).contains(id))return null;
+        if(pngt(id))return PngTuberPack.read(new FileInputStream(modelFile(c,id)))[0];
+        if(mesh(id)){org.json.JSONArray layers=new org.json.JSONObject(editableMesh(c,id)).getJSONArray("layers");org.json.JSONObject selected=null;
+            for(int i=0;i<layers.length();i++){org.json.JSONObject layer=layers.getJSONObject(i);if(selected==null)selected=layer;if("face".equals(layer.optString("kind"))){selected=layer;break;}}
+            if(selected!=null){String uri=selected.getString("png");if(uri.startsWith(PngLayer.PREFIX))return Base64.getDecoder().decode(uri.substring(PngLayer.PREFIX.length()));}
+        }return null;
+    }
     static String revisionInfo(Context c,String id){return c.getSharedPreferences("meshRevisions",0).getString(id,"");}
     static synchronized String storeReviewedMesh(Context c,MeshImportReview review,String declaration,String parent)throws Exception{return storeReviewedMesh(c,review,declaration,parent,()->true);}
     static synchronized String storeReviewedMesh(Context c,MeshImportReview review,String declaration,String parent,java.util.function.BooleanSupplier permitted)throws Exception{
