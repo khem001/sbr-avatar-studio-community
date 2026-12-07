@@ -17,7 +17,18 @@ public final class HubQueueService extends Service {
  private final LiveCreatorJournal journal=new LiveCreatorJournal();
  private static volatile LiveCreatorJournal visibleJournal=new LiveCreatorJournal();
  static LiveCreatorJournal.Snapshot monitorSnapshot(){return visibleJournal.snapshot();}
- static void clearMonitor(){visibleJournal.clear();}
+ static void clearMonitor(){visibleJournal.clear();clearRevision();}
+ private static volatile LiveRevisionRef visibleRevision;
+ static LiveRevisionRef monitorRevision(){return visibleRevision;}
+ static void clearRevision(){visibleRevision=null;}
+ private void trackRevision(HubLocalCommands.Request request,JSONObject result){
+  if(!LiveRevisionRef.writes(request.op)||!"ok".equals(result.optString("status")))return;
+  JSONObject body=result.optJSONObject("result");if(body==null)return;
+  java.util.List<String> layers=new java.util.ArrayList<>();org.json.JSONArray ops=request.args.optJSONArray("operations");
+  if(ops!=null)for(int i=0;i<Math.min(16,ops.length());i++){JSONObject op=ops.optJSONObject(i);if(op!=null){layers.add(op.optString("layer_id"));layers.add(op.optString("new_id"));}}
+  layers.add(request.args.optString("layer_id"));LiveRevisionRef ref=LiveRevisionRef.of(body.optString("project_id"),body.optLong("revision",0),request.op,layers);
+  if(ref!=null&&permitted()&&credentials.creatorGranted()&&active==this)visibleRevision=ref;
+ }
  static volatile String status="Connect ปิดอยู่";
  private static final int NOTIFICATION=31;
  private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
@@ -48,7 +59,7 @@ public final class HubQueueService extends Service {
   credentials=new HubCredentials(this);status="กำลังตรวจสิทธิ์และ Hub";
   try{startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}catch(Exception e){end("เริ่ม Connect ไม่สำเร็จ");return START_NOT_STICKY;}
   if(!credentials.readGranted()){end("ยังไม่ได้อนุญาตสิทธิ์อ่าน");return START_NOT_STICKY;}
-  visibleJournal=journal;running=true;active=this;wake();return START_NOT_STICKY;
+  visibleJournal=journal;clearRevision();running=true;active=this;wake();return START_NOT_STICKY;
  }
  private boolean permitted(){return !stopped&&credentials!=null&&credentials.readGranted();}
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
@@ -81,7 +92,7 @@ public final class HubQueueService extends Service {
     JSONObject health=HubTransport.health(credential);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
-    if(!id.equals(installation)){registeredToken="";replay.clear();previewCache.clear();journal.clear();}
+    if(!id.equals(installation)){registeredToken="";replay.clear();previewCache.clear();journal.clear();clearRevision();}
     installation=id;pushSupported=HubWakePolicy.supported(health);creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
    }
    if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported){end("Hub ยังไม่รองรับ Creator scope · ปิดสิทธิ์ Creator เพื่อใช้โหมดอ่าน");return HubWakePolicy.WAIT;}
@@ -146,6 +157,7 @@ public final class HubQueueService extends Service {
    if(!permitted())return HubWakePolicy.WAIT;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
    if("draft.publish".equals(lease.request.op)&&!credentials.publishGranted()&&"ok".equals(result.optString("status")))return 2;
+   if(HubQueueContract.CREATOR.equals(scope))trackRevision(lease.request,result);
    JSONObject receipt=HubTransport.complete(credential,lease,result);
    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
@@ -160,7 +172,7 @@ public final class HubQueueService extends Service {
    return retry;
   }
  }
- private void end(String message){stopped=true;journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
+ private void end(String message){stopped=true;clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
  @Override public void onTimeout(int startId,int fgsType){end("Connect ถึงขีดจำกัดเวลาของ Android");}
- @Override public void onDestroy(){stopped=true;journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){stopped=true;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

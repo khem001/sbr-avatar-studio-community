@@ -163,6 +163,7 @@ final class ModelLibrary {
     static void configure(WebView view){
         view.setBackgroundColor(android.graphics.Color.TRANSPARENT);view.getSettings().setJavaScriptEnabled(true);view.getSettings().setAllowFileAccess(false);view.getSettings().setAllowContentAccess(false);view.getSettings().setBlockNetworkLoads(true);view.getSettings().setAllowFileAccessFromFileURLs(false);view.getSettings().setAllowUniversalAccessFromFileURLs(false);view.getSettings().setDomStorageEnabled(false);view.getSettings().setBuiltInZoomControls(false);view.getSettings().setSupportZoom(false);view.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
     }
+    static String draftMonitorHtml(Context c,String model)throws Exception{return asset(c,"mesh.html").replace("<script src=\"mesh.js\"></script>","<script>"+asset(c,"mesh.js")+"</script>").replace("/*MODEL*/null",MeshPack.validateDraft(model));}
     static String benchmarkHtml(Context c,String model)throws Exception{return asset(c,"mesh.html").replace("<script src=\"mesh.js\"></script>","<script>"+asset(c,"mesh.js")+"</script>").replace("/*MODEL*/null",MeshPack.validate(model));}
     static void load(Context c,WebView view,String id,boolean physics,boolean overlay)throws Exception{
         loadOptions(c,view,id,ModelDisplay.query(c,id,overlay,physics));

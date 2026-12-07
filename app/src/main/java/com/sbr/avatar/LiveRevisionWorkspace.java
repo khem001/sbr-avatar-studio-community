@@ -1,0 +1,99 @@
+package com.sbr.avatar;
+import android.app.Activity;
+import android.graphics.*;
+import android.os.*;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import java.io.File;
+import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+/** Read-only committed revision preview, never writes to the draft or the Hub. */
+final class LiveRevisionWorkspace {
+ private static final int PAGE=32,THUMB=64;
+ private final Activity activity;private final FrameLayout canvas;private final LinearLayout layerPanel,rows;
+ private final TextView title,notice;private final Button prev,next;
+ private final ExecutorService worker=Executors.newSingleThreadExecutor();
+ private final Handler main=new Handler(Looper.getMainLooper());
+ private LiveRevisionRef wanted,loaded;private Data data;private boolean busy,closed,paused,poseVisible;private int page;
+ private WebView web;private long started;
+ private static final class Layer {
+  String id,name,kind,group;boolean hidden,locked,requested;Bitmap thumb;
+ }
+ private static final class Data {
+  String name,html;final ArrayList<Layer> layers=new ArrayList<>();
+ }
+ LiveRevisionWorkspace(Activity a,FrameLayout canvas){
+  activity=a;this.canvas=canvas;layerPanel=new LinearLayout(a);layerPanel.setOrientation(LinearLayout.VERTICAL);layerPanel.setPadding(dp(10),dp(8),dp(10),dp(8));layerPanel.setBackground(StudioStyle.shape(a,0xff201c30,14,0xff41354f));
+  title=text("Layers · รอ Revision",16);layerPanel.addView(title);
+  notice=text("รอคำสั่งสร้างหรือบันทึก Draft จริง",12);layerPanel.addView(notice);
+  ScrollView scroll=new ScrollView(a);rows=new LinearLayout(a);rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);layerPanel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  LinearLayout buttons=new LinearLayout(a);prev=new Button(a);next=new Button(a);prev.setText("‹");next.setText("›");prev.setContentDescription("เลเยอร์หน้าก่อน");next.setContentDescription("เลเยอร์หน้าถัดไป");StudioStyle.button(prev,false);StudioStyle.button(next,false);buttons.addView(prev,new LinearLayout.LayoutParams(0,-2,1));buttons.addView(next,new LinearLayout.LayoutParams(0,-2,1));layerPanel.addView(buttons);
+  prev.setOnClickListener(v->{if(page>0){page--;drawRows();}});next.setOnClickListener(v->{if(data!=null&&(page+1)*PAGE<data.layers.size()){page++;drawRows();}});drawRows();
+ }
+ LinearLayout layers(){return layerPanel;}
+ private int dp(int n){return StudioStyle.dp(activity,n);}
+ private TextView text(String s,int size){TextView t=new TextView(activity);t.setText(s);t.setTextSize(size);t.setTextColor(0xffeee5fb);t.setPadding(dp(3),dp(4),dp(3),dp(4));return t;}
+ void update(LiveRevisionRef ref,boolean allowed,boolean pose){
+  if(closed)return;poseVisible=pose;
+  if(!allowed||ref==null){if(wanted!=null||loaded!=null){wanted=null;loaded=null;data=null;page=0;destroyWeb();drawRows();notice.setText("รอคำสั่งสร้างหรือบันทึก Draft จริง");}return;}
+  if(wanted!=ref){wanted=ref;loaded=null;data=null;page=0;destroyWeb();drawRows();notice.setText("กำลังอ่าน Revision "+ref.revision+" ในเครื่อง");}
+  if(!paused&&!busy&&loaded!=wanted)load();
+  if(web!=null){if(poseVisible&&web.getVisibility()!=View.GONE){web.onPause();web.setVisibility(View.GONE);}else if(!poseVisible&&web.getVisibility()!=View.VISIBLE){web.setVisibility(View.VISIBLE);web.onResume();}}
+  else if(!paused&&!poseVisible&&data!=null&&data.html!=null)showWeb();
+ }
+ private void load(){
+  final LiveRevisionRef ref=wanted;if(ref==null)return;busy=true;
+  worker.execute(()->{Data result=null;try{result=read(ref);}catch(Exception|OutOfMemoryError ignored){}final Data ready=result;
+   main.post(()->{busy=false;if(closed||paused||wanted!=ref||!new HubCredentials(activity).creatorGranted())return;loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+ref.operation));if(ready!=null&&!poseVisible)showWeb();});
+  });
+ }
+ private Data read(LiveRevisionRef ref)throws Exception{
+  CreatorProjectStore store=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
+  RigDraftArchive.Data archive=null;for(CreatorProjectStore.Revision row:store.revisions(ref.project))if(row.number==ref.revision){archive=RigDraftArchive.load(row.file);break;}
+  if(archive==null)throw new IOException("Revision unavailable");
+  String mesh=MeshPack.validateDraft(archive.mesh);JSONObject model=new JSONObject(mesh),meta=new JSONObject(archive.meta);JSONArray list=model.getJSONArray("layers");JSONObject org=meta.optJSONObject("organization");
+  Data d=new Data();d.name=meta.optString("name","Draft");
+  for(int i=0;i<list.length();i++){
+   if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+   JSONObject row=list.getJSONObject(i);Layer x=new Layer();x.id=row.optString("id");x.kind=row.getString("kind");x.name=x.id.isEmpty()?x.kind:x.id;x.group="";x.requested=ref.requestedLayers.contains(x.id);
+   JSONArray info=org==null?null:org.optJSONArray(x.id);if(info!=null){x.name=info.optString(0,x.name);x.group=info.optString(1,"");x.hidden=info.optBoolean(2);x.locked=info.optBoolean(3);}
+   x.thumb=thumbnail(row.getString("png"));d.layers.add(x);
+  }
+  d.html=ModelLibrary.draftMonitorHtml(activity,mesh);return d;
+ }
+ private static Bitmap thumbnail(String png)throws IOException{
+  if(!png.startsWith(PngLayer.PREFIX))throw new IOException("PNG required");
+  byte[] bytes=java.util.Base64.getDecoder().decode(png.substring(PngLayer.PREFIX.length()));
+  BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>THUMB*2)o.inSampleSize*=2;
+  o.inJustDecodeBounds=false;o.inPreferredConfig=Bitmap.Config.ARGB_8888;Bitmap source=BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);if(source==null)return null;
+  float scale=Math.min(1f,(float)THUMB/Math.max(source.getWidth(),source.getHeight()));Bitmap small=Bitmap.createScaledBitmap(source,Math.max(1,Math.round(source.getWidth()*scale)),Math.max(1,Math.round(source.getHeight()*scale)),true);if(small!=source)source.recycle();return small;
+ }
+ private void drawRows(){
+  rows.removeAllViews();prev.setEnabled(page>0);next.setEnabled(data!=null&&(page+1)*PAGE<data.layers.size());
+  if(data==null){title.setText("Layers");return;}int start=page*PAGE,end=Math.min(data.layers.size(),start+PAGE);title.setText(data.name+" · Layers ("+data.layers.size()+")\n"+(start+1)+"–"+end);
+  for(int i=start;i<end;i++){Layer item=data.layers.get(i);LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(3),dp(3),dp(3),dp(3));if(item.requested)row.setBackground(StudioStyle.shape(activity,0xff513080,8,0xffa66df7));
+   ImageView img=new ImageView(activity);img.setScaleType(ImageView.ScaleType.FIT_CENTER);img.setImageBitmap(item.thumb);row.addView(img,new LinearLayout.LayoutParams(dp(42),dp(42)));
+   TextView label=text(item.name+"\n"+(item.group.isEmpty()?item.kind:item.group)+(item.hidden?" · ซ่อน":"")+(item.locked?" · ล็อก":"")+(item.requested?" · ระบุในคำสั่งล่าสุด":""),12);row.addView(label,new LinearLayout.LayoutParams(0,-2,1));rows.addView(row);
+  }
+ }
+ private void showWeb(){
+  if(closed||paused||poseVisible||data==null||web!=null||data.html==null)return;
+  PowerManager pm=activity.getSystemService(PowerManager.class);if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE){notice.setText("พัก Renderer · อุณหภูมิสูง");data.html=null;return;}
+  try{web=new WebView(activity);ModelLibrary.configure(web);web.setWebViewClient(new WebViewClient(){@Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==web)failRender();return true;}});canvas.addView(web,1,new FrameLayout.LayoutParams(-1,-1));started=SystemClock.elapsedRealtime();web.loadDataWithBaseURL("https://sbr.invalid/revision?fps=15&dpr=1&frame=full&physics=0",data.html,"text/html","UTF-8",null);main.postDelayed(probe,300);}catch(Exception|OutOfMemoryError e){failRender();}
+ }
+ private final Runnable probe=new Runnable(){public void run(){
+  WebView target=web;if(target==null||closed||paused)return;
+  if(!new HubCredentials(activity).creatorGranted()){update(null,false,false);return;}
+  if(poseVisible){main.postDelayed(this,500);return;}
+  target.evaluateJavascript(RendererGate.READY_PROBE,value->{if(target!=web)return;int code=RendererGate.parse(value);if(RendererGate.ready(code))return;if(code==-2||code==-3||RendererGate.expired(started,SystemClock.elapsedRealtime())){failRender();return;}main.postDelayed(this,300);});
+ }};
+ private void failRender(){destroyWeb();if(data!=null)data.html=null;notice.setText("Renderer ไม่พร้อม · ยังดูเลเยอร์จริงได้");}
+ private void destroyWeb(){main.removeCallbacks(probe);WebView old=web;web=null;if(old!=null){canvas.removeView(old);try{old.onPause();old.stopLoading();old.destroy();}catch(Exception ignored){}}}
+ void pause(){paused=true;destroyWeb();wanted=null;loaded=null;data=null;page=0;drawRows();}
+ void resume(){paused=false;}
+ void close(){closed=true;pause();worker.shutdownNow();}
+}

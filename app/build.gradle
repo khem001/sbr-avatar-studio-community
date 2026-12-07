@@ -19,7 +19,7 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId = personalBuild ? 'com.sbr.avatar.foundation' : 'com.sbr.avatar.community'
-        minSdk 29; targetSdk 35; versionCode 89; versionName '4.8.0-alpha.3'
+        minSdk 29; targetSdk 35; versionCode 90; versionName '4.8.0-alpha.4'
         buildConfigField 'String', 'HUB_ORIGIN', '"' + hubOrigin + '"'
         buildConfigField 'boolean', 'FIREBASE_ENABLED', firebaseEnabled.toString()
         buildConfigField 'boolean', 'LEGACY_IMAGE_AI', legacyImageAi.toString()

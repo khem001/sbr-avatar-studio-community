@@ -20,7 +20,7 @@ public final class HubConnectActivity extends Activity {
  private HubCredentials credentials;private HubBootstrap pending;private LinearLayout page,sections;private TextView status;
  private Button request,accept,health,forget,grant,connect,disconnect,creatorGrant,publishGrant;
  private HubPosePreview posePreview;
- private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;
+ private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;
  private TextView queueState;private Switch fallbackSwitch;private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
  private final Runnable tick=new Runnable(){public void run(){if(!closed){refresh();ui.postDelayed(this,1000);}}};
  private volatile boolean closed=false;private boolean busy=false;
@@ -64,15 +64,18 @@ public final class HubConnectActivity extends Activity {
   btn("กลับ",this::onBackPressed);refresh();if(getIntent().getBooleanExtra("live_monitor",false))showMonitor(true);
  }
  private void showMonitor(boolean show){
-  if(monitorMode==show)return;monitorMode=show;
+  if(monitorMode==show)return;monitorMode=show;if(revisionWorkspace!=null){revisionWorkspace.close();revisionWorkspace=null;}
   android.view.ViewGroup parent=(android.view.ViewGroup)previewHost.getParent();if(parent!=null)parent.removeView(previewHost);root.removeAllViews();
   root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(show?0xff13111e:0xfff6f5f9);
   if(!show){monitorPanel=null;LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(280),dp(355));size.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,size);root.addView(settingsScroll,new LinearLayout.LayoutParams(-1,0,1));refresh();return;}
   boolean wide=getResources().getConfiguration().screenWidthDp>=840;
   LinearLayout workspace=new LinearLayout(this);workspace.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);workspace.setPadding(dp(10),dp(10),dp(10),dp(10));root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
   FrameLayout canvas=new FrameLayout(this);canvas.setBackground(StudioStyle.shape(this,0xff191625,14,0xff41354f));
-  TextView empty=new TextView(this);empty.setText("Canvas · Pose Preview\nรอคำสั่งเรนเดอร์จริงจาก Hub");empty.setTextColor(0xffcbbbe7);empty.setTextSize(16);empty.setGravity(android.view.Gravity.CENTER);canvas.addView(empty,new FrameLayout.LayoutParams(-1,-1));canvas.addView(previewHost,new FrameLayout.LayoutParams(-1,-1));
-  LinearLayout.LayoutParams canvasSize=wide?new LinearLayout.LayoutParams(0,-1,1.5f):new LinearLayout.LayoutParams(-1,dp(200));if(wide)canvasSize.rightMargin=dp(10);else canvasSize.bottomMargin=dp(10);workspace.addView(canvas,canvasSize);
+  TextView empty=new TextView(this);empty.setText("Canvas · Live Revision\nรอ Draft ที่บันทึกจริงหรือ Pose Preview");empty.setTextColor(0xffcbbbe7);empty.setTextSize(16);empty.setGravity(android.view.Gravity.CENTER);canvas.addView(empty,new FrameLayout.LayoutParams(-1,-1));canvas.addView(previewHost,new FrameLayout.LayoutParams(-1,-1));
+  revisionWorkspace=new LiveRevisionWorkspace(this,canvas);
+  if(wide){LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(0,-1,0.8f);side.rightMargin=dp(10);workspace.addView(revisionWorkspace.layers(),side);}
+  LinearLayout.LayoutParams canvasSize=wide?new LinearLayout.LayoutParams(0,-1,1.8f):new LinearLayout.LayoutParams(-1,0,1.2f);if(wide)canvasSize.rightMargin=dp(10);else canvasSize.bottomMargin=dp(6);workspace.addView(canvas,canvasSize);
+  if(!wide){LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(-1,0,1f);side.bottomMargin=dp(6);workspace.addView(revisionWorkspace.layers(),side);}
   monitorPanel=new LiveCreatorPanel(this,()->showMonitor(false),()->{stopService(new Intent(this,HubQueueService.class));show("ปิด Connect แล้ว");});workspace.addView(monitorPanel,wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1));refresh();
  }
  private void show(String s){notice=s;refresh();}
@@ -81,14 +84,15 @@ public final class HubConnectActivity extends Activity {
   if(!notice.isEmpty())state+="\n"+notice;status.setText(state);
   request.setEnabled(!busy&&!credentials.exists());accept.setEnabled(!busy&&!credentials.exists()&&pending!=null&&pending.fresh(System.currentTimeMillis()));
   health.setEnabled(!busy&&credentials.exists());forget.setEnabled(!busy&&(credentials.exists()||pending!=null));
-  boolean allowed=credentials.readGranted();if(!allowed)HubQueueService.clearMonitor();if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed);
+  boolean allowed=credentials.readGranted();if(!allowed)HubQueueService.clearMonitor();if(!credentials.creatorGranted())HubQueueService.clearRevision();if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed);
+  if(revisionWorkspace!=null)revisionWorkspace.update(HubQueueService.monitorRevision(),credentials.creatorGranted()&&HubQueueService.running,previewHost.getVisibility()==android.view.View.VISIBLE);
   queueState.setText(HubQueueService.status);grant.setText(credentials.readGranted()?"ยกเลิกสิทธิ์อ่าน":"อนุญาตสิทธิ์อ่าน");grant.setEnabled(!busy&&credentials.exists());
   creatorGrant.setText(credentials.creatorGranted()?"ยกเลิกสิทธิ์ Creator":"อนุญาต Creator");creatorGrant.setEnabled(!busy&&credentials.readGranted()&&!HubQueueService.running);
   publishGrant.setText(credentials.publishGranted()?"ยกเลิกสิทธิ์เพิ่มโมเดล":"อนุญาตเพิ่มโมเดลเข้าคลัง");publishGrant.setEnabled(!busy&&credentials.creatorGranted()&&!HubQueueService.running);
   connect.setEnabled(!busy&&idle()&&credentials.readGranted()&&!HubQueueService.running);disconnect.setEnabled(HubQueueService.running);forget.setEnabled(!busy&&!HubQueueService.running&&(credentials.exists()||pending!=null));
  }
- @Override protected void onResume(){super.onResume();if(posePreview!=null)posePreview.attach();ui.removeCallbacks(tick);tick.run();HubQueueService.signal();}
- @Override protected void onPause(){if(posePreview!=null)posePreview.detach();ui.removeCallbacks(tick);super.onPause();}
+ @Override protected void onResume(){super.onResume();if(posePreview!=null)posePreview.attach();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.signal();}
+ @Override protected void onPause(){if(revisionWorkspace!=null)revisionWorkspace.pause();if(posePreview!=null)posePreview.detach();ui.removeCallbacks(tick);super.onPause();}
  private void togglePublish(){
   if(HubQueueService.running||!credentials.creatorGranted())return;
   if(credentials.publishGranted()){try{credentials.grantPublish(null);show("ยกเลิกสิทธิ์เพิ่มโมเดลแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
@@ -153,5 +157,5 @@ public final class HubConnectActivity extends Activity {
  }
  private void forgetDialog(){new AlertDialog.Builder(this).setTitle("ลืมการจับคู่ในเครื่อง?").setMessage("ล้างไฟล์รับส่งชั่วคราว ไม่ลบโมเดลหรือ Draft ไม่ revoke อุปกรณ์บนเว็บโดยอัตโนมัติ กรุณา revoke installation เดิมจาก Device Manager ด้วย").setNegativeButton("ยกเลิก",null).setPositiveButton("ลืม",(d,w)->{pending=null;stopService(new Intent(this,HubQueueService.class));try{credentials.forget();HubQueueService.clearMonitor();setBusy(true,"กำลังล้างไฟล์รับส่งชั่วคราว");worker.execute(()->{String msg;try{HubAssetInbox.clearAll(new File(getFilesDir(),"connect-assets-v1"));msg="ล้างการจับคู่และไฟล์รับส่งแล้ว";}catch(Exception e){msg="ล้างการจับคู่แล้ว แต่ไฟล์ชั่วคราวล้างไม่ครบ";}final String result=msg;runOnUiThread(()->{if(!closed)setBusy(false,result);});});}catch(Exception e){show("ล้างข้อมูลไม่สำเร็จ");}}).show();}
  @Override public void onBackPressed(){if(busy)return;if(monitorMode){showMonitor(false);return;}super.onBackPressed();}
- @Override protected void onDestroy(){if(posePreview!=null)posePreview.detach();closed=true;pending=null;ui.removeCallbacks(tick);worker.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){if(revisionWorkspace!=null)revisionWorkspace.close();if(posePreview!=null)posePreview.detach();closed=true;pending=null;ui.removeCallbacks(tick);worker.shutdown();super.onDestroy();}
 }
