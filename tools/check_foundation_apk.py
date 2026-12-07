@@ -8,6 +8,6 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     for n in names:
         if n.endswith(".dex"):
             d=z.read(n)
-            for sig in [b"Lcom/sbr/avatar/CubismLocalPack;",b"Lcom/sbr/avatar/VoiceLabActivity;"]:
+            for sig in [b"Lcom/sbr/avatar/CubismLocalPack;",b"Lcom/sbr/avatar/VoiceLabActivity;",b"Lcom/sbr/avatar/AiModelCenterActivity;",b"Lcom/sbr/avatar/AiModelBank;",b"Lcom/sbr/avatar/AnimeMaskInference;",b"Lcom/sbr/avatar/SamMaskInference;",b"Lcom/sbr/avatar/InpaintInference;"]:
                 assert sig not in d, sig
 print("Foundation package exclusion checks passed")

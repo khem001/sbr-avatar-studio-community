@@ -189,7 +189,7 @@ public class AvatarService extends LifecycleService {
                     try{
                         web=new WebView(display.getContext());ModelLibrary.configure(web);web.setBackgroundColor(StreamOutput.keyColor(key));ready=false;pageFinished=false;rendererStarted=SystemClock.uptimeMillis();
                         web.setWebViewClient(new WebViewClient(){
-                            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest req){return InochiAssets.intercept(AvatarService.this,req);}
+                            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest req){return RendererResourceGuard.intercept(req);}
                             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){return true;}
                             @Override public void onPageFinished(WebView v,String url){if(v==web)pageFinished=true;}
                             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web)fail(generation,"Stream Renderer หยุดทำงาน");return true;}
@@ -210,7 +210,7 @@ public class AvatarService extends LifecycleService {
         params=new WindowManager.LayoutParams(width,height,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,fl,PixelFormat.TRANSLUCENT);params.gravity=Gravity.TOP|Gravity.LEFT;if(Build.VERSION.SDK_INT>=30)params.setFitInsetsTypes(0);params.x=(corner==1||corner==3)?0:OverlayGeometry.maxX(screen.x,width);dockBottom=corner<2;params.y=dockBottom?OverlayGeometry.bottomY(screen.y,height,1,dragHandle()):0;params.alpha=locked?passThroughAlpha():1f;
         params.preferredRefreshRate=ModelDisplay.fps(this,activeModel,true);
         restorePosition(screen);
-        web=new WebView(this);ModelLibrary.configure(web);ready=false;pageFinished=false;rendererStarted=SystemClock.uptimeMillis();web.setWebViewClient(new WebViewClient(){@Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest request){return InochiAssets.intercept(AvatarService.this,request);}
+        web=new WebView(this);ModelLibrary.configure(web);ready=false;pageFinished=false;rendererStarted=SystemClock.uptimeMillis();web.setWebViewClient(new WebViewClient(){@Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest request){return RendererResourceGuard.intercept(request);}
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){return true;}
             @Override public void onPageFinished(WebView v,String url){if(v==web){pageFinished=true;lastRenderCap=-1;}}
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web){removeOverlay();fail(generation,"ระบบแสดงตัวละครหยุดทำงาน · เปิดใหม่จาก Studio");}return true;}});android.content.SharedPreferences p=getSharedPreferences("avatar",MODE_PRIVATE);

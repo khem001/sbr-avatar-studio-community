@@ -27,8 +27,8 @@ final class ImageProjectArchive {
   for(Bitmap b:new Bitmap[]{s.original,s.result})if(b!=null&&(b.getWidth()!=w||b.getHeight()!=h))throw new IOException("Image size mismatch");
   for(byte[] b:new byte[][]{s.background,s.mask})if(b!=null&&b.length!=n)throw new IOException("Mask size mismatch");
   if((s.result==null)!=(s.mask==null)||(s.inpaint&&s.result==null)||(s.preview&&s.result==null))throw new IOException("Invalid result state");
-  if(s.polygon.length>ImageMaskEngine.MAX_POINTS*2||s.sam.length>SamMaskMath.MAX_POINTS*2||s.labels.length*2!=s.sam.length)throw new IOException("Invalid point count");
-  coords(s.polygon,w,h);coords(s.sam,w,h);for(float x:s.labels)if(x!=0&&x!=1)throw new IOException("Invalid prompt label");
+  if(s.polygon.length>ImageMaskEngine.MAX_POINTS*2)throw new IOException("Invalid point count");
+  coords(s.polygon,w,h);LegacyImageProjectV1.validatePrompts(s.sam,s.labels,w,h,s.mode);
   if(s.feather<0||s.feather>ImageMaskEngine.MAX_FEATHER||s.mode<0||s.mode>2||s.stage<0||s.stage>3||s.kind<0||s.kind>=AlignedRigSource.ORDER.length)throw new IOException("Invalid editor settings");
  }
  private static void entry(ZipOutputStream z,String name,byte[] data)throws IOException{z.putNextEntry(new ZipEntry(name));z.write(data);z.closeEntry();}
@@ -80,7 +80,7 @@ final class ImageProjectArchive {
    byte[] meta=read(z,entries.get("manifest.json"),META_MAX,cancel);if(meta==null)throw new IOException("Missing manifest");
    JSONObject m=new JSONObject(new String(meta,StandardCharsets.UTF_8));if(m.getInt("version")!=1)throw new IOException("Unsupported project version");
    int w=m.getInt("width"),h=m.getInt("height"),n=ImageMaskEngine.count(w,h);s.name=m.getString("name");
-   s.polygon=readArray(m,"polygon",ImageMaskEngine.MAX_POINTS*2);s.sam=readArray(m,"sam",SamMaskMath.MAX_POINTS*2);s.labels=readArray(m,"labels",SamMaskMath.MAX_POINTS);
+   s.polygon=readArray(m,"polygon",ImageMaskEngine.MAX_POINTS*2);s.sam=readArray(m,"sam",LegacyImageProjectV1.MAX_PROMPTS*2);s.labels=readArray(m,"labels",LegacyImageProjectV1.MAX_PROMPTS);
    s.inverted=m.getBoolean("invert");s.feather=m.getInt("feather");s.mode=m.getInt("mode");s.stage=m.getInt("stage");s.kind=m.getInt("kind");s.inpaint=m.getBoolean("inpaint");s.preview=m.getBoolean("preview");
    s.source=decode(read(z,entries.get("source.png"),PNG_MAX,cancel),w,h);s.original=decode(read(z,entries.get("original.png"),PNG_MAX,cancel),w,h);s.result=decode(read(z,entries.get("result.png"),PNG_MAX,cancel),w,h);
    s.background=read(z,entries.get("background.bin"),n,cancel);s.mask=read(z,entries.get("mask.bin"),n,cancel);validate(s);

@@ -26,7 +26,7 @@ public final class StreamSceneActivity extends Activity {
   FrameLayout area=new FrameLayout(this);root.addView(area,new LinearLayout.LayoutParams(-1,0,1));scene=new FrameLayout(this);scene.setBackgroundColor(0xff171920);FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(1,1,Gravity.CENTER);area.addView(scene,sp);
   View game=new View(this);game.setBackgroundColor(0xff52596a);scene.addView(game,new FrameLayout.LayoutParams(1,1));
   web=new WebView(this);ModelLibrary.configure(web);web.setWebViewClient(new WebViewClient(){
-   @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest q){return InochiAssets.intercept(StreamSceneActivity.this,q);}
+   @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest q){return RendererResourceGuard.intercept(q);}
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest q){return true;}
    @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web){scene.removeView(v);web=null;v.destroy();hint.setText("Renderer หยุดทำงาน · กลับไปเปิดใหม่");}return true;}
   });scene.addView(web,new FrameLayout.LayoutParams(1,1));

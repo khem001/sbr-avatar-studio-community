@@ -244,7 +244,7 @@ public class MainActivity extends Activity {
         studioWithOverlay=AvatarService.running;previewReleased=false;LinearLayout scene=previewHost;
         if(studioWithOverlay){add(scene,text("กำลังใช้ตัวละครลอย · หยุด Preview เพื่อประหยัด RAM และ GPU",15,INK,true),8);add(scene,text("หยุดตัวละครลอยเพื่อจัดเฟรมด้วยนิ้วอีกครั้ง",13,MUTED,false),8);}else{
         previewStatus=text("กำลังโหลดโมเดล…",13,MUTED,false);add(scene,previewStatus,6);
-        previewStarted=android.os.SystemClock.uptimeMillis();preview=new WebView(this);ModelLibrary.configure(preview);preview.setBackgroundColor(0xffeae7f0);preview.setContentDescription("ตัวอย่างตัวละคร");preview.setWebViewClient(new android.webkit.WebViewClient(){@Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v,android.webkit.WebResourceRequest request){return InochiAssets.intercept(MainActivity.this,request);}
+        previewStarted=android.os.SystemClock.uptimeMillis();preview=new WebView(this);ModelLibrary.configure(preview);preview.setBackgroundColor(0xffeae7f0);preview.setContentDescription("ตัวอย่างตัวละคร");preview.setWebViewClient(new android.webkit.WebViewClient(){@Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v,android.webkit.WebResourceRequest request){return RendererResourceGuard.intercept(request);}
             @Override public boolean shouldOverrideUrlLoading(WebView v,android.webkit.WebResourceRequest request){return true;}
             @Override public void onPageFinished(WebView v,String url){if(v!=preview)return;pollPreview(v);}
             @Override public boolean onRenderProcessGone(WebView v,android.webkit.RenderProcessGoneDetail detail){if(v==preview){disposePreview();if(previewStatus!=null)previewStatus.setText("ตัวอย่างหยุดทำงาน · เปิด Studio ใหม่");}return true;}});
@@ -338,7 +338,6 @@ public class MainActivity extends Activity {
         LinearLayout ai=card(work);add(ai,text("01 · Image & Mask Creator",17,INK,true),8);add(ai,text("Polygon · นำเข้า PNG Mask · จัดเลเยอร์ · ใช้ ChatGPT ผ่าน Connect Hub เมื่อจับคู่แล้ว",13,MUTED,false),8);
         action(ai,"Image & Mask Editor",true,this::openImageCutout);
         action(ai,"Replay & Time-lapse MP4",false,()->{if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และ Studio ก่อนเปิด Replay");return;}startActivity(new Intent(this,ReplayActivity.class));});
-        if(BuildConfig.LEGACY_IMAGE_AI)action(ai,"Local AI Model Center (Legacy)",false,this::openAiModelCenter);
         add(ai,text("4 ขั้นตอน · บันทึกโปรเจกต์และกู้คืนเวอร์ชัน · ซูม 1–8×",12,MUTED,false),0);
         LinearLayout build=card(work);add(build,text("02 · สร้างจากเลเยอร์ที่เตรียมไว้",17,INK,true),8);
         add(build,text("นำเข้า PSD แบบ Raster หรือ ZIP ของ PNG โปร่งใสบนผืนภาพขนาดเดียวกัน ระบบจัดตำแหน่งและเลือก Grid อัตโนมัติ จากนั้นปรับ Rig และบันทึกเข้าคลัง",13,MUTED,false),8);
@@ -347,7 +346,6 @@ public class MainActivity extends Activity {
         String selected=selectedModel();if(ModelLibrary.mesh(selected)&&ModelLibrary.custom(selected)){LinearLayout edit=card(work);add(edit,text("03 · แก้ไขโมเดลที่เลือก",17,INK,true),8);add(edit,text(ModelLibrary.label(selected),13,MUTED,false),8);action(edit,"เปิด Model Editor",false,()->openMeshEditor(selected));}
     }
     private void openImageCutout(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Image Editor");return;}startActivity(new Intent(this,ImageCutoutActivity.class));}
-    private void openAiModelCenter(){if(!BuildConfig.LEGACY_IMAGE_AI){toast("Local Image AI ปิดใน Build นี้");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Model Center");return;}startActivity(new Intent(this,AiModelCenterActivity.class));}
     private void openHub(){openHub(false);}
     private void openHub(boolean monitor){if(!HubBootstrap.enabled()){toast("Connect ยังไม่ได้ตั้งค่าใน Build นี้ · Studio ออฟไลน์ใช้ได้ตามปกติ");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Connect Hub");return;}startActivity(new Intent(this,HubConnectActivity.class).putExtra("live_monitor",monitor));}
     private void openMeshEditor(String id){

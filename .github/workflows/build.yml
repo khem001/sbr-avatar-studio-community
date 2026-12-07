@@ -118,19 +118,13 @@ jobs:
           mkdir -p /tmp/sbr-offline-tests
           javac -d /tmp/sbr-offline-tests tests/fixtures/offline/com/sbr/avatar/BuildConfig.java app/src/main/java/com/sbr/avatar/HubBootstrap.java tests/HubOfflineTest.java
           java -cp /tmp/sbr-offline-tests com.sbr.avatar.HubOfflineTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/AiModelFiles.java tests/AiModelFilesTest.java
-          java -cp /tmp/sbr-tests com.sbr.avatar.AiModelFilesTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ImageMaskEngine.java tests/ImageMaskEngineTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.ImageMaskEngineTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LegacyImageProjectV1.java tests/LegacyImageProjectV1Test.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.LegacyImageProjectV1Test
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/ImportedMaskTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.ImportedMaskTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/AnimeMaskMath.java tests/AnimeMaskMathTest.java
-          java -cp /tmp/sbr-tests com.sbr.avatar.AnimeMaskMathTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/SamMaskMath.java tests/SamMaskMathTest.java
-          java -cp /tmp/sbr-tests com.sbr.avatar.SamMaskMathTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/InpaintMath.java tests/InpaintMathTest.java
-          java -cp /tmp/sbr-tests com.sbr.avatar.InpaintMathTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ImageViewport.java app/src/main/java/com/sbr/avatar/SamEmbeddingCache.java tests/ImageWorkflowTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ImageViewport.java tests/ImageWorkflowTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.ImageWorkflowTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/DiagnosticStore.java tests/DiagnosticStoreTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.DiagnosticStoreTest

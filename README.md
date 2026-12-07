@@ -2,9 +2,10 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.8.0-alpha.6 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
+**V4.8.0-alpha.7.2 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
+- Cleanup: retired optional local image inference and download/model-center runtime, preserving v1 project metadata, imported PNG masks, manual editing, voice and tracking. Renamed the existing renderer resource guard without relaxing restrictions. See [cleanup](docs/code-cleanup-v480-alpha7.md).
 - Replay stage 1: local retained Draft revisions, real neutral renderer snapshots, sequential playback and optional silent H.264 MP4 export. Only up to three retained revisions, not continuous recording. See [replay scope](docs/live-creator-v480-alpha6.md).
 - Live Creator stage 3: revision-bound plan, structural quality, dry-run and real pose-render receipt tabs. AI interpretation of actual images is still separate. See [review monitor](docs/live-creator-v480-alpha5.md).
 - Live Creator stage 2: read-only saved revision canvas and actual PNG layer thumbnails, requested-layer highlighting and three-panel tablet layout. No intermediate operation frames or video capture. See [revision monitor](docs/live-creator-v480-alpha4.md).
@@ -24,7 +25,7 @@ Android VTuber and avatar creation studio, built around local rendering, rigging
 - Image & Mask Creator: polygon selection, feather, import aligned grayscale/alpha PNG masks, layer export and versioned local projects.
 - Avatar Studio: mesh, rig, physics, rendering, face/body/hand tracking, overlay and recording.
 - Voice Studio: experimental local voice conversion; user-supplied compatible models only. No voice weights included.
-- ChatGPT-first Creator: optional, independently configured Hub; no owner endpoint or credentials included. Legacy local image inference disabled by default.
+- ChatGPT-first Creator: optional, independently configured Hub; no owner endpoint or credentials included. Legacy local image inference removed from the app; saved image results remain readable.
 - Community is usable offline for manual creation and local engine features; real-device verification remains pending.
 
 ## Development

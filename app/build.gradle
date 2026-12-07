@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' }
-def legacyImageAi = providers.gradleProperty('sbrLegacyImageAi').orElse('false').get() == 'true'
+if (providers.gradleProperty('sbrLegacyImageAi').isPresent()) throw new GradleException('Legacy image inference was retired; remove sbrLegacyImageAi from build options')
 def personalBuild = providers.gradleProperty('sbrPersonal').orElse('false').get() == 'true'
 def firebaseEnabled = providers.gradleProperty('sbrFirebase').orElse('false').get() == 'true'
 def hubOrigin = providers.gradleProperty('sbrHubOrigin').orElse('').get()
@@ -19,10 +19,9 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId = personalBuild ? 'com.sbr.avatar.foundation' : 'com.sbr.avatar.community'
-        minSdk 29; targetSdk 35; versionCode 92; versionName '4.8.0-alpha.6'
+        minSdk 29; targetSdk 35; versionCode 93; versionName '4.8.0-alpha.7.2'
         buildConfigField 'String', 'HUB_ORIGIN', '"' + hubOrigin + '"'
         buildConfigField 'boolean', 'FIREBASE_ENABLED', firebaseEnabled.toString()
-        buildConfigField 'boolean', 'LEGACY_IMAGE_AI', legacyImageAi.toString()
     }
     buildFeatures { buildConfig true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

@@ -34,6 +34,11 @@ final class ImageMaskEngine {
    for(int y=0;y<h;y++){out[y*w+x]=(byte)((sum+span/2)/span);sum+=(temp[Math.min(h-1,y+r+1)*w+x]&255)-(temp[Math.max(0,y-r)*w+x]&255);}}
   return out;
  }
+ /** Intersect imported and authored alpha masks, preserving partial alpha. */
+ static void intersect(byte[] a,byte[] b,BooleanSupplier cancel)throws IOException{
+  if(a==null||b==null||a.length!=b.length)throw new IOException("Mask size mismatch");
+  for(int i=0;i<a.length;i++){if((i&65535)==0)check(cancel);a[i]=(byte)(((a[i]&255)*(b[i]&255)+127)/255);}
+ }
  /** Input row is copied from the original bitmap. Transparent pixels are canonicalized. */
  static void applyRow(int[] row,byte[] mask,int offset,int width){
   for(int x=0;x<width;x++){int p=row[x],a=((p>>>24)*(mask[offset+x]&255)+127)/255;row[x]=a==0?0:((p&0x00ffffff)|(a<<24));}

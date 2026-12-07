@@ -53,7 +53,7 @@ public final class HubConnectActivity extends Activity {
   publishGrant=btn("อนุญาตเพิ่มโมเดลเข้าคลัง",this::togglePublish);
   label("เพิ่มเฉพาะสำเนาโมเดลที่ผ่านการตรวจ ไม่เปลี่ยนตัวละครที่กำลังใช้งาน · ต้องระบุสิทธิ์ภาพด้วยตนเองครั้งเดียวสำหรับงานที่อนุญาต",13);
   label("Preview และ Pose Test: เปิดหน้า Connect ไว้เพื่อเรนเดอร์ภาพจริง · ไม่เปิดกล้องหรือไมค์",13);
-  label("AI หลัก: ChatGPT ผ่านปลั๊กอิน · แอปใช้เครื่องมือพิกเซลและ Rig ตามคำสั่ง · Local Image AI เป็นทางเลือก Legacy ตอน Build เท่านั้น ไม่เรียกผ่าน Connect",14);
+  label("AI หลัก: ChatGPT ผ่านปลั๊กอิน · แอปใช้เครื่องมือพิกเซลและ Rig ตามคำสั่ง · ใช้ Polygon และ PNG Mask ในเครื่องได้โดยไม่ต้องเชื่อม Hub",14);
   connect=btn("เปิด Connect",()->{if(!idle()||!credentials.readGranted())return;try{startForegroundService(new Intent(this,HubQueueService.class).setAction("START"));show("กำลังเปิด Connect");}catch(Exception e){show("เริ่ม Connect ไม่สำเร็จ");}});
   disconnect=btn("ปิด Connect",()->{stopService(new Intent(this,HubQueueService.class));show("ปิด Connect แล้ว");});
   StudioStyle.button(connect,true);

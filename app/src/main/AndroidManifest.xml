@@ -21,7 +21,6 @@
   <activity android:name=".BenchmarkActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".DiagnosticsActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".ImageCutoutActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
-  <activity android:name=".AiModelCenterActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".HubConnectActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".ReplayActivity" android:exported="false"/>
   <activity android:name=".MeshEditorActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>

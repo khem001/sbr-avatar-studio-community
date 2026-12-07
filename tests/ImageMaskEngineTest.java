@@ -16,6 +16,8 @@ public final class ImageMaskEngineTest {
   reject(()->ImageMaskEngine.polygon(4,4,new float[]{-1,0,2,0,2,2},false,0,()->false));
   reject(()->ImageMaskEngine.polygon(4,4,new float[]{Float.NaN,0,2,0,2,2},false,0,()->false));
   reject(()->ImageMaskEngine.polygon(4,4,rect,false,17,()->false));reject(()->ImageMaskEngine.polygon(4,4,rect,false,0,()->true));reject(()->ImageMaskEngine.count(2049,1));
-  System.out.println("Polygon, concavity, invert, feather, alpha preservation and bounds checks passed");
+  byte[] a={(byte)128,(byte)255,0};ImageMaskEngine.intersect(a,new byte[]{(byte)128,0,(byte)255},()->false);ok((a[0]&255)==64&&a[1]==0&&a[2]==0);
+  reject(()->ImageMaskEngine.intersect(new byte[1],new byte[2],()->false));reject(()->ImageMaskEngine.intersect(new byte[1],new byte[1],()->true));
+  System.out.println("Polygon, concavity, invert, feather, alpha preservation, intersection and bounds checks passed");
  }
 }
