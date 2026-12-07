@@ -7,7 +7,7 @@ import java.util.*;
 /** Private immutable revision archives. Publishing a revision is a single same-directory atomic move. */
 final class CreatorProjectStore {
  static final long MIB=1048576L, MAX_REVISION=96*MIB, MAX_TOTAL=1024*MIB, RESERVE=128*MIB;
- static final int MAX_PROJECTS=8, KEEP=3;
+ static final int MAX_PROJECTS=8, KEEP=3,VISUAL_KEEP=24,VISUAL_MAX=256*1024;
  private static final Object LOCK=new Object();
  final File root;private final long revisionLimit,totalLimit;
  CreatorProjectStore(File root){this(root,MAX_REVISION,MAX_TOTAL);}
@@ -83,5 +83,29 @@ final class CreatorProjectStore {
    return new Revision(id,next,dest);
   }finally{if(!committed){stage.delete();if(before.isEmpty())d.delete();}}
  }}
- void delete(String id)throws IOException{synchronized(LOCK){File d=dir(id);for(Revision r:revisionsUnlocked(id))Files.deleteIfExists(r.file.toPath());File[] fs=d.listFiles();if(fs!=null)for(File f:fs)if(f.getName().matches("\\.stage-[0-9a-f-]{36}")||f.getName().matches("recovery-[0-9]{1,18}\\.zip"))Files.deleteIfExists(f.toPath());if(d.exists()&&!d.delete())throw new IOException("ลบโปรเจกต์ไม่ครบ");}}
+ /** Derived preview PNGs, separate from immutable editable archives. */
+ private static File[] visualFiles(File d){File[] files=d.listFiles((parent,name)->name.matches("visual-[0-9]{1,18}\\.png"));return files==null?new File[0]:files;}
+ private static long visualNumber(File f){return Long.parseLong(f.getName().substring(7,f.getName().length()-4));}
+ List<Long> visualRevisions(String id)throws IOException{synchronized(LOCK){
+  if(revisionsUnlocked(id).isEmpty())return Collections.emptyList();
+  ArrayList<Long> out=new ArrayList<>();for(File f:visualFiles(dir(id)))if(f.isFile()&&f.length()>0&&f.length()<=VISUAL_MAX)out.add(visualNumber(f));out.sort(Collections.reverseOrder());return out;
+ }}
+ byte[] readVisual(String id,long revision)throws IOException{synchronized(LOCK){
+  if(revision<1||revisionsUnlocked(id).isEmpty())return null;
+  File f=new File(dir(id),"visual-"+revision+".png");if(!f.isFile()||f.length()<1||f.length()>VISUAL_MAX)return null;return Files.readAllBytes(f.toPath());
+ }}
+ boolean saveVisual(String id,long revision,byte[] png,java.util.function.BooleanSupplier allowed)throws Exception{synchronized(LOCK){
+  if(revision<1||png==null||png.length<1||png.length>VISUAL_MAX||!allowed.getAsBoolean())return false;
+  List<Revision> rows=revisionsUnlocked(id);if(rows.isEmpty()||rows.get(0).number!=revision||root.getUsableSpace()<RESERVE+VISUAL_MAX)return false;
+  File d=dir(id),dest=new File(d,"visual-"+revision+".png");if(dest.isFile()&&dest.length()>0&&dest.length()<=VISUAL_MAX)return true;
+  File stage=new File(d,".stage-"+newId());try{
+   try(FileOutputStream out=new FileOutputStream(stage)){out.write(png);out.getFD().sync();}
+   if(!allowed.getAsBoolean())return false;
+   File[] existing=visualFiles(d);Arrays.sort(existing,Comparator.comparingLong(CreatorProjectStore::visualNumber));int count=0;for(File file:existing)if(!file.equals(dest))count++;
+   for(File old:existing)if(count>=VISUAL_KEEP&&!old.equals(dest)){Files.deleteIfExists(old.toPath());count--;}
+   Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);return true;
+  }finally{stage.delete();}
+ }}
+ void clearVisual(String id)throws IOException{synchronized(LOCK){for(File f:visualFiles(dir(id)))Files.deleteIfExists(f.toPath());}}
+ void delete(String id)throws IOException{synchronized(LOCK){File d=dir(id);clearVisual(id);for(Revision r:revisionsUnlocked(id))Files.deleteIfExists(r.file.toPath());File[] fs=d.listFiles();if(fs!=null)for(File f:fs)if(f.getName().matches("\\.stage-[0-9a-f-]{36}")||f.getName().matches("recovery-[0-9]{1,18}\\.zip"))Files.deleteIfExists(f.toPath());if(d.exists()&&!d.delete())throw new IOException("ลบโปรเจกต์ไม่ครบ");}}
 }

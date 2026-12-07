@@ -14,7 +14,12 @@ public final class CreatorProjectStoreTest{
    List<CreatorProjectStore.Revision> rev=s.revisions(id);ok(rev.size()==3&&rev.get(0).number==4&&rev.get(2).number==2);ok(s.projects().size()==1&&s.used()==3);
    File tmp=new File(rev.get(0).file.getParentFile(),".stage-"+CreatorProjectStore.newId());Files.write(tmp.toPath(),new byte[]{1});s.cleanup();ok(!tmp.exists());
    try{s.save("../bad",f->Files.write(f.toPath(),new byte[]{1}));throw new AssertionError("path accepted");}catch(IOException expected){}
-   s.delete(id);ok(s.projects().isEmpty()&&s.used()==0);
+   ok(!s.saveVisual(id,3,new byte[]{7},()->true));ok(!s.saveVisual(id,4,new byte[]{7},()->false));
+   ok(s.saveVisual(id,4,new byte[]{7},()->true));ok(s.visualRevisions(id).equals(Arrays.asList(4L)));
+   for(int i=5;i<=30;i++){s.save(id,f->Files.write(f.toPath(),new byte[]{1}));ok(s.saveVisual(id,i,new byte[]{8},()->true));}
+   ok(s.revisions(id).size()==3&&s.visualRevisions(id).size()==24&&s.visualRevisions(id).get(23)==7L);
+   ok(s.readVisual(id,7)[0]==8&&s.readVisual(id,6)==null);s.clearVisual(id);ok(s.visualRevisions(id).isEmpty()&&s.revisions(id).size()==3);
+   ok(s.saveVisual(id,30,new byte[]{1},()->true));s.delete(id);ok(s.projects().isEmpty()&&s.used()==0&&s.visualRevisions(id).isEmpty());
   }finally{if(!s.projects().isEmpty())s.delete(id);root.delete();}
   System.out.println("Creator project atomic commit, interrupted save, revision retention and path tests passed");
  }

@@ -2,15 +2,16 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.8.0-beta.3 source beta — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
+**V4.8.0-beta.4 source beta — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
+- Beta.4: optional foreground Live Creator visual history (24 actual revision snapshots per rig project), separate from three editable revisions; Replay combines saved visual frames and retained archives, up to 24 seconds of snapshot-based MP4. See [visual history](docs/ui-refresh-v480-beta4.md).
 - Beta.3: user-triggered actual neutral full-model Mesh thumbnail capture using one local renderer, bounded content-keyed cache, cancellation and stale model check; revision thumbnail disposal. See [thumbnail QA](docs/ui-refresh-v480-beta3.md).
 - Beta.2: fixes retired-code guard collision, direct local project revision navigation, catalog filter preservation and resize, single mesh parse for thumbnails, compact Live Creator scrolling and stale revision rejection. See [Beta.2 QA notes](docs/ui-refresh-v480-beta2.md).
 - Beta workspace: actual local model library search, format filters, favorites, grid/list, source PNG thumbnails, local draft summaries, Studio shortcuts and device RAM/storage snapshot, compact Live Creator panel switch. See [beta UI scope](docs/ui-refresh-v480-beta1.md).
 - Consolidated cleanup: shared renderer host and embedded HTML assembly, editor layout extraction, responsive Live Creator shell, bounded tracking-model downloader and historical README archive. See [cleanup report](docs/code-cleanup-v480-final.md).
 - Cleanup: retired optional local image inference and download/model-center runtime, preserving v1 project metadata, imported PNG masks, manual editing, voice and tracking. Renamed the existing renderer resource guard without relaxing restrictions. See [cleanup](docs/code-cleanup-v480-alpha7.md).
-- Replay stage 1: local retained Draft revisions, real neutral renderer snapshots, sequential playback and optional silent H.264 MP4 export. Only up to three retained revisions, not continuous recording. See [replay scope](docs/live-creator-v480-alpha6.md).
+- Replay stage 1: local retained Draft revisions, real neutral renderer snapshots, sequential playback and optional silent H.264 MP4 export. Editable archives retain three revisions; optional visual history extends replay, not continuous recording. See [replay scope](docs/live-creator-v480-alpha6.md).
 - Live Creator stage 3: revision-bound plan, structural quality, dry-run and real pose-render receipt tabs. AI interpretation of actual images is still separate. See [review monitor](docs/live-creator-v480-alpha5.md).
 - Live Creator stage 2: read-only saved revision canvas and actual PNG layer thumbnails, requested-layer highlighting and three-panel tablet layout. No intermediate operation frames or video capture. See [revision monitor](docs/live-creator-v480-alpha4.md).
 - Live Creator Monitor stage 1: dark local queue lifecycle workspace with existing real Pose Preview, bounded in-memory event history and no additional network calls. Retained-revision replay is now a separate local workspace. See [monitor scope](docs/live-creator-v480-alpha3.md).
