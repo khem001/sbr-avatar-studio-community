@@ -149,6 +149,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.LiveCreatorJournalTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LiveRevisionRef.java tests/LiveRevisionRefTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.LiveRevisionRefTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ReplayTimeline.java tests/ReplayTimelineTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ReplayTimelineTest
           javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/VoiceMath.java tests/VoiceMathTest.java app/src/main/java/com/sbr/avatar/VoicePack.java tests/VoicePackTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.VoiceMathTest
           java -cp /tmp/sbr-tests com.sbr.avatar.VoicePackTest

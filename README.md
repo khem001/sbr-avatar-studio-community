@@ -2,12 +2,13 @@
 
 Android VTuber and avatar creation studio, built around local rendering, rigging, tracking and streaming. Community is the canonical source for shared development.
 
-**V4.8.0-alpha.5 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
+**V4.8.0-alpha.6 source alpha — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
-- Live Creator stage 3: revision-bound plan, structural quality, dry-run and real pose-render receipt tabs. AI interpretation of actual images and replay are still separate. See [review monitor](docs/live-creator-v480-alpha5.md).
+- Replay stage 1: local retained Draft revisions, real neutral renderer snapshots, sequential playback and optional silent H.264 MP4 export. Only up to three retained revisions, not continuous recording. See [replay scope](docs/live-creator-v480-alpha6.md).
+- Live Creator stage 3: revision-bound plan, structural quality, dry-run and real pose-render receipt tabs. AI interpretation of actual images is still separate. See [review monitor](docs/live-creator-v480-alpha5.md).
 - Live Creator stage 2: read-only saved revision canvas and actual PNG layer thumbnails, requested-layer highlighting and three-panel tablet layout. No intermediate operation frames or video capture. See [revision monitor](docs/live-creator-v480-alpha4.md).
-- Live Creator Monitor stage 1: dark local queue lifecycle workspace with existing real Pose Preview, bounded in-memory event history and no additional network calls. MP4 replay remains pending. See [monitor scope](docs/live-creator-v480-alpha3.md).
+- Live Creator Monitor stage 1: dark local queue lifecycle workspace with existing real Pose Preview, bounded in-memory event history and no additional network calls. Retained-revision replay is now a separate local workspace. See [monitor scope](docs/live-creator-v480-alpha3.md).
 - Native UI refresh stage 2: persistent canvas and zoom bar in Image Editor, optional wide layer list in Model Editor, Creator columns and Connect sections. Existing callbacks and security remain.
 - Native UI refresh stage 1: responsive collapsible navigation rail, shared button styling, larger Studio preview and model library grid.
 - Creator workflow: revision-bound plan, dry-run patch, adaptive pixel mesh, exact warp controls and bounded real-render preview suite; device readiness is separate.

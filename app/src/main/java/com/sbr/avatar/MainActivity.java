@@ -337,6 +337,7 @@ public class MainActivity extends Activity {
         add(hub,text("นำเข้าไฟล์ .sbrmesh ที่มีอยู่จากเครื่อง · ตรวจความเข้ากันได้และยืนยันก่อนบันทึกสำเนาใหม่",12,MUTED,false),0);
         LinearLayout ai=card(work);add(ai,text("01 · Image & Mask Creator",17,INK,true),8);add(ai,text("Polygon · นำเข้า PNG Mask · จัดเลเยอร์ · ใช้ ChatGPT ผ่าน Connect Hub เมื่อจับคู่แล้ว",13,MUTED,false),8);
         action(ai,"Image & Mask Editor",true,this::openImageCutout);
+        action(ai,"Replay & Time-lapse MP4",false,()->{if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และ Studio ก่อนเปิด Replay");return;}startActivity(new Intent(this,ReplayActivity.class));});
         if(BuildConfig.LEGACY_IMAGE_AI)action(ai,"Local AI Model Center (Legacy)",false,this::openAiModelCenter);
         add(ai,text("4 ขั้นตอน · บันทึกโปรเจกต์และกู้คืนเวอร์ชัน · ซูม 1–8×",12,MUTED,false),0);
         LinearLayout build=card(work);add(build,text("02 · สร้างจากเลเยอร์ที่เตรียมไว้",17,INK,true),8);

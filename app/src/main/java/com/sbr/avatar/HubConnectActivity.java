@@ -76,7 +76,7 @@ public final class HubConnectActivity extends Activity {
   if(wide){LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(0,-1,0.8f);side.rightMargin=dp(10);workspace.addView(revisionWorkspace.layers(),side);}
   LinearLayout.LayoutParams canvasSize=wide?new LinearLayout.LayoutParams(0,-1,1.8f):new LinearLayout.LayoutParams(-1,0,1.2f);if(wide)canvasSize.rightMargin=dp(10);else canvasSize.bottomMargin=dp(6);workspace.addView(canvas,canvasSize);
   if(!wide){LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(-1,0,1f);side.bottomMargin=dp(6);workspace.addView(revisionWorkspace.layers(),side);}
-  monitorPanel=new LiveCreatorPanel(this,()->showMonitor(false),()->{stopService(new Intent(this,HubQueueService.class));show("ปิด Connect แล้ว");});workspace.addView(monitorPanel,wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1));refresh();
+  monitorPanel=new LiveCreatorPanel(this,()->showMonitor(false),()->{stopService(new Intent(this,HubQueueService.class));show("ปิด Connect แล้ว");},()->{if(HubQueueService.running||!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();return;}startActivity(new Intent(this,ReplayActivity.class));});workspace.addView(monitorPanel,wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1));refresh();
  }
  private void show(String s){notice=s;refresh();}
  private void refresh(){if(closed||status==null)return;String state=credentials.exists()?"มีข้อมูลจับคู่ในเครื่อง · ยังไม่รับรองสถานะบนเว็บ":"ยังไม่ได้จับคู่";

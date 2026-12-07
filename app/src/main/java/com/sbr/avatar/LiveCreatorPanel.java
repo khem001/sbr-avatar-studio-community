@@ -12,7 +12,7 @@ final class LiveCreatorPanel extends LinearLayout {
  private String eventText="",planText="",reviewText="";
  private final ProgressBar working;
  private final SimpleDateFormat clock=new SimpleDateFormat("HH:mm:ss",Locale.getDefault());
- LiveCreatorPanel(Context c,Runnable settings,Runnable stop){
+ LiveCreatorPanel(Context c,Runnable settings,Runnable stop,Runnable replay){
   super(c);setOrientation(VERTICAL);setPadding(dp(14),dp(12),dp(14),dp(12));setBackground(StudioStyle.shape(c,0xff201c30,14,0xff41354f));
   TextView title=text("Live Creator · ChatGPT",21,0xfff8f4ff);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);addView(title);
   state=text("",14,0xffcbbbe7);addView(state);current=text("",17,0xfff8f4ff);current.setTypeface(Typeface.DEFAULT,Typeface.BOLD);addView(current);
@@ -21,6 +21,7 @@ final class LiveCreatorPanel extends LinearLayout {
   reportHeading=text("",12,0xffe1caff);addView(reportHeading);history=text("",13,0xffe9e1f7);history.setTextIsSelectable(true);
   ScrollView scroll=new ScrollView(c);scroll.addView(history);addView(scroll,new LayoutParams(-1,0,1));
   Button settingsButton=new Button(c);settingsButton.setText("ตั้งค่า Connect");StudioStyle.button(settingsButton,false);settingsButton.setOnClickListener(v->settings.run());addView(settingsButton);
+  Button replayButton=new Button(c);replayButton.setText("Replay / Time-lapse");StudioStyle.button(replayButton,false);replayButton.setOnClickListener(v->replay.run());addView(replayButton);
   Button stopButton=new Button(c);stopButton.setText("ปิด Connect");StudioStyle.button(stopButton,true);stopButton.setOnClickListener(v->stop.run());addView(stopButton);
  }
  private int dp(int n){return StudioStyle.dp(getContext(),n);}

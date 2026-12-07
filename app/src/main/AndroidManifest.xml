@@ -23,6 +23,7 @@
   <activity android:name=".ImageCutoutActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".AiModelCenterActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".HubConnectActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
+  <activity android:name=".ReplayActivity" android:exported="false"/>
   <activity android:name=".MeshEditorActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".StreamSceneActivity" android:exported="false"/>
   <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
