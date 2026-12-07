@@ -6,12 +6,28 @@ const KINDS=new Set(['body','hairBack','neck','face','eyeL','eyeR','irisL','iris
 const HASH=/^[a-f0-9]{64}$/, UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 function requireOk(ok,message){if(!ok)throw Error(message);}
+const CRC_TABLE=Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n&1)?(0xedb88320^(n>>>1)):n>>>1;return n>>>0;});
+function crc32(bytes,start,end){let crc=0xffffffff;for(let i=start;i<end;i++)crc=CRC_TABLE[(crc^bytes[i])&255]^(crc>>>8);return (crc^0xffffffff)>>>0;}
 function pngInfo(bytes){
  requireOk(Buffer.isBuffer(bytes)&&bytes.length>=45&&bytes.length<=MAX,'PNG size');
  requireOk(bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&bytes.readUInt32BE(8)===13&&bytes.toString('ascii',12,16)==='IHDR','PNG header');
  const width=bytes.readUInt32BE(16),height=bytes.readUInt32BE(20);
  requireOk(width>=1&&height>=1&&width<=2048&&height<=2048,'PNG dimensions');
- return {width,height,sha256:sha(bytes),total_bytes:bytes.length}; // Android independently validates CRC, decode and texture budgets.
+ // Mirror Android PngLayer's static PNG framing checks. Bitmap decode and model budgets remain authoritative on device.
+ let p=8,count=0,idat=false,ended=false;
+ while(p<=bytes.length-12){
+  const len=bytes.readUInt32BE(p),type=bytes.toString('latin1',p+4,p+8);
+  requireOk(len<=bytes.length-p-12&&++count<=1024&&/^[A-Za-z]{4}$/.test(type),'PNG chunk bounds');
+  requireOk(crc32(bytes,p+4,p+8+len)===bytes.readUInt32BE(p+8+len),'PNG CRC');
+  requireOk(count===1?type==='IHDR'&&len===13:type!=='IHDR','PNG IHDR');
+  requireOk(!['acTL','fcTL','fdAT','iCCP','zTXt','iTXt'].includes(type),'PNG unsupported chunk');
+  requireOk(!/^[A-Z]/.test(type)||['IHDR','PLTE','IDAT','IEND'].includes(type),'PNG critical chunk');
+  if(type==='IDAT')idat=true;
+  p+=len+12;
+  if(type==='IEND'){requireOk(len===0&&idat&&p===bytes.length,'PNG IEND');ended=true;break;}
+ }
+ requireOk(ended,'PNG incomplete');
+ return {width,height,sha256:sha(bytes),total_bytes:bytes.length};
 }
 function validateLayer(layer){
  requireOk(layer&&typeof layer.id==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(layer.id)&&KINDS.has(layer.kind),'Layer id/kind');
@@ -43,12 +59,15 @@ class Pipeline{
   // It must enforce streaming size bounds and reject arbitrary URLs, never forward credentials.
   const bytes=await this.resolveFile(file,MAX),info=pngInfo(bytes),{sha256,total_bytes}=info;
   let state=await this.call(step+':status','asset.status',{sha256,total_bytes});
-  const check=s=>requireOk(s.sha256===sha256&&s.total_bytes===total_bytes&&Number.isSafeInteger(s.next_offset)&&s.next_offset>=0&&s.next_offset<=total_bytes&&s.ready===(s.next_offset===total_bytes),'Asset receipt mismatch');
+  const check=s=>requireOk(s.sha256===sha256&&s.total_bytes===total_bytes&&Number.isSafeInteger(s.next_offset)&&s.next_offset>=0&&s.next_offset<=total_bytes&&typeof s.ready==='boolean'&&(!s.ready||s.next_offset===total_bytes),'Asset receipt mismatch');
   check(state);
   while(!state.ready){
-   const offset=state.next_offset,chunk=bytes.subarray(offset,offset+CHUNK);
-   state=await this.call(step+':chunk:'+offset,'asset.append',{sha256,total_bytes,offset,base64:chunk.toString('base64')});
-   check(state);requireOk(state.next_offset===offset+chunk.length,'Asset offset mismatch');
+   // A cancelled Android promotion can leave a complete .part with ready=false.
+   // Replay its final bytes to let Android verify and promote it; use a separate immutable request ID.
+   const promote=state.next_offset===total_bytes;
+   const offset=promote?Math.max(0,total_bytes-CHUNK):state.next_offset,chunk=bytes.subarray(offset,offset+CHUNK);
+   state=await this.call(step+(promote?':promote:':':chunk:')+offset,'asset.append',{sha256,total_bytes,offset,base64:chunk.toString('base64')});
+   check(state);requireOk(state.next_offset>=offset+chunk.length&&(!promote||state.ready),'Asset offset mismatch');
   }
   return info;
  }
@@ -57,7 +76,7 @@ class Pipeline{
   requireOk(r.sha256===hash&&r.released===true,'Release receipt mismatch');
  }
  async checkedPatch(step,revision,operations){
-  requireOk(validRevision(revision)&&operations.length>=1&&operations.length<=16,'Patch input');
+  requireOk(validRevision(revision)&&Array.isArray(operations)&&operations.length>=1&&operations.length<=16&&typeof step==='string'&&step.length>0,'Patch input');
   const args={project_id:revision.project_id,revision:revision.revision,operations};
   const dry=await this.call(step+':check','draft.patch_check',args);
   requireOk(dry.project_id===revision.project_id&&dry.revision===revision.revision&&dry.base_sha256===revision.normalized_sha256&&HASH.test(dry.candidate_sha256)&&dry.persisted===false,'Dry-run receipt mismatch');
@@ -80,6 +99,14 @@ class Pipeline{
   requireOk(validRevision(revision)&&typeof step==='string'&&step.length>0,'Add input');
   const fields=validateLayer(layer),asset=await this.asset(step,file);
   const next=await this.checkedPatch(step+':place',revision,[{type:'layer.add_asset',sha256:asset.sha256,new_id:layer.id,kind:layer.kind},{type:'layer.set',layer_id:layer.id,fields}]);
+  await this.release(step+':release',asset.sha256);
+  return next;
+ }
+ // Replace a generated part without changing authored geometry. Android enforces identical pixel canvas and lock/revision checks.
+ async replace({revision,layer_id,file,step}){
+  requireOk(validRevision(revision)&&typeof step==='string'&&step.length>0&&typeof layer_id==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(layer_id),'Replace input');
+  const asset=await this.asset(step,file);
+  const next=await this.checkedPatch(step+':replace',revision,[{type:'layer.replace_asset',layer_id,sha256:asset.sha256}]);
   await this.release(step+':release',asset.sha256);
   return next;
  }
@@ -106,7 +133,7 @@ class Pipeline{
    if(receipt.done)break;
    receipt=await this.call(step+':read:'+offset,'draft.preview_read',{...args,sha256:hash,offset});
   }
-  const bytes=Buffer.concat(chunks,total),info=pngInfo(bytes);requireOk(info.sha256===hash&&info.width===width&&info.height===height,'Preview hash or dimensions mismatch');
+  const bytes=Buffer.concat(chunks,total);requireOk(sha(bytes)===hash,'Preview hash mismatch');const info=pngInfo(bytes);requireOk(info.width===width&&info.height===height,'Preview dimensions mismatch');
   // MCP host must expose these verified bytes as image content, not a guessed visual score.
   return {project_id:args.project_id,revision:args.revision,sha256:hash,mime_type:'image/png',bytes,visual_review_required:true};
  }
