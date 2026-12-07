@@ -43,6 +43,11 @@ final class HubCreatorPixels {
    if(!nonempty)throw new IOException("Empty layer");ImageMaskEngine.check(()->!permitted.getAsBoolean());return encode(out);
   }finally{src.recycle();if(edit!=null)edit.recycle();if(out!=null)out.recycle();}
  }
+ static IndexedMesh adaptive(String png,int cap,BooleanSupplier permitted)throws Exception{
+  if(!permitted.getAsBoolean()||!png.startsWith(PngLayer.PREFIX))throw new IOException("Adaptive permission or PNG");
+  byte[] raw=Base64.getDecoder().decode(png.substring(PngLayer.PREFIX.length()));PngLayer.inspect(raw);Bitmap src=decode(raw);
+  try{int w=src.getWidth(),h=src.getHeight();return AdaptiveAlphaMesh.build(w,h,cap,12,(y,row)->src.getPixels(row,0,w,0,y,w,1),()->!permitted.getAsBoolean()).mesh;}finally{src.recycle();}
+ }
  static String polygon(String png,float[] xy,boolean invert,int feather,BooleanSupplier permitted)throws Exception{
   if(!png.startsWith(PngLayer.PREFIX))throw new IOException("PNG required");byte[] raw=Base64.getDecoder().decode(png.substring(PngLayer.PREFIX.length()));PngLayer.inspect(raw);
   Bitmap src=decode(raw),out=null;

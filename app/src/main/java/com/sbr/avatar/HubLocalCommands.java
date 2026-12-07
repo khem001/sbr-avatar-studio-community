@@ -20,6 +20,7 @@ final class HubLocalCommands {
   default JSONObject publish(String project,long revision,String mesh,String name,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Publication unavailable");}
   default JSONObject preview(String project,long revision,String mesh,JSONObject pose,boolean physics,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Preview unavailable");}
   default JSONObject previewRead(String project,long revision,String hash,int offset,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Preview unavailable");}
+  default IndexedMesh adaptive(String png,int cap,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Adaptive pixel engine unavailable");}
   default String composite(String png,String replacement,float[] points,int feather,java.util.function.BooleanSupplier permitted)throws Exception{throw new IOException("Composite unavailable");}
  }
  static final class Request {

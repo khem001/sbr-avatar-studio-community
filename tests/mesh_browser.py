@@ -215,13 +215,21 @@ def run_case(case,d,attempt,atlas=True,adaptive=False):
   try:
    deadline=time.monotonic()+12
    portfile=profile/"DevToolsActivePort"
-   while time.monotonic()<deadline and not portfile.is_file():
+   # Chrome creates the file before its contents and DevTools endpoint are ready.
+   page=None
+   while time.monotonic()<deadline:
     if proc.poll() is not None:raise RuntimeError("Chrome exited during launch")
+    try:
+     lines=portfile.read_text().splitlines()
+     if len(lines)>=2:
+      port=int(lines[0])
+      if 0<port<=65535:
+       with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list",timeout=1) as response:pages=json.load(response)
+       page=next((x for x in pages if x.get("type")=="page" and x.get("webSocketDebuggerUrl")),None)
+       if page is not None:break
+    except (OSError,ValueError):pass
     time.sleep(.1)
-   if not portfile.is_file():raise RuntimeError("Chrome debugging port unavailable")
-   port=int(portfile.read_text().splitlines()[0])
-   with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list",timeout=5) as response:pages=json.load(response)
-   page=next(x for x in pages if x.get("type")=="page")
+   if page is None:raise RuntimeError("Chrome debugging endpoint unavailable")
    ws=websocket.create_connection(page["webSocketDebuggerUrl"],timeout=5,suppress_origin=True)
    seq=[0]
    call(ws,seq,"Page.navigate",{"url":p.as_uri()+"?atlas="+("1" if atlas else "0")+"&adaptiveMesh="+("1" if adaptive else "0")})

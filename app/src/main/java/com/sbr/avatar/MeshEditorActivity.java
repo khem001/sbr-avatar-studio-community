@@ -593,13 +593,7 @@ public final class MeshEditorActivity extends Activity {
   for(JSONObject a:layers)if(l.optString("id").equals(a.optString("mask")))return false;
   return true;
  }
- private boolean adaptiveAllowed(JSONObject l){
-  if(l==null||l.has("mesh")||l.has("deformer")||l.has("mask")||l.has("physics")||l.has("pairKeyform"))return false;
-  JSONArray keys=l.optJSONArray("keyforms");if(keys!=null&&keys.length()>0)return false;
-  for(JSONObject a:layers)if(l.optString("id").equals(a.optString("mask")))return false;
-  // Face/hair nonlinear procedural motion remains subject to dedicated pose QA.
-  return Arrays.asList("body","neck","accessory").contains(l.optString("kind"));
- }
+ private boolean adaptiveAllowed(JSONObject l){return HubCreatorAssist.adaptiveAllowed(l,layers);}
  private void adaptiveDialog(){
   JSONObject l=layer();if(busy||!editable(l))return;
   if(!adaptiveAllowed(l)){msg("เริ่มจาก Grid ของ body / neck / accessory ที่ยังไม่มี Rig, Mask หรือ Physics");return;}

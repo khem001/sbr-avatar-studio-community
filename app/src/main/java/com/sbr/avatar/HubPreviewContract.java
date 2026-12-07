@@ -19,15 +19,21 @@ final class HubPreviewContract {
   return "window.sbrCapturePose("+base.toString()+","+manual.toString()+")";
  }
  static final class Cache{
-  private byte[] bytes;private String project="",hash="";private long revision,expires;
+  static final int MAX_ENTRIES=3;
+  private static final class Entry{final byte[] bytes;final long expires;Entry(byte[] b,long e){bytes=b.clone();expires=e;}}
+  private final LinkedHashMap<String,Entry> entries=new LinkedHashMap<>();private String project="";private long revision;
   synchronized JSONObject put(String project,long revision,byte[] png,long now)throws Exception{
-   PngLayer.inspect(png);this.project=project;this.revision=revision;this.bytes=png.clone();hash=MeshRevision.hash(new ByteArrayInputStream(bytes));expires=now+300;return read(project,revision,hash,0,now);
+   PngLayer.inspect(png);if(!this.project.equals(project)||this.revision!=revision){entries.clear();this.project=project;this.revision=revision;}
+   entries.entrySet().removeIf(e->now>=e.getValue().expires);String hash=MeshRevision.hash(new ByteArrayInputStream(png));entries.remove(hash);
+   while(entries.size()>=MAX_ENTRIES)entries.remove(entries.keySet().iterator().next());
+   entries.put(hash,new Entry(png,now+300));return read(project,revision,hash,0,now);
   }
   synchronized JSONObject read(String project,long revision,String hash,int offset,long now)throws Exception{
-   if(bytes==null||now>=expires||!this.project.equals(project)||this.revision!=revision||!this.hash.equals(hash)||offset<0||offset>bytes.length)throw new IOException("Preview missing or expired");
-   int end=Math.min(bytes.length,offset+24000);return new JSONObject().put("project_id",project).put("revision",revision).put("sha256",hash).put("mime_type","image/png").put("width",dimension(bytes,16)).put("height",dimension(bytes,20)).put("total_bytes",bytes.length).put("offset",offset).put("next_offset",end).put("done",end==bytes.length).put("base64",Base64.getEncoder().encodeToString(Arrays.copyOfRange(bytes,offset,end)));
+   entries.entrySet().removeIf(e->now>=e.getValue().expires);Entry e=entries.get(hash);
+   if(e==null||!this.project.equals(project)||this.revision!=revision||offset<0||offset>e.bytes.length)throw new IOException("Preview missing or expired");
+   byte[] bytes=e.bytes;int end=Math.min(bytes.length,offset+24000);return new JSONObject().put("project_id",project).put("revision",revision).put("sha256",hash).put("mime_type","image/png").put("width",dimension(bytes,16)).put("height",dimension(bytes,20)).put("total_bytes",bytes.length).put("offset",offset).put("next_offset",end).put("done",end==bytes.length).put("base64",Base64.getEncoder().encodeToString(Arrays.copyOfRange(bytes,offset,end)));
   }
-  synchronized void clear(){bytes=null;project=hash="";expires=0;}
+  synchronized void clear(){entries.clear();project="";revision=0;}
  }
  private static int dimension(byte[] b,int p){return ((b[p]&255)<<24)|((b[p+1]&255)<<16)|((b[p+2]&255)<<8)|(b[p+3]&255);}
 }

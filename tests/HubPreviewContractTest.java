@@ -13,6 +13,10 @@ public final class HubPreviewContractTest {
   check(Arrays.equals(png,Base64.getDecoder().decode(result.getString("base64"))));check(result.getInt("width")==BenchmarkFixture.SIZE&&result.getInt("height")==BenchmarkFixture.SIZE);
   denied=false;try{cache.read("qa",5,result.getString("sha256"),0,101);}catch(Exception e){denied=true;}check(denied);
   denied=false;try{cache.read("qa",4,result.getString("sha256"),0,400);}catch(Exception e){denied=true;}check(denied);
+  cache.clear();String[] hashes=new String[4];for(int i=0;i<4;i++)hashes[i]=cache.put("qa",4,BenchmarkFixture.png(i+1),100+i).getString("sha256");
+  for(int i=1;i<4;i++)check(cache.read("qa",4,hashes[i],0,104).getString("sha256").equals(hashes[i]));
+  denied=false;try{cache.read("qa",4,hashes[0],0,104);}catch(Exception e){denied=true;}check(denied);
+  cache.put("qa",5,png,105);denied=false;try{cache.read("qa",4,hashes[3],0,105);}catch(Exception e){denied=true;}check(denied);
   cache.clear();System.out.println("Pose validation, actual renderer units, revision-bound PNG chunks and expiry");
  }
 }
