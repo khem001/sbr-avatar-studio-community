@@ -18,13 +18,13 @@ final class LiveCreatorPanel extends LinearLayout {
   TextView title=text("Live Creator · ChatGPT",20,0xfff8f4ff);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(title);
   state=text("",14,0xffcbbbe7);body.addView(state);current=text("",17,0xfff8f4ff);current.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(current);
   working=new ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal);working.setIndeterminate(true);working.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffa66df7));body.addView(working,new LayoutParams(-1,dp(8)));working.setVisibility(GONE);
-  LinearLayout bar=new LinearLayout(c);String[] names={"เหตุการณ์","แผนงาน","ตรวจคุณภาพ"};for(int i=0;i<tabs.length;i++){final int index=i;Button b=new Button(c);tabs[i]=b;b.setText(names[i]);StudioStyle.button(b,i==0);b.setTextSize(11);b.setPadding(0,0,0,0);b.setOnClickListener(v->{tab=index;for(int j=0;j<tabs.length;j++){StudioStyle.button(tabs[j],j==tab);tabs[j].setTextSize(11);tabs[j].setPadding(0,0,0,0);}showTab();});bar.addView(b,new LayoutParams(0,-2,1));}body.addView(bar);
+  LinearLayout bar=new LinearLayout(c);String[] names={"เหตุการณ์","แผนงาน","ตรวจคุณภาพ"};for(int i=0;i<tabs.length;i++){final int index=i;Button b=new Button(c);tabs[i]=b;b.setText(names[i]);StudioStyle.darkButton(b,i==0);b.setTextSize(11);b.setPadding(0,0,0,0);b.setOnClickListener(v->{tab=index;for(int j=0;j<tabs.length;j++){StudioStyle.darkButton(tabs[j],j==tab);tabs[j].setTextSize(11);tabs[j].setPadding(0,0,0,0);}showTab();});bar.addView(b,new LayoutParams(0,-2,1));}body.addView(bar);
   reportHeading=text("",12,0xffe1caff);body.addView(reportHeading);history=text("",13,0xffe9e1f7);history.setTextIsSelectable(true);
 
   LinearLayout footer=new LinearLayout(c);footer.setOrientation(VERTICAL);body.addView(footer);
-  Button settingsButton=new Button(c);settingsButton.setText("ตั้งค่า Connect");StudioStyle.button(settingsButton,false);settingsButton.setOnClickListener(v->settings.run());footer.addView(settingsButton);
-  Button replayButton=new Button(c);replayButton.setText("Replay / Time-lapse");StudioStyle.button(replayButton,false);replayButton.setOnClickListener(v->replay.run());footer.addView(replayButton);
-  Button stopButton=new Button(c);stopButton.setText("ปิด Connect");StudioStyle.button(stopButton,true);stopButton.setOnClickListener(v->stop.run());footer.addView(stopButton);body.addView(history,new LayoutParams(-1,-2));
+  Button settingsButton=new Button(c);settingsButton.setText("ตั้งค่า Connect");StudioStyle.darkButton(settingsButton,false);settingsButton.setOnClickListener(v->settings.run());footer.addView(settingsButton);
+  Button replayButton=new Button(c);replayButton.setText("Replay / Time-lapse");StudioStyle.darkButton(replayButton,false);replayButton.setOnClickListener(v->replay.run());footer.addView(replayButton);
+  Button stopButton=new Button(c);stopButton.setText("หยุด Connect");StudioStyle.dangerButton(stopButton);stopButton.setOnClickListener(v->stop.run());footer.addView(stopButton);body.addView(history,new LayoutParams(-1,-2));
  }
  private int dp(int n){return StudioStyle.dp(getContext(),n);}
  private TextView text(String value,int size,int color){TextView t=new TextView(getContext());t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(6),0,dp(6));return t;}

@@ -15,7 +15,7 @@ import org.json.*;
 final class LiveRevisionWorkspace {
  private static final int PAGE=32,THUMB=64;
  private final Activity activity;private final FrameLayout canvas;private final LinearLayout layerPanel,rows;
- private final TextView title,notice,historyStatus;private final Button prev,next;private final CheckBox recordHistory;
+ private final TextView title,notice,historyStatus;private final EditText layerSearch;private final Button prev,next;private final CheckBox recordHistory;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final Handler main=new Handler(Looper.getMainLooper());
  private LiveRevisionRef wanted,loaded;private Data data;private boolean busy,closed,paused,poseVisible;private int page;
@@ -30,13 +30,14 @@ final class LiveRevisionWorkspace {
  }
  LiveRevisionWorkspace(Activity a,FrameLayout canvas){
   activity=a;this.canvas=canvas;layerPanel=new LinearLayout(a);layerPanel.setOrientation(LinearLayout.VERTICAL);layerPanel.setPadding(dp(10),dp(8),dp(10),dp(8));layerPanel.setBackground(StudioStyle.shape(a,0xff201c30,14,0xff41354f));
-  title=text("Layers · รอ Revision",16);layerPanel.addView(title);
+  title=text("Layers · รอ Revision",16);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);layerPanel.addView(title);
+  layerSearch=new EditText(a);layerSearch.setSingleLine(true);layerSearch.setTextSize(13);layerSearch.setTextColor(StudioLayout.DARK_TEXT);layerSearch.setHintTextColor(StudioLayout.DARK_MUTED);layerSearch.setHint("ค้นหาเลเยอร์ / กลุ่ม");layerSearch.setBackground(StudioStyle.shape(a,StudioLayout.DARK_BG,8,StudioLayout.DARK_LINE));layerSearch.setPadding(dp(8),dp(6),dp(8),dp(6));layerPanel.addView(layerSearch);
   notice=text("รอคำสั่งสร้างหรือบันทึก Draft จริง",12);layerPanel.addView(notice);
   recordHistory=new CheckBox(a);recordHistory.setText("เก็บประวัติภาพ Revision");recordHistory.setTextColor(0xffeee5fb);layerPanel.addView(recordHistory);historyStatus=text("ปิด · เก็บเฉพาะภาพที่เรนเดอร์จริงเมื่อเปิดใช้งาน",11);layerPanel.addView(historyStatus);
-  recordHistory.setOnCheckedChangeListener((button,on)->{recordEnabled=on;recordEpoch++;historyStatus.setText(on?"เปิด · สูงสุด 24 ภาพต่อโปรเจกต์":"ปิดการเก็บภาพใหม่");if(on&&web!=null)main.post(probe);});
+  recordHistory.setOnCheckedChangeListener((button,on)->{recordEnabled=on;recordEpoch++;historyStatus.setText(on?"เปิด · สูงสุด 24 ภาพต่อโปรเจกต์":"ปิดการเก็บภาพใหม่");if(on&&web!=null){captured=null;main.post(probe);}});
   ScrollView scroll=new ScrollView(a);rows=new LinearLayout(a);rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);layerPanel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-  LinearLayout buttons=new LinearLayout(a);prev=new Button(a);next=new Button(a);prev.setText("‹");next.setText("›");prev.setContentDescription("เลเยอร์หน้าก่อน");next.setContentDescription("เลเยอร์หน้าถัดไป");StudioStyle.button(prev,false);StudioStyle.button(next,false);buttons.addView(prev,new LinearLayout.LayoutParams(0,-2,1));buttons.addView(next,new LinearLayout.LayoutParams(0,-2,1));layerPanel.addView(buttons);
-  prev.setOnClickListener(v->{if(page>0){page--;drawRows();}});next.setOnClickListener(v->{if(data!=null&&(page+1)*PAGE<data.layers.size()){page++;drawRows();}});drawRows();
+  LinearLayout buttons=new LinearLayout(a);prev=new Button(a);next=new Button(a);prev.setText("‹");next.setText("›");prev.setContentDescription("เลเยอร์หน้าก่อน");next.setContentDescription("เลเยอร์หน้าถัดไป");StudioStyle.darkButton(prev,false);StudioStyle.darkButton(next,false);buttons.addView(prev,new LinearLayout.LayoutParams(0,-2,1));buttons.addView(next,new LinearLayout.LayoutParams(0,-2,1));layerPanel.addView(buttons);
+  prev.setOnClickListener(v->{if(page>0){page--;drawRows();}});next.setOnClickListener(v->{if((page+1)*PAGE<filtered().size()){page++;drawRows();}});layerSearch.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){page=0;drawRows();}public void afterTextChanged(android.text.Editable e){}});drawRows();
  }
  LinearLayout layers(){return layerPanel;}
  private int dp(int n){return StudioStyle.dp(activity,n);}
@@ -77,10 +78,11 @@ final class LiveRevisionWorkspace {
   float scale=Math.min(1f,(float)THUMB/Math.max(source.getWidth(),source.getHeight()));Bitmap small=Bitmap.createScaledBitmap(source,Math.max(1,Math.round(source.getWidth()*scale)),Math.max(1,Math.round(source.getHeight()*scale)),true);if(small!=source)source.recycle();return small;
  }
  private void clearData(){rows.removeAllViews();Data old=data;data=null;if(old!=null)old.release();}
+ private ArrayList<Layer> filtered(){ArrayList<Layer> result=new ArrayList<>();if(data!=null)for(Layer item:data.layers)if(WorkspaceDesign.matchesLayer(item.name,item.group,item.kind,layerSearch.getText().toString()))result.add(item);return result;}
  private void drawRows(){
-  rows.removeAllViews();prev.setEnabled(page>0);next.setEnabled(data!=null&&(page+1)*PAGE<data.layers.size());
-  if(data==null){title.setText("Layers");return;}int start=page*PAGE,end=Math.min(data.layers.size(),start+PAGE);title.setText(data.name+" · Layers ("+data.layers.size()+")\n"+(start+1)+"–"+end);
-  for(int i=start;i<end;i++){Layer item=data.layers.get(i);LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(3),dp(3),dp(3),dp(3));if(item.requested)row.setBackground(StudioStyle.shape(activity,0xff513080,8,0xffa66df7));
+  rows.removeAllViews();ArrayList<Layer> visible=filtered();page=Math.max(0,Math.min(page,Math.max(0,(visible.size()-1)/PAGE)));prev.setEnabled(page>0);next.setEnabled((page+1)*PAGE<visible.size());
+  if(data==null){title.setText("Layers");return;}int start=page*PAGE,end=Math.min(visible.size(),start+PAGE);title.setText(data.name+" · Layers ("+data.layers.size()+")\n"+(visible.isEmpty()?"ไม่พบเลเยอร์":(start+1)+"–"+end+" / "+visible.size()));String group=null;
+  for(int i=start;i<end;i++){Layer item=visible.get(i);String nextGroup=item.group.isEmpty()?item.kind:item.group;if(!nextGroup.equals(group)){group=nextGroup;TextView header=text(group,12);header.setTypeface(Typeface.DEFAULT,Typeface.BOLD);header.setBackgroundColor(0xff302840);rows.addView(header);}LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(3),dp(3),dp(3),dp(3));if(item.requested)row.setBackground(StudioStyle.shape(activity,0xff513080,8,0xffa66df7));
    ImageView img=new ImageView(activity);img.setScaleType(ImageView.ScaleType.FIT_CENTER);img.setImageBitmap(item.thumb);row.addView(img,new LinearLayout.LayoutParams(dp(42),dp(42)));
    TextView label=text(item.name+"\n"+(item.group.isEmpty()?item.kind:item.group)+(item.hidden?" · ซ่อน":"")+(item.locked?" · ล็อก":"")+(item.requested?" · ระบุในคำสั่งล่าสุด":""),12);row.addView(label,new LinearLayout.LayoutParams(0,-2,1));rows.addView(row);
   }

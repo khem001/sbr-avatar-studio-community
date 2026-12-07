@@ -20,8 +20,8 @@ final class LiveCreatorShell extends LinearLayout {
  }
  private int dp(int n){return StudioStyle.dp(getContext(),n);}
  void layout(Configuration c){
-  boolean wide=c.screenWidthDp>=840&&c.screenHeightDp>=360;body.setOrientation(wide?HORIZONTAL:VERTICAL);body.removeAllViews();
-  compactTools.setVisibility(wide?GONE:VISIBLE);StudioStyle.button(layerButton,showLayers);StudioStyle.button(reviewButton,!showLayers);
+  boolean wide=WorkspaceDesign.monitorWide(c.screenWidthDp,c.screenHeightDp);body.setOrientation(wide?HORIZONTAL:VERTICAL);body.removeAllViews();
+  compactTools.setVisibility(wide?GONE:VISIBLE);StudioStyle.darkButton(layerButton,showLayers);StudioStyle.darkButton(reviewButton,!showLayers);
   if(wide){LayoutParams side=new LayoutParams(0,-1,.8f);side.rightMargin=dp(10);body.addView(revision.layers(),side);}
   LayoutParams size=wide?new LayoutParams(0,-1,1.8f):new LayoutParams(-1,0,1.35f);if(wide)size.rightMargin=dp(10);else size.bottomMargin=dp(6);body.addView(canvas,size);
   if(wide)body.addView(panel,new LayoutParams(0,-1,1));

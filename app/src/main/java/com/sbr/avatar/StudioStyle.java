@@ -19,6 +19,8 @@ final class StudioStyle {
   b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{primary?0xffddd5ef:0xff898393,primary?StudioLayout.WHITE:StudioLayout.PURPLE}));
   b.setBackground(ripple(c,primary?StudioLayout.PURPLE:StudioLayout.PALE,12,0));
  }
+ static void darkButton(Button b,boolean primary){button(b,primary);Context c=b.getContext();b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff898393,0xfff8f4ff}));b.setBackground(ripple(c,primary?StudioLayout.PURPLE:0xff302840,10,StudioLayout.DARK_LINE));}
+ static void dangerButton(Button b){darkButton(b,false);b.setBackground(ripple(b.getContext(),0xff8e304b,10,0xffbd536c));}
  static void sectionButton(Button b,boolean primary){button(b,primary);android.view.ViewGroup.LayoutParams raw=b.getLayoutParams();if(raw instanceof android.widget.LinearLayout.LayoutParams){android.widget.LinearLayout.LayoutParams p=(android.widget.LinearLayout.LayoutParams)raw;p.bottomMargin=dp(b.getContext(),6);b.setLayoutParams(p);}}
  static void panel(android.view.View v){v.setBackground(shape(v.getContext(),StudioLayout.WHITE,14,StudioLayout.LINE));}
  private StudioStyle(){}
