@@ -7,7 +7,9 @@ import java.util.Date;
 import java.util.Locale;
 /** Native dark monitor: actual queue events, no extra network traffic. */
 final class LiveCreatorPanel extends LinearLayout {
- private final TextView state,current,history;
+ private final TextView state,current,history,reportHeading;
+ private final Button[] tabs=new Button[3];private int tab=0;
+ private String eventText="",planText="",reviewText="";
  private final ProgressBar working;
  private final SimpleDateFormat clock=new SimpleDateFormat("HH:mm:ss",Locale.getDefault());
  LiveCreatorPanel(Context c,Runnable settings,Runnable stop){
@@ -15,7 +17,8 @@ final class LiveCreatorPanel extends LinearLayout {
   TextView title=text("Live Creator · ChatGPT",21,0xfff8f4ff);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);addView(title);
   state=text("",14,0xffcbbbe7);addView(state);current=text("",17,0xfff8f4ff);current.setTypeface(Typeface.DEFAULT,Typeface.BOLD);addView(current);
   working=new ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal);working.setIndeterminate(true);working.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffa66df7));addView(working,new LayoutParams(-1,dp(8)));working.setVisibility(GONE);
-  addView(text("บันทึกเหตุการณ์จริง",16,0xffe1caff));history=text("",13,0xffe9e1f7);history.setTextIsSelectable(true);
+  LinearLayout bar=new LinearLayout(c);String[] names={"เหตุการณ์","แผนงาน","ตรวจคุณภาพ"};for(int i=0;i<tabs.length;i++){final int index=i;Button b=new Button(c);tabs[i]=b;b.setText(names[i]);StudioStyle.button(b,i==0);b.setTextSize(11);b.setPadding(0,0,0,0);b.setOnClickListener(v->{tab=index;for(int j=0;j<tabs.length;j++){StudioStyle.button(tabs[j],j==tab);tabs[j].setTextSize(11);tabs[j].setPadding(0,0,0,0);}showTab();});bar.addView(b,new LayoutParams(0,-2,1));}addView(bar);
+  reportHeading=text("",12,0xffe1caff);addView(reportHeading);history=text("",13,0xffe9e1f7);history.setTextIsSelectable(true);
   ScrollView scroll=new ScrollView(c);scroll.addView(history);addView(scroll,new LayoutParams(-1,0,1));
   Button settingsButton=new Button(c);settingsButton.setText("ตั้งค่า Connect");StudioStyle.button(settingsButton,false);settingsButton.setOnClickListener(v->settings.run());addView(settingsButton);
   Button stopButton=new Button(c);stopButton.setText("ปิด Connect");StudioStyle.button(stopButton,true);stopButton.setOnClickListener(v->stop.run());addView(stopButton);
@@ -28,11 +31,14 @@ final class LiveCreatorPanel extends LinearLayout {
   case "local_ok":return "ประมวลผลสำเร็จ · รอ Hub";case "local_error":return "ประมวลผลไม่สำเร็จ · รอ Hub";
   case "acknowledged":return "Hub ยืนยันรับผล";case "unconfirmed":return "สิ้นสุดรอบ · ยังไม่ได้รับการยืนยัน";default:return "ยังไม่มีคำสั่ง";
  }}
- void render(LiveCreatorJournal.Snapshot s,String connection,boolean allowed){
+ private void showTab(){set(history,tab==0?eventText:tab==1?planText:reviewText);reportHeading.setVisibility(tab==0?GONE:VISIBLE);}
+ void render(LiveCreatorJournal.Snapshot s,String connection,boolean allowed,LiveCreatorReview report,LiveRevisionRef ref,boolean creator){
   set(state,allowed?connection:"ยังไม่ได้อนุญาตสิทธิ์อ่าน");working.setVisibility(allowed&&s.active?VISIBLE:GONE);
   set(current,allowed&&!s.operation.isEmpty()?s.operation+" · "+label(s.phase):"รอคำสั่งจาก Hub");
   StringBuilder rows=new StringBuilder();
   if(allowed)for(int i=s.events.size()-1;i>=0;i--){LiveCreatorJournal.Event e=s.events.get(i);rows.append(clock.format(new Date(e.time))).append("  ").append(e.operation).append("\n").append(label(e.phase)).append("\n\n");}
-  set(history,rows.length()==0?"ยังไม่มีเหตุการณ์ในเซสชันนี้":rows.toString());
+  eventText=rows.length()==0?"ยังไม่มีเหตุการณ์ในเซสชันนี้":rows.toString();
+  if(!creator){set(reportHeading,"ต้องมีสิทธิ์ Creator");planText=reviewText="ยังไม่ได้อนุญาต Creator";}else{set(reportHeading,report.heading(ref));planText=report.plan.isEmpty()?"รอคำสั่ง draft.creator_plan จาก Hub":report.plan;reviewText=(report.quality.isEmpty()?"รอผล draft.quality_inspect":report.quality)+"\n\n"+(report.dryRun.isEmpty()?"":report.dryRun+"\n\n")+(report.preview.isEmpty()?"รอผล Pose Preview จริง":report.preview);}
+  showTab();
  }
 }

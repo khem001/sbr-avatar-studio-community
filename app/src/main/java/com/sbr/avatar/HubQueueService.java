@@ -20,14 +20,16 @@ public final class HubQueueService extends Service {
  static void clearMonitor(){visibleJournal.clear();clearRevision();}
  private static volatile LiveRevisionRef visibleRevision;
  static LiveRevisionRef monitorRevision(){return visibleRevision;}
- static void clearRevision(){visibleRevision=null;}
+ static void clearRevision(){visibleRevision=null;visibleReview=LiveCreatorReview.empty();}
+ private static volatile LiveCreatorReview visibleReview=LiveCreatorReview.empty();
+ static LiveCreatorReview monitorReview(){return visibleReview;}
  private void trackRevision(HubLocalCommands.Request request,JSONObject result){
   if(!LiveRevisionRef.writes(request.op)||!"ok".equals(result.optString("status")))return;
   JSONObject body=result.optJSONObject("result");if(body==null)return;
   java.util.List<String> layers=new java.util.ArrayList<>();org.json.JSONArray ops=request.args.optJSONArray("operations");
   if(ops!=null)for(int i=0;i<Math.min(16,ops.length());i++){JSONObject op=ops.optJSONObject(i);if(op!=null){layers.add(op.optString("layer_id"));layers.add(op.optString("new_id"));}}
   layers.add(request.args.optString("layer_id"));LiveRevisionRef ref=LiveRevisionRef.of(body.optString("project_id"),body.optLong("revision",0),request.op,layers);
-  if(ref!=null&&permitted()&&credentials.creatorGranted()&&active==this)visibleRevision=ref;
+  if(ref!=null&&permitted()&&credentials.creatorGranted()&&active==this){if(!visibleReview.matches(ref.project,ref.revision))visibleReview=LiveCreatorReview.empty();visibleRevision=ref;}
  }
  static volatile String status="Connect ปิดอยู่";
  private static final int NOTIFICATION=31;
@@ -157,7 +159,7 @@ public final class HubQueueService extends Service {
    if(!permitted())return HubWakePolicy.WAIT;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
    if("draft.publish".equals(lease.request.op)&&!credentials.publishGranted()&&"ok".equals(result.optString("status")))return 2;
-   if(HubQueueContract.CREATOR.equals(scope))trackRevision(lease.request,result);
+   if(HubQueueContract.CREATOR.equals(scope)){trackRevision(lease.request,result);if(permitted()&&credentials.creatorGranted()&&active==this)visibleReview=LiveCreatorReview.accept(visibleReview,lease.request.op,lease.request.args,result);if(!permitted()||!credentials.creatorGranted())clearRevision();}
    JSONObject receipt=HubTransport.complete(credential,lease,result);
    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");
    journal.acknowledged(monitorTicket,System.currentTimeMillis());

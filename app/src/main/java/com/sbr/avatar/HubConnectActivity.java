@@ -84,7 +84,7 @@ public final class HubConnectActivity extends Activity {
   if(!notice.isEmpty())state+="\n"+notice;status.setText(state);
   request.setEnabled(!busy&&!credentials.exists());accept.setEnabled(!busy&&!credentials.exists()&&pending!=null&&pending.fresh(System.currentTimeMillis()));
   health.setEnabled(!busy&&credentials.exists());forget.setEnabled(!busy&&(credentials.exists()||pending!=null));
-  boolean allowed=credentials.readGranted();if(!allowed)HubQueueService.clearMonitor();if(!credentials.creatorGranted())HubQueueService.clearRevision();if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed);
+  boolean allowed=credentials.readGranted();if(!allowed)HubQueueService.clearMonitor();if(!credentials.creatorGranted())HubQueueService.clearRevision();if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed,HubQueueService.monitorReview(),HubQueueService.monitorRevision(),credentials.creatorGranted()&&HubQueueService.running);
   if(revisionWorkspace!=null)revisionWorkspace.update(HubQueueService.monitorRevision(),credentials.creatorGranted()&&HubQueueService.running,previewHost.getVisibility()==android.view.View.VISIBLE);
   queueState.setText(HubQueueService.status);grant.setText(credentials.readGranted()?"ยกเลิกสิทธิ์อ่าน":"อนุญาตสิทธิ์อ่าน");grant.setEnabled(!busy&&credentials.exists());
   creatorGrant.setText(credentials.creatorGranted()?"ยกเลิกสิทธิ์ Creator":"อนุญาต Creator");creatorGrant.setEnabled(!busy&&credentials.readGranted()&&!HubQueueService.running);
