@@ -34,3 +34,6 @@ Mesh V15, keyform.pair_set/clear; same transport. Negotiate V15 support before s
 
 ## V4.1.3
 Patch keyform.mirror and keyform.pair_mirror. Explicit source/target mapping, strict reflected UV coverage, explicit replace. No persistent pairing or automatic semantic inference.
+
+## Image-to-Avatar integration module
+See [image-to-avatar-pipeline.md](image-to-avatar-pipeline.md). Source-only Node orchestrator uses the existing Android commands, not legacy web project MCP tools. Actual private Hub transport, file resolver, MCP image response and device test remain required.

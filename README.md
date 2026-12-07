@@ -5,6 +5,7 @@ Android VTuber and avatar creation studio, built around local rendering, rigging
 **V4.8.0-rc.2 source release candidate — not a production release.** This is a clean Community source snapshot. Android/device validation is separate. Community is source-only; we do not distribute APKs.
 
 ## Current scope
+- Android-first image-to-avatar integration module: verified asset staging, explicit layer placement, dry-run/commit, quality inspection and real PNG readback. [Integration contract and deployment gaps](docs/image-to-avatar-pipeline.md).
 - RC.2: explicit real Mesh expression gallery with shared pose presets, one capture renderer at a time, main preview suspended, and selected-layer navigation to Model Editor. See [RC.2 notes](docs/rc-v480-expression-gallery.md).
 - RC.1: release-candidate hardening of editor access during Connect, expression selection, library state restoration, visual capture cancellation and replay SAF copy. See [release checklist](docs/rc-v480-qa.md).
 - Beta.6: native Studio inspector with actual Mesh layer details and thumbnails, live display zoom/frame/position controls, recent stored revision images, project-targeted Replay and actual PNGTuber source expression images. See [Studio inspector notes](docs/ui-refresh-v480-beta6.md).
