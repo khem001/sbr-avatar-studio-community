@@ -1,4 +1,4 @@
-name: V4.9.3 workspace restore source QA
+name: V4.9.3 RC2 restore journal source QA
 on:
   push:
     branches: [feature/unified-workspace-phase1]
@@ -137,6 +137,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.EditorWorkspaceTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/WorkspaceBackup.java tests/WorkspaceBackupTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.WorkspaceBackupTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/WorkspaceRestoreJournal.java tests/WorkspaceRestoreJournalTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.WorkspaceRestoreJournalTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StudioLayout.java tests/StudioLayoutTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.StudioLayoutTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LibraryQuery.java tests/LibraryQueryTest.java

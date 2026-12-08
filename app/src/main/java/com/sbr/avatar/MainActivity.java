@@ -535,7 +535,7 @@ public class MainActivity extends Activity {
         add(other,text("จัดการสิทธิ์ การสำรอง และตรวจสอบแอป",14,MUTED,false),10);
         action(other,"การตั้งค่าแอป Android",false,()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
         LinearLayout backupSection=advanced(categories,"ข้อมูลและไฟล์สำรอง");
-        action(backupSection,"สำรอง Workspace / ตรวจไฟล์สำรอง",false,()->{if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดงานและเซสชันก่อนสำรอง");return;}startActivity(new Intent(this,WorkspaceBackupActivity.class));});
+        action(backupSection,"สำรอง / กู้คืน Workspace",false,()->{if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดงานและเซสชันก่อนสำรอง");return;}startActivity(new Intent(this,WorkspaceBackupActivity.class));});
         action(other,"ตรวจประสิทธิภาพและปัญหา",false,()->startActivity(new Intent(this,DiagnosticsActivity.class)));
         add(other,text("HyperOS: หากหน้าต่างลอยหาย ให้ตรวจสิทธิ์แสดงทับแอปอื่นและการประหยัดแบตเตอรี่ของ SBR Avatar Studio โดยเฉพาะ · ไม่ต้องปิดระบบรักษาความปลอดภัย",13,MUTED,false),8);
         LinearLayout about=advanced(categories,"เกี่ยวกับแอป · V"+BuildConfig.VERSION_NAME);

@@ -21,9 +21,9 @@ final class WorkspaceRestore {
  static final class Move {final File from,to;Move(File a,File b){from=a;to=b;}}
  static synchronized Result restore(Context c,InputStream raw,BooleanSupplier stop)throws Exception{
   File root=c.getFilesDir().getCanonicalFile();
-  File stage=Files.createTempDirectory(root.toPath(),".workspace-restore-").toFile();
-  ArrayList<Move> plan=new ArrayList<>(),done=new ArrayList<>();
-  ArrayList<File> created=new ArrayList<>();ArrayList<String> ids=new ArrayList<>();
+  recover(c);
+  File stage=Files.createTempDirectory(root.toPath(),WorkspaceRestoreJournal.PREFIX).toFile();
+  ArrayList<Move> plan=new ArrayList<>();
   SharedPreferences rights=c.getSharedPreferences("assetRights",0),revisions=c.getSharedPreferences("meshRevisions",0);
   SharedPreferences.Editor re=rights.edit(),rv=revisions.edit();
   boolean committed=false;
@@ -45,7 +45,7 @@ final class WorkspaceRestore {
     else if(id.endsWith(".svg"))ModelLibrary.validate(text(model,ModelLibrary.MAX));
     else if(id.endsWith(".pngt"))try(InputStream in=new FileInputStream(model)){PngTuberPack.read(in);}
     else throw new IOException("Unknown model");
-    re.putString(id,original);if(!revision.isEmpty())rv.putString(id,revision);ids.add(id);
+    re.putString(id,original);if(!revision.isEmpty())rv.putString(id,revision);
     plan.add(new Move(model,dest));result.models++;
    }
    for(String kind:PROJECTS){
@@ -82,20 +82,29 @@ final class WorkspaceRestore {
    // Final check before publishing any files. Existing paths are never replaced.
    check(stop);
    for(Move m:plan){File parent=m.to.getParentFile();if(m.to.exists()||!parent.getCanonicalFile().equals(parent.getAbsoluteFile()))throw new IOException("Restore conflict");}
+   ArrayList<String> paths=new ArrayList<>();
+   for(Move m:plan)paths.add(root.toPath().relativize(m.to.toPath()).toString());
+   WorkspaceRestoreJournal.prepare(root,stage,paths);
    for(Move m:plan){
     check(stop);File parent=m.to.getParentFile();
-    if(!parent.exists()){if(!parent.mkdir())throw new IOException("Cannot create restore directory");created.add(parent);}
-    Files.move(m.from.toPath(),m.to.toPath());done.add(m);
+    if(!parent.exists()&&!parent.mkdir())throw new IOException("Cannot create restore directory");
+    WorkspaceRestoreJournal.move(m.from,m.to);
    }
+   check(stop);
    if(!re.commit()||!rv.commit())throw new IOException("Metadata commit failed");
+   WorkspaceRestoreJournal.finish(root,stage);
    committed=true;return result;
   }finally{
-   if(!committed){
-    SharedPreferences.Editor rr=rights.edit(),vv=revisions.edit();for(String id:ids){rr.remove(id);vv.remove(id);}rr.commit();vv.commit();
-    Collections.reverse(done);for(Move m:done)try{Files.move(m.to.toPath(),m.from.toPath());}catch(IOException ignored){}
-    Collections.reverse(created);for(File d:created)d.delete();
-   }
-   clear(stage);
+   if(!committed&&stage.exists())WorkspaceRestoreJournal.rollback(root,stage,modelsToRemove->removeMetadata(c,modelsToRemove));
   }
+ }
+ private static void removeMetadata(Context c,List<String> ids)throws IOException{
+  if(ids.isEmpty())return;
+  SharedPreferences.Editor rights=c.getSharedPreferences("assetRights",0).edit(),revisions=c.getSharedPreferences("meshRevisions",0).edit();
+  for(String id:ids){rights.remove(id);revisions.remove(id);}
+  if(!rights.commit()||!revisions.commit())throw new IOException("Restore metadata recovery failed");
+ }
+ static synchronized void recover(Context c)throws IOException{
+  WorkspaceRestoreJournal.recover(c.getFilesDir().getCanonicalFile(),ids->removeMetadata(c,ids));
  }
 }

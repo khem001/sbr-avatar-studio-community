@@ -29,7 +29,7 @@ public final class WorkspaceBackupActivity extends Activity {
   restore=button(root,"กู้คืนจาก ZIP",false,()->new AlertDialog.Builder(this).setTitle("กู้คืน Workspace").setMessage("นำเข้าโมเดลและโปรเจกต์ที่ตรวจสอบแล้ว โดยข้ามชื่อซ้ำ ไม่กู้คืน Token การจับคู่หรือการตั้งค่า กรุณาใช้ไฟล์ของคุณเองและยืนยันสิทธิ์เดิม").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือก ZIP",(d,n)->choose(RESTORE)).show());
   cancel=button(root,"ยกเลิกงาน",false,()->cancelled=true);cancel.setEnabled(false);
  }
- private void choose(int request){if(busy)return;if(request!=VERIFY&&!idle()){status.setText("หยุด Connect, Studio และเสียง AI ก่อนสำรอง");return;}
+ private void choose(int request){if(busy)return;if(request!=VERIFY&&!idle()){status.setText("หยุด Connect, Studio และเสียง AI ก่อนสำรองหรือกู้คืน");return;}
   try{Intent i=new Intent(request==EXPORT?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(request==EXPORT?"application/zip":"*/*");if(request==EXPORT)i.putExtra(Intent.EXTRA_TITLE,"SBR-workspace-"+System.currentTimeMillis()+".zip");startActivityForResult(i,request);}catch(Exception e){status.setText("เปิดตัวเลือกไฟล์ไม่ได้");}
  }
  private ArrayList<WorkspaceBackup.Item> items()throws Exception{
@@ -44,7 +44,7 @@ public final class WorkspaceBackupActivity extends Activity {
   result.add(new WorkspaceBackup.Item("model-metadata.json",metadata.toString().getBytes(StandardCharsets.UTF_8)));
   result.add(new WorkspaceBackup.Item("workspace-settings.json",new JSONObject().put("version",BuildConfig.VERSION_NAME).put("avatar",settings).put("panels",panels).toString().getBytes(StandardCharsets.UTF_8)));return result;
  }
- @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(busy||result!=RESULT_OK||data==null||data.getData()==null||(req!=EXPORT&&req!=VERIFY&&req!=RESTORE))return;if(req!=VERIFY&&!idle()){status.setText("หยุดเซสชันก่อนสำรอง");return;}Uri uri=data.getData();busy=true;cancelled=false;export.setEnabled(false);verify.setEnabled(false);restore.setEnabled(false);cancel.setEnabled(true);status.setText(req==EXPORT?"กำลังสำรองข้อมูล":req==RESTORE?"กำลังกู้คืน Workspace":"กำลังตรวจสอบ SHA-256");
+ @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(busy||result!=RESULT_OK||data==null||data.getData()==null||(req!=EXPORT&&req!=VERIFY&&req!=RESTORE))return;if(req!=VERIFY&&!idle()){status.setText("หยุดเซสชันก่อนสำรองหรือกู้คืน");return;}Uri uri=data.getData();busy=true;cancelled=false;export.setEnabled(false);verify.setEnabled(false);restore.setEnabled(false);cancel.setEnabled(true);status.setText(req==EXPORT?"กำลังสำรองข้อมูล":req==RESTORE?"กำลังกู้คืน Workspace":"กำลังตรวจสอบ SHA-256");
   worker.execute(()->{String message;try{
    if(req==EXPORT){ArrayList<WorkspaceBackup.Item> list=items();long size=WorkspaceBackup.estimate(list);try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();WorkspaceBackup.write(out,list,()->closed||cancelled||!idle());}
     message="สำรองแล้ว "+list.size()+" รายการ · "+(size/1048576)+" MiB ก่อนบีบอัด · กดตรวจสอบไฟล์สำรองอีกครั้ง";
@@ -53,6 +53,6 @@ public final class WorkspaceBackupActivity extends Activity {
   }catch(Exception e){message=cancelled?"ยกเลิกแล้ว · หากเป็นไฟล์ส่งออกอาจไม่สมบูรณ์":"ไม่สำเร็จ · ตรวจพื้นที่และไฟล์อีกครั้ง · อย่าใช้ไฟล์ที่ยังไม่ผ่านการตรวจ";}
   final String msg=message;runOnUiThread(()->{if(!closed){busy=false;export.setEnabled(true);verify.setEnabled(true);restore.setEnabled(true);cancel.setEnabled(false);status.setText(msg);}});});
  }
- @Override public void onBackPressed(){if(busy){new AlertDialog.Builder(this).setMessage("ยกเลิกงานสำรอง?").setNegativeButton("ทำต่อ",null).setPositiveButton("ยกเลิก",(d,n)->cancelled=true).show();return;}super.onBackPressed();}
+ @Override public void onBackPressed(){if(busy){new AlertDialog.Builder(this).setMessage("ยกเลิกงานปัจจุบัน?").setNegativeButton("ทำต่อ",null).setPositiveButton("ยกเลิก",(d,n)->cancelled=true).show();return;}super.onBackPressed();}
  @Override protected void onDestroy(){closed=true;cancelled=true;worker.shutdownNow();super.onDestroy();}
 }
