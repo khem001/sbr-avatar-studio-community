@@ -28,7 +28,7 @@ final class ModelLibraryView extends LinearLayout {
   LinearLayout header=column();header.setBackground(StudioStyle.shape(a,StudioLayout.WHITE,16,StudioLayout.LINE));header.setPadding(dp(14),dp(12),dp(14),dp(12));addView(header);
   stats=label("กำลังอ่านคลังในเครื่อง",13,false);header.addView(stats);
   LinearLayout tabBar=new LinearLayout(a);String[] names={"โมเดลทั้งหมด","โปรเจกต์","รายการโปรด"};for(int i=0;i<3;i++){final int n=i;tabs[i]=button(names[i],i==tab,()->{tab=n;prefs.edit().putInt("tab",n).apply();refreshTabs();redraw();});tabBar.addView(tabs[i],new LayoutParams(0,-2,1));}header.addView(tabBar);
-  LinearLayout shortcuts=new LinearLayout(a);shortcuts.addView(button("สร้างโปรเจกต์",true,actions::creator),new LayoutParams(0,-2,1));shortcuts.addView(button("นำเข้า Mesh",false,actions::requestMeshImport),new LayoutParams(0,-2,1));header.addView(shortcuts);
+  LinearLayout shortcuts=new LinearLayout(a);shortcuts.addView(button("สร้างโปรเจกต์",true,actions::creator),new LayoutParams(0,-2,1));shortcuts.addView(button("นำเข้า Mesh",false,actions::requestMeshImport),new LayoutParams(0,-2,1));shortcuts.addView(button("Replay",false,actions::replay),new LayoutParams(0,-2,1));LayoutParams shortcutSize=new LayoutParams(-1,-2);shortcutSize.topMargin=dp(12);header.addView(shortcuts,shortcutSize);
   search=new EditText(a);search.setSingleLine(true);search.setTextSize(14);search.setHint("ค้นหาชื่อโมเดลหรือชนิดไฟล์");header.addView(search);
   controls=new LinearLayout(a);filter=new Spinner(a);filter.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"ทั้งหมด","SBR Mesh","PNGTuber","SVG","รายการโปรด"}));controls.addView(filter,new LayoutParams(0,-2,1));
   sort=new Spinner(a);sort.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"ชื่อ A–Z","แก้ไขล่าสุด"}));controls.addView(sort,new LayoutParams(0,-2,1));Button mode=button(list?"Grid":"List",false,()->{});mode.setOnClickListener(v->{list=!list;prefs.edit().putBoolean("list",list).apply();mode.setText(list?"Grid":"List");redraw();});controls.addView(mode);header.addView(controls);
@@ -57,7 +57,7 @@ final class ModelLibraryView extends LinearLayout {
   }catch(Exception|OutOfMemoryError ignored){}
   activity.runOnUiThread(()->{if(closed){release(loaded);return;}items.addAll(loaded);projects.addAll(drafts);projects.sort(Comparator.comparingLong((Project x)->x.modified).reversed());ready=true;redraw();drawProjects();});
  }
- private void reflow(){body.removeAllViews();boolean wide=WorkspaceDesign.libraryOverview(width);body.setOrientation(wide?HORIZONTAL:VERTICAL);body.setGravity(Gravity.TOP);LayoutParams primary=wide?new LayoutParams(0,-2,1):new LayoutParams(-1,-2);body.addView(mainColumn,primary);LayoutParams side=wide?new LayoutParams(dp(WorkspaceDesign.overviewWidth(width)),-2):new LayoutParams(-1,-2);if(wide)side.leftMargin=dp(12);else side.topMargin=dp(8);body.addView(overview,side);}
+ private void reflow(){body.removeAllViews();body.setOrientation(VERTICAL);body.addView(mainColumn,new LayoutParams(-1,-2));}
  private void refreshTabs(){for(int i=0;i<tabs.length;i++)StudioStyle.button(tabs[i],i==tab);grid.setVisibility(tab==1?GONE:VISIBLE);projectList.setVisibility(tab==1?VISIBLE:GONE);filter.setVisibility(tab==0?VISIBLE:GONE);search.setHint(tab==1?"ค้นหาชื่อโปรเจกต์":"ค้นหาชื่อโมเดลหรือชนิดไฟล์");}
  private void drawOverview(){while(overview.getChildCount()>2)overview.removeViewAt(2);int favoriteCount=0;for(Item i:items)if(favorites.contains(i.id))favoriteCount++;overviewCounts.setText("โมเดลในคลัง  "+items.size()+"\nโปรเจกต์ที่อ่านได้  "+projects.size()+"\nรายการโปรด  "+favoriteCount);overview.addView(label("โปรเจกต์ล่าสุด",16,true));if(projects.isEmpty())overview.addView(label("ยังไม่มีโปรเจกต์ที่อ่านได้",12,false));for(int i=0;i<Math.min(4,projects.size());i++){Project project=projects.get(i);overview.addView(button(project.name+" · R"+project.revision,false,()->actions.openProject(project.id,project.rig)));}overview.addView(label("เครื่องมือด่วน",16,true));overview.addView(button("สร้าง / แก้ไขโปรเจกต์",true,actions::creator));overview.addView(button("นำเข้าไฟล์ Mesh",false,actions::requestMeshImport));overview.addView(button("Replay / Time-lapse",false,actions::replay));}
  private void drawProjects(){
@@ -70,7 +70,7 @@ final class ModelLibraryView extends LinearLayout {
 
  }
  private void redraw(){
-  if(closed||!ready)return;drawOverview();if(tab==1){stats.setText("โปรเจกต์ในเครื่อง · "+projects.size());drawProjects();return;}grid.removeAllViews();ArrayList<Item> visible=new ArrayList<>();
+  if(closed||!ready)return;if(tab==1){stats.setText("โปรเจกต์ในเครื่อง · "+projects.size());drawProjects();return;}grid.removeAllViews();ArrayList<Item> visible=new ArrayList<>();
   for(Item i:items)if((tab!=2||favorites.contains(i.id))&&LibraryQuery.includes(i.label,i.format,favorites.contains(i.id),tab==2?LibraryQuery.FAVORITES:filter.getSelectedItemPosition(),search.getText().toString()))visible.add(i);
   visible.sort(sort.getSelectedItemPosition()==1?Comparator.<Item>comparingLong(i->i.modified).reversed().thenComparing(i->i.label,String.CASE_INSENSITIVE_ORDER):Comparator.comparing(i->i.label,String.CASE_INSENSITIVE_ORDER));
   stats.setText("โมเดล "+items.size()+" · โปรเจกต์ที่อ่านได้ "+projects.size()+" · แสดง "+visible.size());
@@ -80,12 +80,12 @@ final class ModelLibraryView extends LinearLayout {
    if(index%cols==0){row=new LinearLayout(activity);row.setGravity(Gravity.TOP);grid.addView(row);}
    LinearLayout cell=column();cell.setPadding(dp(9),dp(9),dp(9),dp(9));boolean active=selected.equals(item.id);cell.setBackground(StudioStyle.shape(activity,active?StudioLayout.PALE:StudioLayout.WHITE,12,active?StudioLayout.PURPLE:StudioLayout.LINE));
    if(item.thumb!=null){ImageView iv=new ImageView(activity);iv.setImageBitmap(item.thumb);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);iv.setContentDescription(item.full?"ภาพเรนเดอร์โมเดลจริง":item.format.equals("SBR MESH")?"ภาพชิ้นส่วนจริง":"ภาพ PNG จริง");iv.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(iv,new LayoutParams(-1,dp(list?104:154)));cell.addView(label(item.full?"ภาพเรนเดอร์จริง · ท่ากลาง":item.format.equals("SBR MESH")?"ภาพชิ้นส่วน · ไม่ใช่ภาพเรนเดอร์":"ภาพสีหน้าปกติ",11,false));}
-   else{TextView placeholder=label(item.format+" · เปิด Studio เพื่อดูภาพ",13,false);placeholder.setGravity(Gravity.CENTER);placeholder.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(placeholder,new LayoutParams(-1,dp(list?104:154)));}
+   else{TextView placeholder=label(item.format+" · เปิด Studio เพื่อดูภาพ",13,false);placeholder.setGravity(Gravity.CENTER);placeholder.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(placeholder,new LayoutParams(-1,dp(64)));}
    cell.addView(label(item.label,15,true));cell.addView(label(item.format+(item.layers>=0?" · "+item.layers+" layers":"")+(active?" · เลือกแล้ว":""),12,false));
    cell.addView(label(item.modified>0?java.text.DateFormat.getDateTimeInstance().format(new Date(item.modified)):"โมเดลในตัวแอป",11,false));
    LinearLayout actionsRow=new LinearLayout(activity);Button select=button(active?"เปิด Studio":"เลือก",active,active?actions::studio:()->actions.select(item.id));actionsRow.addView(select,new LayoutParams(0,-2,1));Button star=button(favorites.contains(item.id)?"★":"☆",false,()->{if(!favorites.add(item.id))favorites.remove(item.id);prefs.edit().putStringSet("favorites",new HashSet<>(favorites)).apply();redraw();});star.setContentDescription("สลับรายการโปรด");actionsRow.addView(star,new LayoutParams(dp(48),-2));cell.addView(actionsRow);
    if(item.key!=null){Button render=button(item.full?"สร้างภาพย่อใหม่":"สร้างภาพย่อเต็มตัว",false,()->capture(item));render.setEnabled(!capturing);cell.addView(render);}
-   LayoutParams lp=new LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),dp(8));row.addView(cell,lp);index++;
+   LayoutParams lp=new LayoutParams(0,-2,1);lp.setMargins(dp(6),0,dp(6),dp(12));row.addView(cell,lp);index++;
   }
   if(row!=null&&index%cols!=0)for(int i=index%cols;i<cols;i++)row.addView(new View(activity),new LayoutParams(0,1,1));
  }

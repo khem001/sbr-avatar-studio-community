@@ -29,11 +29,8 @@ final class StudioInspector extends LinearLayout {
   properties=column();layers=column();addView(properties);addView(layers);layers.setVisibility(GONE);
   modelInfo=label("กำลังอ่านข้อมูลโมเดล",13,false);properties.addView(modelInfo);
   display=label("",13,true);properties.addView(display);
-  LinearLayout zoom=new LinearLayout(a);zoom.addView(button("−",false,()->changeZoom(-25)),new LayoutParams(0,-2,1));zoom.addView(button("100%",false,()->setZoom(100)),new LayoutParams(0,-2,1));zoom.addView(button("+",false,()->changeZoom(25)),new LayoutParams(0,-2,1));properties.addView(zoom);
-  LinearLayout frames=new LinearLayout(a);String[] frameNames={"เต็มตัว","ครึ่งตัว","ช่วงอก","ใบหน้า"};for(int i=0;i<4;i++){final int n=i;Button b=button(frameNames[i],false,()->{prefs.edit().putInt(key+"frame",StudioProperties.frame(n)).putInt(key+"zoom",100).putInt(key+"x",0).putInt(key+"y",0).apply();apply();});b.setTextSize(11);b.setPadding(0,0,0,0);frames.addView(b,new LayoutParams(0,-2,1));}properties.addView(frames);
-  properties.addView(button("คืนตำแหน่ง Preview",false,()->{prefs.edit().putInt(key+"x",0).putInt(key+"y",0).apply();apply();}));
   layerRows=column();layers.addView(layerRows);LinearLayout paging=new LinearLayout(a);paging.addView(button("ก่อนหน้า",false,()->{if(page>0){page--;drawLayers();}}),new LayoutParams(0,-2,1));paging.addView(button("ถัดไป",false,()->{if((page+1)*PAGE<layerData.size()){page++;drawLayers();}}),new LayoutParams(0,-2,1));layers.addView(paging);details=label("เลือกเลเยอร์เพื่อดูข้อมูล",13,false);layers.addView(details);if(ModelLibrary.custom(model)&&ModelLibrary.mesh(model))layers.addView(button("แก้ไขเลเยอร์ใน Model Editor",true,()->actions.edit(selection)));
-  addView(label("ประวัติภาพล่าสุด · ทุกโปรเจกต์",16,true));history=column();addView(history);history.addView(label("กำลังอ่านภาพที่บันทึกในเครื่อง",12,false));
+  history=column();history.setVisibility(GONE);Button historyToggle=button("ประวัติภาพล่าสุด +",false,()->{});historyToggle.setOnClickListener(v->{boolean open=history.getVisibility()!=VISIBLE;history.setVisibility(open?VISIBLE:GONE);historyToggle.setText(open?"ประวัติภาพล่าสุด −":"ประวัติภาพล่าสุด +");});addView(historyToggle);addView(history);history.addView(label("กำลังอ่านภาพที่บันทึกในเครื่อง",12,false));
   expressionRow=column();addView(expressionRow);syncDisplay();worker.execute(this::load);
  }
  private int dp(int n){return StudioStyle.dp(activity,n);}
