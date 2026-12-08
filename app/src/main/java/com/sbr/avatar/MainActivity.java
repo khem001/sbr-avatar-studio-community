@@ -91,13 +91,16 @@ public class MainActivity extends Activity {
         nav=wideRail?column():row();nav.setPadding(dp(8),dp(8),dp(8),dp(8));nav.setBackgroundColor(wideRail?StudioLayout.RAIL:WHITE);
         if(wideRail){railScroll=new ScrollView(this);railScroll.setFillViewport(true);railScroll.setBackgroundColor(StudioLayout.RAIL);railScroll.addView(nav,new ScrollView.LayoutParams(-1,-2));shell.addView(railScroll,new LinearLayout.LayoutParams(dp(StudioLayout.railWidth(railCollapsed)),-1));}
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);content=column();content.setPadding(dp(16),dp(8),dp(16),dp(16));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));shell.addView(scroll,wideRail?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1));
-        if(!wideRail)shell.addView(nav,new LinearLayout.LayoutParams(-1,-2));
+        if(!wideRail){
+            HorizontalScrollView mobileNav=new HorizontalScrollView(this);mobileNav.setFillViewport(true);mobileNav.setHorizontalScrollBarEnabled(false);
+            mobileNav.addView(nav,new HorizontalScrollView.LayoutParams(-2,-2));shell.addView(mobileNav,new LinearLayout.LayoutParams(-1,-2));
+        }
         setContentView(root);root.requestApplyInsets();showTab(tab);
     }
     private void showTab(int index){
         closeExpressionGallery();pendingExpression=-1;tab=Math.max(0,Math.min(index,3));if(inspector!=null){inspector.close();inspector=null;}if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();expressionButtons.clear();previewHost=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;stopBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
         renderNavigation();
-        if(tab==0){studioMode();if(prefs.getBoolean("studioStream",false))streamPage();else studio();}else if(tab==1)models();else if(tab==3)creator();else settings();
+        if(tab==0){if(prefs.getBoolean("studioStream",false))streamPage();else studio();}else if(tab==1)models();else if(tab==3)creator();else settings();
         if(content.getParent() instanceof ScrollView)((ScrollView)content.getParent()).scrollTo(0,0);
         updateStatus();
     }
@@ -109,8 +112,8 @@ public class MainActivity extends Activity {
             railToggle=button(railCollapsed?"»":"«  ยุบเมนู",false,()->{railCollapsed=!railCollapsed;prefs.edit().putBoolean("studioRailCollapsed",railCollapsed).apply();railScroll.setLayoutParams(new LinearLayout.LayoutParams(dp(StudioLayout.railWidth(railCollapsed)),-1));renderNavigation();if(catalog!=null)catalog.resize(workspaceWidth());});
             StudioStyle.darkButton(railToggle,false);railToggle.setContentDescription(railCollapsed?"ขยายเมนู":"ยุบเมนู");add(nav,railToggle,10);
         }
-        String[] names=wideRail?new String[]{"Studio","โมเดล / โปรเจกต์","Creator","Model Editor","Image Editor","Live Creator","Recording","Voice Studio","Connect","ตั้งค่า"}:new String[]{"Studio","โมเดล","Creator","ตั้งค่า"};
-        int[] ids=wideRail?new int[]{0,1,2,4,5,6,7,8,9,3}:new int[]{0,1,2,3};
+        String[] names={"Studio","Library","Creator","Stream","Connect","ตั้งค่า"};
+        int[] ids={0,1,2,7,9,3};
         for(int i=0;i<names.length;i++){
             final int kind=ids[i];boolean active=kind==0&&tab==0&&!prefs.getBoolean("studioStream",false)||kind==7&&tab==0&&prefs.getBoolean("studioStream",false)||kind==1&&tab==1||kind==2&&tab==3||kind==3&&tab==2;
             Button b=button(wideRail&&railCollapsed?"":names[i],active,()->navigate(kind));
@@ -119,7 +122,7 @@ public class MainActivity extends Activity {
             StudioNavIcon icon=new StudioNavIcon(kind,dp(22),color);
             if(wideRail&&!railCollapsed){b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);b.setCompoundDrawables(icon,null,null,null);b.setCompoundDrawablePadding(dp(8));}
             else{b.setCompoundDrawables(null,icon,null,null);b.setGravity(Gravity.CENTER);b.setPadding(0,dp(8),0,dp(4));}
-            LinearLayout.LayoutParams lp=wideRail?new LinearLayout.LayoutParams(-1,dp(48)):new LinearLayout.LayoutParams(0,dp(60),1);lp.setMargins(dp(2),0,dp(2),wideRail?dp(3):0);nav.addView(b,lp);
+            LinearLayout.LayoutParams lp=wideRail?new LinearLayout.LayoutParams(-1,dp(48)):new LinearLayout.LayoutParams(dp(Math.max(76,(getResources().getConfiguration().screenWidthDp-40)/6)),dp(64));lp.setMargins(dp(2),0,dp(2),wideRail?dp(6):0);nav.addView(b,lp);
         }
     }
     private void navigate(int kind){
@@ -144,15 +147,10 @@ public class MainActivity extends Activity {
         String id=selectedModel();openMeshEditor(ModelLibrary.custom(id)&&ModelLibrary.mesh(id)?id:null,target);
     }
     private String selectedModel(){String id=prefs.getString("model",ModelLibrary.MESH);return ModelLibrary.ids(this).contains(id)?id:ModelLibrary.DEFAULT;}
-    private void studioMode(){
-        LinearLayout mode=row();
-        for(int n=0;n<2;n++){final boolean stream=n==1;Button b=button(stream?"Recording":"Gaming / Discord",prefs.getBoolean("studioStream",false)==stream,()->{if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดตัวละครและเสียง AI ก่อนเปลี่ยนโหมด");return;}prefs.edit().putBoolean("studioStream",stream).apply();showTab(0);});LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(3),0,dp(3),0);mode.addView(b,p);}Button voice=button("Voice",false,this::openVoiceStudio);LinearLayout.LayoutParams vp=new LinearLayout.LayoutParams(0,-2,1);vp.setMargins(dp(3),0,dp(3),0);mode.addView(voice,vp);add(content,mode,12);
-    }
     private void studio(){
         studioWithOverlay=AvatarService.running;previewReleased=false;
         heading(content,"Studio Workspace","พื้นที่ทำงานตัวละคร · Preview และเครื่องมือสร้าง");
-        HorizontalScrollView toolScroll=new HorizontalScrollView(this);toolScroll.setHorizontalScrollBarEnabled(false);LinearLayout toolbar=row();toolScroll.addView(toolbar,new HorizontalScrollView.LayoutParams(-2,-2));
-        String[] toolsNames={"Preview","Edit ภาพ","Mesh","Rig","Physics","Live Creator"};Runnable[] toolActions={()->{if(previewHost!=null){previewHost.requestRectangleOnScreen(new android.graphics.Rect(0,0,previewHost.getWidth(),Math.min(previewHost.getHeight(),dp(320))),true);}},this::openImageCutout,()->openSelectedEditor(EditorWorkspace.Tab.MESH),()->openSelectedEditor(EditorWorkspace.Tab.RIG),()->openSelectedEditor(EditorWorkspace.Tab.PHYSICS),()->openHub(true)};for(int i=0;i<toolsNames.length;i++){Button b=button(toolsNames[i],i==0,toolActions[i]);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(48));lp.rightMargin=dp(5);toolbar.addView(b,lp);}add(content,toolScroll,12);
+        action(content,"เปิด Creator Workspace",false,()->showTab(3));
         LinearLayout stage=content,controls=content;
         if(StudioLayout.split(workspaceWidth())){LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);stage=column();controls=column();LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1.6f);left.rightMargin=dp(12);split.addView(stage,left);split.addView(controls,new LinearLayout.LayoutParams(0,-2,1));}
         LinearLayout scene=card(stage);LinearLayout top=row();modelTitle=text(ModelLibrary.label(selectedModel()),16,INK,true);top.addView(modelTitle,new LinearLayout.LayoutParams(0,-2,1));Button choose=button("เปลี่ยน",false,()->showTab(1));top.addView(choose);add(scene,top,10);
@@ -353,26 +351,34 @@ public class MainActivity extends Activity {
     }
     private void openVoiceStudio(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนจัดการโมเดลเสียง");return;}startActivityForResult(new Intent(this,VoiceStudioActivity.class),65);}
     private void creator(){
-        heading(content,"Creator Studio","สร้างและแก้โมเดลในเครื่อง · ใช้ ChatGPT ผ่าน Hub ที่จับคู่");
-        LinearLayout work=content,connection=content;
+        heading(content,"Creator Workspace","เลือกงานที่ต้องการทำ · ใช้โปรเจกต์และเครื่องมือเดิม");
+        LinearLayout work=content,live=content;
         if(StudioLayout.split(workspaceWidth())){
-            LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);work=column();connection=column();
-            LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1.4f);left.rightMargin=dp(12);split.addView(work,left);split.addView(connection,new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);work=column();live=column();
+            LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1.4f);left.rightMargin=dp(16);split.addView(work,left);split.addView(live,new LinearLayout.LayoutParams(0,-2,1));
         }
-        LinearLayout hub=card(connection);add(hub,text("SBR Connect Hub",17,INK,true),8);add(hub,text("จับคู่ผ่าน encrypted bootstrap · ตรวจ Health · รับคำสั่งเมื่อเปิด Connect และมีสิทธิ์",13,MUTED,false),8);
-        action(hub,"Connect Hub",true,this::openHub);
-        action(hub,"Live Creator Monitor",false,()->openHub(true));
-        action(hub,"นำเข้า .sbrmesh ที่ดาวน์โหลดจาก Hub",false,()->{if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนนำเข้า");return;}pickOwned(47);});
-        add(hub,text("นำเข้าไฟล์ .sbrmesh ที่มีอยู่จากเครื่อง · ตรวจความเข้ากันได้และยืนยันก่อนบันทึกสำเนาใหม่",12,MUTED,false),0);
-        LinearLayout ai=card(work);add(ai,text("01 · Image & Mask Creator",17,INK,true),8);add(ai,text("Polygon · นำเข้า PNG Mask · จัดเลเยอร์ · ใช้ ChatGPT ผ่าน Connect Hub เมื่อจับคู่แล้ว",13,MUTED,false),8);
-        action(ai,"Image & Mask Editor",true,this::openImageCutout);
-        action(ai,"Replay & Time-lapse MP4",false,this::openReplay);
-        add(ai,text("4 ขั้นตอน · บันทึกโปรเจกต์และกู้คืนเวอร์ชัน · ซูม 1–8×",12,MUTED,false),0);
-        LinearLayout build=card(work);add(build,text("02 · สร้างจากเลเยอร์ที่เตรียมไว้",17,INK,true),8);
-        add(build,text("นำเข้า PSD แบบ Raster หรือ ZIP ของ PNG โปร่งใสบนผืนภาพขนาดเดียวกัน ระบบจัดตำแหน่งและเลือก Grid อัตโนมัติ จากนั้นปรับ Rig และบันทึกเข้าคลัง",13,MUTED,false),8);
-        action(build,"นำเข้าเลเยอร์ / สร้าง Rig พื้นฐาน",true,()->openMeshEditor(null));
-        add(build,text("PSD จำกัด RGB 8-bit / RAW-RLE / Normal raster · แยกภาพด้วยมือใน Image & Mask Editor · ไม่โหลด AI เพิ่ม",12,MUTED,false),0);
-        String selected=selectedModel();if(ModelLibrary.mesh(selected)&&ModelLibrary.custom(selected)){LinearLayout edit=card(work);add(edit,text("03 · แก้ไขโมเดลที่เลือก",17,INK,true),8);add(edit,text(ModelLibrary.label(selected),13,MUTED,false),8);action(edit,"เปิด Model Editor",false,()->openMeshEditor(selected));}
+        LinearLayout image=card(work);
+        add(image,text("01 · Image Editor",18,INK,true),6);
+        add(image,text("แยกภาพและเตรียมเลเยอร์โปร่งใส · Polygon / Mask / Brush",14,MUTED,false),12);
+        action(image,"เปิด Image Editor",true,this::openImageCutout);
+        LinearLayout model=card(work);
+        add(model,text("02 · Model Editor",18,INK,true),6);
+        add(model,text("สร้างและแก้ Layers, Mesh, Rig, Physics และทดสอบการเคลื่อนไหว",14,MUTED,false),12);
+        String selected=selectedModel();
+        if(ModelLibrary.mesh(selected)&&ModelLibrary.custom(selected)){
+            add(model,text("โมเดลที่เลือก: "+ModelLibrary.label(selected),13,MUTED,false),8);
+            action(model,"แก้ไขโมเดลที่เลือก",true,()->openMeshEditor(selected));
+            action(model,"สร้างโปรเจกต์ใหม่ / นำเข้าเลเยอร์",false,()->openMeshEditor(null));
+        }else action(model,"สร้างโปรเจกต์ / นำเข้าเลเยอร์",true,()->openMeshEditor(null));
+        LinearLayout monitor=card(live);
+        add(monitor,text("03 · Live Creator",18,INK,true),6);
+        add(monitor,text("ดูคำสั่งและผลการทำงานจริงจาก ChatGPT",14,MUTED,false),12);
+        action(monitor,"เปิด Live Creator",true,()->openHub(true));
+        action(monitor,"Replay / ส่งออก Time-lapse",false,this::openReplay);
+        LinearLayout more=advanced(live,"ข้อมูลไฟล์และเครื่องมือเพิ่มเติม");
+        action(more,"นำเข้าไฟล์ .sbrmesh",false,()->{if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนนำเข้า");return;}pickOwned(47);});
+        add(more,text("PSD: Raster RGB 8-bit / RAW-RLE / Normal · ZIP: PNG โปร่งใสบนผืนภาพเดียวกัน · ไม่ดาวน์โหลด AI เพิ่ม",12,MUTED,false),8);
+        add(more,text("นำเข้าโมเดลเป็นสำเนาใหม่ผ่านการตรวจสอบและยืนยันสิทธิ์เดิม",12,MUTED,false),0);
     }
     private void openLibraryProject(String id,boolean rig){
         if(!ProjectSelection.valid(id)){toast("รหัสโปรเจกต์ไม่ถูกต้อง");return;}

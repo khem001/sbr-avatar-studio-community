@@ -5,6 +5,10 @@ public final class HubWakePolicyTest{
  static void check(boolean value){if(!value)throw new AssertionError();}
  public static void main(String[] args)throws Exception{
   check(HubWakePolicy.empty(false)==-1);check(HubWakePolicy.empty(true)==60);
+  check(HubWakePolicy.idleStatus(false,false).contains("กดรับคำสั่งเอง"));
+  check(HubWakePolicy.idleStatus(false,true).contains("ตรวจคิวสำรอง"));
+  check(HubWakePolicy.idleStatus(true,false).contains("FCM"));
+  check(HubWakePolicy.empty(false)==HubWakePolicy.WAIT); // manual mode never schedules idle polling
   check(HubWakePolicy.retry(1,false)==10);check(HubWakePolicy.retry(3,false)==30);check(HubWakePolicy.retry(4,false)==-1);check(HubWakePolicy.retry(4,true)==60);
   Map<String,String> data=new HashMap<>();data.put("protocol",HubWakePolicy.PROTOCOL);data.put("event","queue.changed");data.put("app_id","avatar");check(HubWakePolicy.wake(data));data.put("app_id","novelvault");check(!HubWakePolicy.wake(data));
   JSONObject health=new JSONObject();check(!HubWakePolicy.supported(health));health.put("avatar_push_protocol",HubWakePolicy.PROTOCOL);check(HubWakePolicy.supported(health));

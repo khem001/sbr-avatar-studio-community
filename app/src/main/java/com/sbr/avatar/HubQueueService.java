@@ -111,13 +111,14 @@ public final class HubQueueService extends Service {
      pushReady=true;
     }catch(Exception e){registeredToken="";if(!fallback)throw e;}
    }
-   if(!pushReady&&!fallback){end("Hub ยังไม่รองรับ FCM · เปิด Polling สำรองได้");return HubWakePolicy.WAIT;}
+   // A user-started session may drain on explicit wake even without FCM.
+   // An empty queue still waits indefinitely unless the user opts into fallback.
    if(!permitted())return HubWakePolicy.WAIT;
    if(!idle())return 15;
    HubQueueContract.Lease lease=HubQueueContract.lease(HubTransport.poll(credential,scope),id,System.currentTimeMillis()/1000,scope);
    if(!permitted())return HubWakePolicy.WAIT;
    if(lease==null){
-    failures=0;update(pushReady?"Connect รอสัญญาณ FCM":"Connect · Polling สำรอง");
+    failures=0;update(HubWakePolicy.idleStatus(pushReady,fallback));
     return HubWakePolicy.empty(credentials.fallbackPolling());
    }
    if(!idle())return 15;

@@ -15,6 +15,7 @@ final class HubWakePolicy {
   return HubQueueContract.pollBody(installation,scope).put("push_protocol",PROTOCOL).put("fcm_token",token);
  }
  static boolean registered(JSONObject reply,String installation){return PROTOCOL.equals(reply.optString("push_protocol"))&&installation.equals(reply.optString("installation_id"))&&"registered".equals(reply.optString("state"));}
+ static String idleStatus(boolean pushReady,boolean fallback){return pushReady?"Connect รอสัญญาณ FCM":fallback?"Connect · ตรวจคิวสำรอง":"Connect พร้อม · กดรับคำสั่งเอง";}
  static long empty(boolean fallback){return fallback?FALLBACK_SECONDS:WAIT;}
  static long retry(int failures,boolean fallback){return failures<=3?Math.min(60,10L*Math.max(1,failures)):empty(fallback);}
 }
