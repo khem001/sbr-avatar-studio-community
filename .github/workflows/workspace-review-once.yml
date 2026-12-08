@@ -1,0 +1,214 @@
+name: Unified Workspace one-time source QA
+on:
+  push:
+    branches: [feature/unified-workspace-phase1]
+    paths: ['.github/workflows/workspace-review-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: community-android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository_id == '1485858317' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SBR_COMMUNITY_CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android SDK
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          if [[ ! -d "$SDK/platforms/android-35" || ! -d "$SDK/build-tools/35.0.0" ]]; then
+            MANAGER="$(command -v sdkmanager || find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+            test -x "$MANAGER"
+            "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
+          test -f "$SDK/platforms/android-35/android.jar"
+          test -x "$SDK/build-tools/35.0.0/aapt2"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Verify public-source boundary
+        run: |
+          python3 tests/test_public_source.py
+          python3 tools/public_source.py --ref HEAD
+      - name: Guard retired source paths
+        run: node tools/check-retired-code.js
+      - name: Check SVG rig
+        run: |
+          node tests/rig.test.js
+          node tests/mesh.test.js
+          node tests/hub-compat.test.js
+          node tests/android-creator-pipeline.test.js
+      - name: WebGL draw smoke test
+        run: |
+          python3 -m venv /tmp/sbr-browser-qa
+          /tmp/sbr-browser-qa/bin/pip install --disable-pip-version-check websocket-client==1.8.0
+          /tmp/sbr-browser-qa/bin/python tests/mesh_browser.py
+      - name: Check PNG layer validation
+        run: |
+          mkdir -p /tmp/sbr-tests
+          javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PngLayer.java tests/PngLayerTest.java app/src/main/java/com/sbr/avatar/PngTuberPack.java tests/PngTuberPackTest.java app/src/main/java/com/sbr/avatar/PerformanceBudget.java tests/PerformanceBudgetTest.java app/src/main/java/com/sbr/avatar/RendererGate.java tests/RendererGateTest.java app/src/main/java/com/sbr/avatar/OverlayGeometry.java tests/OverlayGeometryTest.java app/src/main/java/com/sbr/avatar/StreamGeometry.java tests/StreamGeometryTest.java app/src/main/java/com/sbr/avatar/LipTracking.java tests/LipTrackingTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.PngLayerTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/MeshLimits.java tests/MeshLimitsTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.MeshLimitsTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/MeshRevision.java tests/MeshRevisionTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.MeshRevisionTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/IndexedMesh.java app/src/main/java/com/sbr/avatar/RigEditorMath.java tests/IndexedMeshTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.IndexedMeshTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ContourMesh.java tests/ContourMeshTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ContourMeshTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/MeshRefinement.java tests/MeshRefinementTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.MeshRefinementTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/AdaptiveAlphaMesh.java tests/AdaptiveAlphaMeshTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.AdaptiveAlphaMeshTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LayerOrganization.java tests/LayerOrganizationTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.LayerOrganizationTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/CustomParameters.java app/src/main/java/com/sbr/avatar/DeformerGraph.java tests/DeformerGraphTest.java tests/CustomParametersTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.DeformerGraphTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.CustomParametersTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/WarpCage.java tests/WarpCageTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.WarpCageTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/WarpControlEdit.java tests/WarpControlEditTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.WarpControlEditTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PhysicsGroups.java tests/PhysicsGroupsTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.PhysicsGroupsTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PhysicsResponse.java tests/PhysicsResponseTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.PhysicsResponseTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RendererMetrics.java tests/RendererMetricsTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.RendererMetricsTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/BenchmarkFixture.java tests/BenchmarkFixtureTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.BenchmarkFixtureTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.PngTuberPackTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.PerformanceBudgetTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/TrackingContinuity.java tests/TrackingContinuityTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.TrackingContinuityTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/FacePoseMath.java app/src/main/java/com/sbr/avatar/NeutralCalibration.java tests/FacePoseMathTest.java tests/NeutralCalibrationTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.FacePoseMathTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.NeutralCalibrationTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.RendererGateTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RendererHtml.java tests/RendererHtmlTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.RendererHtmlTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.OverlayGeometryTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.StreamGeometryTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.LipTrackingTest
+          javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RigEditorMath.java tests/RigEditorMathTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.RigEditorMathTest
+          javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PngLayer.java app/src/main/java/com/sbr/avatar/AlignedRigSource.java tests/AlignedRigSourceTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.AlignedRigSourceTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/AdvancedAlignedSource.java tests/AdvancedAlignedSourceTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.AdvancedAlignedSourceTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PsdRigSource.java tests/PsdRigSourceTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.PsdRigSourceTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/fixtures/com/sbr/avatar/BuildConfig.java app/src/main/java/com/sbr/avatar/HubBootstrap.java tests/HubBootstrapTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.HubBootstrapTest
+          mkdir -p /tmp/sbr-offline-tests
+          javac -d /tmp/sbr-offline-tests tests/fixtures/offline/com/sbr/avatar/BuildConfig.java app/src/main/java/com/sbr/avatar/HubBootstrap.java tests/HubOfflineTest.java
+          java -cp /tmp/sbr-offline-tests com.sbr.avatar.HubOfflineTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ImageMaskEngine.java tests/ImageMaskEngineTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ImageMaskEngineTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LegacyImageProjectV1.java tests/LegacyImageProjectV1Test.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.LegacyImageProjectV1Test
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/ImportedMaskTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ImportedMaskTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ImageViewport.java tests/ImageWorkflowTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ImageWorkflowTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/DiagnosticStore.java tests/DiagnosticStoreTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.DiagnosticStoreTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/CreatorProjectStore.java tests/CreatorProjectStoreTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.CreatorProjectStoreTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RigDraftArchive.java tests/RigDraftArchiveTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.RigDraftArchiveTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/KeyformHistory.java tests/KeyformHistoryTest.java tests/RigRecoveryTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.KeyformHistoryTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.RigRecoveryTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StudioLayout.java app/src/main/java/com/sbr/avatar/EditorWorkspace.java tests/EditorWorkspaceTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.EditorWorkspaceTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StudioLayout.java tests/StudioLayoutTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.StudioLayoutTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LibraryQuery.java tests/LibraryQueryTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.LibraryQueryTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ProjectSelection.java tests/ProjectSelectionTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ProjectSelectionTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ThumbnailKey.java tests/ThumbnailKeyTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ThumbnailKeyTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/WorkspaceDesign.java tests/WorkspaceDesignTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.WorkspaceDesignTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StudioProperties.java tests/StudioPropertiesTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.StudioPropertiesTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ReplayCopyGate.java tests/ReplayCopyGateTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ReplayCopyGateTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ExpressionPresets.java tests/ExpressionPresetsTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ExpressionPresetsTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LiveCreatorJournal.java tests/LiveCreatorJournalTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.LiveCreatorJournalTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LiveRevisionRef.java tests/LiveRevisionRefTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.LiveRevisionRefTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ReplayTimeline.java tests/ReplayTimelineTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.ReplayTimelineTest
+          javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/VoiceMath.java tests/VoiceMathTest.java app/src/main/java/com/sbr/avatar/VoicePack.java tests/VoicePackTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.VoiceMathTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.VoicePackTest
+          javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StreamAudioMath.java tests/StreamAudioMathTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.StreamAudioMathTest
+          javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StreamVoiceMath.java tests/StreamVoiceMathTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.StreamVoiceMathTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StreamCompletion.java tests/StreamCompletionTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.StreamCompletionTest
+      - name: Verify MeshPack import and export round trip
+        shell: bash
+        run: |
+          # Pinned JVM JSON implementation; Android platform JSON is exercised separately by device QA.
+          JSON_JAR=/tmp/sbr-json-20240303.jar
+          curl --fail --silent --show-error --location --retry 2 --max-time 60 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$JSON_JAR"
+          mkdir -p /tmp/sbr-contract
+          javac -cp "/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/MeshPack.java app/src/main/java/com/sbr/avatar/PairKeyform.java app/src/main/java/com/sbr/avatar/MeshImportReview.java tests/MeshRoundTripTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshRoundTripTest /tmp/sbr-contract
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/SmartRigPlanner.java tests/SmartRigPlannerTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.SmartRigPlannerTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/PhysicsGroupEdit.java tests/PhysicsGroupEditTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.PhysicsGroupEditTest
+          node tools/hub-compat.js /tmp/sbr-contract/roundtrip-v14.sbrmesh
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/HubLocalCommands.java app/src/main/java/com/sbr/avatar/HubDraftCommands.java app/src/main/java/com/sbr/avatar/HubCreatorAssist.java app/src/main/java/com/sbr/avatar/SmartRigPlanner.java app/src/main/java/com/sbr/avatar/PhysicsGroupEdit.java app/src/main/java/com/sbr/avatar/ModelQualityInspector.java app/src/main/java/com/sbr/avatar/KeyformSheet.java app/src/main/java/com/sbr/avatar/HubAssetInbox.java app/src/main/java/com/sbr/avatar/HubBrushMath.java app/src/main/java/com/sbr/avatar/HubCompositeMath.java app/src/main/java/com/sbr/avatar/RigKeyforms.java app/src/main/java/com/sbr/avatar/MeshSelection.java app/src/main/java/com/sbr/avatar/HubRigCommands.java app/src/main/java/com/sbr/avatar/MeshPrecision.java app/src/main/java/com/sbr/avatar/MeshTopology.java app/src/main/java/com/sbr/avatar/MeshPoseInspector.java app/src/main/java/com/sbr/avatar/RigMirror.java tests/RigMirrorTest.java tests/PairKeyformTest.java tests/MeshPoseInspectorTest.java tests/MeshTopologyTest.java tests/MeshPrecisionTest.java tests/MeshSelectionTest.java app/src/main/java/com/sbr/avatar/HubPreviewContract.java app/src/main/java/com/sbr/avatar/HubPublishPolicy.java app/src/main/java/com/sbr/avatar/HubReplayCache.java tests/HubReplayCacheTest.java tests/HubPublishPolicyTest.java tests/HubPreviewContractTest.java tests/HubRigCommandsTest.java tests/HubCompositeMathTest.java tests/HubLocalCommandsTest.java tests/HubDraftCommandsTest.java tests/HubAssetInboxTest.java tests/HubBrushMathTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubLocalCommandsTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubDraftCommandsTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubAssetInboxTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubBrushMathTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubCompositeMathTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubRigCommandsTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshSelectionTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshPrecisionTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshTopologyTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshPoseInspectorTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/ModelQualityInspector.java tests/ModelQualityInspectorTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.ModelQualityInspectorTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.PairKeyformTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.RigMirrorTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/KeyformSheet.java tests/KeyformSheetTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.KeyformSheetTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract tests/HubCreatorAssistTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubCreatorAssistTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/LiveCreatorReview.java tests/LiveCreatorReviewTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.LiveCreatorReviewTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract tests/CreatorWorkflowTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.CreatorWorkflowTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubPreviewContractTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubPublishPolicyTest
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubReplayCacheTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/HubQueueContract.java tests/HubQueueContractTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubQueueContractTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/HubWakePolicy.java tests/HubWakePolicyTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubWakePolicyTest
+      - name: Android lint
+        run: gradle --no-daemon :app:lintDebug
