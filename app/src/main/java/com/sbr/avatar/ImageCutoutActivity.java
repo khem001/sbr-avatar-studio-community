@@ -30,7 +30,7 @@ public final class ImageCutoutActivity extends Activity {
  private LinearLayout common;
  private CreatorProjectStore projectStore;private String projectId,projectName;private long projectRevision;
  private TextView projectStatus;private boolean restoring;
- private LinearLayout page,controls,workspace,canvasPane;private ScrollView toolsScroll;private CutView canvas;private TextView status,layerStatus,featherLabel;
+ private LinearLayout page,controls,workspace,canvasPane;private ScrollView toolsScroll;private WorkspacePanels workspacePanels;private CutView canvas;private TextView status,layerStatus,featherLabel;
  private Spinner kind;private CheckBox invert;private SeekBar feather;private Button cancel;private boolean showResult;
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private boolean idle(){if(busy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){status.setText("หยุด Studio หรืองานที่กำลังทำก่อน");return false;}return true;}
@@ -47,6 +47,8 @@ public final class ImageCutoutActivity extends Activity {
   work=new File(getCacheDir(),"cutout-"+UUID.randomUUID());if(!work.mkdir()){finish();return;}
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(StudioLayout.BG);
   label(root,"Image & Mask Editor",24).setTypeface(Typeface.DEFAULT,Typeface.BOLD);status=label(root,"เลือกภาพต้นฉบับ",15);
+  workspacePanels=new WorkspacePanels(this,"image");
+  Button workspaceButton=btn(root,"Workspace · แผงเครื่องมือ",()->workspacePanels.show(false,()->layoutWorkspace(getResources().getConfiguration())));
   workspace=new LinearLayout(this);root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
   canvasPane=new LinearLayout(this);canvasPane.setOrientation(LinearLayout.VERTICAL);canvasPane.setPadding(dp(4),dp(4),dp(4),dp(4));canvasPane.setBackground(StudioStyle.shape(this,StudioLayout.RAIL,12,0));workspace.addView(canvasPane);
   canvas=new CutView();canvasPane.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));
@@ -95,6 +97,7 @@ public final class ImageCutoutActivity extends Activity {
   btn(output,"ลบเลเยอร์ที่เลือก",this::deleteLayer);
   layerStatus=label(output,"ยังไม่มีเลเยอร์",13);
   btn(output,"ตรวจชุดเลเยอร์",this::prepareZip);
+  StudioStyle.button(btn(output,"เปิดชุดเลเยอร์ใน Model Editor",this::openModelEditor),true);
   btn(output,"ส่งออกไฟล์",()->new AlertDialog.Builder(this).setTitle("รูปแบบไฟล์").setItems(new String[]{"ZIP ชุดเลเยอร์ที่ตรวจแล้ว","PNG ผลลัพธ์","PNG Mask"},(d,n)->{if(!idle())return;if(n==0){if(readyZip==null||!readyZip.isFile()){status.setText("ตรวจชุดเลเยอร์ก่อน");return;}createFile(ZIP,"application/zip","SBR-aligned-layers.zip");}else if(n==1)exportRequest(PNG,inpaintResult?"inpainted.png":"cutout.png");else exportRequest(MASK,inpaintResult?"inpaint-hole-mask.png":"mask.png");}).setNegativeButton("ปิด",null).show());
   label(output,"ต้องมี body / face / eyeL / eyeR / mouth · บันทึกโปรเจกต์เพื่อกลับมาทำต่อ · ส่งออก ZIP เมื่อพร้อมทำ Rig",13);
   stageSelector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){showStage(i);}});showStage(0);
@@ -103,7 +106,7 @@ public final class ImageCutoutActivity extends Activity {
   String requested=getIntent().getStringExtra("project_id");if(requested!=null){if(ProjectSelection.valid(requested))chooseRevision(requested);else status.setText("รหัสโปรเจกต์ไม่ถูกต้อง");}
  }
  private void layoutWorkspace(android.content.res.Configuration c){
-  if(workspace!=null)EditorLayoutViews.image(c,workspace,canvasPane,toolsScroll);
+  if(workspace!=null)EditorLayoutViews.image(c,workspace,canvasPane,toolsScroll,workspacePanels);
  }
  @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);if(canvas!=null){canvas.tap=false;canvas.multi=true;canvas.dragging=false;}layoutWorkspace(c);}
  private void updateProjectLabel(){projectStatus.setText(projectId==null?"โปรเจกต์: ยังไม่ได้บันทึก":"โปรเจกต์: "+projectName+" · เวอร์ชันที่เปิด "+projectRevision+" (บันทึกอีกครั้งเพื่อเก็บการเปลี่ยนแปลง)");}
@@ -272,6 +275,20 @@ public final class ImageCutoutActivity extends Activity {
   }finally{temp.delete();}
  });}
  private void deleteLayer(){String k=AlignedRigSource.ORDER[kind.getSelectedItemPosition()];if(!new File(work,k+".png").isFile()){status.setText("ยังไม่มี "+k);return;}new AlertDialog.Builder(this).setTitle("ลบ "+k+" จากชุดชั่วคราว?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->job(DiagnosticLog.Event.LAYER_DELETE,"กำลังลบ",()->{Files.deleteIfExists(new File(work,k+".png").toPath());runOnUiThread(()->readyZip=null);return "ลบแล้ว";})).show();}
+ private void openModelEditor(){
+  if(!idle()||readyZip==null||!readyZip.isFile()){status.setText("ตรวจชุดเลเยอร์ก่อนเปิด Model Editor");return;}
+  new AlertDialog.Builder(this).setTitle("เปิดชุดเลเยอร์ใน Model Editor?").setMessage("สร้าง Draft ใหม่จากชุดที่ตรวจแล้ว · ภาพต้นฉบับยังอยู่ใน Image Editor · บันทึกโปรเจกต์หากต้องการเก็บระยะยาว").setNegativeButton("ยกเลิก",null).setPositiveButton("เปิด",(d,n)->{
+   if(!idle()||readyZip==null||!readyZip.isFile())return;
+   final File sourceZip=readyZip;job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังส่งชุดเลเยอร์ภายในเครื่อง",()->{
+    File target=new File(getCacheDir(),"creator-aligned-handoff.zip"),temp=new File(getCacheDir(),"creator-aligned-handoff.tmp");
+    try{if(sourceZip.length()<=0||sourceZip.length()>AlignedRigSource.MAX_TOTAL+1048576L)throw new IOException("ชุดเลเยอร์เกินขนาด");
+     Files.copy(sourceZip.toPath(),temp.toPath(),StandardCopyOption.REPLACE_EXISTING);check();Files.move(temp.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+     runOnUiThread(()->{if(closed||cancelled||isFinishing()){target.delete();return;}try{startActivity(new Intent(this,MeshEditorActivity.class).putExtra("local_aligned_handoff",true));}catch(Exception e){target.delete();status.setText("เปิด Model Editor ไม่สำเร็จ");}});
+     return "ส่งชุดเลเยอร์ไป Model Editor แล้ว";
+    }finally{temp.delete();}
+   });
+  }).show();
+ }
  private void prepareZip(){readyZip=null;job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจชุดเลเยอร์ด้วย Creator",()->{
   for(String k:AlignedRigSource.REQUIRED)if(!new File(work,k+".png").isFile())throw new IOException("ขาด "+k);
   File zip=new File(work,"aligned.zip");boolean ready=false;

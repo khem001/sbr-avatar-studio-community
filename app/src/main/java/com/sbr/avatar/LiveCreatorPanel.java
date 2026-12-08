@@ -23,6 +23,7 @@ final class LiveCreatorPanel extends LinearLayout {
 
   LinearLayout footer=new LinearLayout(c);footer.setOrientation(VERTICAL);body.addView(footer);
   Button settingsButton=new Button(c);settingsButton.setText("ตั้งค่า Connect");StudioStyle.darkButton(settingsButton,false);settingsButton.setOnClickListener(v->settings.run());footer.addView(settingsButton);
+  Button receiveButton=new Button(c);receiveButton.setText("รับคำสั่งตอนนี้");StudioStyle.darkButton(receiveButton,false);receiveButton.setOnClickListener(v->{if(HubQueueService.running)HubQueueService.signal();else settings.run();});footer.addView(receiveButton);
   Button replayButton=new Button(c);replayButton.setText("Replay / Time-lapse");StudioStyle.darkButton(replayButton,false);replayButton.setOnClickListener(v->replay.run());footer.addView(replayButton);
   Button stopButton=new Button(c);stopButton.setText("หยุด Connect");StudioStyle.dangerButton(stopButton);stopButton.setOnClickListener(v->stop.run());footer.addView(stopButton);body.addView(history,new LayoutParams(-1,-2));
  }

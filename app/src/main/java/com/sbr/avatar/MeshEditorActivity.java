@@ -20,7 +20,7 @@ public final class MeshEditorActivity extends Activity {
  private final ArrayList<Bitmap> textures=new ArrayList<>();
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
- private LinearLayout workspaceBody,inspector,sectionHost,keyformControls,layerPane;private ListView layerList;private TextView layerCount;private Button layerToggle;private boolean layerPaneHidden;private final ArrayList<Integer> layerRows=new ArrayList<>();private ArrayAdapter<String> layerAdapter;
+ private LinearLayout workspaceBody,inspector,sectionHost,keyformControls,layerPane;private ListView layerList;private TextView layerCount;private WorkspacePanels workspacePanels;private final ArrayList<Integer> layerRows=new ArrayList<>();private ArrayAdapter<String> layerAdapter;
  private ScrollView toolsScroll;private HorizontalScrollView tabsScroll;
  private Stage stage;private TextView status;private Spinner param,endpoint;private String endpointAxis="";
  private EditorWorkspace.Tab activeTab=EditorWorkspace.Tab.LAYERS;
@@ -68,11 +68,12 @@ public final class MeshEditorActivity extends Activity {
   keyformControls=new LinearLayout(this);keyformControls.setOrientation(LinearLayout.VERTICAL);inspector.addView(keyformControls,new LinearLayout.LayoutParams(-1,-2));
   toolsScroll=new ScrollView(this);toolsScroll.setFillViewport(true);inspector.addView(toolsScroll,new LinearLayout.LayoutParams(-1,0,1));
   sectionHost=new LinearLayout(this);sectionHost.setOrientation(LinearLayout.VERTICAL);toolsScroll.addView(sectionHost,new ScrollView.LayoutParams(-1,-2));
-  layerToggle=btn("ซ่อน Layers",()->{layerPaneHidden=!layerPaneHidden;stage.cancelDrag();applyWorkspaceLayout(getResources().getConfiguration());});
-  root.addView(layerToggle,2,new LinearLayout.LayoutParams(-1,-2));
+  workspacePanels=new WorkspacePanels(this,"model");
+  Button workspaceButton=btn("Workspace · แผงเครื่องมือ",()->workspacePanels.show(true,()->{stage.cancelDrag();applyWorkspaceLayout(getResources().getConfiguration());}));
+  root.addView(workspaceButton,2,new LinearLayout.LayoutParams(-1,-2));
   applyWorkspaceLayout(getResources().getConfiguration());
   LinearLayout bottom=new LinearLayout(this);Button back=btn("กลับ",this::leave);LinearLayout.LayoutParams backSize=new LinearLayout.LayoutParams(0,-2,1);backSize.rightMargin=dp(10);bottom.addView(back,backSize);Button saveModel=btn("บันทึกเป็นโมเดล",this::saveDialog);StudioStyle.button(saveModel,true);bottom.addView(saveModel,new LinearLayout.LayoutParams(0,-2,1));root.addView(bottom);setContentView(root);
-  sourceId=getIntent().getStringExtra("model");String targetTab=getIntent().getStringExtra("editor_tab");if(targetTab!=null)try{activeTab=EditorWorkspace.Tab.valueOf(targetTab);}catch(IllegalArgumentException ignored){}rebuild();worker.execute(()->{try{drafts.cleanup();}catch(Exception ignored){}});if(sourceId!=null)loadExisting();else{String requested=getIntent().getStringExtra("project_id");if(requested!=null){if(ProjectSelection.valid(requested))chooseDraftRevision(requested);else msg("รหัสโปรเจกต์ไม่ถูกต้อง");}}
+  sourceId=getIntent().getStringExtra("model");String targetTab=getIntent().getStringExtra("editor_tab");if(targetTab!=null)try{activeTab=EditorWorkspace.Tab.valueOf(targetTab);}catch(IllegalArgumentException ignored){}rebuild();worker.execute(()->{try{drafts.cleanup();}catch(Exception ignored){}});if(sourceId!=null)loadExisting();else if(getIntent().getBooleanExtra("local_aligned_handoff",false)){File handoff=new File(getCacheDir(),"creator-aligned-handoff.zip");if(handoff.isFile())importAligned(Uri.fromFile(handoff),false,handoff);else msg("ไม่พบชุดเลเยอร์ · กลับไปตรวจชุดใน Image Editor อีกครั้ง");}else{String requested=getIntent().getStringExtra("project_id");if(requested!=null){if(ProjectSelection.valid(requested))chooseDraftRevision(requested);else msg("รหัสโปรเจกต์ไม่ถูกต้อง");}}
  }
  private void loadExisting(){
   busy=true;status.setText("กำลังเปิดโมเดล");
@@ -102,7 +103,7 @@ public final class MeshEditorActivity extends Activity {
   }catch(Exception e){problem(e);}
  }
  private void applyWorkspaceLayout(android.content.res.Configuration c){
-  if(workspaceBody!=null)EditorLayoutViews.mesh(c,workspaceBody,layerPane,layerToggle,stage,inspector,layerPaneHidden);
+  if(workspaceBody!=null)EditorLayoutViews.mesh(c,workspaceBody,layerPane,stage,inspector,workspacePanels);
  }
  @Override public void onConfigurationChanged(android.content.res.Configuration c){
   super.onConfigurationChanged(c);
@@ -746,7 +747,8 @@ public final class MeshEditorActivity extends Activity {
    });
   });
  }
- private void importAligned(Uri uri,boolean psd){if(busy||!layers.isEmpty())return;busy=true;status.setText("กำลังจัดเลเยอร์และตาข่าย");worker.execute(()->{ArrayList<JSONObject> a=new ArrayList<>();ArrayList<Bitmap> b=new ArrayList<>();String error=null;try{if(psd)PsdRigImport.prepare(getContentResolver().openInputStream(uri),a,b);else AlignedRigImport.prepare(getContentResolver().openInputStream(uri),a,b);}catch(Exception e){error=e.getMessage()==null?"จัดเลเยอร์ไม่สำเร็จ":e.getMessage();}catch(OutOfMemoryError e){error="หน่วยความจำไม่พอ · ลดขนาดภาพแล้วลองใหม่";}final String err=error;runOnUiThread(()->{busy=false;if(closed||err!=null){for(Bitmap image:b)image.recycle();if(!closed){rebuild();msg(err);}return;}layers.addAll(a);textures.addAll(b);sequence=layers.size()+1;selected=0;history.clear();dirty=true;draftDirty=true;rebuild();msg("จัดตาข่ายแล้ว · ตรวจตำแหน่งและบันทึกเป็นโมเดลใหม่");});});}
+ private void importAligned(Uri uri,boolean psd){importAligned(uri,psd,null);}
+ private void importAligned(Uri uri,boolean psd,File consumed){if(busy||!layers.isEmpty())return;busy=true;status.setText("กำลังจัดเลเยอร์และตาข่าย");worker.execute(()->{ArrayList<JSONObject> a=new ArrayList<>();ArrayList<Bitmap> b=new ArrayList<>();String error=null;try{if(psd)PsdRigImport.prepare(getContentResolver().openInputStream(uri),a,b);else AlignedRigImport.prepare(consumed==null?getContentResolver().openInputStream(uri):new FileInputStream(consumed),a,b);}catch(Exception e){error=e.getMessage()==null?"จัดเลเยอร์ไม่สำเร็จ":e.getMessage();}catch(OutOfMemoryError e){error="หน่วยความจำไม่พอ · ลดขนาดภาพแล้วลองใหม่";}final String err=error;if(consumed!=null)consumed.delete();runOnUiThread(()->{busy=false;if(closed||err!=null){for(Bitmap image:b)image.recycle();if(!closed){rebuild();msg(err);}return;}layers.addAll(a);textures.addAll(b);sequence=layers.size()+1;selected=0;history.clear();dirty=true;draftDirty=true;rebuild();msg("จัดตาข่ายแล้ว · ตรวจตำแหน่งและบันทึกเป็นโมเดลใหม่");});});}
  @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req==74){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAdvancedAligned(data.getData());return;}if(req==73){if(res==RESULT_OK&&data!=null)importBatch(data);return;}if(req==71||req==72){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAligned(data.getData(),req==72);return;}if(req!=70||res!=RESULT_OK||data==null||data.getData()==null||importKind==null)return;
   final Uri uri=data.getData();final String kind=importKind;final ArrayList<String> existing=new ArrayList<>();for(JSONObject l:layers)existing.add(l.optString("png"));final int importVersion=meshVersion;busy=true;
   worker.execute(()->{Bitmap b=null;String png=null,error=null;try{PngLayer.Budget budget=new PngLayer.Budget(MeshLimits.layers(importVersion));for(String old:existing)budget.accept(old);png=budget.accept(PngLayer.PREFIX+java.util.Base64.getEncoder().encodeToString(read(getContentResolver().openInputStream(uri))));b=bitmap(png);}catch(OutOfMemoryError e){error="RAM ไม่พอ";}catch(Exception e){error=e.getMessage()==null?"นำเข้าภาพไม่ได้":e.getMessage();}

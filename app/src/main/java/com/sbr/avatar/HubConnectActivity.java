@@ -65,6 +65,7 @@ public final class HubConnectActivity extends Activity {
   health=btn("ตรวจสอบสถานะ Hub (Health)",this::checkHealth);
   fallbackSwitch=new Switch(this);fallbackSwitch.setText("ตรวจคิวสำรองทุก 60 วินาที (เลือกเปิดได้)");fallbackSwitch.setMinHeight(dp(48));fallbackSwitch.setChecked(credentials.fallbackPolling());page.addView(fallbackSwitch);
   fallbackSwitch.setOnCheckedChangeListener((v,checked)->{credentials.fallbackPolling(checked);HubQueueService.signal();refresh();});
+  label("หน้าจอ Connect ป้องกันการบันทึกภาพเพื่อรักษาข้อมูลจับคู่ · วิดีโอบันทึกหน้าจออาจแสดงเป็นสีดำ",13);
   label("ปกติไม่ตรวจคิวตามเวลาเมื่อคิวว่าง · FCM ต้องตั้งค่าฝั่ง Hub และเปิดใน APK · หากยังไม่พร้อม ใช้ปุ่มรับคำสั่งเอง",13);
   forget=btn("ลืมการจับคู่ในแอป",this::forgetDialog);
   page=advancedCard;
