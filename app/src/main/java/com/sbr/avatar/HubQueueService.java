@@ -109,7 +109,10 @@ public final class HubQueueService extends Service {
       registeredToken=token;registeredScope=scope;
      }
      pushReady=true;
-    }catch(Exception e){registeredToken="";if(!fallback)throw e;}
+    }catch(Exception e){registeredToken="";String error=e.getMessage();
+     // A push failure must not block an explicit queue wake. Authentication failures remain terminal.
+     if("Hub HTTP 401".equals(error)||"Hub HTTP 403".equals(error))throw e;
+    }
    }
    // A user-started session may drain on explicit wake even without FCM.
    // An empty queue still waits indefinitely unless the user opts into fallback.

@@ -15,7 +15,8 @@ final class WorkspacePanels {
   CheckBox tools=new CheckBox(owner);tools.setText("ซ่อนแผงเครื่องมือ / Properties");tools.setChecked(hideTools);form.addView(tools);
   label(form,"ขนาดแผงเครื่องมือ");Spinner right=choices();right.setSelection(toolsMode);form.addView(right);
   label(form,"เลือกขนาดให้เหมาะกับจอ · เปิดแผงกลับได้จากปุ่ม Workspace · แนวตั้งใช้สัดส่วน Canvas");
-  new AlertDialog.Builder(owner).setTitle("พื้นที่ทำงาน").setView(form).setNegativeButton("ยกเลิก",null)
+  ScrollView scroll=new ScrollView(owner);scroll.setFillViewport(true);scroll.addView(form);
+  new AlertDialog.Builder(owner).setTitle("พื้นที่ทำงาน").setView(scroll).setNegativeButton("ยกเลิก",null)
    .setNeutralButton("คืนค่า",(d,n)->{layerMode=toolsMode=1;hideLayers=hideTools=false;save();apply.run();})
    .setPositiveButton("ใช้ค่า",(d,n)->{if(layerOptions){hideLayers=layers.isChecked();layerMode=left.getSelectedItemPosition();}hideTools=tools.isChecked();toolsMode=right.getSelectedItemPosition();save();apply.run();}).show();
  }

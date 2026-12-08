@@ -24,7 +24,9 @@ final class LiveCreatorShell extends LinearLayout {
  void layout(Configuration c){
   boolean wide=WorkspaceDesign.monitorWide(c.screenWidthDp,c.screenHeightDp);body.setOrientation(wide?HORIZONTAL:VERTICAL);
   compactTools.setVisibility(wide||workspacePanels.hideTools?GONE:VISIBLE);StudioStyle.darkButton(layerButton,showLayers);StudioStyle.darkButton(reviewButton,!showLayers);
-  boolean left=wide?!workspacePanels.hideLayers:!workspacePanels.hideTools&&showLayers;
+  if(!wide&&workspacePanels.hideLayers)showLayers=false;
+  layerButton.setEnabled(!workspacePanels.hideLayers);
+  boolean left=wide?!workspacePanels.hideLayers:!workspacePanels.hideTools&&showLayers&&!workspacePanels.hideLayers;
   boolean right=wide?!workspacePanels.hideTools:!workspacePanels.hideTools&&!showLayers;
   View layers=revision.layers();layers.setVisibility(left?VISIBLE:GONE);panel.setVisibility(right?VISIBLE:GONE);
   int leftWidth=EditorWorkspace.layerWidth(c.screenWidthDp,workspacePanels.layerMode);
@@ -32,7 +34,7 @@ final class LiveCreatorShell extends LinearLayout {
   // Keep the renderer attached while adjusting sizes; compact Layers appears beneath Canvas.
   if(!wide&&body.indexOfChild(canvas)!=0){body.removeView(layers);body.addView(layers,1);}
   if(wide&&body.indexOfChild(layers)!=0){body.removeView(layers);body.addView(layers,0);}
-  LayoutParams size=wide?new LayoutParams(0,-1,1):new LayoutParams(-1,0,EditorWorkspace.compactCanvasWeight(workspacePanels.toolsMode));if(right){if(wide)size.rightMargin=dp(8);else size.bottomMargin=dp(8);}canvas.setLayoutParams(size);
+  LayoutParams size=wide?new LayoutParams(0,-1,1):new LayoutParams(-1,0,EditorWorkspace.compactCanvasWeight(workspacePanels.toolsMode));if(right){if(wide)size.rightMargin=dp(8);else size.bottomMargin=dp(8);}else if(!wide&&left)size.bottomMargin=dp(8);canvas.setLayoutParams(size);
   panel.setLayoutParams(wide?new LayoutParams(dp(EditorWorkspace.propertyWidth(c.screenWidthDp,workspacePanels.toolsMode,left,leftWidth)),-1):new LayoutParams(-1,0,1));
  }
 }

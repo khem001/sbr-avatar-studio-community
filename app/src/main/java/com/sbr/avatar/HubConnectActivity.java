@@ -96,7 +96,7 @@ public final class HubConnectActivity extends Activity {
   String state=paired?"มีข้อมูลจับคู่ในเครื่อง":"ยังไม่ได้จับคู่";
   if(!paired&&fresh)state="รอนำเข้าไฟล์ตอบกลับจาก Hub";
   if(!notice.isEmpty())state+="\n"+notice;changed(status,state);
-  changed(permissionState,paired?(creator?"สิทธิ์ในแอป: สร้างและแก้ไข Draft":allowed?"สิทธิ์ในแอป: อ่านข้อมูล":"สิทธิ์ในแอป: ยังไม่ได้อนุญาต"):"ต้องจับคู่ก่อนอนุญาตสิทธิ์");
+  changed(permissionState,paired?(creator?"สิทธิ์ในแอป: สร้างและแก้ไข Draft"+(credentials.publishGranted()?" · เพิ่มโมเดลเข้าคลังได้":""):allowed?"สิทธิ์ในแอป: อ่านข้อมูล":"สิทธิ์ในแอป: ยังไม่ได้อนุญาต"):"ต้องจับคู่ก่อนอนุญาตสิทธิ์");
   changed(deliveryState,!BuildConfig.FIREBASE_ENABLED?"รับคำสั่งด้วยตนเอง · APK นี้ยังไม่เปิด FCM":"FCM: ตรวจสอบจากสถานะ Connect และ Hub");
   changed(queueState,HubQueueService.status);
   changed(pairingHint,fresh?"1. เปิด Hub และนำเข้าไฟล์คำขอ\n2. บันทึกไฟล์ตอบกลับที่เข้ารหัส แล้วนำเข้าที่นี่":"เริ่มสร้างไฟล์คำขอจับคู่ แล้วเปิด Hub เพื่อยืนยันอุปกรณ์");
