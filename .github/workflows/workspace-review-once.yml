@@ -1,4 +1,4 @@
-name: V4.9.1 UI and simplified settings source QA
+name: V4.9.1 UI and settings compile fix QA
 on:
   push:
     branches: [feature/unified-workspace-phase1]
