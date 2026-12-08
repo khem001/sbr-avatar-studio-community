@@ -1,4 +1,4 @@
-name: Unified Workspace and backup source QA
+name: Unified Workspace RC1 source QA
 on:
   push:
     branches: [feature/unified-workspace-phase1]

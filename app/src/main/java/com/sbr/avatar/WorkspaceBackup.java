@@ -14,7 +14,7 @@ final class WorkspaceBackup {
  static final String MANIFEST="SBR-BACKUP-SHA256.txt", HEADER="SBR-WORKSPACE-BACKUP/1\n";
  static boolean allowed(String n){
   return n!=null&&(n.equals("workspace-settings.json")||n.equals("model-metadata.json")||
-   n.matches("models/(?!\\.)[\\p{L}\\p{N}_ .()-]{1,90}\\.(svg|pngt|sbrmesh)")||
+   n.matches("models/(?!\\.)[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(svg|pngt|sbrmesh)")||
    n.matches("(creator-projects-v1|rig-drafts-v1)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/((r|recovery)-[1-9][0-9]{0,17}\\.zip|visual-[1-9][0-9]{0,17}\\.png)"));
  }
  static final class Item {

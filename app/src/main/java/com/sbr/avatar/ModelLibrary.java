@@ -29,7 +29,7 @@ final class ModelLibrary {
     private static String asset(Context c,String name)throws IOException{return read(c.getAssets().open(name),ASSET_MAX);}
     private static File dir(Context c){File f=new File(c.getFilesDir(),"models");f.mkdirs();return f;}
     static List<String> ids(Context c){
-        List<String> out=new ArrayList<>(Arrays.asList(MESH,SORA,REN,DEFAULT,VIOLET,BLUE));File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh)"));
+        List<String> out=new ArrayList<>(Arrays.asList(MESH,SORA,REN,DEFAULT,VIOLET,BLUE));File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh)"));
         if(files!=null){Arrays.sort(files,Comparator.comparing(File::getName));for(File f:files)if(f.isFile()&&!rights(c,f.getName()).isEmpty())out.add(f.getName());}return out;
     }
     static String rights(Context c,String id){return c.getSharedPreferences("assetRights",0).getString(id,"");}
@@ -46,14 +46,14 @@ final class ModelLibrary {
     static boolean pngt(String id){return id!=null&&id.endsWith(".pngt");}
     static boolean custom(String id){return id!=null&&!id.startsWith("builtin:");}
     private static File modelFile(Context c,String id)throws IOException{
-        if(!custom(id)||!id.matches("[\\p{L}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh)")||id.startsWith("."))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");
+        if(!custom(id)||!id.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh)")||id.startsWith("."))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");
         File f=new File(dir(c),id);if(!f.getCanonicalFile().getParentFile().equals(dir(c).getCanonicalFile()))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");return f;
     }
     static boolean delete(Context c,String id)throws IOException{boolean ok=modelFile(c,id).delete();if(ok){c.getSharedPreferences("assetRights",0).edit().remove(id).apply();c.getSharedPreferences("meshRevisions",0).edit().remove(id).apply();}return ok;}
     private static String fileName(Context c,Uri uri){
         String name="Avatar";
         try(Cursor q=c.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(q!=null&&q.moveToFirst()&&q.getString(0)!=null)name=q.getString(0);}catch(Exception ignored){}
-        name=name.replaceFirst("(?i)\\.(svg|zip|pngt|sbrmesh)$","").replaceAll("[^\\p{L}\\p{N}_ ()-]","_").trim();if(name.isEmpty())name="Avatar";return name.substring(0,Math.min(65,name.length()));
+        name=name.replaceFirst("(?i)\\.(svg|zip|pngt|sbrmesh)$","").replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(name.isEmpty())name="Avatar";return name.substring(0,Math.min(65,name.length()));
     }
     static String importModel(Context c,Uri uri,String declaration)throws Exception{
         if(ids(c).stream().filter(ModelLibrary::custom).count()>=20)throw new IOException("เก็บโมเดลนำเข้าได้สูงสุด 20 ตัว");
@@ -111,7 +111,7 @@ final class ModelLibrary {
     static synchronized String storeMesh(Context c,String name,String data,String declaration)throws Exception{return storeMesh(c,name,data,declaration,()->true);}
     private static synchronized String storeMesh(Context c,String name,String data,String declaration,java.util.function.BooleanSupplier permitted)throws Exception{
         if(ids(c).stream().filter(ModelLibrary::custom).count()>=20)throw new IOException("เก็บโมเดลนำเข้าได้สูงสุด 20 ตัว");
-        String safe=MeshPack.validate(data);String base=name.replaceAll("[^\\p{L}\\p{N}_ ()-]","_").trim();if(base.isEmpty())base="Avatar";base=base.substring(0,Math.min(65,base.length()));String id=base+".sbrmesh";int n=2;
+        String safe=MeshPack.validate(data);String base=name.replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(base.isEmpty())base="Avatar";base=base.substring(0,Math.min(65,base.length()));String id=base+".sbrmesh";int n=2;
         while(modelFile(c,id).exists())id=base+" ("+(n++)+").sbrmesh";
         File dest=modelFile(c,id),tmp=File.createTempFile("import-",".tmp",dir(c));
         try{try(FileOutputStream out=new FileOutputStream(tmp)){out.write(safe.getBytes(StandardCharsets.UTF_8));out.getFD().sync();}if(!permitted.getAsBoolean())throw new IOException("Publication permission");if(!tmp.renameTo(dest))throw new IOException("บันทึกโมเดลไม่ได้");}finally{tmp.delete();}
