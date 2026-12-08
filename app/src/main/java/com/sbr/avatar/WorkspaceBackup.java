@@ -1,0 +1,83 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.*;
+import java.util.*;
+import java.util.zip.*;
+import java.util.function.BooleanSupplier;
+
+/** Portable bounded export, never restores or reads credentials. Integrity is not authenticity. */
+final class WorkspaceBackup {
+ static final long MIB=1048576L, MAX_TOTAL=1280*MIB, MAX_FILE=96*MIB;
+ static final int MAX_ENTRIES=1024, MAX_MANIFEST=512*1024;
+ static final String MANIFEST="SBR-BACKUP-SHA256.txt", HEADER="SBR-WORKSPACE-BACKUP/1\n";
+ static boolean allowed(String n){
+  return n!=null&&(n.equals("workspace-settings.json")||n.equals("model-metadata.json")||
+   n.matches("models/(?!\\.)[\\p{L}\\p{N}_ .()-]{1,90}\\.(svg|pngt|sbrmesh)")||
+   n.matches("(creator-projects-v1|rig-drafts-v1)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/((r|recovery)-[1-9][0-9]{0,17}\\.zip|visual-[1-9][0-9]{0,17}\\.png)"));
+ }
+ static final class Item {
+  final String name;final File file;final byte[] bytes;
+  Item(String name,File file){this.name=name;this.file=file;bytes=null;}
+  Item(String name,byte[] bytes){this.name=name;this.bytes=bytes;file=null;}
+  long size(){return file==null?bytes.length:file.length();}
+  InputStream open()throws IOException{return file==null?new ByteArrayInputStream(bytes):new FileInputStream(file);}
+ }
+ static List<Item> collect(File root)throws IOException{
+  ArrayList<Item> result=new ArrayList<>();File canonical=root.getCanonicalFile();
+  for(String base:new String[]{"models","creator-projects-v1","rig-drafts-v1"}){
+   File folder=new File(canonical,base);if(!folder.exists())continue;
+   if(!folder.getCanonicalFile().equals(folder)||!folder.isDirectory())throw new IOException("Invalid backup directory");
+   File[] list=folder.listFiles();if(list==null)throw new IOException("Cannot list backup directory");
+   for(File f:list){
+    if(base.equals("models")){if(allowed(base+"/"+f.getName()))add(result,canonical,base+"/"+f.getName(),f);}
+    else if(f.getName().matches("[0-9a-f-]{36}")){
+     if(!f.getCanonicalFile().equals(f)||!f.isDirectory())throw new IOException("Invalid project directory");
+     File[] files=f.listFiles();if(files==null)throw new IOException("Cannot list project");
+     for(File revision:files){String name=base+"/"+f.getName()+"/"+revision.getName();if(allowed(name))add(result,canonical,name,revision);}
+    }
+   }
+  }
+  result.sort(Comparator.comparing(i->i.name));return result;
+ }
+ private static void add(List<Item> result,File root,String name,File f)throws IOException{
+  if(!f.isFile()||Files.isSymbolicLink(f.toPath())||!f.getCanonicalFile().equals(new File(root,name)))throw new IOException("Invalid backup file");
+  if(result.size()>=MAX_ENTRIES-2)throw new IOException("Too many entries");
+  result.add(new Item(name,f));
+ }
+ static long estimate(List<Item> items)throws IOException{
+  long sum=0;Set<String> names=new HashSet<>();
+  if(items.size()>MAX_ENTRIES)throw new IOException("Entry limit");
+  for(Item i:items){long size=i.size();if(!allowed(i.name)||!names.add(i.name)||size<1||size>MAX_FILE||sum>MAX_TOTAL-size)throw new IOException("Backup size or path limit");sum+=size;}
+  return sum;
+ }
+ private static MessageDigest digest(){try{return MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}}
+ private static String hex(byte[] data){StringBuilder b=new StringBuilder();for(byte x:data)b.append(String.format(Locale.ROOT,"%02x",x&255));return b.toString();}
+ private static void check(BooleanSupplier stop)throws IOException{if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");}
+ private static String record(String name,long n,String hash){return hash+"\t"+n+"\t"+name+"\n";}
+ static long write(OutputStream raw,List<Item> items,BooleanSupplier stop)throws IOException{
+  estimate(items);StringBuilder manifest=new StringBuilder(HEADER);long total=0;
+  try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(raw))){
+   zip.setLevel(1);byte[] buf=new byte[65536];
+   for(Item item:items){check(stop);long expected=item.size(),n=0;MessageDigest sha=digest();zip.putNextEntry(new ZipEntry(item.name));
+    try(InputStream in=item.open()){int count;while((count=in.read(buf))!=-1){check(stop);if(count>expected-n||count>MAX_TOTAL-total)throw new IOException("Backup changed or too large");zip.write(buf,0,count);sha.update(buf,0,count);n+=count;total+=count;}}
+    if(n!=expected)throw new IOException("Backup changed");zip.closeEntry();manifest.append(record(item.name,n,hex(sha.digest())));
+   }
+   byte[] bytes=manifest.toString().getBytes(StandardCharsets.UTF_8);if(bytes.length>MAX_MANIFEST)throw new IOException("Manifest limit");
+   check(stop);zip.putNextEntry(new ZipEntry(MANIFEST));zip.write(bytes);zip.closeEntry();zip.finish();
+  }
+  return total;
+ }
+ static int verify(InputStream raw,BooleanSupplier stop)throws IOException{
+  StringBuilder actual=new StringBuilder(HEADER);Set<String> seen=new HashSet<>();long total=0;boolean manifest=false;
+  try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(raw))){byte[] buf=new byte[65536];ZipEntry e;
+   while((e=zip.getNextEntry())!=null){check(stop);String name=e.getName();if(manifest||e.isDirectory()||!seen.add(name))throw new IOException("Unexpected entry");
+    if(MANIFEST.equals(name)){ByteArrayOutputStream out=new ByteArrayOutputStream();int count;while((count=zip.read(buf))!=-1){check(stop);if(count>MAX_MANIFEST-out.size())throw new IOException("Manifest limit");out.write(buf,0,count);}if(!Arrays.equals(out.toByteArray(),actual.toString().getBytes(StandardCharsets.UTF_8)))throw new IOException("Backup integrity mismatch");manifest=true;}
+    else{if(!allowed(name)||seen.size()>MAX_ENTRIES)throw new IOException("Unexpected entry");MessageDigest sha=digest();long n=0;int count;while((count=zip.read(buf))!=-1){check(stop);if(count>MAX_FILE-n||count>MAX_TOTAL-total)throw new IOException("Backup size limit");sha.update(buf,0,count);n+=count;total+=count;}if(n==0)throw new IOException("Empty file");actual.append(record(name,n,hex(sha.digest())));}
+    zip.closeEntry();
+   }
+  }
+  if(!manifest)throw new IOException("Incomplete backup");return seen.size()-1;
+ }
+}

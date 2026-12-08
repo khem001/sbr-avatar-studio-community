@@ -76,7 +76,7 @@ public final class MeshEditorActivity extends Activity {
   workspacePanels=new WorkspacePanels(this,"model");
   Button workspaceButton=btn("Workspace · แผงเครื่องมือ",()->workspacePanels.show(true,()->{stage.cancelDrag();applyWorkspaceLayout(getResources().getConfiguration());}));
   LinearLayout workspaceBar=new LinearLayout(this);workspaceBar.addView(workspaceButton,new LinearLayout.LayoutParams(0,-2,1));
-  Button focusButton=btn("Canvas",()->{});focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{if(busy)return;stage.cancelDrag();workspacePanels.toggleFocus(()->applyWorkspaceLayout(getResources().getConfiguration()));focusButton.setText(workspacePanels.focused()?"คืนแผง":"Canvas");});workspaceBar.addView(focusButton,new LinearLayout.LayoutParams(-2,-2));
+  Button focusButton=btn("Canvas",()->{});focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{if(busy)return;stage.cancelDrag();workspacePanels.toggleFocus(()->applyWorkspaceLayout(getResources().getConfiguration()));});workspaceBar.addView(focusButton,new LinearLayout.LayoutParams(-2,-2));
   root.addView(workspaceBar,2,new LinearLayout.LayoutParams(-1,-2));
   applyWorkspaceLayout(getResources().getConfiguration());
   LinearLayout bottom=new LinearLayout(this);Button back=btn("กลับ",this::leave);LinearLayout.LayoutParams backSize=new LinearLayout.LayoutParams(0,-2,1);backSize.rightMargin=dp(10);bottom.addView(back,backSize);Button saveModel=btn("บันทึกเป็นโมเดล",this::saveDialog);StudioStyle.button(saveModel,true);bottom.addView(saveModel,new LinearLayout.LayoutParams(0,-2,1));root.addView(bottom);setContentView(root);
