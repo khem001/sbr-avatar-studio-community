@@ -37,9 +37,9 @@ public final class ImageCutoutActivity extends Activity {
  private TextView label(LinearLayout l,String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xff292638);v.setPadding(0,dp(5),0,dp(5));l.addView(v);return v;}
  private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->{if(idle())r.run();});l.addView(b);StudioStyle.sectionButton(b,false);return b;}
  private void setEnabledTree(View v,boolean enabled){v.setEnabled(enabled);if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)setEnabledTree(g.getChildAt(i),enabled);}}
- private void busy(boolean b,String s){busy=b;status.setText(s);setEnabledTree(controls,!b);setEnabledTree(common,!b);cancel.setEnabled(b);canvas.invalidate();}
+ private void busy(boolean b,String s){busy=b;status.setText(s);setEnabledTree(controls,!b);setEnabledTree(common,!b);cancel.setEnabled(b);cancel.setVisibility(b?View.VISIBLE:View.GONE);canvas.invalidate();}
  private LinearLayout column(LinearLayout parent){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);parent.addView(l);return l;}
- private void showStage(int n){if(stages==null)return;for(int i=0;i<stages.length;i++)stages[i].setVisibility(i==n?View.VISIBLE:View.GONE);}
+ private void showStage(int n){if(stages==null)return;for(int i=0;i<stages.length;i++)stages[i].setVisibility(i==n?View.VISIBLE:View.GONE);if(toolsScroll!=null)toolsScroll.scrollTo(0,0);}
  private void updateZoom(){if(zoomLabel!=null)zoomLabel.setText(String.format(Locale.US,"%.1f×",viewport.zoom));}
  private void resetZoom(){viewport.reset();updateZoom();if(canvas!=null)canvas.invalidate();}
  @Override public void onCreate(Bundle state){super.onCreate(state);if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
@@ -58,26 +58,23 @@ public final class ImageCutoutActivity extends Activity {
   toolsScroll=new ScrollView(this);toolsScroll.setFillViewport(true);workspace.addView(toolsScroll);
   page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(12),dp(8),dp(12),dp(12));StudioStyle.panel(page);toolsScroll.addView(page);
   label(page,"เครื่องมือ · Polygon / PNG Mask / เลเยอร์",16).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-  cancel=new Button(this);cancel.setText("ยกเลิกงาน");StudioStyle.button(cancel,false);cancel.setEnabled(false);cancel.setOnClickListener(v->{cancelled=true;status.setText("กำลังยกเลิก");});root.addView(cancel);
+  cancel=new Button(this);cancel.setText("ยกเลิกงาน");StudioStyle.button(cancel,false);cancel.setEnabled(false);cancel.setVisibility(View.GONE);cancel.setOnClickListener(v->{cancelled=true;status.setText("กำลังยกเลิก");});root.addView(cancel);
   common=column(page);
   label(common,"บีบสองนิ้วเพื่อซูม · ลากเพื่อเลื่อนเมื่อซูม · แตะเพื่อเลือกจุด",12);
   projectStatus=label(common,"โปรเจกต์: ยังไม่ได้บันทึก",14);
-  btn(common,"บันทึกโปรเจกต์ / เวอร์ชันใหม่",this::saveProject);
-  btn(common,"เปิดโปรเจกต์ / กู้คืนเวอร์ชัน",this::openProjects);
-  btn(common,"นำเข้าภาพใหม่",this::pick);
+  StudioStyle.button(btn(common,"บันทึกโปรเจกต์",this::saveProject),true);
+  btn(common,"ไฟล์ / โปรเจกต์",()->new AlertDialog.Builder(this).setTitle("ไฟล์และโปรเจกต์").setItems(new String[]{"นำเข้าภาพใหม่","เปิดโปรเจกต์ / กู้คืนเวอร์ชัน"},(d,n)->{if(!idle())return;if(n==0)pick();else openProjects();}).setNegativeButton("ปิด",null).show());
   btn(common,"สลับภาพทำงาน / ผลลัพธ์",()->{if(result==null){status.setText("ยังไม่มีผลลัพธ์");return;}showResult=!showResult;canvas.invalidate();});
   controls=column(page);stageSelector=new Spinner(this);
-  stageSelector.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"1 · นำเข้า Mask","2 · แยกชิ้นส่วน","3 · ภาพทำงาน / ผลเดิม","4 · เลเยอร์และส่งออก"}));controls.addView(stageSelector);
+  stageSelector.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Mask","Polygon / แยกชิ้นส่วน","ภาพทำงาน","Layers / Export"}));controls.addView(stageSelector);
   stages=new LinearLayout[4];for(int i=0;i<4;i++)stages[i]=column(controls);
   LinearLayout bg=stages[0],sel=stages[1],fill=stages[2],output=stages[3];
   label(bg,"นำเข้า Mask ที่ตรงกับขนาดภาพต้นฉบับ",18);
-  btn(bg,"นำเข้า PNG Mask ขาว–ดำ",()->pickMask(false));
-  btn(bg,"นำเข้า Alpha จาก PNG",()->pickMask(true));
+  btn(bg,"นำเข้า Mask",()->new AlertDialog.Builder(this).setTitle("ประเภท Mask").setItems(new String[]{"PNG ขาว–ดำ","Alpha จาก PNG"},(d,n)->{if(idle())pickMask(n==1);}).setNegativeButton("ยกเลิก",null).show());
   label(bg,"ขาว = เก็บ · ดำ = ตัด · Alpha โปร่งใส = ตัด · ไม่ปรับขนาดหรือพิกัดอัตโนมัติ",13);
   btn(bg,"ดู Mask พื้นหลังล่าสุด",()->{if(backgroundMask==null||source==null){status.setText("ยังไม่มี Mask พื้นหลัง");return;}final Bitmap src=source;final byte[] a=backgroundMask;invalidateResult();job(DiagnosticLog.Event.IMAGE_MASK_PREVIEW,"กำลังแสดง Mask พื้นหลัง",()->applyMask(src,a,"Mask พื้นหลัง"));});
   btn(bg,"ล้าง Mask พื้นหลัง",()->{backgroundMask=null;invalidateResult();status.setText("ล้าง Mask พื้นหลัง แล้ว");});
   label(bg,"Mask ที่นำเข้าใช้ร่วมกับ Polygon ได้ · ใช้ผล PNG จาก Hub หรือเครื่องมือที่คุณเลือก",13);
-  btn(bg,"ไปแยกชิ้นส่วน",()->stageSelector.setSelection(1));
   label(sel,"แยกชิ้นส่วน · Polygon",18);
   LinearLayout polyTools=column(sel);
   btn(sel,"ย้อนจุดล่าสุด",()->{if(points.size()>=2){points.remove(points.size()-1);points.remove(points.size()-1);}invalidateResult();});
@@ -87,26 +84,20 @@ public final class ImageCutoutActivity extends Activity {
   feather.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){featherLabel.setText("Feather "+v+" px");if(user)invalidateResult();}});
   btn(polyTools,"สร้าง Polygon Mask",this::render);
   label(polyTools,"แตะขอบอย่างน้อย 3 จุด สูงสุด 128 จุด",12);
-  btn(sel,"ไปเก็บเลเยอร์",()->stageSelector.setSelection(3));
   label(fill,"ภาพทำงาน / ผลเติมเดิม",18);
   label(fill,"ใช้ผลภาพจากเครื่องมือภายนอก · ผลเติมที่บันทึกไว้เดิมยังเปิดได้",13);
   btn(fill,"ใช้ผลเติมเป็นภาพทำงาน",this::adoptInpaint);
   btn(fill,"คืนภาพต้นฉบับ",this::restoreOriginal);
 
-  btn(fill,"กลับไปเลือกชิ้นส่วน",()->stageSelector.setSelection(1));
   label(output,"ชุดเลเยอร์สำหรับ Creator",18);
   kind=new Spinner(this);kind.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,AlignedRigSource.ORDER));output.addView(kind);
   btn(output,"เก็บผลลัพธ์เป็นเลเยอร์ที่เลือก",this::saveLayer);
   btn(output,"ลบเลเยอร์ที่เลือก",this::deleteLayer);
   layerStatus=label(output,"ยังไม่มีเลเยอร์",13);
   btn(output,"ตรวจชุดเลเยอร์",this::prepareZip);
-  btn(output,"ส่งออก ZIP ที่ตรวจแล้ว",()->{if(readyZip==null||!readyZip.isFile()){status.setText("ตรวจชุดเลเยอร์ก่อน");return;}createFile(ZIP,"application/zip","SBR-aligned-layers.zip");});
-  btn(output,"ส่งออก PNG",()->exportRequest(PNG,inpaintResult?"inpainted.png":"cutout.png"));
-  btn(output,"ส่งออก Mask",()->exportRequest(MASK,inpaintResult?"inpaint-hole-mask.png":"mask.png"));
+  btn(output,"ส่งออกไฟล์",()->new AlertDialog.Builder(this).setTitle("รูปแบบไฟล์").setItems(new String[]{"ZIP ชุดเลเยอร์ที่ตรวจแล้ว","PNG ผลลัพธ์","PNG Mask"},(d,n)->{if(!idle())return;if(n==0){if(readyZip==null||!readyZip.isFile()){status.setText("ตรวจชุดเลเยอร์ก่อน");return;}createFile(ZIP,"application/zip","SBR-aligned-layers.zip");}else if(n==1)exportRequest(PNG,inpaintResult?"inpainted.png":"cutout.png");else exportRequest(MASK,inpaintResult?"inpaint-hole-mask.png":"mask.png");}).setNegativeButton("ปิด",null).show());
   label(output,"ต้องมี body / face / eyeL / eyeR / mouth · บันทึกโปรเจกต์เพื่อกลับมาทำต่อ · ส่งออก ZIP เมื่อพร้อมทำ Rig",13);
-  btn(output,"กลับไปแยกชิ้นส่วน",()->stageSelector.setSelection(1));
   stageSelector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){showStage(i);}});showStage(0);
-  btn(controls,"กลับ Creator",this::onBackPressed);
   layoutWorkspace(getResources().getConfiguration());setContentView(root);
   worker.execute(()->{try{projectStore.cleanup();}catch(Exception ignored){}});
   String requested=getIntent().getStringExtra("project_id");if(requested!=null){if(ProjectSelection.valid(requested))chooseRevision(requested);else status.setText("รหัสโปรเจกต์ไม่ถูกต้อง");}

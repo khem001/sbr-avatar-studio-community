@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
     private static final int BG=StudioLayout.BG, INK=StudioLayout.INK, MUTED=StudioLayout.MUTED, WHITE=StudioLayout.WHITE, PURPLE=StudioLayout.PURPLE, PALE=StudioLayout.PALE, LINE=StudioLayout.LINE;
     private SharedPreferences prefs;
     private StudioInspector inspector;private ModelLibraryView catalog;private String libraryQuery="";private int libraryFilter,librarySort;private LinearLayout root, content, nav, shell;private ScrollView railScroll;private TextView hubBadge,studioTask;private boolean wideRail,railCollapsed;private Button railToggle;
-    private TextView state, modelTitle, permissions, streamInfo;private static final int CAPTURE_REQUEST=61, EXPORT_STREAM=62;
+    private TextView state, modelTitle, permissions, streamInfo;private Button streamToggle;private static final int CAPTURE_REQUEST=61, EXPORT_STREAM=62;
     private Button start, stop, test, calibration, lockControl, hideControl, discordOpen, voiceStart, voiceStop, startBoth, stopBoth;
     private TextView gamingVoiceStatus;
     private Spinner gamingVoicePack;
@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
         setContentView(root);root.requestApplyInsets();showTab(tab);
     }
     private void showTab(int index){
-        closeExpressionGallery();pendingExpression=-1;tab=Math.max(0,Math.min(index,3));if(inspector!=null){inspector.close();inspector=null;}if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();expressionButtons.clear();previewHost=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;stopBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
+        closeExpressionGallery();pendingExpression=-1;tab=Math.max(0,Math.min(index,3));if(inspector!=null){inspector.close();inspector=null;}if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();expressionButtons.clear();previewHost=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;streamToggle=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;stopBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
         renderNavigation();
         if(tab==0){if(prefs.getBoolean("studioStream",false))streamPage();else studio();}else if(tab==1)models();else if(tab==3)creator();else settings();
         if(content.getParent() instanceof ScrollView)((ScrollView)content.getParent()).scrollTo(0,0);
@@ -427,41 +427,45 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(ModelLibrary.label(model)).setView(scroll).setNeutralButton("คืนค่า",(d,b)->{SharedPreferences.Editor e=prefs.edit();for(boolean o:new boolean[]{false,true})for(String f:new String[]{"frame","zoom","x","y","dpr","fps","arms"})e.remove(ModelDisplay.key(model,o)+f);e.apply();showTab(0);}).setPositiveButton("ใช้ค่า / เปิด Studio",(d,b)->{showTab(0);if(AvatarService.running)toast("กดเริ่มใหม่เพื่อใช้ค่ากับหน้าต่างลอย");}).show();
     }
     private void streamPage(){
-        heading(content,"บันทึกภาพ","ภาพหน้าจอ ตัวละคร และเสียงไมค์ (เลือกได้)");
+        heading(content,"Stream Studio","บันทึกภาพหน้าจอและตัวละคร · ตั้งค่าเสียงได้ในหน้านี้");
+        LinearLayout session=card(content);add(session,text("การบันทึก",18,INK,true),8);
+        streamInfo=text(AvatarService.streamStatus,14,INK,true);add(session,streamInfo,10);
+        streamToggle=button("เริ่มบันทึก",true,()->{if(AvatarService.streamActive)sendControl("STOP");else requestStream();});add(session,streamToggle,10);
+        action(session,"ส่งออก MP4 ล่าสุด",false,this::exportStream);
+        LinearLayout sessionMore=advanced(session,"เครื่องมือระหว่างบันทึก");
+        action(sessionMore,"ปรับเทียบใบหน้า",false,()->{if(AvatarService.streamActive&&AvatarService.faceSession)sendControl("CALIBRATE");else toast("เริ่มบันทึกพร้อมกล้องก่อน");});
         LinearLayout scene=card(content);add(scene,text("Game Capture + Avatar",17,INK,true),10);
         add(scene,text("โมเดล: "+ModelLibrary.label(selectedModel()),15,INK,false),8);
         action(scene,"เลือกตัวละคร",false,()->showTab(1));
         add(scene,text("Output: H.264 · 30 FPS เป้าหมาย · MP4 · สูงสุด 5 นาที (AI เลือกได้สูงสุด 2 นาที)",14,MUTED,false),12);
-        selector(scene,"สัดส่วนภาพ","streamAspect",new String[]{"อัตโนมัติตามจอ (แนะนำ)","16:9 · รักษาสัดส่วนภาพเกม"},0,false);
-        selector(scene,"คุณภาพ Output","streamQuality",new String[]{"720p · 4.5 Mbps · ประหยัด","960p · 6.5 Mbps · สมดุล","1080p · 10 Mbps · คมชัด"},0,false);
-        selector(scene,"เฟรมตัวละคร","streamFrame",ModelDisplay.FRAME_LABELS,1,false);
-        selector(scene,"การจับใบหน้า","streamTracking",new String[]{"15 FPS · ประหยัด","22 FPS · สมดุล","30 FPS · ตอบสนองเร็ว"},1,false);
-        selector(scene,"สีตัดพื้นหลัง (เลือกสีที่ไม่ตรงกับโมเดล)","streamKey",new String[]{"เขียว","ม่วงแดง","น้ำเงิน"},0,false);
-        selector(scene,"ตำแหน่งในวิดีโอ","streamCorner",new String[]{"ล่างขวา","ล่างซ้าย","บนขวา","บนซ้าย"},0,false);
-        slider(scene,"ขนาดตัวละครในวิดีโอ","streamSize",12,35,20,12,"%");
-        action(scene,"จัดตำแหน่งตัวละครใน Scene",false,()->{if(AvatarService.running||AvatarService.streamFinalizing){toast("หยุด Stream หรือตัวละครลอยก่อน");return;}startActivityForResult(new Intent(this,StreamSceneActivity.class).putExtra("model",selectedModel()),63);});
-        action(scene,"คืนตำแหน่งตามมุมที่เลือก",false,()->{prefs.edit().remove("streamX").remove("streamY").apply();toast("คืนตำแหน่งแล้ว");});
-        toggle(scene,"ทดสอบแบบไม่เปิดกล้อง","streamDemo",false);
+        LinearLayout video=advanced(scene,"คุณภาพและการจัดฉาก");
+        selector(video,"สัดส่วนภาพ","streamAspect",new String[]{"อัตโนมัติตามจอ (แนะนำ)","16:9 · รักษาสัดส่วนภาพเกม"},0,false);
+        selector(video,"คุณภาพ Output","streamQuality",new String[]{"720p · 4.5 Mbps · ประหยัด","960p · 6.5 Mbps · สมดุล","1080p · 10 Mbps · คมชัด"},0,false);
+        selector(video,"เฟรมตัวละคร","streamFrame",ModelDisplay.FRAME_LABELS,1,false);
+        selector(video,"การจับใบหน้า","streamTracking",new String[]{"15 FPS · ประหยัด","22 FPS · สมดุล","30 FPS · ตอบสนองเร็ว"},1,false);
+        selector(video,"สีตัดพื้นหลัง (เลือกสีที่ไม่ตรงกับโมเดล)","streamKey",new String[]{"เขียว","ม่วงแดง","น้ำเงิน"},0,false);
+        selector(video,"ตำแหน่งในวิดีโอ","streamCorner",new String[]{"ล่างขวา","ล่างซ้าย","บนขวา","บนซ้าย"},0,false);
+        slider(video,"ขนาดตัวละครในวิดีโอ","streamSize",12,35,20,12,"%");
+        action(video,"จัดตำแหน่งตัวละครใน Scene",false,()->{if(AvatarService.running||AvatarService.streamFinalizing){toast("หยุด Stream หรือตัวละครลอยก่อน");return;}startActivityForResult(new Intent(this,StreamSceneActivity.class).putExtra("model",selectedModel()),63);});
+        action(video,"คืนตำแหน่งตามมุมที่เลือก",false,()->{prefs.edit().remove("streamX").remove("streamY").apply();toast("คืนตำแหน่งแล้ว");});
+        toggle(video,"ทดสอบแบบไม่เปิดกล้อง","streamDemo",false);
         selector(scene,"เสียงในวิดีโอ","streamAudioMode",new String[]{"ไม่มีเสียง","เสียงไมโครโฟน","เสียง AI · แปลงหลังบันทึก"},0,false);
+        LinearLayout sound=advanced(scene,"ตั้งค่าเสียงและโมเดล AI");
         java.io.File[] packs=StreamVoice.list(getFilesDir());String[] voices=new String[packs.length+1];voices[0]="ยังไม่ได้เลือก";
         for(int n=0;n<packs.length;n++)voices[n+1]=VoicePack.label(packs[n]);
-        add(scene,text("โมเดลเสียง AI",14,INK,true),4);Spinner voiceSelect=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,voices);voiceSelect.setAdapter(adapter);
+        add(sound,text("โมเดลเสียง AI",14,INK,true),4);Spinner voiceSelect=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,voices);voiceSelect.setAdapter(adapter);
         int choice=0;for(int n=0;n<packs.length;n++)if(packs[n].getName().equals(prefs.getString("streamVoicePack","")))choice=n+1;voiceSelect.setSelection(choice);
-        voiceSelect.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int index,long id){prefs.edit().putString("streamVoicePack",index>0&&index<=packs.length?packs[index-1].getName():"").apply();}});add(scene,voiceSelect,8);
-        selector(scene,"การประมวลผล AI","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · สูงสุด 3 threads","เร็ว · สูงสุด 4 threads"},1,false);
-        selector(scene,"ระยะเวลาสูงสุดเมื่อใช้เสียง AI","streamVoiceDuration",new String[]{"30 วินาที · แนะนำ","1 นาที · ทดลอง","2 นาที · ทดลอง"},0,false);
-        add(scene,text("คลิปยาวขึ้นใช้เวลาแปลงเสียงและพื้นที่เพิ่ม · ยังไม่ใช่การแปลงเสียงสด",13,MUTED,false),8);
-        slider(scene,"Pitch เสียง AI","streamVoicePitch",-12,12,12,-12," semitones");
-        action(scene,"จัดการและทดสอบโมเดลเสียง",false,this::openVoiceStudio);
-        slider(scene,"ระดับเสียงไมค์ (เมื่อเปิดไมค์)","streamMicGain",0,200,100,0,"%");toggle(scene,"ลดเสียงรบกวน (หากเครื่องรองรับ)","streamNoise",true);
-        add(scene,text("เสียง AI จะแปลงหลังหยุดบันทึกเท่านั้น · หากแปลงล้มเหลวจะเก็บวิดีโอไม่มีเสียง ไม่ใช้เสียงจริงแทน · ไม่บันทึกเสียงภายในเกม",13,MUTED,false),8);
-        streamInfo=text(AvatarService.streamStatus,14,INK,true);add(scene,streamInfo,10);
-        action(scene,"เริ่มทดลองบันทึก Output",true,this::requestStream);
-        action(scene,"ปรับเทียบใบหน้า / ปิดปากตามธรรมชาติ",false,()->{if(AvatarService.streamActive&&AvatarService.faceSession)sendControl("CALIBRATE");else toast("เริ่มบันทึกพร้อมกล้องก่อน");});
-        action(scene,"หยุดและบันทึก MP4",false,()->{if(AvatarService.streamActive)sendControl("STOP");else toast("ไม่มี Stream ที่กำลังทำงาน");});
-        action(scene,"ส่งออก MP4 ล่าสุด",false,this::exportStream);
-        add(scene,text("Android จะถามสิทธิ์จับภาพทุกครั้ง เลือกเกมที่ต้องการเมื่อระบบรองรับ รุ่นนี้บันทึกเฉพาะในเครื่อง ยังไม่ส่งภาพเข้า Discord และไม่ใช่ไมโครโฟนเสมือน",13,MUTED,false),8);
-        add(scene,text("รุ่นทดลอง: การจัดเฟรมจะจำกัดความกว้างเพื่อป้องกันหมวกถูกตัด · PNGTuber ใช้เฟรมเต็มเพื่อรักษาขอบ · สีที่ตรงกับ Chroma Key อาจถูกตัดร่วมด้วย · หมุนจอหรือจับแอปที่สัดส่วนต่างกันอาจมีขอบดำ",13,MUTED,false),0);
+        voiceSelect.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int index,long id){prefs.edit().putString("streamVoicePack",index>0&&index<=packs.length?packs[index-1].getName():"").apply();}});add(sound,voiceSelect,8);
+        selector(sound,"การประมวลผล AI","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · สูงสุด 3 threads","เร็ว · สูงสุด 4 threads"},1,false);
+        selector(sound,"ระยะเวลาสูงสุดเมื่อใช้เสียง AI","streamVoiceDuration",new String[]{"30 วินาที · แนะนำ","1 นาที · ทดลอง","2 นาที · ทดลอง"},0,false);
+        add(sound,text("คลิปยาวขึ้นใช้เวลาแปลงเสียงและพื้นที่เพิ่ม · ยังไม่ใช่การแปลงเสียงสด",13,MUTED,false),8);
+        slider(sound,"Pitch เสียง AI","streamVoicePitch",-12,12,12,-12," semitones");
+        action(sound,"จัดการและทดสอบโมเดลเสียง",false,this::openVoiceStudio);
+        slider(sound,"ระดับเสียงไมค์ (เมื่อเปิดไมค์)","streamMicGain",0,200,100,0,"%");toggle(sound,"ลดเสียงรบกวน (หากเครื่องรองรับ)","streamNoise",true);
+        add(sound,text("เสียง AI จะแปลงหลังหยุดบันทึกเท่านั้น · หากแปลงล้มเหลวจะเก็บวิดีโอไม่มีเสียง ไม่ใช้เสียงจริงแทน · ไม่บันทึกเสียงภายในเกม",13,MUTED,false),8);
+        LinearLayout notes=advanced(scene,"ข้อมูลและข้อจำกัด");
+        add(notes,text("Android จะถามสิทธิ์จับภาพทุกครั้ง เลือกเกมที่ต้องการเมื่อระบบรองรับ รุ่นนี้บันทึกเฉพาะในเครื่อง ยังไม่ส่งภาพเข้า Discord และไม่ใช่ไมโครโฟนเสมือน",13,MUTED,false),8);
+        add(notes,text("การจัดเฟรมจะจำกัดความกว้างเพื่อป้องกันหมวกถูกตัด · PNGTuber ใช้เฟรมเต็มเพื่อรักษาขอบ · สีที่ตรงกับ Chroma Key อาจถูกตัดร่วมด้วย · หมุนจอหรือจับแอปที่สัดส่วนต่างกันอาจมีขอบดำ",13,MUTED,false),0);
     }
     private void requestStream(){
         if(BackgroundVoiceService.busy){toast("หยุดเสียง AI เบื้องหลังก่อนบันทึก");return;}
@@ -485,25 +489,26 @@ public class MainActivity extends Activity {
     private void settings(){
         heading(content,"ตั้งค่า","ประสิทธิภาพ การจับใบหน้า และข้อมูลสิทธิ์");
         LinearLayout preset=card(content);add(preset,text("โปรไฟล์การใช้งาน",17,INK,true),8);
-        for(int n=0;n<PerformanceBudget.NAMES.length;n++){final int profile=n;action(preset,PerformanceBudget.NAMES[n]+(prefs.getInt("performanceProfile",2)==n?" · ใช้อยู่":""),false,()->applyPreset(profile));}
+        action(preset,"โปรไฟล์: "+PerformanceBudget.NAMES[Math.max(0,Math.min(PerformanceBudget.NAMES.length-1,prefs.getInt("performanceProfile",2)))],false,()->new AlertDialog.Builder(this).setTitle("เลือกโปรไฟล์ประสิทธิภาพ").setSingleChoiceItems(PerformanceBudget.NAMES,Math.max(0,Math.min(PerformanceBudget.NAMES.length-1,prefs.getInt("performanceProfile",2))),(d,n)->{d.dismiss();applyPreset(n);}).setNegativeButton("ยกเลิก",null).show());
         add(preset,text("โปรไฟล์ตั้งเพดานกล้องและการวาดของโมเดลที่เลือก · ปิดการจับแขน/มือเป็นค่าเริ่มต้น · กดเริ่มใหม่เพื่อใช้ค่า",13,MUTED,false),0);
         LinearLayout track=card(content);add(track,text("การจับการเคลื่อนไหว",17,INK,true),12);
         add(track,text("Face tracking · เปิดเมื่อเริ่มโหมดกล้อง",14,INK,false),8);
         toggle(track,"การเคลื่อนไหวเส้นผม","physics",true);
         toggle(track,"ค้างท่าล่าสุดเมื่อไม่พบใบหน้า (Stay at Pose)",TrackingContinuity.KEY,true);
         add(track,text("ค้างภาพและ Physics จนกว่าจะกลับเข้ากล้อง · ไม่ต้องปรับเทียบใหม่ · เริ่มเซสชันใหม่หลังเปลี่ยนค่า",13,MUTED,false),8);
-        toggle(track,"ปรับ FPS / Tracking อัตโนมัติ",PerformanceBudget.ADAPTIVE_KEY,false);
-        add(track,text("ปิดเป็นค่าเริ่มต้น · เปิดเมื่อยอมให้ลด FPS หรือความถี่ Tracking ตามภาระและความร้อน · เริ่มเซสชันใหม่เพื่อใช้ค่า",13,MUTED,false),8);
-        toggle(track,"ลดความละเอียด Mesh อัตโนมัติ (Adaptive Mesh)","adaptiveMeshV3",false);
-        add(track,text("แยกจาก FPS / Tracking · ลด Grid เมื่อเครื่องร้อนหรือใช้เสียง AI เฉพาะ Overlay · ไม่แตะ Keyform, Mask, Physics · เริ่มเซสชันใหม่เพื่อใช้ค่า",13,MUTED,false),8);
-        toggle(track,"จับไหล่และแขน","body",false);toggle(track,"จับมือ / กำมือ","hands",false);
-        slider(track,"ความไวปาก","lipSensitivity",50,400,200,50,"%");
-        add(track,text("ใช้ค่าร่วมกันทั้งสองโหมด · ปรับเทียบโดยปิดปากตามธรรมชาติ · เริ่มเซสชันใหม่หลังเปลี่ยนค่า",13,MUTED,false),8);
-        slider(track,"ความไวของศีรษะ","head",50,150,100,50,"%");
-        slider(track,"ความไวของการกลอกตา","eye",50,150,100,50,"%");
-        selector(track,"โหมดประมวลผล","trackingQualityRC9",new String[]{"10 FPS","15 FPS","22 FPS","30 FPS","45 FPS (ทดลอง)","60 FPS (ทดลอง)"},3,false);
-        action(track,"ปรับ FPS ภาพและเฟรมรายโมเดล",false,this::customizeModel);
-        add(track,text("ขณะเล่นเกมแนะนำปิดไหล่และมือก่อน · FPS เป็นเพดานการวิเคราะห์ ไม่ใช่เฟรมจริงที่รับประกัน",13,MUTED,false),0);
+        LinearLayout trackingAdvanced=advanced(track,"Tracking และ Mesh ขั้นสูง");
+        toggle(trackingAdvanced,"ปรับ FPS / Tracking อัตโนมัติ",PerformanceBudget.ADAPTIVE_KEY,false);
+        add(trackingAdvanced,text("ปิดเป็นค่าเริ่มต้น · เปิดเมื่อยอมให้ลด FPS หรือความถี่ Tracking ตามภาระและความร้อน · เริ่มเซสชันใหม่เพื่อใช้ค่า",13,MUTED,false),8);
+        toggle(trackingAdvanced,"ลดความละเอียด Mesh อัตโนมัติ (Adaptive Mesh)","adaptiveMeshV3",false);
+        add(trackingAdvanced,text("แยกจาก FPS / Tracking · ลด Grid เมื่อเครื่องร้อนหรือใช้เสียง AI เฉพาะ Overlay · ไม่แตะ Keyform, Mask, Physics · เริ่มเซสชันใหม่เพื่อใช้ค่า",13,MUTED,false),8);
+        toggle(trackingAdvanced,"จับไหล่และแขน","body",false);toggle(trackingAdvanced,"จับมือ / กำมือ","hands",false);
+        slider(trackingAdvanced,"ความไวปาก","lipSensitivity",50,400,200,50,"%");
+        add(trackingAdvanced,text("ใช้ค่าร่วมกันทั้งสองโหมด · ปรับเทียบโดยปิดปากตามธรรมชาติ · เริ่มเซสชันใหม่หลังเปลี่ยนค่า",13,MUTED,false),8);
+        slider(trackingAdvanced,"ความไวของศีรษะ","head",50,150,100,50,"%");
+        slider(trackingAdvanced,"ความไวของการกลอกตา","eye",50,150,100,50,"%");
+        selector(trackingAdvanced,"โหมดประมวลผล","trackingQualityRC9",new String[]{"10 FPS","15 FPS","22 FPS","30 FPS","45 FPS (ทดลอง)","60 FPS (ทดลอง)"},3,false);
+        action(trackingAdvanced,"ปรับ FPS ภาพและเฟรมรายโมเดล",false,this::customizeModel);
+        add(trackingAdvanced,text("ขณะเล่นเกมแนะนำปิดไหล่และมือก่อน · FPS เป็นเพดานการวิเคราะห์ ไม่ใช่เฟรมจริงที่รับประกัน",13,MUTED,false),0);
         LinearLayout overlay=card(content);add(overlay,text("หน้าต่างลอย",17,INK,true),12);
         slider(overlay,"ขนาดตัวละคร","size",20,40,30,20,"%");
         selector(overlay,"ตำแหน่งเริ่มต้น","corner",new String[]{"ล่างขวา","ล่างซ้าย","บนขวา","บนซ้าย"},0,true);
@@ -519,7 +524,7 @@ public class MainActivity extends Activity {
         action(other,"Diagnostics & Performance Center",false,()->startActivity(new Intent(this,DiagnosticsActivity.class)));
         add(other,text("HyperOS: หากหน้าต่างลอยหาย ให้ตรวจสิทธิ์แสดงทับแอปอื่นและการประหยัดแบตเตอรี่ของ SBR Avatar Studio โดยเฉพาะ · ไม่ต้องปิดระบบรักษาความปลอดภัย",13,MUTED,false),8);
         action(other,"ส่วนประกอบและสิทธิ์",false,()->{String notice;try(java.io.InputStream in=getAssets().open("licenses/COMPONENTS.txt")){java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)data.write(buf,0,n);notice=new String(data.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);}catch(Exception e){notice="ไม่พบรายการส่วนประกอบ";}new AlertDialog.Builder(this).setTitle("Unified Studio · Beta 1").setMessage(notice).setPositiveButton("ปิด",null).show();});
-        action(other,"กลับ Studio",true,()->showTab(0));
+
     }
     private void applyPreset(int mode){
         int[] tracking={0,1,3,3,5};String key=ModelDisplay.key(selectedModel(),true);
@@ -560,6 +565,7 @@ public class MainActivity extends Activity {
         if(inspector!=null)inspector.syncDisplay();
         if(hubBadge!=null){String status=HubBootstrap.enabled()?(HubQueueService.running?"Connect เปิดอยู่":"Connect ปิดอยู่"):"Local workspace";if(!status.contentEquals(hubBadge.getText()))hubBadge.setText(status);}
         if(studioTask!=null){String value="ยังไม่มีคำสั่งในเซสชันนี้";if(HubBootstrap.enabled()&&new HubCredentials(this).readGranted()){LiveCreatorJournal.Snapshot journal=HubQueueService.monitorSnapshot();if(!journal.operation.isEmpty())value=journal.operation+"\n"+LiveCreatorPanel.label(journal.phase);else if(HubQueueService.running)value="รอคำสั่งจาก Hub";}if(!value.contentEquals(studioTask.getText()))studioTask.setText(value);}
+        if(streamToggle!=null){String next=AvatarService.streamFinalizing?"กำลังบันทึกไฟล์":AvatarService.streamActive?"หยุดและบันทึก":"เริ่มบันทึก";if(!next.contentEquals(streamToggle.getText()))streamToggle.setText(next);streamToggle.setEnabled(!AvatarService.streamFinalizing);}
         if(streamInfo!=null)streamInfo.setText(AvatarService.streamStatus+(AvatarService.streamFinalizing?" · กำลังปิดไฟล์":"")+(AvatarService.streamActive&&AvatarService.faceSession?String.format(Locale.US,"\nTracking %.1f FPS · ปาก %.0f%%",AvatarService.actualFps,AvatarService.mouthOutput*100):"")+(AvatarService.calibrationStatus.isEmpty()?"":"\n"+AvatarService.calibrationStatus));
         if(AvatarService.streamActive&&state!=null){state.setText("Stream Lab กำลังทำงาน · หยุดใน Studio");}
         if(tab==0&&expressionGallery==null&&studioWithOverlay!=AvatarService.running){refreshPreview();}

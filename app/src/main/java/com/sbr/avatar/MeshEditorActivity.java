@@ -71,7 +71,7 @@ public final class MeshEditorActivity extends Activity {
   layerToggle=btn("ซ่อน Layers",()->{layerPaneHidden=!layerPaneHidden;stage.cancelDrag();applyWorkspaceLayout(getResources().getConfiguration());});
   root.addView(layerToggle,2,new LinearLayout.LayoutParams(-1,-2));
   applyWorkspaceLayout(getResources().getConfiguration());
-  LinearLayout bottom=new LinearLayout(this);bottom.addView(btn("ยกเลิก",this::leave),new LinearLayout.LayoutParams(0,-2,1));Button saveModel=btn("บันทึกเป็นโมเดล",this::saveDialog);StudioStyle.button(saveModel,true);bottom.addView(saveModel,new LinearLayout.LayoutParams(0,-2,1));root.addView(bottom);setContentView(root);
+  LinearLayout bottom=new LinearLayout(this);Button back=btn("กลับ",this::leave);LinearLayout.LayoutParams backSize=new LinearLayout.LayoutParams(0,-2,1);backSize.rightMargin=dp(10);bottom.addView(back,backSize);Button saveModel=btn("บันทึกเป็นโมเดล",this::saveDialog);StudioStyle.button(saveModel,true);bottom.addView(saveModel,new LinearLayout.LayoutParams(0,-2,1));root.addView(bottom);setContentView(root);
   sourceId=getIntent().getStringExtra("model");String targetTab=getIntent().getStringExtra("editor_tab");if(targetTab!=null)try{activeTab=EditorWorkspace.Tab.valueOf(targetTab);}catch(IllegalArgumentException ignored){}rebuild();worker.execute(()->{try{drafts.cleanup();}catch(Exception ignored){}});if(sourceId!=null)loadExisting();else{String requested=getIntent().getStringExtra("project_id");if(requested!=null){if(ProjectSelection.valid(requested))chooseDraftRevision(requested);else msg("รหัสโปรเจกต์ไม่ถูกต้อง");}}
  }
  private void loadExisting(){
@@ -137,8 +137,7 @@ public final class MeshEditorActivity extends Activity {
   project.addView(label("Draft บันทึกชิ้นส่วนที่ยังไม่ครบได้ · โมเดลเล่นจริงต้องผ่านตัวตรวจสอบ"));
   if(meshVersion<14)project.addView(btn("อัปเกรดสำเนาเป็น Mesh V14 (320 เลเยอร์)",this::upgradeV3));
   parts.addView(label("LAYERS · Import & Order"));
-  if(layers.isEmpty()){parts.addView(btn("Advanced ZIP · หลายชิ้นส่วน",this::pickAdvancedAligned));parts.addView(btn("นำเข้า ZIP เลเยอร์ / Auto Setup",this::pickAligned));parts.addView(btn("นำเข้า PSD แบบ Raster",this::pickPsd));parts.addView(btn("คู่มือชื่อไฟล์ ZIP / PSD",this::alignedHelp));}
-  parts.addView(btn("เพิ่มชิ้นส่วน PNG",this::pickKind));parts.addView(btn("นำเข้า PNG หลายภาพ (สูงสุด 16)",this::pickBatch));
+  Button importLayers=btn("เพิ่ม / นำเข้าเลเยอร์",this::importLayerMenu);StudioStyle.button(importLayers,true);parts.addView(importLayers);
   rig.addView(label("RIG · Parameters & Keyforms"));rig.addView(btn("Custom Parameters · "+(PARAMS.length+customParameters.length())+" ตัว",this::parameterManager));
   mesh.addView(label("MESH · Geometry"));physics.addView(label("PHYSICS · Motion Groups"));test.addView(label("TEST · Validation & Preview"));
   if(layers.size()>=5&&layers.stream().anyMatch(l->!l.has("mesh")))mesh.addView(btn("สร้างสำเนา Indexed Mesh · ตัดช่องโปร่งใส",this::indexedCopyDialog));
@@ -152,7 +151,7 @@ public final class MeshEditorActivity extends Activity {
    AdapterView.OnItemSelectedListener redraw=new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View item,int i,long id){if(!rebuilding&&(v==param||v==endpoint)){stage.cancelDrag();if(v==param&&!parameter().equals(endpointAxis))refreshKeyChoices(1);stage.invalidate();}}};
    param.setOnItemSelectedListener(redraw);endpoint.setOnItemSelectedListener(redraw);
    TextView hint=label("ลาก Vertex ในแท็บ Rig · ภาพแก้ไขไม่ใช่ผล Tracking/Mask จริง");hint.setTextSize(12);keyformControls.addView(hint);
-   parts.addView(btn("Layer Manager · "+layers.size()+" ชิ้น",this::layerManager));parts.addView(btn("ชื่อ / กลุ่ม / ซ่อน / ล็อก",this::organizeSelected));
+   parts.addView(btn("ชื่อ / กลุ่ม / ซ่อน / ล็อก",this::organizeSelected));
    LinearLayout row=new LinearLayout(this);row.addView(btn("ไปด้านหลัง",()->moveLayer(-1)),new LinearLayout.LayoutParams(0,-2,1));row.addView(btn("ไปด้านหน้า",()->moveLayer(1)),new LinearLayout.LayoutParams(0,-2,1));parts.addView(row);
    parts.addView(btn("ตำแหน่ง / Mesh / Mask / Blend / Physics",this::properties));parts.addView(btn("ลบชิ้นส่วน",this::removeLayer));
    mesh.addView(btn("แปลง Grid ของชิ้นที่เลือกเป็น Indexed",this::convertSelected));mesh.addView(btn("Adaptive Auto Mesh · ขอบเว้า / ช่องว่าง",this::adaptiveDialog));mesh.addView(btn("Contour Auto Mesh · ขอบ Alpha",this::contourDialog));mesh.addView(btn("เพิ่ม Vertex เฉพาะจุด · Split Triangle",this::refineDialog));
@@ -168,12 +167,18 @@ public final class MeshEditorActivity extends Activity {
    param=null;endpoint=null;keyformControls.setVisibility(View.GONE);parts.addView(label("เพิ่มอย่างน้อย body, face, eyeL, eyeR และ mouth ก่อนบันทึกเป็นโมเดล"));
    for(LinearLayout g:new LinearLayout[]{mesh,rig,physics,test})g.addView(label("เพิ่มเลเยอร์ใน Layers ก่อน"));
   }
+  for(LinearLayout group:sections.values())for(int n=0;n<group.getChildCount();n++){View child=group.getChildAt(n);if(child instanceof Button&&child.getLayoutParams() instanceof LinearLayout.LayoutParams){LinearLayout.LayoutParams gap=(LinearLayout.LayoutParams)child.getLayoutParams();gap.bottomMargin=dp(10);child.setLayoutParams(gap);}}
   rebuilding=false;indexedCache.clear();stage.resetSelection();boolean indexed=false;for(JSONObject l:layers)if(l.has("mesh")){indexed=true;break;}stage.setLayerType(indexed?View.LAYER_TYPE_SOFTWARE:View.LAYER_TYPE_NONE,null);refreshWorkspace(false);refreshLayerPane();stage.invalidate();
  }
  private LayerOrganization org(JSONObject l){if(l==null)return DEFAULT_ORG;LayerOrganization o=organization.get(l.optString("id"));return o==null?DEFAULT_ORG:o;}
  private String groupOf(JSONObject l){LayerOrganization o=org(l);return o.group.isEmpty()?l.optString("kind"):o.group;}
  private String layerTitle(JSONObject l){if(l==null)return "ไม่มี";LayerOrganization o=org(l);return (o.name.isEmpty()?l.optString("id"):o.name)+" · "+l.optString("kind")+" · "+groupOf(l)+(o.hidden?" · ซ่อน":"")+(o.locked?" · ล็อก":"");}
  private boolean editable(JSONObject l){if(l==null)return false;if(org(l).locked){msg("ปลดล็อกชิ้นส่วนก่อนแก้ไข");return false;}return true;}
+ private void importLayerMenu(){
+  if(busy||closed)return;
+  String[] labels=layers.isEmpty()?new String[]{"PNG ชิ้นเดียว","PNG หลายภาพ (สูงสุด 16)","ZIP เลเยอร์ / Auto Setup","Advanced ZIP หลายชิ้นส่วน","PSD แบบ Raster","คู่มือชื่อไฟล์ ZIP / PSD"}:new String[]{"PNG ชิ้นเดียว","PNG หลายภาพ (สูงสุด 16)"};
+  new AlertDialog.Builder(this).setTitle("เพิ่ม / นำเข้าเลเยอร์").setItems(labels,(d,n)->{if(busy||closed)return;switch(n){case 0:pickKind();break;case 1:pickBatch();break;case 2:if(layers.isEmpty())pickAligned();break;case 3:if(layers.isEmpty())pickAdvancedAligned();break;case 4:if(layers.isEmpty())pickPsd();break;case 5:alignedHelp();break;}}).setNegativeButton("ปิด",null).show();
+ }
  private void layerManager(){
   if(busy||layers.isEmpty())return;
   LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(12),0,dp(12),0);

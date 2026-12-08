@@ -20,38 +20,47 @@ public final class VoiceStudioActivity extends Activity{
  private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
  private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(0xff292638);t.setPadding(0,dp(6),0,dp(6));return t;}
  private void msg(String s){runOnUiThread(()->{if(!closed)status.setText(s);});}
- private void button(LinearLayout l,String s,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{if(!busy&&!BackgroundVoiceService.busy)action.run();else msg("หยุดเสียงเบื้องหลังหรืองานที่กำลังทำก่อน");});l.addView(b);}
+ private void button(LinearLayout l,String s,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{if(!busy&&!BackgroundVoiceService.busy)action.run();else msg("หยุดเสียงเบื้องหลังหรืองานที่กำลังทำก่อน");});StudioStyle.button(b,false);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);l.addView(b,p);}
+ private LinearLayout fold(LinearLayout root,String title){
+  LinearLayout group=new LinearLayout(this);group.setOrientation(LinearLayout.VERTICAL);group.setVisibility(View.GONE);
+  Button b=new Button(this);b.setText(title+" +");StudioStyle.button(b,false);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);root.addView(b,p);root.addView(group,new LinearLayout.LayoutParams(-1,-2));
+  b.setOnClickListener(view->{boolean open=group.getVisibility()!=View.VISIBLE;group.setVisibility(open?View.VISIBLE:View.GONE);b.setText(title+(open?" −":" +"));});return group;
+ }
  private boolean idle(){if(busy||BackgroundVoiceService.busy||AvatarService.running||AvatarService.streamFinalizing){msg("หยุดเซสชันอื่นและงานที่กำลังทำก่อน");return false;}return true;}
  @Override public void onCreate(Bundle state){super.onCreate(state);if(AvatarService.running||AvatarService.streamFinalizing){finish();return;}bank=new File(getFilesDir(),"voicePacks");work=new File(getFilesDir(),"voiceWork");bank.mkdirs();work.mkdirs();if(state!=null)pending=state.getString("pending","");
   ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(12),dp(18),dp(18));root.setBackgroundColor(0xfff6f5f9);scroll.addView(root);setContentView(scroll);
   TextView title=text("Voice Studio");title.setTextSize(24);root.addView(title);root.addView(text("เปลี่ยนเนื้อเสียงในเครื่อง · ทดสอบเสียง 4 วินาที · ใช้กับ Stream แบบแปลงหลังบันทึกได้ · ยังไม่ส่งเสียงสดไป Discord"));
   status=text("เลือกแพ็กเสียง");root.addView(status);
   storage=text("");root.addView(storage);list=new Spinner(this);root.addView(list);
-  button(root,"เปลี่ยนชื่อโมเดล",this::renamePack);
-  button(root,"รายละเอียดโมเดล",this::details);
-  button(root,"นำเข้าแพ็กเสียง ONNX ZIP",this::pick);button(root,"ดูรูปแบบแพ็ก",()->new AlertDialog.Builder(this).setTitle("SBR Voice Pack").setMessage("ZIP ต้องมีไฟล์ที่ root: contentvec.onnx, rmvpe.onnx, voice.onnx (FP32 RVC f0 ตาม export contract), LICENSE.txt (ถ้ามี)\n\nไม่รองรับ PTH / INDEX หรือการแปลง PTH ในเครื่อง\nใช้เฉพาะไฟล์ที่เชื่อถือได้และมีสิทธิ์ใช้งานทุกส่วน").setPositiveButton("ปิด",null).show());
-  button(root,"ดูบันทึกสิทธิ์",()->{if(selected==null)return;try(BufferedReader in=new BufferedReader(new FileReader(new File(selected,"rights.txt")))){StringBuilder b=new StringBuilder();String line;while((line=in.readLine())!=null&&b.length()<8000)b.append(line).append('\n');new AlertDialog.Builder(this).setTitle("บันทึกผู้ใช้").setMessage(b.toString()).setPositiveButton("ปิด",null).show();}catch(Exception e){msg("อ่านบันทึกไม่ได้");}});
-  button(root,"ลบแพ็กที่เลือก",()->{if(!idle()||selected==null)return;File f=selected;new AlertDialog.Builder(this).setTitle("ลบ "+VoicePack.name(f)+" ?").setMessage("คืนพื้นที่ประมาณ "+VoicePack.formatSize(VoicePack.size(f))+" · ไม่ลบไฟล์ ZIP ต้นฉบับ").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->{if(!idle())return;VoicePack.remove(f);if(!f.exists()){if(f.getName().equals(selection()))saveSelection("");msg("ลบโมเดลแล้ว");}else msg("ลบไม่ครบ · ตรวจสอบพื้นที่และลองใหม่");reload();}).show();});
+  button(root,"นำเข้าแพ็กเสียง ONNX ZIP",this::pick);
+  LinearLayout packTools=fold(root,"จัดการแพ็กเสียง");
+  button(packTools,"เปลี่ยนชื่อโมเดล",this::renamePack);
+  button(packTools,"รายละเอียดโมเดล",this::details);
+  button(packTools,"ดูรูปแบบแพ็ก",()->new AlertDialog.Builder(this).setTitle("SBR Voice Pack").setMessage("ZIP ต้องมีไฟล์ที่ root: contentvec.onnx, rmvpe.onnx, voice.onnx (FP32 RVC f0 ตาม export contract), LICENSE.txt (ถ้ามี)\n\nไม่รองรับ PTH / INDEX หรือการแปลง PTH ในเครื่อง\nใช้เฉพาะไฟล์ที่เชื่อถือได้และมีสิทธิ์ใช้งานทุกส่วน").setPositiveButton("ปิด",null).show());
+  button(packTools,"ดูบันทึกสิทธิ์",()->{if(selected==null)return;try(BufferedReader in=new BufferedReader(new FileReader(new File(selected,"rights.txt")))){StringBuilder b=new StringBuilder();String line;while((line=in.readLine())!=null&&b.length()<8000)b.append(line).append('\n');new AlertDialog.Builder(this).setTitle("บันทึกผู้ใช้").setMessage(b.toString()).setPositiveButton("ปิด",null).show();}catch(Exception e){msg("อ่านบันทึกไม่ได้");}});
+  button(packTools,"ลบแพ็กที่เลือก",()->{if(!idle()||selected==null)return;File f=selected;new AlertDialog.Builder(this).setTitle("ลบ "+VoicePack.name(f)+" ?").setMessage("คืนพื้นที่ประมาณ "+VoicePack.formatSize(VoicePack.size(f))+" · ไม่ลบไฟล์ ZIP ต้นฉบับ").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->{if(!idle())return;VoicePack.remove(f);if(!f.exists()){if(f.getName().equals(selection()))saveSelection("");msg("ลบโมเดลแล้ว");}else msg("ลบไม่ครบ · ตรวจสอบพื้นที่และลองใหม่");reload();}).show();});
   SharedPreferences computePrefs=getSharedPreferences("avatar",MODE_PRIVATE);
   root.addView(text("การประมวลผล AI (ใช้ร่วมกับ Studio)"));
   Spinner compute=new Spinner(this);compute.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"ประหยัด RAM · 1 thread","สมดุล · สูงสุด 3 threads","เร็ว · สูงสุด 4 threads"}));root.addView(compute);compute.setSelection(VoiceMath.profile(computePrefs.getInt("voiceComputeProfile",1)));compute.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int n,long id){computePrefs.edit().putInt("voiceComputeProfile",VoiceMath.profile(n)).apply();}});
   root.addView(text("โหมดประหยัดลดการสำรอง RAM ของ ONNX ด้วย · ไม่เปลี่ยนความละเอียดหรือโมเดลเสียง"));
   int savedPitch=Math.max(-12,Math.min(12,computePrefs.getInt("streamVoicePitch",12)));pitchValue=text("Pitch "+savedPitch+" semitones");root.addView(pitchValue);pitch=new SeekBar(this);pitch.setMax(24);pitch.setProgress(savedPitch+12);root.addView(pitch);pitch.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar v){}public void onStopTrackingTouch(SeekBar v){}public void onProgressChanged(SeekBar v,int n,boolean u){pitchValue.setText("Pitch "+(n-12)+" semitones");if(u)computePrefs.edit().putInt("streamVoicePitch",n-12).apply();}});
   button(root,"อัดเสียง 4 วินาที",this::record);button(root,"ฟังต้นฉบับ",()->play(new File(work,"original.wav")));button(root,"แปลงเสียง AI",this::convert);button(root,"ฟังผลลัพธ์",()->play(new File(work,"converted.wav")));
-  button(root,"ทดสอบความเร็วเสียงสด (Benchmark)",this::benchmark);
-  Button cancelBenchmark=new Button(this);cancelBenchmark.setAllCaps(false);cancelBenchmark.setText("ยกเลิก Benchmark");cancelBenchmark.setOnClickListener(v->{benchmarkCancelled=true;});root.addView(cancelBenchmark);
-  root.addView(text("Benchmark ใช้เสียงที่อัดไว้ ไม่เปิดไมค์เพิ่ม ไม่ส่งเสียงออก และไม่ใช่เสียงสดจริง · เปรียบเทียบช่วง 0.5 / 1 / 2 วินาที"));
+  LinearLayout benchmarkTools=fold(root,"Benchmark และประสิทธิภาพ");
+  button(benchmarkTools,"ทดสอบความเร็วเสียงสด (Benchmark)",this::benchmark);
+  Button cancelBenchmark=new Button(this);cancelBenchmark.setAllCaps(false);cancelBenchmark.setText("ยกเลิก Benchmark");cancelBenchmark.setOnClickListener(v->{benchmarkCancelled=true;});StudioStyle.button(cancelBenchmark,false);benchmarkTools.addView(cancelBenchmark);
+  benchmarkTools.addView(text("Benchmark ใช้เสียงที่อัดไว้ ไม่เปิดไมค์เพิ่ม ไม่ส่งเสียงออก และไม่ใช่เสียงสดจริง · เปรียบเทียบช่วง 0.5 / 1 / 2 วินาที"));
   root.addView(text("Live Voice Preview · ทดลองฟังเสียง AI ต่อเนื่องสูงสุด 60 วินาที · ต้องใช้หูฟังแบบสาย/USB · ไม่ส่งเสียงไป Discord และไม่บันทึกไฟล์"));
   button(root,"เริ่ม Live Voice Preview",()->startLive(false));
-  root.addView(text("ทดสอบ Discord Audio Capture · เปิดแชร์ทั้งหน้าจอใน Discord ก่อน กลับมาที่หน้านี้และให้ผู้รับยืนยันเสียง · ไม่ใช่ไมโครโฟนเสมือน"));
-  button(root,"ทดสอบแชร์เสียงสัญญาณ (ไม่ใช้ไมค์)",this::captureTone);
-  button(root,"ทดสอบแชร์เสียง AI ที่แปลงแล้ว",()->confirmCapture(()->play(new File(work,"converted.wav"),true)));
-  button(root,"ทดลองแชร์เสียง AI สด",()->confirmCapture(()->startLive(true)));
-  Button stopLive=new Button(this);stopLive.setAllCaps(false);stopLive.setText("หยุด Live Voice");stopLive.setOnClickListener(v->stopLive());root.addView(stopLive);
+  LinearLayout discordTools=fold(root,"ทดสอบเสียงกับ Discord");
+  discordTools.addView(text("ทดสอบ Discord Audio Capture · เปิดแชร์ทั้งหน้าจอใน Discord ก่อน กลับมาที่หน้านี้และให้ผู้รับยืนยันเสียง · ไม่ใช่ไมโครโฟนเสมือน"));
+  button(discordTools,"ทดสอบแชร์เสียงสัญญาณ (ไม่ใช้ไมค์)",this::captureTone);
+  button(discordTools,"ทดสอบแชร์เสียง AI ที่แปลงแล้ว",()->confirmCapture(()->play(new File(work,"converted.wav"),true)));
+  button(discordTools,"ทดลองแชร์เสียง AI สด",()->confirmCapture(()->startLive(true)));
+  Button stopLive=new Button(this);stopLive.setAllCaps(false);stopLive.setText("หยุด Live Voice");stopLive.setOnClickListener(v->stopLive());StudioStyle.button(stopLive,false);root.addView(stopLive);
   root.addView(text("Background Voice · ทดลอง 60 วินาที · ใช้หูฟังสาย/USB · สลับแอปได้ · เริ่มจากหน้านี้และหยุดที่แถบแจ้งเตือน · ไม่รับประกันว่า Discord จะจับเสียงได้"));
   button(root,"เริ่มเสียง AI เบื้องหลัง",()->confirmCapture(this::startBackground));
-  Button stopBackground=new Button(this);stopBackground.setAllCaps(false);stopBackground.setText("หยุดเสียงเบื้องหลัง");stopBackground.setOnClickListener(view->{if(BackgroundVoiceService.busy){try{startService(new Intent(this,BackgroundVoiceService.class).setAction("STOP"));msg("กำลังหยุดเสียงเบื้องหลัง");}catch(Exception e){msg("หยุดจากแถบแจ้งเตือน");}}else msg("ไม่มีเสียงเบื้องหลัง");});root.addView(stopBackground);
-  Button bgStatus=new Button(this);bgStatus.setAllCaps(false);bgStatus.setText("ดูสถานะเสียงเบื้องหลัง");bgStatus.setOnClickListener(view->msg(BackgroundVoiceService.status));root.addView(bgStatus);
+  Button stopBackground=new Button(this);stopBackground.setAllCaps(false);stopBackground.setText("หยุดเสียงเบื้องหลัง");stopBackground.setOnClickListener(view->{if(BackgroundVoiceService.busy){try{startService(new Intent(this,BackgroundVoiceService.class).setAction("STOP"));msg("กำลังหยุดเสียงเบื้องหลัง");}catch(Exception e){msg("หยุดจากแถบแจ้งเตือน");}}else msg("ไม่มีเสียงเบื้องหลัง");});StudioStyle.button(stopBackground,false);root.addView(stopBackground);
+  Button bgStatus=new Button(this);bgStatus.setAllCaps(false);bgStatus.setText("ดูสถานะเสียงเบื้องหลัง");bgStatus.setOnClickListener(view->msg(BackgroundVoiceService.status));StudioStyle.button(bgStatus,false);root.addView(bgStatus);
   button(root,"ส่งออก WAV",()->{if(!new File(work,"converted.wav").isFile()){msg("ยังไม่มีผลลัพธ์");return;}startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav").putExtra(Intent.EXTRA_TITLE,"SBR-voice.wav"),82);});button(root,"กลับ Studio",this::finish);reload();
  }
  private File[] packs(){return StreamVoice.list(getFilesDir());}
