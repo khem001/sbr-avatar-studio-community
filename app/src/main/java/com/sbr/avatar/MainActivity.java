@@ -496,16 +496,20 @@ public class MainActivity extends Activity {
         startActivityForResult(i,EXPORT_STREAM);
     }
     private void settings(){
-        heading(content,"ตั้งค่า","ประสิทธิภาพ การจับใบหน้า และข้อมูลสิทธิ์");
-        LinearLayout preset=card(content);add(preset,text("โปรไฟล์การใช้งาน",17,INK,true),8);
+        heading(content,"ตั้งค่า","บันทึกอัตโนมัติ · เริ่มตัวละครใหม่เมื่อเปลี่ยนค่า Tracking");
+        LinearLayout sections=content;
+        if(StudioLayout.split(workspaceWidth())){LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);sections=column();LinearLayout quick=column();LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1);left.rightMargin=dp(16);split.addView(quick,left);split.addView(sections,new LinearLayout.LayoutParams(0,-2,1));quick.setTag("settingsQuick");}
+        LinearLayout quick=sections;
+        if(sections!=content){LinearLayout split=(LinearLayout)sections.getParent();quick=(LinearLayout)split.getChildAt(0);}
+        LinearLayout preset=card(quick);add(preset,text("ใช้งานทั่วไป",18,INK,true),8);
         action(preset,"โปรไฟล์: "+PerformanceBudget.NAMES[Math.max(0,Math.min(PerformanceBudget.NAMES.length-1,prefs.getInt("performanceProfile",2)))],false,()->new AlertDialog.Builder(this).setTitle("เลือกโปรไฟล์ประสิทธิภาพ").setSingleChoiceItems(PerformanceBudget.NAMES,Math.max(0,Math.min(PerformanceBudget.NAMES.length-1,prefs.getInt("performanceProfile",2))),(d,n)->{d.dismiss();applyPreset(n);}).setNegativeButton("ยกเลิก",null).show());
-        add(preset,text("โปรไฟล์ตั้งเพดานกล้องและการวาดของโมเดลที่เลือก · ปิดการจับแขน/มือเป็นค่าเริ่มต้น · กดเริ่มใหม่เพื่อใช้ค่า",13,MUTED,false),0);
-        LinearLayout track=card(content);add(track,text("การจับการเคลื่อนไหว",17,INK,true),12);
-        add(track,text("Face tracking · เปิดเมื่อเริ่มโหมดกล้อง",14,INK,false),8);
+        add(preset,text("เลือกตามงานที่ใช้ · โปรไฟล์เปลี่ยนเพดาน Tracking / Render และค่า Physics กับแขนมือ",13,MUTED,false),12);
+        LinearLayout track=preset;
         toggle(track,"การเคลื่อนไหวเส้นผม","physics",true);
-        toggle(track,"ค้างท่าล่าสุดเมื่อไม่พบใบหน้า (Stay at Pose)",TrackingContinuity.KEY,true);
-        add(track,text("ค้างภาพและ Physics จนกว่าจะกลับเข้ากล้อง · ไม่ต้องปรับเทียบใหม่ · เริ่มเซสชันใหม่หลังเปลี่ยนค่า",13,MUTED,false),8);
-        LinearLayout trackingAdvanced=advanced(track,"Tracking และ Mesh ขั้นสูง");
+        toggle(track,"ค้างท่าเมื่อไม่พบใบหน้า",TrackingContinuity.KEY,true);
+        add(track,text("ค้างท่าจนกว่าจะกลับเข้ากล้อง",13,MUTED,false),0);
+        LinearLayout categories=card(sections);add(categories,text("ตั้งค่าเพิ่มเติม",18,INK,true),10);
+        LinearLayout trackingAdvanced=advanced(categories,"การจับใบหน้าและประสิทธิภาพ");
         toggle(trackingAdvanced,"ปรับ FPS / Tracking อัตโนมัติ",PerformanceBudget.ADAPTIVE_KEY,false);
         add(trackingAdvanced,text("ปิดเป็นค่าเริ่มต้น · เปิดเมื่อยอมให้ลด FPS หรือความถี่ Tracking ตามภาระและความร้อน · เริ่มเซสชันใหม่เพื่อใช้ค่า",13,MUTED,false),8);
         toggle(trackingAdvanced,"ลดความละเอียด Mesh อัตโนมัติ (Adaptive Mesh)","adaptiveMeshV3",false);
@@ -518,7 +522,7 @@ public class MainActivity extends Activity {
         selector(trackingAdvanced,"โหมดประมวลผล","trackingQualityRC9",new String[]{"10 FPS","15 FPS","22 FPS","30 FPS","45 FPS (ทดลอง)","60 FPS (ทดลอง)"},3,false);
         action(trackingAdvanced,"ปรับ FPS ภาพและเฟรมรายโมเดล",false,this::customizeModel);
         add(trackingAdvanced,text("ขณะเล่นเกมแนะนำปิดไหล่และมือก่อน · FPS เป็นเพดานการวิเคราะห์ ไม่ใช่เฟรมจริงที่รับประกัน",13,MUTED,false),0);
-        LinearLayout overlay=card(content);add(overlay,text("หน้าต่างลอย",17,INK,true),12);
+        LinearLayout overlay=advanced(categories,"หน้าต่างลอย");
         slider(overlay,"ขนาดตัวละคร","size",20,40,30,20,"%");
         selector(overlay,"ตำแหน่งเริ่มต้น","corner",new String[]{"ล่างขวา","ล่างซ้าย","บนขวา","บนซ้าย"},0,true);
         toggle(overlay,"กรอบตามสัดส่วนโมเดล","smartBounds",true);
@@ -527,13 +531,15 @@ public class MainActivity extends Activity {
         add(overlay,text("โหมดสัมผัสผ่านจะลดความทึบตามข้อจำกัด Android",13,MUTED,false),10);
         action(overlay,"จัดกลางหน้าจอ",false,()->sendControl("CENTER_POSITION"));
         action(overlay,"คืนตำแหน่งเริ่มต้น",false,()->{SharedPreferences.Editor e=prefs.edit().remove("posX").remove("posY");for(String k:prefs.getAll().keySet())if(k.startsWith("overlay93:"+selectedModel()+":"))e.remove(k);e.apply();if(AvatarService.running)sendControl("RESET_POSITION");else toast("คืนตำแหน่งเริ่มต้นแล้ว");});
-        LinearLayout other=card(content);add(other,text("การบันทึกและการใช้งาน",17,INK,true),8);
-        add(other,text("บันทึกค่าอัตโนมัติ การเปลี่ยนค่า Tracking และหน้าต่างลอยจะใช้เมื่อกดเริ่มใน Studio อีกครั้ง",14,MUTED,false),10);
+        LinearLayout other=advanced(categories,"สิทธิ์และการดูแลแอป");
+        add(other,text("จัดการสิทธิ์ การสำรอง และตรวจสอบแอป",14,MUTED,false),10);
         action(other,"การตั้งค่าแอป Android",false,()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        action(other,"สำรอง Workspace / ตรวจไฟล์สำรอง",false,()->{if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดงานและเซสชันก่อนสำรอง");return;}startActivity(new Intent(this,WorkspaceBackupActivity.class));});
-        action(other,"Diagnostics & Performance Center",false,()->startActivity(new Intent(this,DiagnosticsActivity.class)));
+        LinearLayout data=advanced(categories,"ข้อมูลและไฟล์สำรอง");
+        action(data,"สำรอง Workspace / ตรวจไฟล์สำรอง",false,()->{if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดงานและเซสชันก่อนสำรอง");return;}startActivity(new Intent(this,WorkspaceBackupActivity.class));});
+        action(other,"ตรวจประสิทธิภาพและปัญหา",false,()->startActivity(new Intent(this,DiagnosticsActivity.class)));
         add(other,text("HyperOS: หากหน้าต่างลอยหาย ให้ตรวจสิทธิ์แสดงทับแอปอื่นและการประหยัดแบตเตอรี่ของ SBR Avatar Studio โดยเฉพาะ · ไม่ต้องปิดระบบรักษาความปลอดภัย",13,MUTED,false),8);
-        action(other,"ส่วนประกอบและสิทธิ์",false,()->{String notice;try(java.io.InputStream in=getAssets().open("licenses/COMPONENTS.txt")){java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)data.write(buf,0,n);notice=new String(data.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);}catch(Exception e){notice="ไม่พบรายการส่วนประกอบ";}new AlertDialog.Builder(this).setTitle("Unified Studio · Beta 1").setMessage(notice).setPositiveButton("ปิด",null).show();});
+        LinearLayout about=advanced(categories,"เกี่ยวกับแอป · V"+BuildConfig.VERSION_NAME);
+        action(about,"ส่วนประกอบและสิทธิ์",false,()->{String notice;try(java.io.InputStream in=getAssets().open("licenses/COMPONENTS.txt")){java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)data.write(buf,0,n);notice=new String(data.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);}catch(Exception e){notice="ไม่พบรายการส่วนประกอบ";}new AlertDialog.Builder(this).setTitle("SBR Avatar Studio · V"+BuildConfig.VERSION_NAME).setMessage(notice).setPositiveButton("ปิด",null).show();});
 
     }
     private void applyPreset(int mode){
@@ -547,16 +553,16 @@ public class MainActivity extends Activity {
         try{startService(new Intent(this,AvatarService.class).setAction(action));}catch(Exception e){toast("ส่งคำสั่งไม่สำเร็จ");}
     }
     private void toggle(LinearLayout l,String label,String key,boolean def){
-        Switch v=new Switch(this);v.setText(label);v.setTextColor(INK);v.setTextSize(14);v.setMinHeight(dp(48));v.setChecked(prefs.getBoolean(key,def));
+        Switch v=new Switch(this);v.setText(label);v.setTextColor(INK);v.setTextSize(14);v.setMinHeight(dp(56));v.setPadding(dp(4),dp(8),dp(4),dp(8));v.setChecked(prefs.getBoolean(key,def));
         int[][] states={{android.R.attr.state_checked},{}};v.setThumbTintList(new ColorStateList(states,new int[]{PURPLE,0xffa7a3b2}));v.setTrackTintList(new ColorStateList(states,new int[]{0xffd2c3f4,LINE}));
-        v.setOnCheckedChangeListener((b,value)->prefs.edit().putBoolean(key,value).apply());add(l,v,4);
+        v.setOnCheckedChangeListener((b,value)->prefs.edit().putBoolean(key,value).apply());add(l,v,8);
     }
     private void slider(LinearLayout l,String label,String key,int min,int max,int def,int offset,String suffix){
         TextView title=text(label+"  "+prefs.getInt(key,def)+suffix,14,INK,true);add(l,title,2);SeekBar bar=new SeekBar(this);bar.setMax(max-min);bar.setProgress(Math.max(0,Math.min(max-min,prefs.getInt(key,def)-offset)));bar.setProgressTintList(ColorStateList.valueOf(PURPLE));bar.setThumbTintList(ColorStateList.valueOf(PURPLE));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int p,boolean user){int value=p+offset;title.setText(label+"  "+value+suffix);if(user)prefs.edit().putInt(key,value).apply();}});add(l,bar,12);
     }
     private void selector(LinearLayout l,String label,String key,String[] values,int def,boolean clearPosition){
-        add(l,text(label,14,INK,true),4);Spinner sp=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);sp.setAdapter(adapter);sp.setSelection(Math.max(0,Math.min(values.length-1,prefs.getInt(key,def))));
+        add(l,text(label,14,INK,true),4);Spinner sp=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);sp.setAdapter(adapter);sp.setMinimumHeight(dp(48));sp.setSelection(Math.max(0,Math.min(values.length-1,prefs.getInt(key,def))));
         sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View view,int pos,long id){if(prefs.getInt(key,def)==pos)return;SharedPreferences.Editor e=prefs.edit().putInt(key,pos);if(key.equals("streamCorner"))e.remove("streamX").remove("streamY");if(clearPosition){e.remove("posX").remove("posY");for(String k:prefs.getAll().keySet())if(k.startsWith("overlay93:"+selectedModel()+":"))e.remove(k);}e.apply();}});add(l,sp,12);
     }
     private void overlayPermission(){toast("เลือก SBR Avatar Studio แล้วเปิดอนุญาตแสดงทับแอปอื่น");try{startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));}}

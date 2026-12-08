@@ -1,0 +1,2 @@
+# Simplified Settings
+Keep original preference keys, defaults, preset behavior and existing actions. Show common profile, hair physics and hold-pose switches first. Fold tracking and rendering, overlay, permissions and diagnostics, backup, and about into distinct sections. Two columns on wide layouts, single column otherwise. No service or API change. Verify settings persistence, preset semantics, section accessibility and mobile wrapping on device. No claim of physical testing.
