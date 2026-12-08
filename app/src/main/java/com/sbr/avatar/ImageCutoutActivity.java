@@ -48,7 +48,9 @@ public final class ImageCutoutActivity extends Activity {
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(StudioLayout.BG);
   label(root,"Image & Mask Editor",24).setTypeface(Typeface.DEFAULT,Typeface.BOLD);status=label(root,"เลือกภาพต้นฉบับ",15);
   workspacePanels=new WorkspacePanels(this,"image");
-  Button workspaceButton=btn(root,"Workspace · แผงเครื่องมือ",()->workspacePanels.show(false,()->layoutWorkspace(getResources().getConfiguration())));
+  LinearLayout workspaceBar=new LinearLayout(this);workspaceBar.setOrientation(LinearLayout.HORIZONTAL);root.addView(workspaceBar);
+  Button workspaceButton=new Button(this);workspaceButton.setText("Workspace · แผงเครื่องมือ");StudioStyle.button(workspaceButton,false);workspaceButton.setOnClickListener(v->{if(idle())workspacePanels.show(false,()->layoutWorkspace(getResources().getConfiguration()));});workspaceBar.addView(workspaceButton,new LinearLayout.LayoutParams(0,-2,1));
+  Button focusButton=new Button(this);focusButton.setText("Canvas");StudioStyle.button(focusButton,false);focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{if(idle()){workspacePanels.toggleFocus(()->layoutWorkspace(getResources().getConfiguration()));focusButton.setText(workspacePanels.focused()?"คืนแผง":"Canvas");}});workspaceBar.addView(focusButton,new LinearLayout.LayoutParams(-2,-2));
   workspace=new LinearLayout(this);root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
   canvasPane=new LinearLayout(this);canvasPane.setOrientation(LinearLayout.VERTICAL);canvasPane.setPadding(dp(4),dp(4),dp(4),dp(4));canvasPane.setBackground(StudioStyle.shape(this,StudioLayout.RAIL,12,0));workspace.addView(canvasPane);
   canvas=new CutView();canvasPane.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));

@@ -11,6 +11,7 @@ public final class EditorWorkspaceTest {
    ok(EditorWorkspace.imageToolsWidth(w,b)<=w-352);
    ok(EditorWorkspace.compactCanvasWeight(b)>1f);
   }
+  for(int w:new int[]{880,1080,1200,1600})for(int a=0;a<=100;a++)for(int b=0;b<=100;b+=5){int left=EditorWorkspace.layerWidthPercent(w,a);boolean three=StudioLayout.threePane(w,600);int right=EditorWorkspace.propertyWidthPercent(w,b,three,left);ok(w-32-right-(three?left+8:0)>=320);ok(EditorWorkspace.imageToolsWidthPercent(w,b)<=w-352);ok(EditorWorkspace.compactCanvasWeightPercent(b)>1f);}
   ok(EditorWorkspace.panelMode(-1)==0&&EditorWorkspace.panelMode(9)==2);
   ok(EditorWorkspace.Tab.values().length==6);
   for(EditorWorkspace.Tab t:EditorWorkspace.Tab.values())ok(EditorWorkspace.editKeyforms(t)==(t==EditorWorkspace.Tab.RIG));

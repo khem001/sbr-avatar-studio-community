@@ -1,0 +1,2 @@
+# Workspace usability follow-up
+Continuous size sliders (not yet direct splitter dragging), per-workspace focus toggles, long-press layer reorder on wide layouts with locked-layer and mask-order validation, quick visibility/lock, Rig-only parameter controls, quieter status refresh, collapsed system resource info. Existing touch/pen/mouse input paths unchanged; no claim of new stylus QA or localization. Keep core renderer, tracking, project persistence, FCM and Hub unchanged. Test actual interaction on tablet before release.

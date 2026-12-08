@@ -57,6 +57,11 @@ public final class MeshEditorActivity extends Activity {
   layerList=new ListView(this);layerList.setDividerHeight(dp(1));layerList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
   layerAdapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_activated_1,new ArrayList<String>());layerList.setAdapter(layerAdapter);layerPane.addView(layerList,new LinearLayout.LayoutParams(-1,0,1));
   layerList.setOnItemClickListener((p,v,pos,id)->{if(busy||closed||pos>=layerRows.size())return;int next=layerRows.get(pos);if(next>=0&&next<layers.size()&&next!=selected){stage.cancelDrag();selected=next;rebuild();}});
+  layerList.setOnItemLongClickListener((parent,row,pos,id)->{if(busy||closed||pos>=layerRows.size())return false;int from=layerRows.get(pos);if(from<0||from>=layers.size()||!editable(layers.get(from)))return true;return row.startDragAndDrop(ClipData.newPlainText("SBR layer",""),new View.DragShadowBuilder(row),layers.get(from),0);});
+  layerList.setOnDragListener((view,event)->{if(!(event.getLocalState() instanceof JSONObject))return false;switch(event.getAction()){
+   case DragEvent.ACTION_DRAG_STARTED:return !busy&&!closed;
+   case DragEvent.ACTION_DROP:int row=layerList.pointToPosition((int)event.getX(),(int)event.getY());if(!busy&&!closed&&row>=0&&row<layerRows.size()){int from=layers.indexOf(event.getLocalState());int dest=layerRows.get(row);if(from>=0)moveLayerTo(from,dest);}return true;
+   default:return true;}});
   layerPane.addView(btn("ค้นหา / จัดการเลเยอร์",this::layerManager));
   stage=new Stage();workspaceBody.addView(stage);
   inspector=new LinearLayout(this);inspector.setOrientation(LinearLayout.VERTICAL);inspector.setPadding(dp(6),dp(4),dp(6),0);inspector.setBackgroundColor(Color.WHITE);workspaceBody.addView(inspector);
@@ -70,7 +75,9 @@ public final class MeshEditorActivity extends Activity {
   sectionHost=new LinearLayout(this);sectionHost.setOrientation(LinearLayout.VERTICAL);toolsScroll.addView(sectionHost,new ScrollView.LayoutParams(-1,-2));
   workspacePanels=new WorkspacePanels(this,"model");
   Button workspaceButton=btn("Workspace · แผงเครื่องมือ",()->workspacePanels.show(true,()->{stage.cancelDrag();applyWorkspaceLayout(getResources().getConfiguration());}));
-  root.addView(workspaceButton,2,new LinearLayout.LayoutParams(-1,-2));
+  LinearLayout workspaceBar=new LinearLayout(this);workspaceBar.addView(workspaceButton,new LinearLayout.LayoutParams(0,-2,1));
+  Button focusButton=btn("Canvas",()->{});focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{if(busy)return;stage.cancelDrag();workspacePanels.toggleFocus(()->applyWorkspaceLayout(getResources().getConfiguration()));focusButton.setText(workspacePanels.focused()?"คืนแผง":"Canvas");});workspaceBar.addView(focusButton,new LinearLayout.LayoutParams(-2,-2));
+  root.addView(workspaceBar,2,new LinearLayout.LayoutParams(-1,-2));
   applyWorkspaceLayout(getResources().getConfiguration());
   LinearLayout bottom=new LinearLayout(this);Button back=btn("กลับ",this::leave);LinearLayout.LayoutParams backSize=new LinearLayout.LayoutParams(0,-2,1);backSize.rightMargin=dp(10);bottom.addView(back,backSize);Button saveModel=btn("บันทึกเป็นโมเดล",this::saveDialog);StudioStyle.button(saveModel,true);bottom.addView(saveModel,new LinearLayout.LayoutParams(0,-2,1));root.addView(bottom);setContentView(root);
   sourceId=getIntent().getStringExtra("model");String targetTab=getIntent().getStringExtra("editor_tab");if(targetTab!=null)try{activeTab=EditorWorkspace.Tab.valueOf(targetTab);}catch(IllegalArgumentException ignored){}rebuild();worker.execute(()->{try{drafts.cleanup();}catch(Exception ignored){}});if(sourceId!=null)loadExisting();else if(getIntent().getBooleanExtra("local_aligned_handoff",false)){File handoff=new File(getCacheDir(),"creator-aligned-handoff.zip");if(handoff.isFile())importAligned(Uri.fromFile(handoff),false,handoff);else msg("ไม่พบชุดเลเยอร์ · กลับไปตรวจชุดใน Image Editor อีกครั้ง");}else{String requested=getIntent().getStringExtra("project_id");if(requested!=null){if(ProjectSelection.valid(requested))chooseDraftRevision(requested);else msg("รหัสโปรเจกต์ไม่ถูกต้อง");}}
@@ -121,6 +128,7 @@ public final class MeshEditorActivity extends Activity {
    boolean active=tab==activeTab;LinearLayout group=sections.get(tab);if(group!=null)group.setVisibility(active?View.VISIBLE:View.GONE);
    Button b=tabButtons.get(tab);if(b!=null){b.setSelected(active);b.setTextColor(active?Color.WHITE:0xff393147);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(active?0xff6545bd:0xffeee9f5));}
   }
+  if(keyformControls.getChildCount()>0){for(int i=1;i<keyformControls.getChildCount();i++)keyformControls.getChildAt(i).setVisibility(activeTab==EditorWorkspace.Tab.RIG?View.VISIBLE:View.GONE);}
   Button chosen=tabButtons.get(activeTab);if(chosen!=null)tabsScroll.post(()->{if(!closed&&tabButtons.get(activeTab)==chosen)tabsScroll.smoothScrollTo(Math.max(0,chosen.getLeft()-dp(8)),0);});
   if(resetScroll)toolsScroll.scrollTo(0,0);
  }
@@ -153,6 +161,7 @@ public final class MeshEditorActivity extends Activity {
    param.setOnItemSelectedListener(redraw);endpoint.setOnItemSelectedListener(redraw);
    TextView hint=label("ลาก Vertex ในแท็บ Rig · ภาพแก้ไขไม่ใช่ผล Tracking/Mask จริง");hint.setTextSize(12);keyformControls.addView(hint);
    parts.addView(btn("ชื่อ / กลุ่ม / ซ่อน / ล็อก",this::organizeSelected));
+   LinearLayout quick=new LinearLayout(this);Button visibility=btn(org(layer()).hidden?"แสดง":"ซ่อน",()->quickLayer(false));Button locked=btn(org(layer()).locked?"ปลดล็อก":"ล็อก",()->quickLayer(true));quick.addView(visibility,new LinearLayout.LayoutParams(0,-2,1));quick.addView(locked,new LinearLayout.LayoutParams(0,-2,1));parts.addView(quick);
    LinearLayout row=new LinearLayout(this);row.addView(btn("ไปด้านหลัง",()->moveLayer(-1)),new LinearLayout.LayoutParams(0,-2,1));row.addView(btn("ไปด้านหน้า",()->moveLayer(1)),new LinearLayout.LayoutParams(0,-2,1));parts.addView(row);
    parts.addView(btn("ตำแหน่ง / Mesh / Mask / Blend / Physics",this::properties));parts.addView(btn("ลบชิ้นส่วน",this::removeLayer));
    mesh.addView(btn("แปลง Grid ของชิ้นที่เลือกเป็น Indexed",this::convertSelected));mesh.addView(btn("Adaptive Auto Mesh · ขอบเว้า / ช่องว่าง",this::adaptiveDialog));mesh.addView(btn("Contour Auto Mesh · ขอบ Alpha",this::contourDialog));mesh.addView(btn("เพิ่ม Vertex เฉพาะจุด · Split Triangle",this::refineDialog));
@@ -199,6 +208,7 @@ public final class MeshEditorActivity extends Activity {
   list.setOnItemClickListener((parent,v,pos,id)->{if(busy||pos>=indices.size())return;stage.cancelDrag();selected=indices.get(pos);d.dismiss();rebuild();});
   d.show();refresh.run();
  }
+ private void quickLayer(boolean lock){JSONObject l=layer();if(busy||l==null)return;LayerOrganization old=org(l);try{organization.put(l.optString("id"),new LayerOrganization(old.name,old.group,lock?old.hidden:!old.hidden,lock?!old.locked:old.locked));history.clear();stage.cancelDrag();changed();rebuild();}catch(Exception ex){problem(ex);}}
  private void organizeSelected(){
   JSONObject l=layer();if(busy||l==null)return;LayerOrganization old=org(l);
   LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(16),0,dp(16),0);
@@ -760,7 +770,14 @@ public final class MeshEditorActivity extends Activity {
  }
  private int indexOf(String id){for(int i=0;i<layers.size();i++)if(id.equals(layers.get(i).optString("id")))return i;return -1;}
  private boolean orderValid(){Set<String> prev=new HashSet<>();for(JSONObject l:layers){if(l.has("mask")&&!prev.contains(l.optString("mask")))return false;prev.add(l.optString("id"));}return true;}
- private void moveLayer(int d){int dest=selected+d;if(!editable(layer())||dest<0||dest>=layers.size()||!editable(layers.get(dest)))return;Collections.swap(layers,selected,dest);if(!orderValid()){Collections.swap(layers,selected,dest);msg("Mask ต้องอยู่ด้านหลังชิ้นที่ถูกตัด");return;}Collections.swap(textures,selected,dest);selected=dest;history.clear();changed();rebuild();}
+ private void moveLayer(int d){moveLayerTo(selected,selected+d);}
+ private void moveLayerTo(int from,int dest){
+  if(busy||closed||from<0||dest<0||from>=layers.size()||dest>=layers.size()||from==dest)return;
+  for(int i=Math.min(from,dest);i<=Math.max(from,dest);i++)if(!editable(layers.get(i)))return;
+  JSONObject item=layers.remove(from);layers.add(dest,item);
+  if(!orderValid()){layers.remove(dest);layers.add(from,item);msg("Mask ต้องอยู่ด้านหลังชิ้นที่ถูกตัด");return;}
+  Bitmap image=textures.remove(from);textures.add(dest,image);selected=dest;history.clear();stage.cancelDrag();changed();rebuild();
+ }
  private void removeLayer(){if(!editable(layer()))return;JSONObject l=layer();if(l==null)return;for(JSONObject a:layers)if(l.optString("id").equals(a.optString("mask"))){msg("ยกเลิก Mask ที่อ้างชิ้นนี้ก่อน");return;}new AlertDialog.Builder(this).setMessage("ลบชิ้นส่วนที่เลือกออกจากสำเนา?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,b)->{organization.remove(l.optString("id"));layers.remove(selected);textures.remove(selected).recycle();selected=Math.min(selected,layers.size()-1);history.clear();changed();rebuild();}).show();}
  private EditText field(LinearLayout box,String name,String value){box.addView(label(name));EditText e=new EditText(this);e.setSingleLine(true);e.setText(value);box.addView(e);return e;}
  private double num(EditText e,double lo,double hi)throws Exception{double v=Double.parseDouble(e.getText().toString().trim());if(!Double.isFinite(v)||v<lo||v>hi)throw new IOException("ค่าตัวเลขเกินช่วง");return v;}
