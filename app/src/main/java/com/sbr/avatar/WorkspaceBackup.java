@@ -7,7 +7,7 @@ import java.util.*;
 import java.util.zip.*;
 import java.util.function.BooleanSupplier;
 
-/** Portable bounded export, never restores or reads credentials. Integrity is not authenticity. */
+/** Portable bounded export and private staging. Integrity is not authenticity. */
 final class WorkspaceBackup {
  static final long MIB=1048576L, MAX_TOTAL=1280*MIB, MAX_FILE=96*MIB;
  static final int MAX_ENTRIES=1024, MAX_MANIFEST=512*1024;
@@ -69,12 +69,24 @@ final class WorkspaceBackup {
   }
   return total;
  }
- static int verify(InputStream raw,BooleanSupplier stop)throws IOException{
+ static int verify(InputStream raw,BooleanSupplier stop)throws IOException{return inspect(raw,null,stop);}
+ static int stage(InputStream raw,File target,BooleanSupplier stop)throws IOException{
+  if(!target.isDirectory()||Files.isSymbolicLink(target.toPath())||!target.getCanonicalFile().equals(target.getAbsoluteFile()))throw new IOException("Invalid staging directory");
+  String[] existing=target.list();if(existing==null||existing.length!=0)throw new IOException("Staging directory must be empty");
+  return inspect(raw,target,stop);
+ }
+ private static int inspect(InputStream raw,File target,BooleanSupplier stop)throws IOException{
   StringBuilder actual=new StringBuilder(HEADER);Set<String> seen=new HashSet<>();long total=0;boolean manifest=false;
   try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(raw))){byte[] buf=new byte[65536];ZipEntry e;
    while((e=zip.getNextEntry())!=null){check(stop);String name=e.getName();if(manifest||e.isDirectory()||!seen.add(name))throw new IOException("Unexpected entry");
     if(MANIFEST.equals(name)){ByteArrayOutputStream out=new ByteArrayOutputStream();int count;while((count=zip.read(buf))!=-1){check(stop);if(count>MAX_MANIFEST-out.size())throw new IOException("Manifest limit");out.write(buf,0,count);}if(!Arrays.equals(out.toByteArray(),actual.toString().getBytes(StandardCharsets.UTF_8)))throw new IOException("Backup integrity mismatch");manifest=true;}
-    else{if(!allowed(name)||seen.size()>MAX_ENTRIES)throw new IOException("Unexpected entry");MessageDigest sha=digest();long n=0;int count;while((count=zip.read(buf))!=-1){check(stop);if(count>MAX_FILE-n||count>MAX_TOTAL-total)throw new IOException("Backup size limit");sha.update(buf,0,count);n+=count;total+=count;}if(n==0)throw new IOException("Empty file");actual.append(record(name,n,hex(sha.digest())));}
+    else{if(!allowed(name)||seen.size()>MAX_ENTRIES)throw new IOException("Unexpected entry");MessageDigest sha=digest();long n=0;int count;
+     File dest=target==null?null:new File(target,name);if(dest!=null){if(!dest.getCanonicalFile().equals(dest.getAbsoluteFile())||(!dest.getParentFile().isDirectory()&&!dest.getParentFile().mkdirs()))throw new IOException("Unsafe staging path");}
+     try(OutputStream out=dest==null?null:Files.newOutputStream(dest.toPath(),java.nio.file.StandardOpenOption.CREATE_NEW,java.nio.file.StandardOpenOption.WRITE)){
+      while((count=zip.read(buf))!=-1){check(stop);if(count>MAX_FILE-n||count>MAX_TOTAL-total)throw new IOException("Backup size limit");
+       if(out!=null){if(target.getUsableSpace()<128*MIB+count)throw new IOException("Insufficient staging space");out.write(buf,0,count);}
+       sha.update(buf,0,count);n+=count;total+=count;}
+     }if(n==0)throw new IOException("Empty file");actual.append(record(name,n,hex(sha.digest())));}
     zip.closeEntry();
    }
   }

@@ -1,0 +1,101 @@
+package com.sbr.avatar;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.function.BooleanSupplier;
+import org.json.JSONObject;
+
+/** Owner-selected restore; bounded, validated, no overwrite and no credentials. */
+final class WorkspaceRestore {
+ static final String[] PROJECTS={"creator-projects-v1","rig-drafts-v1"};
+ static void check(BooleanSupplier stop)throws IOException{if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");}
+ static File[] files(File dir)throws IOException{if(!dir.exists())return new File[0];if(!dir.isDirectory()||Files.isSymbolicLink(dir.toPath()))throw new IOException("Invalid directory");File[] f=dir.listFiles();if(f==null)throw new IOException("Cannot list");Arrays.sort(f,Comparator.comparing(File::getName));return f;}
+ static void clear(File f){if(f.isDirectory()&&!Files.isSymbolicLink(f.toPath())){File[] children=f.listFiles();if(children!=null)for(File c:children)clear(c);}f.delete();}
+ static String text(File f,long max)throws IOException{if(!f.isFile()||f.length()<1||f.length()>max)throw new IOException("Invalid file size");return new String(Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8);}
+ static String hash(File f)throws Exception{return MeshRevision.hash(new FileInputStream(f));}
+ static final class Result {int models,projects,skipped;}
+ static final class Move {final File from,to;Move(File a,File b){from=a;to=b;}}
+ static synchronized Result restore(Context c,InputStream raw,BooleanSupplier stop)throws Exception{
+  File root=c.getFilesDir().getCanonicalFile();
+  File stage=Files.createTempDirectory(root.toPath(),".workspace-restore-").toFile();
+  ArrayList<Move> plan=new ArrayList<>(),done=new ArrayList<>();
+  ArrayList<File> created=new ArrayList<>();ArrayList<String> ids=new ArrayList<>();
+  SharedPreferences rights=c.getSharedPreferences("assetRights",0),revisions=c.getSharedPreferences("meshRevisions",0);
+  SharedPreferences.Editor re=rights.edit(),rv=revisions.edit();
+  boolean committed=false;
+  Result result=new Result();
+  try{
+   WorkspaceBackup.stage(raw,stage,stop);
+   JSONObject meta=new JSONObject(text(new File(stage,"model-metadata.json"),WorkspaceBackup.MAX_MANIFEST));
+   JSONObject r=meta.getJSONObject("rights"),v=meta.getJSONObject("revisions");
+   File models=new File(root,"models");File[] incoming=files(new File(stage,"models"));
+   int current=files(models).length;
+   for(File model:incoming){
+    check(stop);String id=model.getName();File dest=new File(models,id);
+    if(!WorkspaceBackup.allowed("models/"+id))throw new IOException("Invalid model path");
+    if(dest.exists()||rights.contains(id)||revisions.contains(id)){result.skipped++;continue;}
+    if(++current>20)throw new IOException("Model library capacity");
+    String original=r.getString(id),revision=v.optString(id,"");
+    if(original.length()>4096||revision.length()>4096||!original.startsWith("ผู้ใช้ยืนยันเอง: ")||!original.contains("\nSHA-256 ของไฟล์ที่บันทึก: "+hash(model)+"\n"))throw new IOException("Model rights/hash mismatch");
+    if(id.endsWith(".sbrmesh"))MeshPack.validate(text(model,MeshPack.MAX));
+    else if(id.endsWith(".svg"))ModelLibrary.validate(text(model,ModelLibrary.MAX));
+    else if(id.endsWith(".pngt"))try(InputStream in=new FileInputStream(model)){PngTuberPack.read(in);}
+    else throw new IOException("Unknown model");
+    re.putString(id,original);if(!revision.isEmpty())rv.putString(id,revision);ids.add(id);
+    plan.add(new Move(model,dest));result.models++;
+   }
+   for(String kind:PROJECTS){
+    File parent=new File(root,kind),source=new File(stage,kind);
+    int count=files(parent).length;long used=0;
+    for(File existing:files(parent))for(File item:files(existing))if(item.isFile())used+=item.length();
+    for(File project:files(source)){
+     check(stop);File dest=new File(parent,project.getName());if(dest.exists()){result.skipped++;continue;}
+     if(++count>CreatorProjectStore.MAX_PROJECTS)throw new IOException("Project capacity");
+     int archives=0,recoveries=0,visuals=0;long latest=0,recoveryBase=0;
+     for(File item:files(project)){
+      check(stop);String name=item.getName();
+      if(!WorkspaceBackup.allowed(kind+"/"+project.getName()+"/"+name))throw new IOException("Invalid project file");
+      used+=item.length();if(used>CreatorProjectStore.MAX_TOTAL)throw new IOException("Project storage budget");
+      if(name.startsWith("visual-")){
+       if(++visuals>CreatorProjectStore.VISUAL_KEEP||item.length()>CreatorProjectStore.VISUAL_MAX)throw new IOException("Visual limit");
+       PngLayer.inspect(Files.readAllBytes(item.toPath()));continue;
+      }
+      if(name.startsWith("r-")){if(++archives>CreatorProjectStore.KEEP)throw new IOException("Revision limit");latest=Math.max(latest,Long.parseLong(name.substring(2,name.length()-4)));}
+      else{if(++recoveries>1)throw new IOException("Recovery limit");recoveryBase=Long.parseLong(name.substring(9,name.length()-4));}
+      if(kind.equals("rig-drafts-v1")){
+       RigDraftArchive.Data d=RigDraftArchive.load(item);JSONObject m=new JSONObject(d.meta);
+       String title=m.getString("name");if(m.getInt("version")!=1||!"sbr-rig-draft".equals(m.getString("type"))||title.trim().isEmpty()||title.length()>80)throw new IOException("Invalid rig metadata");
+       MeshPack.validateDraft(d.mesh);
+      }else{
+       File work=Files.createTempDirectory(stage.toPath(),".image-check-").toFile();
+       try{ImageProjectArchive.State state=ImageProjectArchive.load(item,work,stop);state.recycle();}finally{clear(work);}
+      }
+     }
+     if(archives==0||(recoveries!=0&&recoveryBase!=latest))throw new IOException("Incomplete project history");
+     plan.add(new Move(project,dest));result.projects++;
+    }
+   }
+   // Final check before publishing any files. Existing paths are never replaced.
+   check(stop);
+   for(Move m:plan){File parent=m.to.getParentFile();if(m.to.exists()||!parent.getCanonicalFile().equals(parent.getAbsoluteFile()))throw new IOException("Restore conflict");}
+   for(Move m:plan){
+    check(stop);File parent=m.to.getParentFile();
+    if(!parent.exists()){if(!parent.mkdir())throw new IOException("Cannot create restore directory");created.add(parent);}
+    Files.move(m.from.toPath(),m.to.toPath());done.add(m);
+   }
+   if(!re.commit()||!rv.commit())throw new IOException("Metadata commit failed");
+   committed=true;return result;
+  }finally{
+   if(!committed){
+    SharedPreferences.Editor rr=rights.edit(),vv=revisions.edit();for(String id:ids){rr.remove(id);vv.remove(id);}rr.commit();vv.commit();
+    Collections.reverse(done);for(Move m:done)try{Files.move(m.to.toPath(),m.from.toPath());}catch(IOException ignored){}
+    Collections.reverse(created);for(File d:created)d.delete();
+   }
+   clear(stage);
+  }
+ }
+}

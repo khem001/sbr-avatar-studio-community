@@ -18,6 +18,17 @@ public final class WorkspaceBackupTest {
   reject(()->WorkspaceBackup.verify(new ByteArrayInputStream(missing.toByteArray()),()->false));
   ByteArrayOutputStream tampered=new ByteArrayOutputStream();try(ZipInputStream src=new ZipInputStream(new ByteArrayInputStream(out.toByteArray()));ZipOutputStream dst=new ZipOutputStream(tampered)){ZipEntry e;while((e=src.getNextEntry())!=null){dst.putNextEntry(new ZipEntry(e.getName()));byte[] bytes=src.readAllBytes();if(e.getName().endsWith(".svg"))bytes[0]^=1;dst.write(bytes);dst.closeEntry();}}
   reject(()->WorkspaceBackup.verify(new ByteArrayInputStream(tampered.toByteArray()),()->false));
+  File root=java.nio.file.Files.createTempDirectory("sbr-restore-test").toFile().getCanonicalFile();
+  try{
+   File stage=new File(root,"stage");ok(stage.mkdir());
+   ok(WorkspaceBackup.stage(new ByteArrayInputStream(out.toByteArray()),stage,()->false)==2);
+   ok(Arrays.equals(payload,java.nio.file.Files.readAllBytes(new File(stage,"models/test.svg").toPath())));
+   reject(()->WorkspaceBackup.stage(new ByteArrayInputStream(out.toByteArray()),stage,()->false));
+   File bad=new File(root,"bad");ok(bad.mkdir());
+   reject(()->WorkspaceBackup.stage(new ByteArrayInputStream(tampered.toByteArray()),bad,()->false));
+   File cancelled=new File(root,"cancel");ok(cancelled.mkdir());
+   reject(()->WorkspaceBackup.stage(new ByteArrayInputStream(out.toByteArray()),cancelled,()->true));
+  }finally{try(java.util.stream.Stream<java.nio.file.Path> walk=java.nio.file.Files.walk(root.toPath())){for(java.nio.file.Path p:walk.sorted(Comparator.reverseOrder()).toArray(java.nio.file.Path[]::new))java.nio.file.Files.deleteIfExists(p);}}
   System.out.println("Workspace backup allowlist, integrity, duplicate, cancellation and incomplete archive passed");
  }
 }

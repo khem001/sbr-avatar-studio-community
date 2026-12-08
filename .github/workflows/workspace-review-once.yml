@@ -1,4 +1,4 @@
-name: V4.9.2 Connect controls and FCM status QA
+name: V4.9.3 workspace restore source QA
 on:
   push:
     branches: [feature/unified-workspace-phase1]
