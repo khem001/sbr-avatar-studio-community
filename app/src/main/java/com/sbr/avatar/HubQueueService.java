@@ -13,7 +13,12 @@ import com.google.android.gms.tasks.Tasks;
 public final class HubQueueService extends Service {
  static volatile boolean running=false;
  private static volatile HubQueueService active;
+ static volatile HubWakePolicy.Delivery delivery=HubWakePolicy.Delivery.OFF;
+ static volatile boolean receivedFcm=false;
  static void signal(){HubQueueService service=active;if(service!=null)service.wake();}
+ static void refreshConnection(){HubQueueService service=active;if(service!=null){service.refreshHealth.set(true);service.wake();}}
+ static void pushSignal(){HubQueueService service=active;if(service!=null&&running&&!service.stopped){receivedFcm=true;service.wake();}}
+ private final java.util.concurrent.atomic.AtomicBoolean refreshHealth=new java.util.concurrent.atomic.AtomicBoolean(false);
  private final LiveCreatorJournal journal=new LiveCreatorJournal();
  private static volatile LiveCreatorJournal visibleJournal=new LiveCreatorJournal();
  static LiveCreatorJournal.Snapshot monitorSnapshot(){return visibleJournal.snapshot();}
@@ -58,7 +63,7 @@ public final class HubQueueService extends Service {
   if(intent==null||"STOP".equals(intent.getAction())){end("Connect ปิดอยู่");return START_NOT_STICKY;}
   if(!HubBootstrap.enabled()){end("Connect ยังไม่ได้ตั้งค่า");return START_NOT_STICKY;}
   if(running||stopped)return START_NOT_STICKY;
-  credentials=new HubCredentials(this);status="กำลังตรวจสิทธิ์และ Hub";
+  credentials=new HubCredentials(this);status="กำลังตรวจสิทธิ์และ Hub";delivery=HubWakePolicy.Delivery.CHECKING;receivedFcm=false;
   try{startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}catch(Exception e){end("เริ่ม Connect ไม่สำเร็จ");return START_NOT_STICKY;}
   if(!credentials.readGranted()){end("ยังไม่ได้อนุญาตสิทธิ์อ่าน");return START_NOT_STICKY;}
   visibleJournal=journal;clearRevision();running=true;active=this;wake();return START_NOT_STICKY;
@@ -90,7 +95,9 @@ public final class HubQueueService extends Service {
   try{credential=credentials.read();}catch(Exception e){end("ข้อมูลจับคู่หมดอายุหรือไม่ถูกต้อง");return HubWakePolicy.WAIT;}
   try{
    String id=credential.getString("installation_id");String scope=credentials.creatorGranted()?HubQueueContract.CREATOR:HubQueueContract.SCOPE;
-   if(!negotiated||!id.equals(installation)){
+   boolean refreshRequested=refreshHealth.getAndSet(false);
+   if(refreshRequested||!negotiated||!id.equals(installation)){
+    delivery=HubWakePolicy.Delivery.CHECKING;if(refreshRequested)registeredToken="";
     JSONObject health=HubTransport.health(credential);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
@@ -99,6 +106,7 @@ public final class HubQueueService extends Service {
    }
    if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported){end("Hub ยังไม่รองรับ Creator scope · ปิดสิทธิ์ Creator เพื่อใช้โหมดอ่าน");return HubWakePolicy.WAIT;}
    boolean pushReady=false;
+   delivery=pushSupported?HubWakePolicy.Delivery.REGISTERING:HubWakePolicy.Delivery.HUB_NOT_READY;
    if(pushSupported&&BuildConfig.FIREBASE_ENABLED){
     try{
      String token=Tasks.await(FirebaseMessaging.getInstance().getToken(),20,TimeUnit.SECONDS);
@@ -108,8 +116,8 @@ public final class HubQueueService extends Service {
       if(!HubWakePolicy.registered(ack,id))throw new IOException("Invalid push receipt");
       registeredToken=token;registeredScope=scope;
      }
-     pushReady=true;
-    }catch(Exception e){registeredToken="";String error=e.getMessage();
+     pushReady=true;delivery=HubWakePolicy.Delivery.REGISTERED;
+    }catch(Exception e){delivery=HubWakePolicy.Delivery.ERROR;registeredToken="";String error=e.getMessage();
      // A push failure must not block an explicit queue wake. Authentication failures remain terminal.
      if("Hub HTTP 401".equals(error)||"Hub HTTP 403".equals(error))throw e;
     }
@@ -172,13 +180,13 @@ public final class HubQueueService extends Service {
    if(stopped)return HubWakePolicy.WAIT;
    String message=e.getMessage();
    if("Hub HTTP 401".equals(message)||"Hub HTTP 403".equals(message)||"Hub HTTP 404".equals(message)){end("Hub ปฏิเสธสิทธิ์หรือยังไม่มี API คิว");return HubWakePolicy.WAIT;}
-   negotiated=false;failures=Math.min(4,failures+1);
+   delivery=HubWakePolicy.Delivery.ERROR;negotiated=false;failures=Math.min(4,failures+1);
    long retry=HubWakePolicy.retry(failures,credentials.fallbackPolling());
    update(retry<0?"Connect รอ FCM / เปิดหน้า Connect ใหม่เพื่อเชื่อมต่อ":"Connect รอเครือข่าย / ตรวจ API ใหม่");
    return retry;
   }
  }
- private void end(String message){stopped=true;clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
+ private void end(String message){stopped=true;delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
  @Override public void onTimeout(int startId,int fgsType){end("Connect ถึงขีดจำกัดเวลาของ Android");}
- @Override public void onDestroy(){stopped=true;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){stopped=true;delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

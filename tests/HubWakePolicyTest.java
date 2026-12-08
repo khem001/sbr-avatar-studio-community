@@ -4,6 +4,12 @@ import org.json.*;
 public final class HubWakePolicyTest{
  static void check(boolean value){if(!value)throw new AssertionError();}
  public static void main(String[] args)throws Exception{
+  check(HubWakePolicy.deliveryLabel(false,true,HubWakePolicy.Delivery.REGISTERED,true).contains("ไม่เปิด FCM"));
+  check(HubWakePolicy.deliveryLabel(true,false,HubWakePolicy.Delivery.REGISTERED,true).contains("เปิดเชื่อมต่อ"));
+  check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.HUB_NOT_READY,false).contains("ฝั่งเว็บยังไม่พร้อม"));
+  check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.REGISTERED,false).contains("รอทดสอบ"));
+  check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.REGISTERED,true).contains("ได้รับสัญญาณ"));
+  check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.ERROR,false).contains("ไม่สำเร็จ"));
   check(HubWakePolicy.empty(false)==-1);check(HubWakePolicy.empty(true)==60);
   check(HubWakePolicy.idleStatus(false,false).contains("กดรับคำสั่งเอง"));
   check(HubWakePolicy.idleStatus(false,true).contains("ตรวจคิวสำรอง"));

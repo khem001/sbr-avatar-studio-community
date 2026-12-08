@@ -18,10 +18,10 @@ public final class HubConnectActivity extends Activity {
  private static final int REQUEST_FILE=81,RESPONSE_FILE=82;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private HubCredentials credentials;private HubBootstrap pending;private LinearLayout page,sections;private TextView status;
- private Button request,accept,health,forget,grant,connect,creatorGrant,publishGrant,receive,monitorButton,permissionToggle;
+ private Button request,accept,health,forget,receive,monitorButton;private Switch grant,connect,creatorGrant,publishGrant;
  private LinearLayout pairingPanel,permissionsCard,permissionPanel,advancedPanel;
  private TextView permissionState,deliveryState,pairingHint;
- private boolean permissionsExpanded=false;
+ private TextView permissionHint;
  private HubPosePreview posePreview;
  private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;private LiveCreatorShell monitorShell;
  private TextView queueState;private Switch fallbackSwitch;private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -31,6 +31,8 @@ public final class HubConnectActivity extends Activity {
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private TextView label(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xff292638);v.setPadding(0,dp(5),0,dp(8));page.addView(v);return v;}
  private Button btn(String s,Runnable run){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->{if(!busy)run.run();});LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);page.addView(b,p);StudioStyle.button(b,false);return b;}
+ private Switch setting(String title,Runnable action){Switch v=new Switch(this);v.setText(title);v.setTextSize(15);v.setTextColor(StudioLayout.INK);v.setMinimumHeight(dp(56));v.setPadding(dp(4),dp(8),dp(4),dp(8));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(8);page.addView(v,p);v.setOnClickListener(b->{if(!busy)action.run();refresh();});return v;}
+ private static void checked(Switch v,boolean value){if(v.isChecked()!=value)v.setChecked(value);}
  private void section(String title){page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(14),dp(10),dp(14),dp(12));StudioStyle.panel(page);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);sections.addView(page,p);label(title,19).setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);}
  private void browser(String path){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(HubBootstrap.ORIGIN+path)));}catch(Exception e){show("ไม่พบเบราว์เซอร์");}}
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
@@ -40,8 +42,8 @@ public final class HubConnectActivity extends Activity {
   ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(14),dp(18),dp(16));page.setBackgroundColor(0xfff6f5f9);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);previewHost=new FrameLayout(this);previewHost.setVisibility(android.view.View.GONE);LinearLayout.LayoutParams previewSize=new LinearLayout.LayoutParams(dp(280),dp(355));previewSize.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,previewSize);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);posePreview=new HubPosePreview(this,previewHost);
   section("ChatGPT Connect");label("SBR Connect Hub · Avatar Studio",14);status=label("",16);
   permissionState=label("",14);deliveryState=label("",14);queueState=label("",15);
-  connect=btn("เริ่มเชื่อมต่อ",this::toggleSession);StudioStyle.button(connect,true);
-  receive=btn("รับคำสั่งตอนนี้",()->{HubQueueService.signal();show("ส่งสัญญาณให้แอปตรวจคิวแล้ว");});
+  connect=setting("เชื่อมต่อ ChatGPT",this::toggleSession);
+  label("เปิดไว้เพื่อรอรับคำสั่งจาก ChatGPT · FCM ทำงานอัตโนมัติเมื่อ Hub พร้อม",13);
   monitorButton=btn("เปิด Live Creator",()->showMonitor(true));
   btn("จัดการอุปกรณ์บน Hub",()->browser("/devices"));
   section("จับคู่อุปกรณ์");pairingPanel=page;
@@ -49,20 +51,21 @@ public final class HubConnectActivity extends Activity {
   request=btn("สร้างไฟล์คำขอจับคู่",this::makeRequest);
   accept=btn("นำเข้าไฟล์ตอบกลับ (.json)",this::pickResponse);
   section("สิทธิ์ในแอป");
-  permissionToggle=btn("จัดการสิทธิ์",()->{permissionsExpanded=!permissionsExpanded;refresh();});
   permissionsCard=page;permissionPanel=new LinearLayout(this);permissionPanel.setOrientation(LinearLayout.VERTICAL);permissionsCard.addView(permissionPanel,new LinearLayout.LayoutParams(-1,-2));page=permissionPanel;
-  label("อนุญาตครั้งเดียวและเพิกถอนได้ · สิทธิ์อ่านไม่รวมภาพ ไมค์ หรือการแก้ไขไฟล์",13);
-  grant=btn("อนุญาตอ่านข้อมูล",this::toggleGrant);
-  creatorGrant=btn("อนุญาตสร้างและแก้ไข Draft",this::toggleCreator);
-  label("เพิ่มโมเดลเข้าคลังต้องระบุสิทธิ์ภาพและยืนยันแยก ไม่เปลี่ยนตัวละครที่กำลังใช้งาน",13);
-  publishGrant=btn("อนุญาตเพิ่มโมเดลเข้าคลัง",this::togglePublish);
+  label("ตั้งสิทธิ์ครั้งเดียว · มีผลจนกว่าจะปิดสิทธิ์หรือจับคู่ใหม่",13);
+  grant=setting("อ่านข้อมูล",this::toggleGrant);
+  creatorGrant=setting("สร้างและแก้ไขโมเดล",this::toggleCreator);
+  publishGrant=setting("เพิ่มโมเดลเข้าคลัง",this::togglePublish);
+  permissionHint=label("",13);
+  label("การเพิ่มโมเดลต้องมีสิทธิ์ใช้ภาพ · ไม่เปลี่ยนตัวละครที่กำลังใช้งาน · Hub รุ่นปัจจุบันยังอาจต้องยืนยันเผยแพร่แยก",13);
   page=permissionsCard;
   section("การตั้งค่าเพิ่มเติม");
   LinearLayout advancedCard=page;
   Button advancedToggle=btn("การเชื่อมต่อและวินิจฉัย +",()->{});
   advancedPanel=new LinearLayout(this);advancedPanel.setOrientation(LinearLayout.VERTICAL);advancedPanel.setVisibility(android.view.View.GONE);advancedCard.addView(advancedPanel,new LinearLayout.LayoutParams(-1,-2));page=advancedPanel;
   advancedToggle.setOnClickListener(v->{boolean open=advancedPanel.getVisibility()!=android.view.View.VISIBLE;advancedPanel.setVisibility(open?android.view.View.VISIBLE:android.view.View.GONE);advancedToggle.setText(open?"การเชื่อมต่อและวินิจฉัย −":"การเชื่อมต่อและวินิจฉัย +");});
-  health=btn("ตรวจสอบสถานะ Hub (Health)",this::checkHealth);
+  receive=btn("รับคำสั่งด้วยตนเอง",()->{HubQueueService.signal();show("ขอตรวจคิวด้วยตนเองแล้ว");});
+  health=btn("ตรวจสอบ Hub / FCM ใหม่",this::checkHealth);
   fallbackSwitch=new Switch(this);fallbackSwitch.setText("ตรวจคิวสำรองทุก 60 วินาที (เลือกเปิดได้)");fallbackSwitch.setMinHeight(dp(48));fallbackSwitch.setChecked(credentials.fallbackPolling());page.addView(fallbackSwitch);
   fallbackSwitch.setOnCheckedChangeListener((v,checked)->{credentials.fallbackPolling(checked);HubQueueService.signal();refresh();});
   label("หน้าจอ Connect ป้องกันการบันทึกภาพเพื่อรักษาข้อมูลจับคู่ · วิดีโอบันทึกหน้าจออาจแสดงเป็นสีดำ",13);
@@ -97,42 +100,38 @@ public final class HubConnectActivity extends Activity {
   if(!paired&&fresh)state="รอนำเข้าไฟล์ตอบกลับจาก Hub";
   if(!notice.isEmpty())state+="\n"+notice;changed(status,state);
   changed(permissionState,paired?(creator?"สิทธิ์ในแอป: สร้างและแก้ไข Draft"+(credentials.publishGranted()?" · เพิ่มโมเดลเข้าคลังได้":""):allowed?"สิทธิ์ในแอป: อ่านข้อมูล":"สิทธิ์ในแอป: ยังไม่ได้อนุญาต"):"ต้องจับคู่ก่อนอนุญาตสิทธิ์");
-  changed(deliveryState,!BuildConfig.FIREBASE_ENABLED?"รับคำสั่งด้วยตนเอง · APK นี้ยังไม่เปิด FCM":"FCM: ตรวจสอบจากสถานะ Connect และ Hub");
+  changed(deliveryState,HubWakePolicy.deliveryLabel(BuildConfig.FIREBASE_ENABLED,running,HubQueueService.delivery,HubQueueService.receivedFcm));
   changed(queueState,HubQueueService.status);
   changed(pairingHint,fresh?"1. เปิด Hub และนำเข้าไฟล์คำขอ\n2. บันทึกไฟล์ตอบกลับที่เข้ารหัส แล้วนำเข้าที่นี่":"เริ่มสร้างไฟล์คำขอจับคู่ แล้วเปิด Hub เพื่อยืนยันอุปกรณ์");
   visible(pairingPanel,!paired);visible(accept,!paired&&fresh);
   changed(request,fresh?"สร้างคำขอใหม่":"สร้างไฟล์คำขอจับคู่");
   request.setEnabled(!busy&&!paired);accept.setEnabled(!busy&&!paired&&fresh);
-  visible(connect,paired&&allowed);visible(receive,paired&&running);visible(monitorButton,paired);
-  changed(connect,running?"หยุดการเชื่อมต่อ":allowed?"เริ่มเชื่อมต่อ":"อนุญาตอ่านข้อมูล");
-  connect.setEnabled(!busy&&(running||idle()));receive.setEnabled(!busy&&running&&idle());monitorButton.setEnabled(!busy);
+  visible(connect,paired);visible(receive,paired&&running);visible(monitorButton,paired);
+  checked(connect,running);connect.setEnabled(!busy&&(running||(allowed&&idle())));receive.setEnabled(!busy&&running&&idle());monitorButton.setEnabled(!busy);
   health.setEnabled(!busy&&paired);forget.setEnabled(!busy&&!running&&(paired||pending!=null));
-  visible(permissionsCard,paired);visible(permissionToggle,creator);visible(permissionPanel,paired&&(permissionsExpanded||!creator));
-  changed(permissionToggle,(permissionsExpanded||!creator)?"สิทธิ์ที่บันทึกไว้":"จัดการสิทธิ์");
-  // Before setup is complete, keep the necessary grant controls visible.
-  visible(grant,paired);visible(creatorGrant,allowed);visible(publishGrant,creator&&permissionsExpanded);
-  changed(grant,allowed?"ยกเลิกสิทธิ์อ่าน":"อนุญาตอ่านข้อมูล");grant.setEnabled(!busy&&paired);
-  changed(creatorGrant,creator?"ยกเลิกสิทธิ์ Creator":"อนุญาตสร้างและแก้ไข Draft");creatorGrant.setEnabled(!busy&&allowed&&!running);
-  changed(publishGrant,credentials.publishGranted()?"ยกเลิกสิทธิ์เพิ่มโมเดล":"อนุญาตเพิ่มโมเดลเข้าคลัง");publishGrant.setEnabled(!busy&&creator&&!running);
+  visible(permissionsCard,paired);visible(permissionPanel,paired);
+  checked(grant,allowed);checked(creatorGrant,creator);checked(publishGrant,credentials.publishGranted());
+  grant.setEnabled(!busy&&paired);creatorGrant.setEnabled(!busy&&allowed&&!running);publishGrant.setEnabled(!busy&&creator&&!running);
+  changed(permissionHint,running?"ปิดการเชื่อมต่อก่อนเปลี่ยนสิทธิ์สร้างหรือเพิ่มโมเดล · ปิดสิทธิ์อ่านเพื่อหยุดทั้งหมดได้ทันที":!allowed?"เปิดสิทธิ์อ่านก่อน แล้วจึงเปิดสิทธิ์อื่นและเชื่อมต่อ":!creator?"เปิดสิทธิ์สร้างและแก้ไข หากต้องการให้ ChatGPT ทำงานกับโมเดล":"สิทธิ์ที่เปิดจะถูกจดจำ ไม่ต้องอนุญาตในแอปซ้ำ");
   if(!allowed)HubQueueService.clearMonitor();if(!creator)HubQueueService.clearRevision();
   if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed,HubQueueService.monitorReview(),HubQueueService.monitorRevision(),creator&&running);
   if(revisionWorkspace!=null)revisionWorkspace.update(HubQueueService.monitorRevision(),creator&&running,previewHost.getVisibility()==android.view.View.VISIBLE);
  }
- @Override protected void onResume(){super.onResume();if(posePreview!=null)posePreview.attach();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.signal();}
+ @Override protected void onResume(){super.onResume();if(posePreview!=null)posePreview.attach();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.refreshConnection();}
  @Override protected void onPause(){if(revisionWorkspace!=null)revisionWorkspace.pause();if(posePreview!=null)posePreview.detach();ui.removeCallbacks(tick);super.onPause();}
  private void togglePublish(){
   if(HubQueueService.running||!credentials.creatorGranted())return;
   if(credentials.publishGranted()){try{credentials.grantPublish(null);show("ยกเลิกสิทธิ์เพิ่มโมเดลแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
   LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(16),0,dp(16),0);
-  EditText rights=new EditText(this);rights.setHint("ที่มาและขอบเขตสิทธิ์ของภาพที่อนุญาต");rights.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1500)});form.addView(rights);
+  EditText rights=new EditText(this);rights.setHint("เช่น ภาพที่สร้างเอง หรือภาพที่ได้รับอนุญาตให้ดัดแปลง");rights.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1500)});form.addView(rights);
   CheckBox confirm=new CheckBox(this);confirm.setText("ยืนยันว่ามีสิทธิ์ใช้และดัดแปลงภาพในขอบเขตที่ระบุ รวมถึงการนำเข้าคลังผ่าน ChatGPT");form.addView(confirm);
-  AlertDialog dialog=new AlertDialog.Builder(this).setTitle("อนุญาตเพิ่มโมเดลครั้งเดียว").setView(form).setNegativeButton("ยกเลิก",null).setPositiveButton("อนุญาต",null).create();
+  AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ให้สิทธิ์เพิ่มโมเดลเข้าคลัง").setView(form).setNegativeButton("ยกเลิก",null).setPositiveButton("อนุญาต",null).create();
   dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(b->{if(!confirm.isChecked()){rights.setError("กรุณายืนยันสิทธิ์");return;}try{credentials.grantPublish(rights.getText().toString());dialog.dismiss();show("บันทึกสิทธิ์เพิ่มโมเดลแล้ว");}catch(Exception e){rights.setError("ระบุที่มาและขอบเขตสิทธิ์อย่างน้อย 5 ตัวอักษร");}}));dialog.show();
  }
  private void toggleCreator(){
   if(HubQueueService.running)return;
   if(credentials.creatorGranted()){try{credentials.grantCreator(false);show("ยกเลิกสิทธิ์ Creator แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
-  new AlertDialog.Builder(this).setTitle("อนุญาต Creator ครั้งเดียว").setMessage("ให้ ChatGPT ผ่าน Hub ที่จับคู่ไว้รับและส่งภาพ PNG สร้างและแก้ Rig Draft ในเครื่อง ส่งภาพเลเยอร์และข้อมูล Mesh ออกตามคำสั่ง และย้อนรุ่นที่ยังเก็บไว้ได้ ไม่แก้ทับโมเดลที่เล่นอยู่ ไม่มีการลบโปรเจกต์ ยกเลิกได้หลังปิด Connect").setNegativeButton("ยกเลิก",null).setPositiveButton("อนุญาต",(x,y)->{try{credentials.grantCreator(true);show("อนุญาต Creator แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}}).show();
+  new AlertDialog.Builder(this).setTitle("ให้สิทธิ์สร้างและแก้ไขโมเดล").setMessage("ให้ ChatGPT ผ่าน Hub ที่จับคู่ไว้รับและส่งภาพ PNG สร้างและแก้ Rig Draft ในเครื่อง ส่งภาพเลเยอร์และข้อมูล Mesh ออกตามคำสั่ง และย้อนรุ่นที่ยังเก็บไว้ได้ ไม่แก้ทับโมเดลที่เล่นอยู่ ไม่มีการลบโปรเจกต์ ยกเลิกได้หลังปิด Connect").setNegativeButton("ยกเลิก",null).setPositiveButton("อนุญาต",(x,y)->{try{credentials.grantCreator(true);show("อนุญาต Creator แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}}).show();
  }
  private void toggleGrant(){
   if(credentials.readGranted()){try{credentials.grantRead(false);HubQueueService.clearMonitor();stopService(new Intent(this,HubQueueService.class));show("ยกเลิกสิทธิ์อ่านแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
@@ -173,9 +172,9 @@ public final class HubConnectActivity extends Activity {
  }
  private static String publicError(Exception e,String fallback){String m=e.getMessage();return m!=null&&m.matches("Hub HTTP [0-9]{3}")?fallback+" ("+m+")":fallback;}
  private void checkHealth(){
-  if(!idle()){show("หยุด Studio ก่อนตรวจสอบ");return;}setBusy(true,"กำลังตรวจ Health");
+  if(!idle()){show("หยุด Studio ก่อนตรวจสอบ");return;}if(HubQueueService.running){HubQueueService.refreshConnection();show("ขอตรวจสถานะ Hub และลงทะเบียน FCM ใหม่แล้ว");return;}setBusy(true,"กำลังตรวจ Hub");
   worker.execute(()->{String message;try{JSONObject reply=HubTransport.health(credentials.read());String state=reply.optString("state",reply.optString("status",""));
-   if("active".equals(state))message="Hub ตอบ Health · active";
+   if("active".equals(state))message=HubWakePolicy.supported(reply)?"Hub พร้อมลงทะเบียน FCM · เปิดเชื่อมต่อเพื่อเริ่ม":"Hub เชื่อมต่อได้ · ฝั่งเว็บยังไม่เปิด FCM";
    else if("pending".equals(state)||"pending_confirmation".equals(state))message="Hub ตอบ Health · รอยืนยันใน Device Manager";
    else if("revoked".equals(state)||"expired".equals(state))message="Hub ตอบ Health · การเชื่อมต่อถูกเพิกถอนหรือหมดอายุ";
    else message="Hub ตอบ Health (HTTP 2xx JSON) · ตรวจสถานะ installation ใน Device Manager";

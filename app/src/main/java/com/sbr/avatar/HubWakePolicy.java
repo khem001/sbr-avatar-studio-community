@@ -6,6 +6,18 @@ import org.json.*;
 final class HubWakePolicy {
  static final String PROTOCOL="sbr-avatar-fcm/1";
  static final long WAIT=-1, FALLBACK_SECONDS=60;
+ enum Delivery {OFF,CHECKING,HUB_NOT_READY,REGISTERING,REGISTERED,ERROR}
+ static String deliveryLabel(boolean enabled,boolean running,Delivery state,boolean received){
+  if(!enabled)return "FCM: APK นี้ไม่เปิด FCM";
+  if(!running||state==Delivery.OFF)return "FCM: เปิดเชื่อมต่อเพื่อเริ่ม";
+  switch(state){
+   case CHECKING:return "FCM: กำลังตรวจความพร้อม Hub";
+   case HUB_NOT_READY:return "FCM: ฝั่งเว็บยังไม่พร้อม · ใช้รับคำสั่งด้วยตนเองได้";
+   case REGISTERING:return "FCM: กำลังตรวจการลงทะเบียน";
+   case REGISTERED:return received?"FCM: ลงทะเบียนแล้ว · ได้รับสัญญาณในเซสชันนี้":"FCM: ลงทะเบียนแล้ว · รอทดสอบรับสัญญาณจริง";
+   default:return "FCM: ตรวจสอบไม่สำเร็จ · เปิดการตั้งค่าเพิ่มเติมเพื่อตรวจใหม่";
+  }
+ }
  static boolean wake(Map<String,String> data){return PROTOCOL.equals(data.get("protocol"))&&"queue.changed".equals(data.get("event"))&&"avatar".equals(data.get("app_id"));}
  static boolean supported(JSONObject health){return PROTOCOL.equals(health.optString("avatar_push_protocol"));}
  static boolean validToken(String token){return token!=null&&token.length()>=20&&token.length()<=4096&&token.matches("[A-Za-z0-9:_-]+");}

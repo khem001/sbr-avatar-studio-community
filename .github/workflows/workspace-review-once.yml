@@ -1,4 +1,4 @@
-name: V4.9.1 UI and settings compile fix QA
+name: V4.9.2 Connect controls and FCM status QA
 on:
   push:
     branches: [feature/unified-workspace-phase1]
