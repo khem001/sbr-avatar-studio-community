@@ -6,7 +6,7 @@ import java.util.function.BooleanSupplier;
 /** Separate V2 workspace; existing immutable revision store and conflict checks. */
 final class LargeWorkspace {
  static final String ROOT="rig-texture-projects-v2";
- static final long MAX_TOTAL=576L*1048576;
+ static final long MAX_TOTAL=600L*1048576;
  private final CreatorProjectStore store;
  LargeWorkspace(File files){store=new CreatorProjectStore(new File(files,ROOT),LargeTextureBudget.MAX_ARCHIVE,MAX_TOTAL);}
  List<CreatorProjectStore.Revision> projects()throws IOException{return store.projects();}
