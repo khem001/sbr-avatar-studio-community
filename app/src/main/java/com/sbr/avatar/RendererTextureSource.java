@@ -63,13 +63,13 @@ final class RendererTextureSource {
   Body(int length,InputStream stream){this.length=length;this.stream=stream;}
  }
  private final class GuardedStream extends InputStream{
-  private final InputStream raw;private final BooleanSupplier permitted;private int remaining;private boolean ended;
+  private final InputStream raw;private final BooleanSupplier permitted;private int remaining;private boolean ended,eof;
   GuardedStream(InputStream raw,int size,BooleanSupplier permitted){this.raw=raw;remaining=size;this.permitted=permitted;}
-  private void check()throws IOException{if(ended||closed||!permitted.getAsBoolean()){finish();throw new InterruptedIOException("Texture closed");}}
+  private void check()throws IOException{if((ended&&!eof)||closed||!permitted.getAsBoolean()){finish();throw new InterruptedIOException("Texture closed");}}
   private void finish()throws IOException{if(!ended){ended=true;streams.remove(this);raw.close();}}
-  @Override public int read()throws IOException{synchronized(RendererTextureSource.this){check();if(remaining==0)return -1;int n=raw.read();if(n<0){finish();throw new EOFException("Texture truncated");}remaining--;return n;}}
-  @Override public int read(byte[] dst,int off,int len)throws IOException{synchronized(RendererTextureSource.this){check();if(dst==null||off<0||len<0||off>dst.length-len)throw new IndexOutOfBoundsException();if(len==0)return 0;if(remaining==0)return -1;int n=raw.read(dst,off,Math.min(len,remaining));if(n<=0){finish();throw new EOFException("Texture truncated");}remaining-=n;return n;}}
-  @Override public void close()throws IOException{synchronized(RendererTextureSource.this){finish();}}
+  @Override public int read()throws IOException{synchronized(RendererTextureSource.this){check();if(remaining==0)return -1;int n=raw.read();if(n<0){finish();throw new EOFException("Texture truncated");}remaining--;if(remaining==0){eof=true;finish();}return n;}}
+  @Override public int read(byte[] dst,int off,int len)throws IOException{synchronized(RendererTextureSource.this){check();if(dst==null||off<0||len<0||off>dst.length-len)throw new IndexOutOfBoundsException();if(len==0)return 0;if(remaining==0)return -1;int n=raw.read(dst,off,Math.min(len,remaining));if(n<=0){finish();throw new EOFException("Texture truncated");}remaining-=n;if(remaining==0){eof=true;finish();}return n;}}
+  @Override public void close()throws IOException{synchronized(RendererTextureSource.this){eof=false;finish();}}
  }
  synchronized Body open(String method,String url,boolean mainFrame,BooleanSupplier permitted){
   String hash=hashFor(method,url,mainFrame);

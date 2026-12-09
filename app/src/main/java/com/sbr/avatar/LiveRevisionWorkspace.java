@@ -20,7 +20,7 @@ final class LiveRevisionWorkspace {
  private final Handler main=new Handler(Looper.getMainLooper());
  private LiveRevisionRef wanted,loaded;private Data data;private boolean busy,closed,paused,poseVisible;private int page;
  private volatile boolean splitEnabled;private volatile boolean recordEnabled;private volatile long recordEpoch;private long activeCapture;private LiveRevisionRef captured;private boolean recording;private long captureDeadline;
- private WebView web;private long started;private java.util.concurrent.atomic.AtomicBoolean textureSession;
+ private final CreatorMemoryBudget.Gate memoryGate=new CreatorMemoryBudget.Gate();private WebView web;private long started;private java.util.concurrent.atomic.AtomicBoolean textureSession;
  private static final class Layer {
   String id,name,kind,group;boolean hidden,locked,requested;Bitmap thumb;
  }
@@ -47,9 +47,10 @@ final class LiveRevisionWorkspace {
  void update(LiveRevisionRef ref,boolean allowed,boolean pose){
   if(closed)return;poseVisible=pose;
   if(!allowed||ref==null){if(wanted!=null||loaded!=null){wanted=null;loaded=null;destroyWeb();clearData();page=0;drawRows();notice.setText("รอคำสั่งสร้างหรือบันทึก Draft จริง");}return;}
-  if(wanted!=ref){wanted=ref;loaded=null;clearData();page=0;destroyWeb();drawRows();notice.setText("กำลังอ่าน Revision "+ref.revision+" ในเครื่อง");}
+  if(wanted!=ref){wanted=ref;loaded=null;destroyWeb();clearData();page=0;drawRows();notice.setText("กำลังอ่าน Revision "+ref.revision+" ในเครื่อง");}
   if(!paused&&!busy&&loaded!=wanted)load();
   if(web!=null&&poseVisible)destroyWeb();
+  if(web!=null&&data!=null&&data.split!=null&&!splitMemoryAllowed(data.split.pixels)){destroyWeb();notice.setText("พัก Texture ทดลอง · หน่วยความจำหรือความร้อน");return;}
   else if(web==null&&!paused&&!poseVisible&&data!=null&&data.html!=null)showWeb();
  }
  private void load(){
@@ -80,7 +81,7 @@ final class LiveRevisionWorkspace {
   o.inJustDecodeBounds=false;o.inPreferredConfig=Bitmap.Config.ARGB_8888;Bitmap source=BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);if(source==null)return null;
   float scale=Math.min(1f,(float)THUMB/Math.max(source.getWidth(),source.getHeight()));Bitmap small=Bitmap.createScaledBitmap(source,Math.max(1,Math.round(source.getWidth()*scale)),Math.max(1,Math.round(source.getHeight()*scale)),true);if(small!=source)source.recycle();return small;
  }
- private void clearData(){rows.removeAllViews();Data old=data;data=null;if(old!=null)old.release();}
+ private void clearData(){memoryGate.reset();rows.removeAllViews();Data old=data;data=null;if(old!=null)old.release();}
  private ArrayList<Layer> filtered(){ArrayList<Layer> result=new ArrayList<>();if(data!=null)for(Layer item:data.layers)if(WorkspaceDesign.matchesLayer(item.name,item.group,item.kind,layerSearch.getText().toString()))result.add(item);return result;}
  private void drawRows(){
   rows.removeAllViews();ArrayList<Layer> visible=filtered();page=Math.max(0,Math.min(page,Math.max(0,(visible.size()-1)/PAGE)));prev.setEnabled(page>0);next.setEnabled((page+1)*PAGE<visible.size());
@@ -91,10 +92,11 @@ final class LiveRevisionWorkspace {
   }
  }
  private boolean splitMemoryAllowed(long pixels){
+  long now=SystemClock.elapsedRealtime();if(!memoryGate.due(now))return memoryGate.allowed();
   android.app.ActivityManager manager=activity.getSystemService(android.app.ActivityManager.class);PowerManager power=activity.getSystemService(PowerManager.class);
-  if(manager==null||power==null)return false;
+  if(manager==null||power==null){memoryGate.sample(now,false);return false;}
   android.app.ActivityManager.MemoryInfo info=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(info);
-  return CreatorMemoryBudget.permit(info.availMem,info.threshold,info.lowMemory,power.getCurrentThermalStatus(),pixels);
+  boolean ok=CreatorMemoryBudget.permit(info.availMem,info.threshold,info.lowMemory,power.getCurrentThermalStatus(),pixels);memoryGate.sample(now,ok);return ok;
  }
  private void showWeb(){
   if(closed||paused||poseVisible||data==null||web!=null||data.html==null)return;

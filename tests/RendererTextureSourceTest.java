@@ -13,7 +13,8 @@ public final class RendererTextureSourceTest {
    byte[] png=TextureArchiveTest.png(0xffabcdef);String hash=MeshRevision.hash(new ByteArrayInputStream(png)),url=RendererTextureSource.url(hash);
    src.put(hash,png);src.put(hash,png);ok(src.storedBytes()==png.length);
    AtomicBoolean grant=new AtomicBoolean(true);
-   RendererTextureSource.Body b=src.open("GET",url,false,grant::get);ok(b!=null&&b.length==png.length&&Arrays.equals(png,b.stream.readAllBytes()));b.stream.close();
+   RendererTextureSource.Body b=src.open("GET",url,false,grant::get);ok(b!=null&&b.length==png.length&&Arrays.equals(png,b.stream.readAllBytes()));
+   RendererTextureSource.Body afterEof=src.open("GET",url,false,grant::get),another=src.open("GET",url,false,grant::get);ok(afterEof!=null&&another!=null);afterEof.stream.close();another.stream.close();b.stream.close();
    for(String bad:new String[]{url+"?x=1",url+"#x",url.replace("sbr.invalid","evil.example"),url.replace("https","http"),url.replace("/__sbr_texture/","/../__sbr_texture/")})ok(src.open("GET",bad,false,()->true)==null);
    ok(src.open("POST",url,false,()->true)==null&&src.open("GET",url,true,()->true)==null);
    ok(src.open("GET",RendererTextureSource.url("0".repeat(64)),false,()->true)==null);

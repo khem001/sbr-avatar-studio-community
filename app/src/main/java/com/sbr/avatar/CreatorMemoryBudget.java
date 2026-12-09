@@ -2,6 +2,15 @@ package com.sbr.avatar;
 /** Conservative admission check for experimental preview only, not a measured GPU/RAM limit. */
 final class CreatorMemoryBudget {
  static final long MIB=1048576L;
+ /** Local sampling throttle and recovery delay; uses elapsed realtime, never network. */
+ static final class Gate {
+  static final long SAMPLE_MS=5000,RECOVERY_MS=15000;
+  private long next;private boolean allowed;
+  boolean due(long now){return now>=next;}
+  boolean allowed(){return allowed;}
+  void sample(long now,boolean ok){allowed=ok;next=now+(ok?SAMPLE_MS:RECOVERY_MS);}
+  void reset(){next=0;allowed=false;}
+ }
  static long reserve(long pixels){
   if(pixels<1||pixels>PngLayer.MAX_PIXELS)throw new IllegalArgumentException("Pixel budget");
   return 64*MIB+pixels*8;

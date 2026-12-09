@@ -11,6 +11,11 @@ public final class CreatorMemoryBudgetTest{
   ok(!CreatorMemoryBudget.permit(2*1024*m,200*m,false,3,8000000));
   ok(!CreatorMemoryBudget.permit(2*1024*m,200*m,false,0,8000001));
   ok(!CreatorMemoryBudget.permit(100*m,200*m,false,0,1));
+  CreatorMemoryBudget.Gate gate=new CreatorMemoryBudget.Gate();
+  ok(gate.due(100)&&!gate.allowed());
+  gate.sample(100,false);ok(!gate.due(15099)&&gate.due(15100)&&!gate.allowed());
+  gate.sample(15100,true);ok(gate.allowed()&&!gate.due(20099)&&gate.due(20100));
+  gate.reset();ok(gate.due(15100)&&!gate.allowed());
   System.out.println("CreatorMemoryBudgetTest: "+checks+" checks passed");
  }
 }
