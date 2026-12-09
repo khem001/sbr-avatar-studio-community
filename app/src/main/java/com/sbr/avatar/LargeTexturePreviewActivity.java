@@ -20,30 +20,97 @@ public final class LargeTexturePreviewActivity extends Activity {
  private AtomicBoolean renderAccess;
  private File staged;private Uri sourceUri;private String editedModel,editedHtml;private boolean dirty,savePicker;
  private LargeWorkspace workspace;private String projectId;private long baseRevision,openedRevision;
- private Button projectList,commitRevision,checkpoint,newProject,publish;
- private CheckBox autoRecovery;private boolean recoverySaved,autoSaving;
+ private Button fileMenu,commitRevision,preview,undo,layerPicker,addTexture,properties,meshTools,rigTools,textureTools;
+ private boolean autoRecovery,recoverySaved,autoSaving;
+ private ListView layerList;private TextView layerDetail,layerCount;private String selectedLayerId,listedGeometry;private boolean wide;
  private final Runnable recoveryTask=()->autoCheckpoint();
- private Button edit,save,undo,preview,addTexture;private String previousModel;private int pendingReplace=-1;
+ private String previousModel;private int pendingReplace=-1;
  private volatile boolean closed;private boolean visible;
  private boolean busy;private long epoch,started;
- private TextView status;private Button choose;private FrameLayout canvas;private WebView web;private RendererTexturePage page;
+ private TextView status;private FrameLayout canvas;private WebView web;private RendererTexturePage page;
  @Override public void onCreate(Bundle state){
-  super.onCreate(state);workspace=new LargeWorkspace(getFilesDir());
-  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-  root.setBackgroundColor(0xfffaf8fd);int padding=StudioStyle.dp(this,12);root.setPadding(padding,padding,padding,padding);TextView title=new TextView(this);title.setText("Creator Studio · V2 (ทดลอง)");title.setTextSize(20);title.setTextColor(0xff252035);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);root.addView(title);
-  status=new TextView(this);status.setTextColor(0xff62596e);status.setText("สร้างจาก PNG หรือเปิดโปรเจกต์ V2 · ไฟล์อยู่ในเครื่อง");root.addView(status);
-  LinearLayout bar=new LinearLayout(this);choose=new Button(this);choose.setText("เลือกแพ็ก V2");choose.setOnClickListener(v->pick());bar.addView(choose,new LinearLayout.LayoutParams(0,-2,1));
-  Button stop=new Button(this);stop.setText("ปิดงาน");stop.setOnClickListener(v->discard(()->{reset();status.setText("ปิดงานแล้ว");}));bar.addView(stop,new LinearLayout.LayoutParams(0,-2,1));preview=new Button(this);preview.setText("เปิด Preview");preview.setOnClickListener(v->{if(page!=null&&!busy)show(editedHtml);});bar.addView(preview,new LinearLayout.LayoutParams(0,-2,1));root.addView(bar);
-  LinearLayout actions=new LinearLayout(this);
-  edit=new Button(this);edit.setText("แก้เลเยอร์");edit.setOnClickListener(v->editLayer());actions.addView(edit,new LinearLayout.LayoutParams(0,-2,1));
-  undo=new Button(this);undo.setText("ย้อน 1 ครั้ง");undo.setOnClickListener(v->{if(previousModel!=null)applyEdit(previousModel,false);});actions.addView(undo,new LinearLayout.LayoutParams(0,-2,1));
-  save=new Button(this);save.setText("ส่งออก ZIP");save.setOnClickListener(v->pickSave());actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));root.addView(actions);
-  addTexture=new Button(this);addTexture.setText("เพิ่มเลเยอร์ PNG");addTexture.setOnClickListener(v->pickTexture(-1));root.addView(addTexture);
-  LinearLayout projects=new LinearLayout(this);projectList=new Button(this);projectList.setText("คลัง V2 / Revision");projectList.setOnClickListener(v->discard(this::listProjects));projects.addView(projectList,new LinearLayout.LayoutParams(0,-2,1));commitRevision=new Button(this);commitRevision.setText("บันทึก Revision");commitRevision.setOnClickListener(v->confirmRevision());projects.addView(commitRevision,new LinearLayout.LayoutParams(0,-2,1));checkpoint=new Button(this);checkpoint.setText("จุดกู้คืน");checkpoint.setOnClickListener(v->confirmCheckpoint());projects.addView(checkpoint,new LinearLayout.LayoutParams(0,-2,1));root.addView(projects);
-  LinearLayout output=new LinearLayout(this);newProject=new Button(this);newProject.setText("สร้างจาก PNG");newProject.setOnClickListener(v->discard(this::newProjectDialog));output.addView(newProject,new LinearLayout.LayoutParams(0,-2,1));publish=new Button(this);publish.setText("เข้าคลังโมเดล");publish.setOnClickListener(v->reviewPublish());output.addView(publish,new LinearLayout.LayoutParams(0,-2,1));root.addView(output);
-  autoRecovery=new CheckBox(this);autoRecovery.setText("กู้คืนอัตโนมัติ (โปรเจกต์ที่บันทึกแล้ว)");autoRecovery.setChecked(getPreferences(MODE_PRIVATE).getBoolean("autoRecovery",true));autoRecovery.setOnCheckedChangeListener((b,on)->{getPreferences(MODE_PRIVATE).edit().putBoolean("autoRecovery",on).apply();scheduleRecovery();});root.addView(autoRecovery);refreshActions();
-  for(Button b:new Button[]{choose,stop,preview,edit,undo,save,addTexture,projectList,commitRevision,checkpoint,newProject,publish}){StudioStyle.button(b,b==commitRevision||b==newProject);b.setMinHeight(StudioStyle.dp(this,42));b.setMinimumHeight(StudioStyle.dp(this,42));b.setTextSize(13);b.setPadding(StudioStyle.dp(this,6),StudioStyle.dp(this,4),StudioStyle.dp(this,6),StudioStyle.dp(this,4));}
-  autoRecovery.setTextColor(0xff62596e);canvas=new FrameLayout(this);canvas.setBackground(StudioStyle.shape(this,0xffeeebf3,10,0xffe0dbe9));root.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+  super.onCreate(state);workspace=new LargeWorkspace(getFilesDir());autoRecovery=getPreferences(MODE_PRIVATE).getBoolean("autoRecovery",true);
+  status=new TextView(this);status.setTextSize(12);status.setTextColor(StudioLayout.MUTED);status.setText("สร้างจาก PNG หรือเปิดโปรเจกต์ V2 · ไฟล์อยู่ในเครื่อง");status.setMaxLines(2);
+  canvas=new FrameLayout(this);canvas.setBackground(StudioStyle.shape(this,0xffeeebf3,10,StudioLayout.LINE));buildWorkspace();
+ }
+ private int dp(int n){return StudioStyle.dp(this,n);}
+ private LinearLayout column(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
+ private TextView label(String value,int size,boolean bold){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(bold?StudioLayout.INK:StudioLayout.MUTED);if(bold)v.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);return v;}
+ private Button tool(String value,boolean primary,Runnable action){
+  Button b=new Button(this);b.setText(value);StudioStyle.button(b,primary);b.setTextSize(13);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setPadding(dp(5),dp(4),dp(5),dp(4));b.setOnClickListener(v->action.run());return b;
+ }
+ private void rowTool(LinearLayout row,Button button){row.addView(button,new LinearLayout.LayoutParams(0,-2,1));}
+ private void detach(View v){if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);}
+ private void buildWorkspace(){
+  android.content.res.Configuration config=getResources().getConfiguration();wide=StudioLayout.creatorSplit(config.screenWidthDp,config.screenHeightDp);
+  detach(canvas);detach(status);listedGeometry=null;layerList=null;layerDetail=null;layerCount=null;properties=null;meshTools=null;rigTools=null;textureTools=null;addTexture=null;layerPicker=null;
+  LinearLayout root=column();root.setBackgroundColor(StudioLayout.BG);root.setPadding(dp(8),dp(6),dp(8),dp(6));
+  TextView title=label("Creator Studio · V2 (ทดลอง)",19,true);root.addView(title);
+  LinearLayout bar=new LinearLayout(this);fileMenu=tool("ไฟล์",false,this::showFileMenu);commitRevision=tool("บันทึก",true,this::confirmRevision);undo=tool("ย้อน",false,()->{if(previousModel!=null)applyEdit(previousModel,false);});preview=tool("Preview",false,()->{if(page!=null&&!busy){if(web!=null){stopRenderer();status.setText("พัก Preview · งานยังอยู่ในเครื่อง");}else show(editedHtml);refreshActions();}});
+  rowTool(bar,fileMenu);rowTool(bar,commitRevision);rowTool(bar,undo);rowTool(bar,preview);root.addView(bar);root.addView(status);
+  if(wide){
+   LinearLayout work=new LinearLayout(this);root.addView(work,new LinearLayout.LayoutParams(-1,0,1));
+   LinearLayout left=column();left.setPadding(dp(4),dp(8),dp(4),dp(4));StudioStyle.panel(left);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(StudioLayout.layerWidth(config.screenWidthDp)),-1);lp.rightMargin=dp(6);work.addView(left,lp);
+   layerCount=label("Layers",16,true);left.addView(layerCount);addTexture=tool("+ PNG",false,()->pickTexture(-1));left.addView(addTexture);
+   layerList=new ListView(this);layerList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);left.addView(layerList,new LinearLayout.LayoutParams(-1,0,1));layerList.setOnItemClickListener((parent,view,index,id)->selectLayer(index));
+   work.addView(canvas,new LinearLayout.LayoutParams(0,-1,1));
+   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(dp(StudioLayout.creatorInspectorWidth(config.screenWidthDp)),-1);rp.leftMargin=dp(6);work.addView(scroll,rp);
+   LinearLayout right=column();right.setPadding(dp(6),dp(8),dp(6),dp(6));StudioStyle.panel(right);scroll.addView(right);right.addView(label("Properties",16,true));layerDetail=label("",13,false);right.addView(layerDetail);
+   properties=tool("ตำแหน่ง / Physics",false,()->withLayer(this::editProperties));meshTools=tool("Mesh",false,()->withLayer(this::showMeshTools));rigTools=tool("Rig / Keyform",false,()->withLayer(this::showRigTools));textureTools=tool("Texture / ลบ",false,()->withLayer(this::showTextureTools));
+   for(Button b:new Button[]{properties,meshTools,rigTools,textureTools})right.addView(b);
+  }else{
+   root.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));LinearLayout bottom=new LinearLayout(this);layerPicker=tool("เลือกเลเยอร์",false,this::editLayer);addTexture=tool("+ PNG",false,()->pickTexture(-1));rowTool(bottom,layerPicker);rowTool(bottom,addTexture);root.addView(bottom);
+  }
+  setContentView(root);root.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(dp(8)+insets.getSystemWindowInsetLeft(),dp(6)+insets.getSystemWindowInsetTop(),dp(8)+insets.getSystemWindowInsetRight(),dp(6)+insets.getSystemWindowInsetBottom());return insets;});root.requestApplyInsets();refreshActions();
+ }
+ @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);if(wide!=StudioLayout.creatorSplit(c.screenWidthDp,c.screenHeightDp)||wide)buildWorkspace();}
+ private void showFileMenu(){
+  if(busy||savePicker||closed)return;
+  PopupMenu menu=new PopupMenu(this,fileMenu);Menu m=menu.getMenu();
+  m.add(0,1,0,"สร้างจาก PNG");m.add(0,2,1,"เปิด ZIP V2");m.add(0,3,2,"คลังโปรเจกต์ / Revision");
+  if(page!=null){m.add(0,4,3,"ส่งออก ZIP");m.add(0,5,4,"เพิ่มเข้าคลังโมเดล");if(projectId!=null)m.add(0,6,5,"เก็บจุดกู้คืน");m.add(0,8,7,"ปิดงาน");}
+  m.add(0,7,6,"กู้คืนอัตโนมัติ").setCheckable(true).setChecked(autoRecovery);
+  menu.setOnMenuItemClickListener(item->{if(busy||savePicker||closed)return false;switch(item.getItemId()){
+   case 1:discard(this::newProjectDialog);break;case 2:pick();break;case 3:discard(this::listProjects);break;
+   case 4:pickSave();break;case 5:reviewPublish();break;case 6:confirmCheckpoint();break;
+   case 7:autoRecovery=!autoRecovery;getPreferences(MODE_PRIVATE).edit().putBoolean("autoRecovery",autoRecovery).apply();scheduleRecovery();break;
+   case 8:discard(()->{reset();status.setText("ปิดงานแล้ว");});break;default:return false;
+  }return true;});menu.show();
+ }
+ private int selectedIndex(){
+  if(page==null||editedModel==null)return -1;
+  try{JSONArray rows=new JSONObject(editedModel).getJSONArray("layers");for(int i=0;i<rows.length();i++)if(rows.getJSONObject(i).getString("id").equals(selectedLayerId))return i;
+   if(rows.length()>0){selectedLayerId=rows.getJSONObject(0).getString("id");return 0;}}
+  catch(Exception ignored){}return -1;
+ }
+ private void selectLayer(int index){
+  if(page==null||busy||savePicker)return;
+  try{selectedLayerId=new JSONObject(editedModel).getJSONArray("layers").getJSONObject(index).getString("id");refreshActions();}catch(Exception e){status.setText("อ่านเลเยอร์ไม่ได้");}
+ }
+ private void withLayer(java.util.function.IntConsumer action){int index=selectedIndex();if(index>=0&&!busy&&!savePicker&&!closed)action.accept(index);}
+ private void updateLayerPanel(){
+  int index=selectedIndex();boolean enabled=page!=null&&!busy&&!savePicker,unlocked=false;
+  try{
+   JSONArray rows=page==null?new JSONArray():new JSONObject(editedModel).getJSONArray("layers");
+   if(layerCount!=null)layerCount.setText("Layers · "+rows.length());
+   if(layerList!=null&&(listedGeometry!=editedModel||layerList.getAdapter()==null)){String[] names=new String[rows.length()];for(int i=0;i<names.length;i++){JSONObject row=rows.getJSONObject(i);names[i]=row.getString("kind")+" · "+row.getString("id")+(locked(row.getString("id"))?" · ล็อก":"");}layerList.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_activated_1,names));listedGeometry=editedModel;}
+   if(layerList!=null){layerList.setEnabled(enabled);if(index>=0)layerList.setItemChecked(index,true);}
+   if(index>=0){JSONObject row=rows.getJSONObject(index);boolean lock=locked(row.getString("id"));unlocked=!lock;if(layerDetail!=null)layerDetail.setText(row.getString("kind")+"\n"+row.getString("id")+"\n"+row.getInt("texture_width")+" × "+row.getInt("texture_height")+(lock?"\nล็อกอยู่":""));}
+   else if(layerDetail!=null)layerDetail.setText("เปิดหรือสร้างโปรเจกต์จากเมนูไฟล์");
+  }catch(Exception ignored){if(layerDetail!=null)layerDetail.setText("อ่านข้อมูลเลเยอร์ไม่ได้");}
+  for(Button b:new Button[]{properties,meshTools,rigTools,textureTools})if(b!=null)b.setEnabled(enabled&&unlocked);
+ }
+ private void showMeshTools(int index){layerMenu(index,"Mesh",new String[]{"ลาก UV บน Canvas","แปลง Indexed Mesh","เพิ่มจุดกลางสามเหลี่ยม","ลบจุดภายใน","แก้ UV ด้วยตัวเลข","ตรวจสามเหลี่ยมพับ"},new int[]{9,1,2,3,4,6});}
+ private void showRigTools(int index){layerMenu(index,"Rig / Keyform",new String[]{"ลาก Keyform บน Canvas","แก้ Offset ด้วยตัวเลข"},new int[]{10,5});}
+ private void showTextureTools(int index){layerMenu(index,"Texture",new String[]{"เปลี่ยน PNG","ลบเลเยอร์จากสำเนา"},new int[]{7,8});}
+ private void layerMenu(int index,String title,String[] labels,int[] commands){
+  if(page==null||busy||savePicker)return;
+  try{JSONObject row=new JSONObject(editedModel).getJSONArray("layers").getJSONObject(index);if(locked(row.getString("id"))){status.setText("เลเยอร์นี้ล็อกอยู่");return;}
+   new AlertDialog.Builder(this).setTitle(title).setItems(labels,(d,i)->runLayerTool(index,commands[i])).setNegativeButton("ปิด",null).show();
+  }catch(Exception e){status.setText("เปิดเครื่องมือไม่ได้");}
+ }
+ private void runLayerTool(int index,int k){
+  if(k==0)editProperties(index);else if(k==5)chooseAxis(index);else if(k==6)inspectMesh(index);else if(k==7)pickTexture(index);else if(k==8)confirmDelete(index);else if(k==9)openGraphical(index,null,0);else if(k==10)graphicalAxis(index);else if(k==1)meshCommand(index,k,0,0,0);else meshFields(index,k);
  }
  private void pick(){if(busy||closed)return;discard(this::pickConfirmed);}
  private void pickConfirmed(){savePicker=true;stopRenderer();refreshActions();try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),91);}catch(Exception e){savePicker=false;refreshActions();status.setText("เปิดตัวเลือกไฟล์ไม่ได้");}}
@@ -113,7 +180,7 @@ public final class LargeTexturePreviewActivity extends Activity {
     }
     @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web)fail();return true;}
    });
-   canvas.addView(web,new FrameLayout.LayoutParams(-1,-1));started=SystemClock.elapsedRealtime();status.setText("กำลังโหลด Texture · "+bound.pixels+" พิกเซล");
+   canvas.addView(web,new FrameLayout.LayoutParams(-1,-1));if(preview!=null)preview.setText("พักภาพ");started=SystemClock.elapsedRealtime();status.setText("กำลังโหลด Texture · "+bound.pixels+" พิกเซล");
    RendererHost.load(web,"https://sbr.invalid/creator-pack-preview?splitTextures=1&fps=15&dpr=1&physics=0&atlas=0",html);main.postDelayed(probe,300);
   }catch(Exception|OutOfMemoryError e){fail();}
  }
@@ -201,13 +268,14 @@ public final class LargeTexturePreviewActivity extends Activity {
   if(projectId!=null&&openedRevision!=baseRevision)message+="\nกำลังใช้ Revision เก่าเป็นฐาน · จะบันทึกเป็น Revision ใหม่ ไม่เขียนทับประวัติ";
   new AlertDialog.Builder(this).setTitle("บันทึก Workspace V2").setMessage(message).setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก",(d,n)->saveRevision()).show();
  }
- private void saveRevision(){
+ private void saveRevision(){saveRevision(null);}
+ private void saveRevision(Runnable after){
   if(page==null||staged==null||busy||closed)return;
   busy=true;stopRenderer();refreshActions();final long ticket=epoch,expected=baseRevision;final File input=staged;final String id=projectId,geometry=editedModel;final AtomicBoolean cancel=new AtomicBoolean(false);jobCancel=cancel;status.setText("ตรวจและ Commit Revision ในเครื่อง");
   worker.execute(()->{CreatorProjectStore.Revision saved=null;
    try{saved=workspace.save(id,expected,input,geometry,()->closed||cancel.get());}catch(Exception|OutOfMemoryError ignored){}
    final CreatorProjectStore.Revision result=saved;
-   main.post(()->{if(closed||ticket!=epoch)return;busy=false;jobCancel=null;if(result!=null){projectId=result.id;baseRevision=openedRevision=result.number;dirty=false;recoverySaved=false;main.removeCallbacks(recoveryTask);}refreshActions();status.setText(result==null?"บันทึกไม่สำเร็จ · พื้นที่หรือ Revision เปลี่ยน · งานที่เปิดยังอยู่":"บันทึก Revision "+result.number+" แล้ว · เก็บในเครื่อง");});
+   main.post(()->{if(closed||ticket!=epoch)return;busy=false;jobCancel=null;if(result!=null){projectId=result.id;baseRevision=openedRevision=result.number;dirty=false;recoverySaved=false;main.removeCallbacks(recoveryTask);}refreshActions();status.setText(result==null?"บันทึกไม่สำเร็จ · พื้นที่หรือ Revision เปลี่ยน · งานที่เปิดยังอยู่":"บันทึก Revision "+result.number+" แล้ว · เก็บในเครื่อง");if(result!=null&&after!=null&&visible)after.run();else if(result==null)scheduleRecovery();});
   });
  }
  private void confirmCheckpoint(){
@@ -215,19 +283,20 @@ public final class LargeTexturePreviewActivity extends Activity {
   new AlertDialog.Builder(this).setTitle("เก็บจุดกู้คืน").setMessage("เก็บงานที่ยังไม่ได้ Commit ไว้ในเครื่องสำหรับเปิดใหม่หลังแอปปิด · แทนจุดกู้คืนเดิมของ Revision นี้ · ไม่เปลี่ยน Revision ล่าสุด").setNegativeButton("ยกเลิก",null).setPositiveButton("เก็บ",(d,n)->saveCheckpoint()).show();
  }
  private void saveCheckpoint(){saveCheckpoint(false);}
- private void saveCheckpoint(boolean automatic){
+ private void saveCheckpoint(boolean automatic){saveCheckpoint(automatic,null);}
+ private void saveCheckpoint(boolean automatic,Runnable after){
   if(page==null||projectId==null||staged==null||busy||closed)return;
   main.removeCallbacks(recoveryTask);busy=true;autoSaving=automatic;if(!automatic)stopRenderer();refreshActions();final long ticket=epoch,expected=baseRevision;final File input=staged;final String id=projectId,geometry=editedModel;final AtomicBoolean cancel=new AtomicBoolean(false);jobCancel=cancel;status.setText(automatic?"กำลังเก็บจุดกู้คืนอัตโนมัติ":"กำลังเก็บจุดกู้คืน");
   worker.execute(()->{boolean ok=false;try{workspace.checkpoint(id,expected,input,geometry,()->closed||cancel.get());ok=true;}catch(Exception|OutOfMemoryError ignored){}
-   final boolean saved=ok;main.post(()->{if(closed||ticket!=epoch)return;busy=false;autoSaving=false;jobCancel=null;recoverySaved=saved;refreshActions();status.setText(saved?"เก็บจุดกู้คืนแล้ว · เปิดจากคลัง V2 / Revision ได้":"เก็บจุดกู้คืนไม่สำเร็จ · ตรวจพื้นที่หรือ Revision");});
+   final boolean saved=ok;main.post(()->{if(closed||ticket!=epoch)return;busy=false;autoSaving=false;jobCancel=null;recoverySaved=saved;refreshActions();status.setText(saved?"เก็บจุดกู้คืนแล้ว · เปิดจากคลัง V2 / Revision ได้":"เก็บจุดกู้คืนไม่สำเร็จ · ตรวจพื้นที่หรือ Revision");if(saved&&after!=null&&visible)after.run();});
   });
  }
  private void scheduleRecovery(){
   main.removeCallbacks(recoveryTask);
-  if(visible&&!closed&&autoRecovery!=null&&autoRecovery.isChecked()&&projectId!=null&&dirty&&!recoverySaved&&page!=null)main.postDelayed(recoveryTask,30000);
+  if(visible&&!closed&&autoRecovery&&projectId!=null&&dirty&&!recoverySaved&&page!=null)main.postDelayed(recoveryTask,30000);
  }
  private void autoCheckpoint(){
-  if(!visible||closed||autoRecovery==null||!autoRecovery.isChecked()||projectId==null||!dirty||recoverySaved||page==null)return;
+  if(!visible||closed||!autoRecovery||projectId==null||!dirty||recoverySaved||page==null)return;
   if(busy||savePicker||!hasWindowFocus()){main.postDelayed(recoveryTask,5000);return;}
   saveCheckpoint(true);
  }
@@ -299,28 +368,36 @@ public final class LargeTexturePreviewActivity extends Activity {
   });
  }
  private void refreshActions(){
-  if(choose!=null)choose.setEnabled(!busy&&!savePicker);if(newProject!=null)newProject.setEnabled(!busy&&!savePicker);if(publish!=null)publish.setEnabled(page!=null&&!busy&&!savePicker);if(checkpoint!=null)checkpoint.setEnabled(page!=null&&projectId!=null&&!busy&&!savePicker);if(projectList!=null)projectList.setEnabled(!busy&&!savePicker);if(commitRevision!=null){commitRevision.setEnabled(page!=null&&!busy&&!savePicker);commitRevision.setText(projectId==null?"บันทึกโปรเจกต์ใหม่":"บันทึก Revision "+(baseRevision+1));}if(preview!=null)preview.setEnabled(page!=null&&!busy&&!savePicker);if(addTexture!=null)addTexture.setEnabled(page!=null&&!busy&&!savePicker);
-  if(edit!=null){edit.setEnabled(page!=null&&!busy&&!savePicker);save.setEnabled(page!=null&&!busy&&!savePicker);undo.setEnabled(page!=null&&!busy&&!savePicker&&previousModel!=null);}
+  boolean ready=page!=null&&!busy&&!savePicker,available=!busy&&!savePicker;
+  if(fileMenu!=null)fileMenu.setEnabled(available);
+  if(commitRevision!=null){commitRevision.setEnabled(ready&&(dirty||projectId==null||openedRevision!=baseRevision));commitRevision.setText(projectId==null?"บันทึกงาน":"บันทึก");}
+  if(preview!=null){preview.setEnabled(ready);preview.setText(web==null?"Preview":"พักภาพ");}
+  if(addTexture!=null)addTexture.setEnabled(ready);
+  if(layerPicker!=null)layerPicker.setEnabled(ready);
+  if(undo!=null)undo.setEnabled(ready&&previousModel!=null);
+  updateLayerPanel();
  }
- private void discard(Runnable action){if(busy){new AlertDialog.Builder(this).setTitle("งานกำลังทำงาน").setMessage("ยกเลิกงานปัจจุบันและปิดเซสชัน? หากกำลังส่งออก ไฟล์ปลายทางอาจไม่สมบูรณ์").setNegativeButton("ทำต่อ",null).setPositiveButton("ยกเลิกงาน",(d,w)->{if(jobCancel!=null)jobCancel.set(true);action.run();}).show();return;}if(!dirty){action.run();return;}new AlertDialog.Builder(this).setTitle("ยังไม่ได้บันทึก Revision").setMessage("ทิ้งการแก้ไขในเซสชันนี้? ต้นฉบับไม่เปลี่ยน").setNegativeButton("กลับ",null).setPositiveButton("ทิ้งการแก้ไข",(d,w)->action.run()).show();}
+ private void discard(Runnable action){
+  if(busy){new AlertDialog.Builder(this).setTitle("งานกำลังทำงาน").setMessage("ยกเลิกงานปัจจุบันก่อน แล้วจึงเลือกปิดหรือเปลี่ยนโปรเจกต์ · งานเดิมจะยังอยู่").setNegativeButton("ทำต่อ",null).setPositiveButton("ยกเลิกงาน",(d,w)->{if(jobCancel!=null)jobCancel.set(true);}).show();return;}
+  if(!dirty){action.run();return;}
+  AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("ยังไม่ได้บันทึก Revision").setMessage(recoverySaved?"มีจุดกู้คืนล่าสุดในเครื่อง · ปิดงานได้โดยไม่เปลี่ยน Revision":"เก็บงานก่อนปิดหรือเปลี่ยนโปรเจกต์ · ต้นฉบับไม่เปลี่ยน").setNegativeButton("กลับ",null).setPositiveButton(recoverySaved?"ปิดงาน / เก็บจุดกู้คืน":"ทิ้งการแก้ไข",(d,w)->action.run());
+  if(projectId!=null&&!recoverySaved)dialog.setNeutralButton("เก็บจุดกู้คืน",(d,w)->saveCheckpoint(false,action));
+  else if(projectId==null)dialog.setNeutralButton("บันทึกโปรเจกต์",(d,w)->saveRevision(action));
+  dialog.show();
+ }
  private boolean locked(String id)throws Exception{
   JSONObject org=new JSONObject(page.original.meta).optJSONObject("organization");JSONArray item=org==null?null:org.optJSONArray(id);return item!=null&&item.optBoolean(3);
  }
  private void editLayer(){
   if(page==null||busy)return;
   try{JSONArray rows=new JSONObject(editedModel).getJSONArray("layers");String[] labels=new String[rows.length()];for(int i=0;i<labels.length;i++){JSONObject row=rows.getJSONObject(i);labels[i]=row.getString("id")+" · "+row.getString("kind")+(locked(row.getString("id"))?" · ล็อก":"");}
-   new AlertDialog.Builder(this).setTitle("เลือกเลเยอร์").setItems(labels,(d,i)->layerTools(i)).setNegativeButton("ปิด",null).show();
+   new AlertDialog.Builder(this).setTitle("เลือกเลเยอร์").setItems(labels,(d,i)->{selectLayer(i);layerTools(i);}).setNegativeButton("ปิด",null).show();
   }catch(Exception e){status.setText("อ่านเลเยอร์ไม่ได้");}
  }
  private void layerTools(int index){
   if(page==null||busy)return;
-  try{
-   JSONObject draft=new JSONObject(editedModel),row=draft.getJSONArray("layers").getJSONObject(index);
-   if(locked(row.getString("id"))){status.setText("เลเยอร์นี้ล็อกอยู่");return;}
-   String[] actions={"ตำแหน่ง / ขนาด / Physics","แปลงเป็น Indexed Mesh","เพิ่มจุดกลางสามเหลี่ยม","ลบจุดภายใน","แก้ UV ของจุด","แก้ Keyform offset","ตรวจสามเหลี่ยมพับ","เปลี่ยน PNG","ลบเลเยอร์ในสำเนา","ลากจุด UV บน Canvas","ลาก Keyform บน Canvas"};
-   new AlertDialog.Builder(this).setTitle(row.getString("id")).setItems(actions,(d,k)->{
-    if(k==0)editProperties(index);else if(k==5)chooseAxis(index);else if(k==6)inspectMesh(index);else if(k==7)pickTexture(index);else if(k==8)confirmDelete(index);else if(k==9)openGraphical(index,null,0);else if(k==10)graphicalAxis(index);else if(k==1)meshCommand(index,k,0,0,0);else meshFields(index,k);
-   }).setNegativeButton("ปิด",null).show();
+  try{JSONObject row=new JSONObject(editedModel).getJSONArray("layers").getJSONObject(index);if(locked(row.getString("id"))){status.setText("เลเยอร์นี้ล็อกอยู่");return;}
+   new AlertDialog.Builder(this).setTitle(row.getString("id")).setItems(new String[]{"ตำแหน่ง / Physics","Mesh","Rig / Keyform","Texture / ลบ"},(d,k)->{if(k==0)editProperties(index);else if(k==1)showMeshTools(index);else if(k==2)showRigTools(index);else showTextureTools(index);}).setNegativeButton("ปิด",null).show();
   }catch(Exception e){status.setText("เปิดเครื่องมือไม่ได้");}
  }
  private void graphicalAxis(int index){
@@ -471,10 +548,10 @@ public final class LargeTexturePreviewActivity extends Activity {
   });
  }
  private void fail(){stopRenderer();status.setText("Renderer ไม่พร้อม · ยังแก้คุณสมบัติหรือบันทึกสำเนาได้");}
- private void stopRenderer(){if(renderAccess!=null){renderAccess.set(false);renderAccess=null;}main.removeCallbacks(probe);WebView old=web;web=null;RendererHost.release(old);}
- private void reset(){main.removeCallbacks(recoveryTask);recoverySaved=false;autoSaving=false;epoch++;if(jobCancel!=null){jobCancel.set(true);jobCancel=null;}busy=false;savePicker=false;stopRenderer();if(page!=null){page.close();page=null;}if(staged!=null){staged.delete();staged=null;}sourceUri=null;projectId=null;baseRevision=openedRevision=0;pendingReplace=-1;editedModel=editedHtml=previousModel=null;dirty=false;refreshActions();}
+ private void stopRenderer(){if(renderAccess!=null){renderAccess.set(false);renderAccess=null;}main.removeCallbacks(probe);WebView old=web;web=null;RendererHost.release(old);if(preview!=null)preview.setText("Preview");}
+ private void reset(){main.removeCallbacks(recoveryTask);recoverySaved=false;autoSaving=false;epoch++;if(jobCancel!=null){jobCancel.set(true);jobCancel=null;}busy=false;savePicker=false;stopRenderer();if(page!=null){page.close();page=null;}if(staged!=null){staged.delete();staged=null;}sourceUri=null;projectId=null;selectedLayerId=null;baseRevision=openedRevision=0;pendingReplace=-1;editedModel=editedHtml=previousModel=null;dirty=false;refreshActions();}
  @Override public void onBackPressed(){discard(()->{reset();finish();});}
  @Override protected void onStart(){super.onStart();visible=true;scheduleRecovery();if(page!=null&&web==null&&!busy&&!savePicker)show(editedHtml);}
- @Override protected void onStop(){visible=false;main.removeCallbacks(recoveryTask);stopRenderer();if(!savePicker){if(busy&&jobCancel!=null&&!autoSaving)jobCancel.set(true);if(status!=null)status.setText(dirty?"Preview หยุด · การแก้ไขอยู่ในเซสชัน":"Preview หยุด · เลือกงานใหม่หรือแก้ต่อ");}super.onStop();}
+ @Override protected void onStop(){visible=false;main.removeCallbacks(recoveryTask);stopRenderer();if(!savePicker){if(busy&&jobCancel!=null&&!autoSaving)jobCancel.set(true);else if(!busy&&autoRecovery&&dirty&&!recoverySaved&&projectId!=null)saveCheckpoint(true);if(!busy&&status!=null)status.setText(dirty?"Preview หยุด · การแก้ไขอยู่ในเซสชัน":"Preview หยุด · เลือกงานใหม่หรือแก้ต่อ");}super.onStop();}
  @Override protected void onDestroy(){closed=true;reset();worker.shutdownNow();super.onDestroy();}
 }

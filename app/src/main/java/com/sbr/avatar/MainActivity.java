@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     private TextView gamingVoiceStatus;
     private Spinner gamingVoicePack;
     private WebView preview;private boolean studioWithOverlay=false,previewReleased=false;private LinearLayout previewHost;private TextView previewStatus;private long previewStarted;
-    private ExpressionGallery expressionGallery;private int pendingExpression=-1;private final ArrayList<Button> expressionButtons=new ArrayList<>();private boolean demoPose=false, previewReady=false, resumed=false, previewBusy=false; private float[] renderedPose=null;
+    private ExpressionGallery expressionGallery;private int pendingExpression=-1;private final ArrayList<Button> expressionButtons=new ArrayList<>();private boolean demoPose=false, previewReady=false, resumed=false, previewBusy=false, previewProbePending=false; private float[] renderedPose=null;
     private int tab=0;
     private String previewModel="";
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -327,10 +327,10 @@ public class MainActivity extends Activity {
     }
     private void previewFailure(String message){disposePreview();if(previewStatus!=null)previewStatus.setText(message+" · ลองเปิดใหม่");if(previewHost!=null)action(previewHost,"ลองเปิด Preview ใหม่",true,()->{if(resumed)refreshPreview();});}
     private void pollPreview(WebView target){
-        if(closed||target!=preview||!resumed)return;
+        if(closed||target!=preview||!resumed||previewReady||previewProbePending)return;
         if(RendererGate.expired(previewStarted,android.os.SystemClock.uptimeMillis())){previewFailure("หมดเวลาโหลดโมเดล");return;}
-        target.evaluateJavascript(RendererGate.READY_PROBE,value->{
-            if(closed||target!=preview||!resumed)return;int code=RendererGate.parse(value);
+        previewProbePending=true;target.evaluateJavascript(RendererGate.READY_PROBE,value->{
+            if(target!=preview)return;previewProbePending=false;if(closed||!resumed||previewReady)return;int code=RendererGate.parse(value);
             if(RendererGate.ready(code)){previewReady=true;if(previewStatus!=null)previewStatus.setText("พร้อมจัดเฟรม");ModelDisplay.apply(this,target,selectedModel(),false);if(pendingExpression>=0){applyExpression(pendingExpression);pendingExpression=-1;}ui.removeCallbacks(animation);ui.post(animation);}
             else if(code==-2||code==-3){previewFailure("โหลดตัวละครไม่สำเร็จ");}
             else ui.postDelayed(()->pollPreview(target),250);
@@ -678,7 +678,7 @@ public class MainActivity extends Activity {
         });
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
-    private void disposePreview(){ui.removeCallbacks(animation);previewReady=false;demoPose=false;previewBusy=false;renderedPose=null;if(preview!=null){WebView old=preview;preview=null;RendererHost.release(old);}}
+    private void disposePreview(){ui.removeCallbacks(animation);previewProbePending=false;previewReady=false;demoPose=false;previewBusy=false;renderedPose=null;if(preview!=null){WebView old=preview;preview=null;RendererHost.release(old);}}
     @Override protected void onSaveInstanceState(Bundle b){b.putInt("tab",tab);b.putString("pendingRights",pendingRights);b.putString("libraryQuery",catalog!=null?catalog.query():libraryQuery);b.putInt("libraryFilter",catalog!=null?catalog.selectedFilter():libraryFilter);b.putInt("librarySort",catalog!=null?catalog.selectedSort():librarySort);super.onSaveInstanceState(b);}
     @Override protected void onResume(){super.onResume();DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_RESUME,DiagnosticLog.Outcome.OK);resumed=true;if(catalog!=null)catalog.resume();if(tab==0&&previewHost!=null&&(previewReleased||studioWithOverlay!=AvatarService.running))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
     @Override protected void onPause(){DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_PAUSE,DiagnosticLog.Outcome.OK);resumed=false;closeExpressionGallery();if(catalog!=null)catalog.pause();if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}

@@ -28,6 +28,7 @@ final class LargeRuntimeRenderer {
   Session s=new Session(c.getApplicationContext(),view);synchronized(LargeRuntimeRenderer.class){if(SESSIONS.size()>=4)throw new IOException("V2 renderer session limit");SESSIONS.put(view,s);}
   DiagnosticLog.get(c).event(DiagnosticLog.Event.V2_RUNTIME_LOAD,DiagnosticLog.Outcome.START);
   try{
+   RendererHost.load(view,"https://sbr.invalid/creator-pack-runtime-loading","<!doctype html><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'\"><body>Loading V2…");
    s.future=WORK.submit(()->{
     RendererTexturePage page=null;String html=null;boolean ok=false;
     try{
@@ -44,11 +45,11 @@ final class LargeRuntimeRenderer {
      s.page=prepared;try{
       // Existing options still control pose, frame, stream and physics.
       RendererHost.load(view,"https://sbr.invalid/creator-pack-runtime?view=1&splitTextures=1&atlas=0"+options,content);
-      DiagnosticLog.get(s.context).event(DiagnosticLog.Event.V2_RUNTIME_LOAD,DiagnosticLog.Outcome.OK);MAIN.postDelayed(s.watch,5000);
+      s.started=SystemClock.uptimeMillis();MAIN.postDelayed(s.watch,300);
      }catch(RuntimeException|OutOfMemoryError e){s.fail();}
     });
    });
-  }catch(RejectedExecutionException e){release(view);throw new IOException("V2 renderer busy",e);}
+  }catch(RuntimeException|OutOfMemoryError e){release(view);throw new IOException("V2 renderer busy or unavailable",e);}
  }
  static WebResourceResponse intercept(WebView v,WebResourceRequest request){
   Session s=session(v);if(s==null||!s.live.get()||s.failed)return null;
@@ -63,9 +64,9 @@ final class LargeRuntimeRenderer {
  }
  private static final class Session{
   final Context context;final WebView view;final AtomicBoolean live=new AtomicBoolean(true);
-  volatile RendererTexturePage page;volatile boolean failed;Future<?> future;
+  volatile RendererTexturePage page;volatile boolean failed;Future<?> future;long started;boolean ready;
   Session(Context c,WebView v){context=c;view=v;}
-  final Runnable watch=new Runnable(){public void run(){if(!live.get()||failed||page==null)return;if(!allowed(context,page.pixels)){DiagnosticLog.get(context).event(DiagnosticLog.Event.V2_RUNTIME_RESOURCE_STOP,DiagnosticLog.Outcome.CANCELLED);fail();return;}MAIN.postDelayed(this,5000);}};
+  final Runnable watch=new Runnable(){public void run(){if(!live.get()||failed||page==null)return;if(!allowed(context,page.pixels)){DiagnosticLog.get(context).event(DiagnosticLog.Event.V2_RUNTIME_RESOURCE_STOP,DiagnosticLog.Outcome.CANCELLED);fail();return;}try{view.evaluateJavascript(RendererGate.READY_PROBE,value->{if(!live.get()||failed||page==null)return;int code=RendererGate.parse(value);if(code==-2||code==-3||(!ready&&RendererGate.expired(started,SystemClock.uptimeMillis()))){DiagnosticLog.get(context).event(DiagnosticLog.Event.V2_RUNTIME_LOAD,DiagnosticLog.Outcome.ERROR);fail();return;}if(RendererGate.ready(code)&&!ready){ready=true;DiagnosticLog.get(context).event(DiagnosticLog.Event.V2_RUNTIME_LOAD,DiagnosticLog.Outcome.OK);}MAIN.postDelayed(this,ready?5000:300);});}catch(RuntimeException e){fail();}}};
   void drop(){RendererTexturePage old=page;page=null;if(old!=null)old.close();}
   void fail(){
    if(!live.get()||failed)return;failed=true;MAIN.removeCallbacks(watch);drop();

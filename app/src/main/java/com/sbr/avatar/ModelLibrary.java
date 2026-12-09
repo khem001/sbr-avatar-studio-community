@@ -212,7 +212,7 @@ final class ModelLibrary {
     }
     private static void loadOptions(Context c,WebView view,String id,String options)throws Exception{
         if(!ids(c).contains(id))throw new IOException("โมเดลไม่อยู่ในคลัง Foundation หรือไม่มีบันทึกสิทธิ์");
-        view.getSettings().setBlockNetworkLoads(true);
+        LargeRuntimeRenderer.release(view);view.getSettings().setBlockNetworkLoads(true);
         if(largeMesh(id)){LargeRuntimeRenderer.load(c,view,modelFile(c,id),runtimeRightsHash(c,id),options);return;}
         if(mesh(id)){
             options+="&meshQuality="+ModelDisplay.get(c,"meshQuality",1,0,2)+"&adaptiveMesh="+(c.getSharedPreferences("avatar",0).getBoolean("adaptiveMeshV3",false)?"1":"0");
