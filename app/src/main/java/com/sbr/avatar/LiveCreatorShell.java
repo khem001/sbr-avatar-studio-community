@@ -8,14 +8,14 @@ final class LiveCreatorShell extends LinearLayout {
  final FrameLayout canvas;
  final LiveRevisionWorkspace revision;
  final LiveCreatorPanel panel;
- private final LinearLayout body,compactTools;private final Button layerButton,reviewButton;private final WorkspacePanels workspacePanels;private boolean showLayers;
+ private final LinearLayout body,compactTools;private final Button layerButton,reviewButton,focusButton;private final WorkspacePanels workspacePanels;private boolean showLayers;
  LiveCreatorShell(Activity a,FrameLayout poseHost,Runnable settings,Runnable stop,Runnable replay){
   super(a);setPadding(dp(10),dp(10),dp(10),dp(10));
   canvas=new FrameLayout(a);canvas.setBackground(StudioStyle.shape(a,0xff191625,14,0xff41354f));
   TextView empty=new TextView(a);empty.setText("Canvas · Live Revision\nรอ Draft ที่บันทึกจริงหรือ Pose Preview");empty.setTextColor(0xffcbbbe7);empty.setTextSize(16);empty.setGravity(Gravity.CENTER);canvas.addView(empty,new FrameLayout.LayoutParams(-1,-1));canvas.addView(poseHost,new FrameLayout.LayoutParams(-1,-1));
   workspacePanels=new WorkspacePanels(a,"live");setOrientation(VERTICAL);TextView heading=new TextView(a);heading.setText("Live Creator Workspace");heading.setTextSize(20);heading.setTextColor(0xfff8f4ff);heading.setPadding(dp(4),0,0,dp(8));addView(heading);
   Button settingsButton=new Button(a);settingsButton.setText("Workspace · แผงเครื่องมือ");StudioStyle.darkButton(settingsButton,false);settingsButton.setOnClickListener(v->workspacePanels.show(true,()->layout(a.getResources().getConfiguration())));LinearLayout workspaceBar=new LinearLayout(a);workspaceBar.addView(settingsButton,new LayoutParams(0,-2,1));
-  Button focusButton=new Button(a);focusButton.setText("Canvas");StudioStyle.darkButton(focusButton,false);focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{workspacePanels.toggleFocus(()->layout(a.getResources().getConfiguration()));});workspaceBar.addView(focusButton,new LayoutParams(-2,-2));addView(workspaceBar);
+  focusButton=new Button(a);focusButton.setText("Canvas");StudioStyle.darkButton(focusButton,false);focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{workspacePanels.toggleFocus(()->layout(a.getResources().getConfiguration()));});workspaceBar.addView(focusButton,new LayoutParams(-2,-2));addView(workspaceBar);
   compactTools=new LinearLayout(a);layerButton=new Button(a);reviewButton=new Button(a);layerButton.setText("Layers");reviewButton.setText("Live Creator");for(Button b:new Button[]{layerButton,reviewButton})compactTools.addView(b,new LayoutParams(0,-2,1));addView(compactTools);
   body=new LinearLayout(a);addView(body,new LayoutParams(-1,0,1));revision=new LiveRevisionWorkspace(a,canvas);panel=new LiveCreatorPanel(a,settings,stop,replay);
   body.addView(revision.layers());body.addView(canvas);body.addView(panel);
@@ -24,11 +24,11 @@ final class LiveCreatorShell extends LinearLayout {
  private int dp(int n){return StudioStyle.dp(getContext(),n);}
  void layout(Configuration c){
   boolean wide=WorkspaceDesign.monitorWide(c.screenWidthDp,c.screenHeightDp);body.setOrientation(wide?HORIZONTAL:VERTICAL);
-  compactTools.setVisibility(wide||workspacePanels.hideTools?GONE:VISIBLE);StudioStyle.darkButton(layerButton,showLayers);StudioStyle.darkButton(reviewButton,!showLayers);
-  if(!wide&&workspacePanels.hideLayers)showLayers=false;
-  layerButton.setEnabled(!workspacePanels.hideLayers);
-  boolean left=wide?!workspacePanels.hideLayers:!workspacePanels.hideTools&&showLayers&&!workspacePanels.hideLayers;
-  boolean right=wide?!workspacePanels.hideTools:!workspacePanels.hideTools&&!showLayers;
+  WorkspaceDesign.MonitorPanels visible=WorkspaceDesign.monitorPanels(wide,workspacePanels.hideLayers,workspacePanels.hideTools,showLayers);
+  compactTools.setVisibility(visible.selector?VISIBLE:GONE);
+  StudioStyle.darkButton(layerButton,visible.selectedLayers);StudioStyle.darkButton(reviewButton,!visible.selectedLayers);
+  focusButton.setText(workspacePanels.focused()?"คืนแผง":"ขยาย Canvas");
+  boolean left=visible.left,right=visible.right;
   View layers=revision.layers();layers.setVisibility(left?VISIBLE:GONE);panel.setVisibility(right?VISIBLE:GONE);
   int leftWidth=EditorWorkspace.layerWidthPercent(c.screenWidthDp,workspacePanels.layerMode);
   LayoutParams lp=wide?new LayoutParams(dp(leftWidth),-1):new LayoutParams(-1,0,1);if(wide)lp.rightMargin=dp(8);layers.setLayoutParams(lp);

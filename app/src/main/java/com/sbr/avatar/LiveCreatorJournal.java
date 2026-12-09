@@ -11,16 +11,24 @@ final class LiveCreatorJournal {
  }
  static final class Snapshot {
   final List<Event> events;final String operation,phase;final boolean active;
-  Snapshot(List<Event> e,String o,String p,boolean a){events=e;operation=o;phase=p;active=a;}
+  final long startedAt,updatedAt;final int acknowledged,unconfirmed,localErrors;
+  Snapshot(List<Event> e,String o,String p,boolean a){this(e,o,p,a,0,0);}
+  Snapshot(List<Event> e,String o,String p,boolean a,long started,long updated){
+   events=e;operation=o;phase=p;active=a;startedAt=started;updatedAt=updated;
+   int ack=0,uncertain=0,errors=0;
+   for(Event event:e){if("acknowledged".equals(event.phase))ack++;else if("unconfirmed".equals(event.phase))uncertain++;else if("local_error".equals(event.phase))errors++;}
+   acknowledged=ack;unconfirmed=uncertain;localErrors=errors;
+  }
+  long elapsed(long now){return startedAt<=0?0:Math.max(0,(active?now:updatedAt)-startedAt);}
  }
  private final ArrayDeque<Event> events=new ArrayDeque<>();
- private long sequence,active;private String operation="",phase="idle";
- synchronized long begin(String op,long now){if(active!=0)interrupt(now);operation=op!=null&&op.matches("[a-zA-Z0-9_.-]{1,64}")?op:"unknown";active=++sequence;add("received",now);return active;}
+ private long sequence,active,startedAt,updatedAt;private String operation="",phase="idle";
+ synchronized long begin(String op,long now){if(active!=0)interrupt(now);operation=op!=null&&op.matches("[a-zA-Z0-9_.-]{1,64}")?op:"unknown";active=++sequence;startedAt=now;add("received",now);return active;}
  synchronized void running(long t,boolean cached,long now){if(t!=0&&t==active&&"received".equals(phase))add(cached?"cached":"running",now);}
  synchronized void local(long t,boolean ok,long now){if(t!=0&&t==active)add(ok?"local_ok":"local_error",now);}
  synchronized void acknowledged(long t,long now){if(t!=0&&t==active){add("acknowledged",now);active=0;}}
  synchronized void interrupt(long now){if(active!=0){add("unconfirmed",now);active=0;}}
- synchronized void clear(){events.clear();active=0;operation="";phase="idle";}
- synchronized Snapshot snapshot(){return new Snapshot(new ArrayList<>(events),operation,phase,active!=0);}
- private void add(String value,long now){phase=value;if(events.size()==LIMIT)events.removeFirst();events.addLast(new Event(now,operation,value));}
+ synchronized void clear(){events.clear();active=0;startedAt=updatedAt=0;operation="";phase="idle";}
+ synchronized Snapshot snapshot(){return new Snapshot(new ArrayList<>(events),operation,phase,active!=0,startedAt,updatedAt);}
+ private void add(String value,long now){phase=value;updatedAt=now;if(events.size()==LIMIT)events.removeFirst();events.addLast(new Event(now,operation,value));}
 }

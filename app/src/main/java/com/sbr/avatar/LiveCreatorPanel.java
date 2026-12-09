@@ -7,7 +7,7 @@ import java.util.Date;
 import java.util.Locale;
 /** Native dark monitor: actual queue events, no extra network traffic. */
 final class LiveCreatorPanel extends LinearLayout {
- private final TextView state,current,history,reportHeading;
+ private final TextView state,current,history,reportHeading,summary;
  private final Button[] tabs=new Button[3];private int tab=0;
  private String eventText="",planText="",reviewText="";
  private final ProgressBar working;
@@ -17,15 +17,17 @@ final class LiveCreatorPanel extends LinearLayout {
   ScrollView scroll=new ScrollView(c);scroll.setFillViewport(true);LinearLayout body=new LinearLayout(c);body.setOrientation(VERTICAL);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));addView(scroll,new LayoutParams(-1,0,1));
   TextView title=text("Live Creator · ChatGPT",20,0xfff8f4ff);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(title);
   state=text("",14,0xffcbbbe7);body.addView(state);current=text("",17,0xfff8f4ff);current.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(current);
+  summary=text("",12,0xffcbbbe7);body.addView(summary);
   working=new ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal);working.setIndeterminate(true);working.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffa66df7));body.addView(working,new LayoutParams(-1,dp(8)));working.setVisibility(GONE);
   LinearLayout bar=new LinearLayout(c);String[] names={"เหตุการณ์","แผนงาน","ตรวจคุณภาพ"};for(int i=0;i<tabs.length;i++){final int index=i;Button b=new Button(c);tabs[i]=b;b.setText(names[i]);StudioStyle.darkButton(b,i==0);b.setTextSize(11);b.setPadding(0,0,0,0);b.setOnClickListener(v->{tab=index;for(int j=0;j<tabs.length;j++){StudioStyle.darkButton(tabs[j],j==tab);tabs[j].setTextSize(11);tabs[j].setPadding(0,0,0,0);}showTab();});bar.addView(b,new LayoutParams(0,-2,1));}body.addView(bar);
   reportHeading=text("",12,0xffe1caff);body.addView(reportHeading);history=text("",13,0xffe9e1f7);history.setTextIsSelectable(true);
 
-  LinearLayout footer=new LinearLayout(c);footer.setOrientation(VERTICAL);body.addView(footer);
-  Button settingsButton=new Button(c);settingsButton.setText("ตั้งค่า Connect");StudioStyle.darkButton(settingsButton,false);settingsButton.setOnClickListener(v->settings.run());footer.addView(settingsButton);
-  Button receiveButton=new Button(c);receiveButton.setText("รับคำสั่งตอนนี้");StudioStyle.darkButton(receiveButton,false);receiveButton.setOnClickListener(v->{if(HubQueueService.running)HubQueueService.signal();else settings.run();});footer.addView(receiveButton);
-  Button replayButton=new Button(c);replayButton.setText("Replay / Time-lapse");StudioStyle.darkButton(replayButton,false);replayButton.setOnClickListener(v->replay.run());footer.addView(replayButton);
-  Button stopButton=new Button(c);stopButton.setText("หยุด Connect");StudioStyle.dangerButton(stopButton);stopButton.setOnClickListener(v->stop.run());footer.addView(stopButton);body.addView(history,new LayoutParams(-1,-2));
+  body.addView(history,new LayoutParams(-1,-2));
+  LinearLayout footer=new LinearLayout(c);footer.setOrientation(HORIZONTAL);addView(footer,new LayoutParams(-1,-2));
+  Button options=new Button(c);options.setText("เครื่องมือ");StudioStyle.darkButton(options,false);
+  options.setOnClickListener(v->new android.app.AlertDialog.Builder(c).setTitle("Live Creator").setItems(new String[]{"ตั้งค่า Connect","รับคำสั่งด้วยตนเอง","Replay / Time-lapse"},(d,index)->{if(index==0)settings.run();else if(index==1){if(HubQueueService.running)HubQueueService.signal();else settings.run();}else replay.run();}).show());
+  footer.addView(options,new LayoutParams(0,-2,1));
+  Button stopButton=new Button(c);stopButton.setText("หยุด Connect");StudioStyle.dangerButton(stopButton);stopButton.setOnClickListener(v->stop.run());footer.addView(stopButton,new LayoutParams(0,-2,1));
  }
  private int dp(int n){return StudioStyle.dp(getContext(),n);}
  private TextView text(String value,int size,int color){TextView t=new TextView(getContext());t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(6),0,dp(6));return t;}
@@ -38,6 +40,8 @@ final class LiveCreatorPanel extends LinearLayout {
  private void showTab(){set(history,tab==0?eventText:tab==1?planText:reviewText);reportHeading.setVisibility(tab==0?GONE:VISIBLE);}
  void render(LiveCreatorJournal.Snapshot s,String connection,boolean allowed,LiveCreatorReview report,LiveRevisionRef ref,boolean creator){
   set(state,allowed?connection:"ยังไม่ได้อนุญาตสิทธิ์อ่าน");working.setVisibility(allowed&&s.active?VISIBLE:GONE);
+  long seconds=s.elapsed(System.currentTimeMillis())/1000;
+  set(summary,!allowed?"":(s.operation.isEmpty()?"ยังไม่มีงานในเซสชันนี้":(s.active?"เวลาที่ผ่านไป ":"ระยะเวลางานล่าสุด ")+seconds+" วินาที")+"\nในประวัติที่แสดง: Hub รับผล "+s.acknowledged+" · ยังไม่ยืนยัน "+s.unconfirmed+" · Local error "+s.localErrors);
   set(current,allowed&&!s.operation.isEmpty()?s.operation+" · "+label(s.phase):"รอคำสั่งจาก Hub");
   StringBuilder rows=new StringBuilder();
   if(allowed)for(int i=s.events.size()-1;i>=0;i--){LiveCreatorJournal.Event e=s.events.get(i);rows.append(clock.format(new Date(e.time))).append("  ").append(e.operation).append("\n").append(label(e.phase)).append("\n\n");}

@@ -61,14 +61,15 @@ final class LiveRevisionWorkspace {
   RigDraftArchive.Data archive=null;for(CreatorProjectStore.Revision row:store.revisions(ref.project))if(row.number==ref.revision){archive=RigDraftArchive.load(row.file);break;}
   if(archive==null)throw new IOException("Revision unavailable");
   String mesh=MeshPack.validateDraft(archive.mesh);JSONObject model=new JSONObject(mesh),meta=new JSONObject(archive.meta);JSONArray list=model.getJSONArray("layers");JSONObject org=meta.optJSONObject("organization");
-  Data d=new Data();d.name=meta.optString("name","Draft");
-  for(int i=0;i<list.length();i++){
+  Data d=new Data();d.name=meta.optString("name","Draft");boolean success=false;
+  try{for(int i=0;i<list.length();i++){
    if(Thread.currentThread().isInterrupted())throw new InterruptedException();
    JSONObject row=list.getJSONObject(i);Layer x=new Layer();x.id=row.optString("id");x.kind=row.getString("kind");x.name=x.id.isEmpty()?x.kind:x.id;x.group="";x.requested=ref.requestedLayers.contains(x.id);
    JSONArray info=org==null?null:org.optJSONArray(x.id);if(info!=null){x.name=info.optString(0,x.name);x.group=info.optString(1,"");x.hidden=info.optBoolean(2);x.locked=info.optBoolean(3);}
    x.thumb=thumbnail(row.getString("png"));d.layers.add(x);
   }
-  d.html=ModelLibrary.draftMonitorHtml(activity,mesh);d.command=HubPreviewContract.command(new JSONObject(),mesh);return d;
+  d.html=ModelLibrary.draftMonitorHtml(activity,mesh);d.command=HubPreviewContract.command(new JSONObject(),mesh);success=true;return d;
+  }finally{if(!success)d.release();}
  }
  private static Bitmap thumbnail(String png)throws IOException{
   if(!png.startsWith(PngLayer.PREFIX))throw new IOException("PNG required");

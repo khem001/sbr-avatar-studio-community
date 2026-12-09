@@ -360,7 +360,7 @@ public class MainActivity extends Activity {
     }
     private void openVoiceStudio(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนจัดการโมเดลเสียง");return;}startActivityForResult(new Intent(this,VoiceStudioActivity.class),65);}
     private void creator(){
-        heading(content,"Creator Workspace","เลือกงานที่ต้องการทำ · ใช้โปรเจกต์และเครื่องมือเดิม");
+        heading(content,"Creator Workspace","ไฟล์งานและ Revision อยู่ในเครื่อง · Connect สำหรับงานจาก ChatGPT");
         LinearLayout work=content,live=content;
         if(StudioLayout.split(workspaceWidth())){
             LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);work=column();live=column();
@@ -381,7 +381,8 @@ public class MainActivity extends Activity {
         }else action(model,"สร้างโปรเจกต์ / นำเข้าเลเยอร์",true,()->openMeshEditor(null));
         LinearLayout monitor=card(live);
         add(monitor,text("03 · Live Creator",18,INK,true),6);
-        add(monitor,text("ดูคำสั่งและผลการทำงานจริงจาก ChatGPT",14,MUTED,false),12);
+        add(monitor,text("ดูคำสั่ง ผลงานที่บันทึกจริง และสถานะยืนยันจาก Hub",14,MUTED,false),8);
+        add(monitor,text(HubQueueService.running?"Connect กำลังทำงาน":"Connect ยังไม่ได้เปิด",13,MUTED,false),12);
         action(monitor,"เปิด Live Creator",true,()->openHub(true));
         action(monitor,"Replay / ส่งออก Time-lapse",false,this::openReplay);
         LinearLayout more=advanced(live,"ข้อมูลไฟล์และเครื่องมือเพิ่มเติม");
