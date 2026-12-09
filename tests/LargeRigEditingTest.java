@@ -12,6 +12,9 @@ public final class LargeRigEditingTest {
   LargeRigEditing.uv(layer,14,4,0.51,0.49);ok(Math.abs(MeshPrecision.mesh(layer).uv[8]-.51)<.0001);
   ok(layer.getString("texture_sha256").equals("a".repeat(64)));
   boolean rejected=false;try{LargeRigEditing.offset(layer,"yaw",0,0,1,1);}catch(Exception e){rejected=true;}ok(rejected);
+  LargeMeshDrag uv=new LargeMeshDrag(MeshPrecision.mesh(layer),20,20,null);ok(uv.move(4,10.2f,10.4f));LargeRigEditing.applyCanvas(layer,14,uv,null,0);ok(Math.abs(MeshPrecision.mesh(layer).uv[9]-.52)<.0001);
+  LargeMeshDrag invalid=new LargeMeshDrag(IndexedMesh.regular(2),20,20,null);ok(!invalid.move(4,0,0)&&!invalid.changed());
+  LargeMeshDrag rig=new LargeMeshDrag(MeshPrecision.mesh(layer),20,20,RigKeyforms.readOffsets(layer,"yaw",1));ok(rig.move(0,200,-200));LargeRigEditing.applyCanvas(layer,14,rig,"yaw",1);ok(RigKeyforms.readOffsets(layer,"yaw",1)[0]==40&&RigKeyforms.readOffsets(layer,"yaw",1)[1]==-40);
   System.out.println("LargeRigEditingTest passed");
  }
 }

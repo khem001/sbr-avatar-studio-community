@@ -16,7 +16,7 @@ final class WorkspaceBackup {
  static boolean allowed(String n){
   return n!=null&&(n.equals("workspace-settings.json")||n.equals("model-metadata.json")||
    n.matches("models/(?!\\.)[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(svg|pngt|sbrmesh)")||
-   n.matches("rig-texture-projects-v2/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/r-[1-9][0-9]{0,17}\\.zip")||
+   n.matches("rig-texture-projects-v2/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(r|recovery)-[1-9][0-9]{0,17}\\.zip")||
    n.matches("(creator-projects-v1|rig-drafts-v1)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/((r|recovery)-[1-9][0-9]{0,17}\\.zip|visual-[1-9][0-9]{0,17}\\.png)"));
  }
  static final class Item {

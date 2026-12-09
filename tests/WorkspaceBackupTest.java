@@ -30,7 +30,7 @@ public final class WorkspaceBackupTest {
    reject(()->WorkspaceBackup.stage(new ByteArrayInputStream(out.toByteArray()),cancelled,()->true));
   }finally{try(java.util.stream.Stream<java.nio.file.Path> walk=java.nio.file.Files.walk(root.toPath())){for(java.nio.file.Path p:walk.sorted(Comparator.reverseOrder()).toArray(java.nio.file.Path[]::new))java.nio.file.Files.deleteIfExists(p);}}
   String v2="rig-texture-projects-v2/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/r-1.zip";
-  ok(WorkspaceBackup.allowed(v2)&&!WorkspaceBackup.allowed(v2.replace("r-1","recovery-1")));
+  ok(WorkspaceBackup.allowed(v2)&&WorkspaceBackup.allowed(v2.replace("r-1","recovery-1"))&&!WorkspaceBackup.allowed(v2.replace("r-1","visual-1")));
   ByteArrayOutputStream v2out=new ByteArrayOutputStream();WorkspaceBackup.write(v2out,Arrays.asList(items.get(0),new WorkspaceBackup.Item(v2,payload)),()->false);
   ok(WorkspaceBackup.verify(new ByteArrayInputStream(v2out.toByteArray()),()->false)==2);
   try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(v2out.toByteArray()))){ZipEntry e;boolean found=false;while((e=zip.getNextEntry())!=null){if(e.getName().equals(WorkspaceBackup.MANIFEST)){found=new String(zip.readAllBytes(),StandardCharsets.UTF_8).startsWith(WorkspaceBackup.HEADER_V2);}}ok(found);}

@@ -20,7 +20,7 @@ public final class LargeTexturePreviewActivity extends Activity {
  private AtomicBoolean renderAccess;
  private File staged;private Uri sourceUri;private String editedModel,editedHtml;private boolean dirty,savePicker;
  private LargeWorkspace workspace;private String projectId;private long baseRevision,openedRevision;
- private Button projectList,commitRevision;
+ private Button projectList,commitRevision,checkpoint;
  private Button edit,save,undo,preview,addTexture;private String previousModel;private int pendingReplace=-1;
  private volatile boolean closed;private boolean visible;
  private boolean busy;private long epoch,started;
@@ -37,7 +37,7 @@ public final class LargeTexturePreviewActivity extends Activity {
   undo=new Button(this);undo.setText("ย้อน 1 ครั้ง");undo.setOnClickListener(v->{if(previousModel!=null)applyEdit(previousModel,false);});actions.addView(undo,new LinearLayout.LayoutParams(0,-2,1));
   save=new Button(this);save.setText("บันทึกสำเนา");save.setOnClickListener(v->pickSave());actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));root.addView(actions);
   addTexture=new Button(this);addTexture.setText("เพิ่มเลเยอร์ PNG");addTexture.setOnClickListener(v->pickTexture(-1));root.addView(addTexture);
-  LinearLayout projects=new LinearLayout(this);projectList=new Button(this);projectList.setText("คลัง V2 / Revision");projectList.setOnClickListener(v->discard(this::listProjects));projects.addView(projectList,new LinearLayout.LayoutParams(0,-2,1));commitRevision=new Button(this);commitRevision.setText("บันทึก Revision");commitRevision.setOnClickListener(v->confirmRevision());projects.addView(commitRevision,new LinearLayout.LayoutParams(0,-2,1));root.addView(projects);refreshActions();
+  LinearLayout projects=new LinearLayout(this);projectList=new Button(this);projectList.setText("คลัง V2 / Revision");projectList.setOnClickListener(v->discard(this::listProjects));projects.addView(projectList,new LinearLayout.LayoutParams(0,-2,1));commitRevision=new Button(this);commitRevision.setText("บันทึก Revision");commitRevision.setOnClickListener(v->confirmRevision());projects.addView(commitRevision,new LinearLayout.LayoutParams(0,-2,1));checkpoint=new Button(this);checkpoint.setText("จุดกู้คืน");checkpoint.setOnClickListener(v->confirmCheckpoint());projects.addView(checkpoint,new LinearLayout.LayoutParams(0,-2,1));root.addView(projects);refreshActions();
   canvas=new FrameLayout(this);root.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
  }
  private void pick(){if(busy||closed)return;discard(this::pickConfirmed);}
@@ -64,7 +64,7 @@ public final class LargeTexturePreviewActivity extends Activity {
     html=ModelLibrary.splitDraftMonitorHtml(this,candidate);
    }catch(Exception|OutOfMemoryError e){err="เปิด Preview ไม่ได้ · ตรวจรูปแบบ ZIP พื้นที่ RAM หรือความร้อน";}
    final File pack=temp;final RendererTexturePage ready=candidate;final String content=html,error=err;
-   main.post(()->{if(closed||ticket!=epoch||cancel.get()||error!=null){if(ready!=null)ready.close();if(pack!=null)pack.delete();if(ticket==epoch&&!closed){busy=false;refreshActions();status.setText(error==null?"ยกเลิก":error);}return;}busy=false;jobCancel=null;page=ready;staged=pack;sourceUri=uri;projectId=id;baseRevision=expected;openedRevision=revision;editedModel=ready.model;editedHtml=content;dirty=false;refreshActions();show(content);});
+   main.post(()->{if(closed||ticket!=epoch||cancel.get()||error!=null){if(ready!=null)ready.close();if(pack!=null)pack.delete();if(ticket==epoch&&!closed){busy=false;refreshActions();status.setText(error==null?"ยกเลิก":error);}return;}busy=false;jobCancel=null;page=ready;staged=pack;sourceUri=uri;projectId=id;baseRevision=expected;openedRevision=revision==0?expected:revision;editedModel=ready.model;editedHtml=content;dirty=id!=null&&revision==0;refreshActions();show(content);});
   });
  }
  private AtomicBoolean jobCancel;
@@ -157,8 +157,10 @@ public final class LargeTexturePreviewActivity extends Activity {
   if(busy||closed)return;
   try{
    List<CreatorProjectStore.Revision> rows=workspace.history(latest.id);if(rows.isEmpty())return;long expected=rows.get(0).number;
-   String[] labels=new String[rows.size()];for(int i=0;i<rows.size();i++){CreatorProjectStore.Revision r=rows.get(i);labels[i]="Revision "+r.number+(i==0?" · ล่าสุด":" · ประวัติ")+" · "+new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.ROOT).format(new Date(r.file.lastModified()));}
-   new AlertDialog.Builder(this).setTitle("เลือก Revision").setItems(labels,(d,i)->load(null,latest.id,expected,rows.get(i).number)).setNegativeButton("ปิด",null).show();
+   CreatorProjectStore.Revision recovery=workspace.recovery(latest.id);int extra=recovery==null?0:1;
+   String[] labels=new String[rows.size()+extra];if(extra==1)labels[0]="กู้คืนงานที่เก็บไว้ · ฐาน r"+expected;
+   for(int i=0;i<rows.size();i++){CreatorProjectStore.Revision r=rows.get(i);labels[i+extra]="Revision "+r.number+(i==0?" · ล่าสุด":" · ประวัติ")+" · "+new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.ROOT).format(new Date(r.file.lastModified()));}
+   new AlertDialog.Builder(this).setTitle("เลือก Revision").setItems(labels,(d,i)->load(null,latest.id,expected,i<extra?0:rows.get(i-extra).number)).setNegativeButton("ปิด",null).show();
   }catch(Exception e){status.setText("อ่านประวัติไม่ได้");}
  }
  private void confirmRevision(){
@@ -176,8 +178,19 @@ public final class LargeTexturePreviewActivity extends Activity {
    main.post(()->{if(closed||ticket!=epoch)return;busy=false;jobCancel=null;if(result!=null){projectId=result.id;baseRevision=openedRevision=result.number;dirty=false;}refreshActions();status.setText(result==null?"บันทึกไม่สำเร็จ · พื้นที่หรือ Revision เปลี่ยน · งานที่เปิดยังอยู่":"บันทึก Revision "+result.number+" แล้ว · เก็บในเครื่อง");});
   });
  }
+ private void confirmCheckpoint(){
+  if(page==null||projectId==null||busy||closed)return;
+  new AlertDialog.Builder(this).setTitle("เก็บจุดกู้คืน").setMessage("เก็บงานที่ยังไม่ได้ Commit ไว้ในเครื่องสำหรับเปิดใหม่หลังแอปปิด · แทนจุดกู้คืนเดิมของ Revision นี้ · ไม่เปลี่ยน Revision ล่าสุด").setNegativeButton("ยกเลิก",null).setPositiveButton("เก็บ",(d,n)->saveCheckpoint()).show();
+ }
+ private void saveCheckpoint(){
+  if(page==null||projectId==null||staged==null||busy||closed)return;
+  busy=true;stopRenderer();refreshActions();final long ticket=epoch,expected=baseRevision;final File input=staged;final String id=projectId,geometry=editedModel;final AtomicBoolean cancel=new AtomicBoolean(false);jobCancel=cancel;status.setText("กำลังเก็บจุดกู้คืน");
+  worker.execute(()->{boolean ok=false;try{workspace.checkpoint(id,expected,input,geometry,()->closed||cancel.get());ok=true;}catch(Exception|OutOfMemoryError ignored){}
+   final boolean saved=ok;main.post(()->{if(closed||ticket!=epoch)return;busy=false;jobCancel=null;refreshActions();status.setText(saved?"เก็บจุดกู้คืนแล้ว · เปิดจากคลัง V2 / Revision ได้":"เก็บจุดกู้คืนไม่สำเร็จ · ตรวจพื้นที่หรือ Revision");});
+  });
+ }
  private void refreshActions(){
-  if(choose!=null)choose.setEnabled(!busy&&!savePicker);if(projectList!=null)projectList.setEnabled(!busy&&!savePicker);if(commitRevision!=null){commitRevision.setEnabled(page!=null&&!busy&&!savePicker);commitRevision.setText(projectId==null?"บันทึกโปรเจกต์ใหม่":"บันทึก Revision "+(baseRevision+1));}if(preview!=null)preview.setEnabled(page!=null&&!busy&&!savePicker);if(addTexture!=null)addTexture.setEnabled(page!=null&&!busy&&!savePicker);
+  if(choose!=null)choose.setEnabled(!busy&&!savePicker);if(checkpoint!=null)checkpoint.setEnabled(page!=null&&projectId!=null&&!busy&&!savePicker);if(projectList!=null)projectList.setEnabled(!busy&&!savePicker);if(commitRevision!=null){commitRevision.setEnabled(page!=null&&!busy&&!savePicker);commitRevision.setText(projectId==null?"บันทึกโปรเจกต์ใหม่":"บันทึก Revision "+(baseRevision+1));}if(preview!=null)preview.setEnabled(page!=null&&!busy&&!savePicker);if(addTexture!=null)addTexture.setEnabled(page!=null&&!busy&&!savePicker);
   if(edit!=null){edit.setEnabled(page!=null&&!busy&&!savePicker);save.setEnabled(page!=null&&!busy&&!savePicker);undo.setEnabled(page!=null&&!busy&&!savePicker&&previousModel!=null);}
  }
  private void discard(Runnable action){if(busy){new AlertDialog.Builder(this).setTitle("งานกำลังทำงาน").setMessage("ยกเลิกงานปัจจุบันและปิดเซสชัน? หากกำลังส่งออก ไฟล์ปลายทางอาจไม่สมบูรณ์").setNegativeButton("ทำต่อ",null).setPositiveButton("ยกเลิกงาน",(d,w)->{if(jobCancel!=null)jobCancel.set(true);action.run();}).show();return;}if(!dirty){action.run();return;}new AlertDialog.Builder(this).setTitle("ยังไม่ได้บันทึกสำเนา").setMessage("ทิ้งการแก้ไขในเซสชันนี้? ต้นฉบับไม่เปลี่ยน").setNegativeButton("กลับ",null).setPositiveButton("ทิ้งการแก้ไข",(d,w)->action.run()).show();}
@@ -195,11 +208,61 @@ public final class LargeTexturePreviewActivity extends Activity {
   try{
    JSONObject draft=new JSONObject(editedModel),row=draft.getJSONArray("layers").getJSONObject(index);
    if(locked(row.getString("id"))){status.setText("เลเยอร์นี้ล็อกอยู่");return;}
-   String[] actions={"ตำแหน่ง / ขนาด / Physics","แปลงเป็น Indexed Mesh","เพิ่มจุดกลางสามเหลี่ยม","ลบจุดภายใน","แก้ UV ของจุด","แก้ Keyform offset","ตรวจสามเหลี่ยมพับ","เปลี่ยน PNG","ลบเลเยอร์ในสำเนา"};
+   String[] actions={"ตำแหน่ง / ขนาด / Physics","แปลงเป็น Indexed Mesh","เพิ่มจุดกลางสามเหลี่ยม","ลบจุดภายใน","แก้ UV ของจุด","แก้ Keyform offset","ตรวจสามเหลี่ยมพับ","เปลี่ยน PNG","ลบเลเยอร์ในสำเนา","ลากจุด UV บน Canvas","ลาก Keyform บน Canvas"};
    new AlertDialog.Builder(this).setTitle(row.getString("id")).setItems(actions,(d,k)->{
-    if(k==0)editProperties(index);else if(k==5)chooseAxis(index);else if(k==6)inspectMesh(index);else if(k==7)pickTexture(index);else if(k==8)confirmDelete(index);else if(k==1)meshCommand(index,k,0,0,0);else meshFields(index,k);
+    if(k==0)editProperties(index);else if(k==5)chooseAxis(index);else if(k==6)inspectMesh(index);else if(k==7)pickTexture(index);else if(k==8)confirmDelete(index);else if(k==9)openGraphical(index,null,0);else if(k==10)graphicalAxis(index);else if(k==1)meshCommand(index,k,0,0,0);else meshFields(index,k);
    }).setNegativeButton("ปิด",null).show();
   }catch(Exception e){status.setText("เปิดเครื่องมือไม่ได้");}
+ }
+ private void graphicalAxis(int index){
+  try{
+   JSONObject draft=new JSONObject(editedModel);JSONArray custom=draft.optJSONArray("parameters");
+   String[] axes=MeshPack.parameterNames(MeshPack.cleanParameters(custom==null?new JSONArray():custom)).toArray(new String[0]);Arrays.sort(axes);
+   new AlertDialog.Builder(this).setTitle("เลือกพารามิเตอร์ Rig").setItems(axes,(d,i)->{
+    try{String axis=axes[i];String[] keys=KeyformSheet.choices(draft.getJSONArray("layers").getJSONObject(index),axis);
+     new AlertDialog.Builder(this).setTitle("เลือก Keyform").setItems(keys,(a,j)->openGraphical(index,axis,Double.parseDouble(keys[j]))).setNegativeButton("ปิด",null).show();
+    }catch(Exception e){status.setText("อ่าน Keyform ไม่ได้");}
+   }).setNegativeButton("ปิด",null).show();
+  }catch(Exception e){status.setText("อ่าน Parameters ไม่ได้");}
+ }
+ private void openGraphical(int index,String axis,double at){
+  if(page==null||busy||closed)return;
+  final JSONObject draft,row;final LargeMeshDrag drag;final String hash;final int width,height;
+  try{
+   draft=new JSONObject(editedModel);row=draft.getJSONArray("layers").getJSONObject(index);if(locked(row.getString("id")))return;
+   if(axis==null&&draft.getInt("version")<4)throw new IOException("Indexed mesh requires V4");
+   if(axis!=null&&RigKeyforms.channel(row,axis,at,false)==null)KeyformSheet.insert(row,axis,at);
+   drag=new LargeMeshDrag(MeshPrecision.mesh(row),(float)row.getDouble("w"),(float)row.getDouble("h"),axis==null?null:RigKeyforms.readOffsets(row,axis,at));
+   hash=row.getString("texture_sha256");width=row.getInt("texture_width");height=row.getInt("texture_height");
+  }catch(Exception e){status.setText("เปิด Canvas ไม่ได้ · ตรวจ Mesh Version และ Keyform");return;}
+  stopRenderer();busy=true;refreshActions();final long ticket=epoch;final RendererTexturePage bound=page;final AtomicBoolean cancel=new AtomicBoolean(false);jobCancel=cancel;
+  worker.execute(()->{
+   android.graphics.Bitmap thumb=null;
+   try{
+    if(allowed(1)){
+     RendererTextureSource.Body body=bound.source.open("GET",RendererTextureSource.url(hash),false,()->!cancel.get()&&!closed);
+     if(body!=null)try(InputStream in=body.stream){
+      android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();options.inSampleSize=1;while(Math.max(width,height)/options.inSampleSize>512)options.inSampleSize*=2;
+      thumb=android.graphics.BitmapFactory.decodeStream(in,null,options);
+     }
+    }
+   }catch(Exception|OutOfMemoryError ignored){}
+   final android.graphics.Bitmap reference=thumb;
+   main.post(()->{
+    if(closed||ticket!=epoch||cancel.get()||!visible){if(reference!=null)reference.recycle();if(!closed&&ticket==epoch){busy=false;jobCancel=null;refreshActions();}return;}
+    busy=false;jobCancel=null;refreshActions();LargeMeshCanvas drawing=new LargeMeshCanvas(this,drag,reference);
+    LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);TextView hint=new TextView(this);hint.setText(axis==null?"ลากจุด UV · ปฏิเสธสามเหลี่ยมกลับด้าน":"ลากจุด Keyform "+axis+" = "+at+" · ภาพพื้นหลังเป็นท่ากลาง ไม่ใช่ภาพ Rig จริง");form.addView(hint);
+    int h=Math.min(480,Math.max(220,(int)(getResources().getDisplayMetrics().heightPixels/getResources().getDisplayMetrics().density*.55f)));form.addView(drawing,new LinearLayout.LayoutParams(-1,StudioStyle.dp(this,h)));
+    AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Canvas · "+(axis==null?"UV":axis)).setView(form).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้",null).create();
+    dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(b->{try{
+     if(!drag.changed()){dialog.dismiss();return;}
+     if(page!=bound||epoch!=ticket||locked(row.getString("id")))throw new IOException("Changed");
+     LargeRigEditing.applyCanvas(row,draft.getInt("version"),drag,axis,at);
+     if(applyEdit(draft.toString(),true))dialog.dismiss();else hint.setText("ตรวจข้อจำกัด Mesh / Rig อีกครั้ง");
+    }catch(Exception e){hint.setText("ค่า Mesh / Rig ไม่ผ่าน");}}));
+    dialog.setOnDismissListener(d->{if(reference!=null&&!reference.isRecycled())reference.recycle();if(page==bound&&web==null&&visible&&!closed)show(editedHtml);});dialog.show();
+   });
+  });
  }
  private void inspectMesh(int index){
   try{

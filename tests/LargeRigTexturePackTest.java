@@ -41,6 +41,17 @@ public final class LargeRigTexturePackTest{
     File invalid=dir.resolve("invalid.zip").toFile();boolean refused=false;
     try{LargeRigTexturePack.modifyLayers(removed,invalid,remove.geometry,"delete",0,null,()->false);}catch(IOException expected){refused=true;}ok(refused&&!invalid.exists());
    }finally{Files.deleteIfExists(added.toPath());Files.deleteIfExists(replaced.toPath());Files.deleteIfExists(removed.toPath());}
+   File workspaceRoot=dir.resolve("workspace").toFile();workspaceRoot.mkdir();
+   try{
+    LargeWorkspace workspace=new LargeWorkspace(workspaceRoot);
+    CreatorProjectStore.Revision first=workspace.save(null,0,file,i.geometry,()->false);ok(first.number==1);
+    JSONObject changed=new JSONObject(i.geometry);changed.getJSONArray("layers").getJSONObject(0).put("x",15);
+    workspace.checkpoint(first.id,1,file,changed.toString(),()->false);ok(workspace.recovery(first.id)!=null&&workspace.history(first.id).size()==1);
+    File restored=dir.resolve("checkpoint.zip").toFile();workspace.copyRevision(first.id,1,0,restored,()->false);
+    ok(new JSONObject(LargeRigTexturePack.inspect(restored,()->false).geometry).getJSONArray("layers").getJSONObject(0).getInt("x")==15);
+    CreatorProjectStore.Revision second=workspace.save(first.id,1,restored,changed.toString(),()->false);ok(second.number==2&&workspace.recovery(first.id)==null);restored.delete();
+    boolean conflict=false;try{workspace.checkpoint(first.id,1,file,i.geometry,()->false);}catch(IOException expected){conflict=true;}ok(conflict);
+   }finally{try(java.util.stream.Stream<Path> walk=Files.walk(workspaceRoot.toPath())){for(Path path:walk.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(path);}}
    System.out.println("LargeRigTexturePackTest passed");
   }finally{Files.deleteIfExists(file.toPath());Files.deleteIfExists(dir);}
  }
