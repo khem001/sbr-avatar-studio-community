@@ -9,11 +9,12 @@ import org.json.*;
 final class LargeRigTexturePack {
  static final String FORMAT="sbr-rig-textures/2";
  static final class Info{
-  final String meta,geometry,hash;final long uniqueBytes,logicalBytes,logicalPixels;final int textures,layers;final boolean legacyTextureBudget;
+  final String meta,geometry,hash;final long uniqueBytes,logicalBytes,logicalPixels;final int textures,layers,maxWidth,maxHeight;final long maxImageBytes;final boolean legacyTextureBudget;
   Info(String meta,String geometry,LargeTextureBudget budget)throws Exception{
-   this.meta=meta;this.geometry=geometry;hash=MeshRevision.hash(geometry);uniqueBytes=budget.uniqueBytes;logicalBytes=budget.logicalBytes;logicalPixels=budget.logicalPixels;textures=budget.uniqueCount();layers=budget.references;legacyTextureBudget=budget.legacyTextureBudget();
+   this.meta=meta;this.geometry=geometry;hash=MeshRevision.hash(geometry);uniqueBytes=budget.uniqueBytes;logicalBytes=budget.logicalBytes;logicalPixels=budget.logicalPixels;textures=budget.uniqueCount();layers=budget.references;legacyTextureBudget=budget.legacyTextureBudget();maxWidth=budget.maxWidth;maxHeight=budget.maxHeight;maxImageBytes=budget.maxImageBytes;
   }
  }
+ private static int dimension(byte[] b,int p){return ((b[p]&255)<<24)|((b[p+1]&255)<<16)|((b[p+2]&255)<<8)|(b[p+3]&255);}
  private static void check(BooleanSupplier stop)throws IOException{if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");}
  static Info inspect(File file,BooleanSupplier stop)throws Exception{
   check(stop);if(!file.isFile()||file.length()<1||file.length()>LargeTextureBudget.MAX_ARCHIVE)throw new IOException("Large pack size");
@@ -27,10 +28,10 @@ final class LargeRigTexturePack {
     if(TextureArchive.META.equals(name))meta=TextureArchive.text(TextureArchive.read(zip,entry,TextureArchive.MAX_META,stop));
     else if(TextureArchive.GEOMETRY.equals(name))geometry=TextureArchive.text(TextureArchive.read(zip,entry,TextureArchive.MAX_GEOMETRY,stop));
     else if(name.matches("textures/[a-f0-9]{64}\\.png")){
-     if(entry.getSize()<1||entry.getSize()>PngLayer.MAX_BYTES||entry.getSize()>LargeTextureBudget.MAX_UNIQUE_BYTES-budget.uniqueBytes)throw new IOException("Large pack texture size");
-     String hash=name.substring(9,73);byte[] bytes=TextureArchive.read(zip,entry,PngLayer.MAX_BYTES,stop);
-     if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(bytes))))throw new IOException("Large pack hash");
-     budget.add(hash,bytes.length,PngLayer.inspect(bytes));
+     if(entry.getSize()<1||entry.getSize()>PngLayer.CREATOR_MAX_BYTES||entry.getSize()>LargeTextureBudget.MAX_UNIQUE_BYTES-budget.uniqueBytes)throw new IOException("Large pack texture size");
+     String hash=name.substring(9,73);byte[] bytes=TextureArchive.read(zip,entry,PngLayer.CREATOR_MAX_BYTES,stop);
+     if(!hash.equals(MeshRevision.hashCreatorTexture(new ByteArrayInputStream(bytes))))throw new IOException("Large pack hash");
+     PngLayer.inspectCreator(bytes);budget.add(hash,bytes.length,dimension(bytes,16),dimension(bytes,20));
     }else throw new IOException("Unexpected large pack entry");
    }
   }

@@ -46,9 +46,10 @@ final class TextureArchive {
  }
  static byte[] read(ZipFile zip,ZipEntry e,int max,BooleanSupplier stop)throws IOException{
   if(e.getSize()<1||e.getSize()>max||e.getCrc()<0)throw new IOException("Texture entry size");
-  try(InputStream in=zip.getInputStream(e);ByteArrayOutputStream out=new ByteArrayOutputStream((int)e.getSize())){
-   CRC32 crc=new CRC32();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){check(stop);if(n<=0||n>e.getSize()-out.size())throw new IOException("Texture entry overflow");out.write(b,0,n);crc.update(b,0,n);}
-   if(out.size()!=e.getSize()||crc.getValue()!=e.getCrc())throw new IOException("Texture entry CRC");return out.toByteArray();
+  try(InputStream in=zip.getInputStream(e)){
+   byte[] data=new byte[(int)e.getSize()];CRC32 crc=new CRC32();int pos=0;
+   while(pos<data.length){check(stop);int n=in.read(data,pos,Math.min(65536,data.length-pos));if(n<=0)throw new IOException("Texture entry truncated");crc.update(data,pos,n);pos+=n;}
+   check(stop);if(in.read()!=-1||crc.getValue()!=e.getCrc())throw new IOException("Texture entry CRC");return data;
   }
  }
  static Data load(File file,BooleanSupplier stop)throws Exception{

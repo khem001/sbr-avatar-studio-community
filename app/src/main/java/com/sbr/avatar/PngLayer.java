@@ -27,8 +27,11 @@ final class PngLayer {
     }
     private static IOException invalid(){return new IOException("รองรับเฉพาะ PNG แบบฝัง Base64 ที่ถูกต้อง ขนาดไม่เกิน 2048×2048 และ 2 MB ต่อภาพ");}
     private static long u32(byte[] d,int p){return ((d[p]&255L)<<24)|((d[p+1]&255L)<<16)|((d[p+2]&255L)<<8)|(d[p+3]&255L);}
-    static long inspect(byte[] d)throws IOException{
-        byte[] sig={(byte)137,80,78,71,13,10,26,10};if(d.length<45||d.length>MAX_BYTES)throw invalid();
+    static long inspect(byte[] d)throws IOException{return inspect(d,MAX_BYTES,MAX_DIM);}
+    static final int CREATOR_MAX_BYTES=16*1024*1024,CREATOR_MAX_DIM=4096;
+    static long inspectCreator(byte[] d)throws IOException{try{return inspect(d,CREATOR_MAX_BYTES,CREATOR_MAX_DIM);}catch(IOException e){throw new IOException("Invalid creator PNG (max 4096 x 4096 / 16 MiB)",e);}}
+    private static long inspect(byte[] d,int maxBytes,int maxDim)throws IOException{
+        byte[] sig={(byte)137,80,78,71,13,10,26,10};if(d==null||d.length<45||d.length>maxBytes)throw invalid();
         for(int i=0;i<8;i++)if(d[i]!=sig[i])throw invalid();
         int p=8,chunks=0;long pixels=0;boolean idat=false,end=false;
         while(p<=d.length-12){
@@ -39,7 +42,7 @@ final class PngLayer {
             if(chunks==1){
                 if(!type.equals("IHDR")||n!=13)throw invalid();
                 long width=u32(d,p+8),height=u32(d,p+12);
-                if(width<1||height<1||width>MAX_DIM||height>MAX_DIM)throw invalid();
+                if(width<1||height<1||width>maxDim||height>maxDim)throw invalid();
                 pixels=width*height;
             }else if(type.equals("IHDR"))throw invalid();
             if(type.equals("acTL")||type.equals("fcTL")||type.equals("fdAT")||type.equals("iCCP")||type.equals("zTXt")||type.equals("iTXt"))throw invalid();

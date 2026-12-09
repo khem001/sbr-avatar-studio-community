@@ -1073,7 +1073,7 @@ public final class MeshEditorActivity extends Activity {
      while((n=in.read(buffer))!=-1){if(closed)throw new InterruptedIOException("Cancelled");if(n>LargeTextureBudget.MAX_ARCHIVE-size)throw new IOException("Archive size");out.write(buffer,0,n);size+=n;}
     }
     LargeRigTexturePack.Info info=LargeRigTexturePack.inspect(temp,()->closed);
-    result="ตรวจโครงสร้าง / Hash / Mesh ผ่าน · "+info.layers+" เลเยอร์ / "+info.textures+" ภาพไม่ซ้ำ\nPNG ไม่ซ้ำ "+CreatorTextureUsage.mib(info.uniqueBytes)+" MiB · รวมตามเลเยอร์ "+CreatorTextureUsage.mib(info.logicalBytes)+" MiB\n"+info.logicalPixels+" พิกเซล\n"+(info.legacyTextureBudget?"อยู่ในงบ Texture เดิม (ยังต้องตรวจการเล่นจริง)":"เกินงบ Texture รุ่นเดิม")+"\nV2 ยังไม่รองรับเปิดแก้ไขหรือเล่นโดยตรง · ต้นฉบับไม่เปลี่ยน";
+    result="ตรวจโครงสร้าง / Hash / Mesh ผ่าน · "+info.layers+" เลเยอร์ / "+info.textures+" ภาพไม่ซ้ำ\nPNG ไม่ซ้ำ "+CreatorTextureUsage.mib(info.uniqueBytes)+" MiB · รวมตามเลเยอร์ "+CreatorTextureUsage.mib(info.logicalBytes)+" MiB\n"+info.logicalPixels+" พิกเซล\nขอบเขตภาพสูงสุด "+info.maxWidth+" × "+info.maxHeight+" · ไฟล์ภาพใหญ่สุด "+CreatorTextureUsage.mib(info.maxImageBytes)+" MiB\n"+(info.legacyTextureBudget?"อยู่ในงบ Texture เดิม (ยังต้องตรวจการเล่นจริง)":"เกินงบ Texture รุ่นเดิม")+"\nV2 ยังไม่รองรับเปิดแก้ไขหรือเล่นโดยตรง · ต้นฉบับไม่เปลี่ยน";
    }catch(Exception|OutOfMemoryError e){result="ตรวจแพ็ก V2 ไม่สำเร็จ · ตรวจรูปแบบ ขนาด หรือพื้นที่ว่าง";}
    finally{if(temp!=null)temp.delete();}
    final String done=result;runOnUiThread(()->{if(!closed){busy=false;updateDraftStatus();new AlertDialog.Builder(this).setTitle("Texture V2").setMessage(done).setPositiveButton("ปิด",null).show();}});
