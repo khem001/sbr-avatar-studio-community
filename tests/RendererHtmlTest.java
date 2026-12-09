@@ -8,6 +8,8 @@ public final class RendererHtmlTest {
   check(RendererHtml.mesh(template,script,"{\"layers\":[]}").equals("<script>"+script+"</script><script>mount({\"layers\":[]})</script>"));
   check(RendererHtml.mesh(template,"code","null").endsWith("mount(null)</script>"));
   reject("");reject(template+template);reject(template.replace("/*MODEL*/null","null"));
+  check(RendererHtml.splitMesh("img-src data:;"+template,"code","null").contains("img-src data: https://sbr.invalid/__sbr_texture/;"));
+  check(!RendererHtml.mesh("img-src data:;"+template,"code","null").contains("sbr.invalid"));
   System.out.println("RendererHtmlTest passed");
  }
 }

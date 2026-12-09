@@ -237,6 +237,13 @@ function pngSize(uri){
  const u32=i=>h.charCodeAt(i)*16777216+h.charCodeAt(i+1)*65536+h.charCodeAt(i+2)*256+h.charCodeAt(i+3);
  return {w:u32(16),h:u32(20)};
 }
+// Native split pages opt in explicitly; never accept a URL supplied by a model.
+function textureDescriptor(layer,allowSplit=false){
+ if(layer.texture_sha256===undefined)return {src:layer.png,size:pngSize(layer.png)};
+ const h=layer.texture_sha256,w=layer.texture_width,t=layer.texture_height;
+ if(!allowSplit||layer.png!==undefined||typeof h!=="string"||!/^[a-f0-9]{64}$/.test(h)||!Number.isInteger(w)||!Number.isInteger(t)||w<1||t<1||w>2048||t>2048)throw Error("image_header");
+ return {src:"https://sbr.invalid/__sbr_texture/"+h+".png",size:{w,h:t}};
+}
 // Only reduce provably affine layers. Preserve authored keyforms and clipping geometry.
 function runtimeGrid(layer,pressure,protectedMask=false){
  const n=layer.grid||4;
@@ -259,6 +266,7 @@ function mount(doc,win,manifest){
  const fps=clamp(Number(opts.get("fps")||60),15,144),physics=opts.get("physics")!=="0",quality=clamp(Number(opts.get("meshQuality")||1),0,2);
  const gl=canvas.getContext("webgl",{alpha:true,premultipliedAlpha:true,antialias:true,depth:false,stencil:true});if(!gl){win.sbrLoadError="webgl_unavailable";win.sbrState="error";return;}
  const connectPreview=win.location.pathname==="/connect-preview";
+ const splitTextures=connectPreview&&win.location.origin==="https://sbr.invalid"&&opts.get("splitTextures")==="1";
  let capturePending=false;
  let disposed=false,frameRequest=null,benchmarkRequest=null,observer=null,cancelDecode=null;
  const ownedBuffers=new Set(),ownedShaders=new Set();
@@ -466,16 +474,16 @@ function mount(doc,win,manifest){
   try{
    if(plan){for(const p of plan.pages){pages.push({...p,tex:texture(p.w,p.h)});}atlasPages=pages.length;}
    if(manifest){for(let i=0;i<manifest.layers.length;i++){
-    const layer=manifest.layers[i];if(disposed)throw Error("disposed");if(gl.isContextLost())throw Error("context lost");
+    const layer=manifest.layers[i];const descriptor=textureDescriptor(layer,splitTextures);if(disposed)throw Error("disposed");if(gl.isContextLost())throw Error("context lost");
     const img=await new Promise((resolve,reject)=>{
      const image=new Image();
      const clear=()=>{image.onload=null;image.onerror=null;cancelDecode=null;};
      cancelDecode=()=>{clear();image.removeAttribute("src");reject(Error("disposed"));};
      image.onload=()=>{clear();resolve(image);};
      image.onerror=()=>{clear();image.removeAttribute("src");reject(Error("image_decode"));};
-     image.src=layer.png;
+     image.src=descriptor.src;
     });
-    try{if(disposed)throw Error("disposed");if(gl.isContextLost())throw Error("context lost");const slot=plan?plan.slots[i]:null;list.push(add(layer,img,slot,slot?pages[slot.page]:null));win.sbrLoadProgress.loaded=list.length;}finally{img.onload=null;img.onerror=null;img.removeAttribute("src");}
+    try{if(disposed)throw Error("disposed");if(gl.isContextLost())throw Error("context lost");if(img.naturalWidth!==descriptor.size.w||img.naturalHeight!==descriptor.size.h)throw Error("image_header");const slot=plan?plan.slots[i]:null;list.push(add(layer,img,slot,slot?pages[slot.page]:null));win.sbrLoadProgress.loaded=list.length;}finally{img.onload=null;img.onerror=null;img.removeAttribute("src");}
    }}else{const demoLayers=demo(doc);win.sbrLoadProgress.total=demoLayers.length;for(const l of demoLayers){list.push(add(l,l.source));win.sbrLoadProgress.loaded=list.length;}}
    if(!hasStencil&&list.some(l=>l.mask))throw Error("stencil unavailable");
    return list;
@@ -484,12 +492,12 @@ function mount(doc,win,manifest){
  async function load(){
   let plan=null;
   if(manifest&&manifest.version>=3&&uvPrecision==="highp"&&opts.get("atlas")!=="0"){
-   try{plan=atlasPlan(manifest.layers.map(l=>pngSize(l.png)),maxTexture);}catch(e){plan=null;}
+   try{plan=atlasPlan(manifest.layers.map(l=>textureDescriptor(l,splitTextures).size),maxTexture);}catch(e){plan=null;}
   }
   if(plan){try{return await loadLayers(plan);}catch(e){if(disposed||gl.isContextLost()||["image_decode","image_header","stencil unavailable"].includes(e.message))throw e;atlasFallback=true;win.sbrLoadProgress.loaded=0;}}
   return loadLayers(null);
  }
  load().then(list=>{if(disposed)return;layers=list;preparePositions(layers);physicsPlan=physicsJobs(layers);byId=new Map(layers.map(l=>[l.id,l]));win.sbrModelStats={version:manifest?manifest.version:0,layers:layers.length,vertices:layers.reduce((n,l)=>n+l.mesh.uv.length/2,0),texturePixels,allocatedTexturePixels:allocatedPixels,textureCount:ownedTextures.size,atlasPages,atlasFallback,masked:layers.filter(l=>l.mask).length,physicsMembers:physicsPlan.members,physicsGroups:physicsPlan.groups,physicsStates:physicsPlan.jobs.length,lastPhysicsSteps:0,lastDrawTextureBinds:0,positionBufferBytes,persistentPositions,lastPositionUploads:0,lastPositionUploadBytes:0,runtimeVertices:layers.reduce((n,l)=>n+l.mesh.uv.length/2,0),reducedLayers:0,meshPressure:0};loaded=true;win.sbrSetMeshPressure(pressure);schedule();}).catch(e=>{if(disposed)return;const reason=e&&e.message;win.sbrLoadError=["context lost","image_decode","image_header","texture budget","texture allocation","texture upload","atlas_upload","atlas_canvas","stencil unavailable","position budget","position allocation"].includes(reason)?reason:"load_failed";dispose(gl.isContextLost()?"contextlost":"error");});
 }
-const api={pose,sameValues,grid,deform,geometryInputs,cachedGeometry,positionSlots,needsPositionUpload,camera,resolution,paramValue,sample,spring,physicsJobs,stepPhysics,validatePhysicsGroups,geometryBudget,maskPassCount,validateCompositing,customDefinitions,customValues,deformerGraph,deformerMatrices,applyAffine,composeAffine,validateWarp,applyWarp,warpChains,indexedGeometry,atlasPlan,pngSize,runtimeGrid,timingSummary,mount};if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.SBRMesh=api;
+const api={pose,sameValues,grid,deform,geometryInputs,cachedGeometry,positionSlots,needsPositionUpload,camera,resolution,paramValue,sample,spring,physicsJobs,stepPhysics,validatePhysicsGroups,geometryBudget,maskPassCount,validateCompositing,customDefinitions,customValues,deformerGraph,deformerMatrices,applyAffine,composeAffine,validateWarp,applyWarp,warpChains,indexedGeometry,atlasPlan,pngSize,textureDescriptor,runtimeGrid,timingSummary,mount};if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.SBRMesh=api;
 })(typeof window!=="undefined"?window:this);

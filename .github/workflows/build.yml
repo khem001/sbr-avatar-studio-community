@@ -81,6 +81,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.MeshRevisionTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/TextureArchive.java tests/TextureArchiveTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.TextureArchiveTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RendererTextureSource.java tests/RendererTextureSourceTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.RendererTextureSourceTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/IndexedMesh.java app/src/main/java/com/sbr/avatar/RigEditorMath.java tests/IndexedMeshTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.IndexedMeshTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ContourMesh.java tests/ContourMeshTest.java

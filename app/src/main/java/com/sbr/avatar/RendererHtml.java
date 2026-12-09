@@ -9,5 +9,11 @@ final class RendererHtml {
   // Substitute the template model first; never search or rewrite the inserted script.
   return template.replace(model,validatedModel).replace(token,"<script>"+script+"</script>");
  }
+ /** Opt-in internal image path; legacy page retains data-only CSP. */
+ static String splitMesh(String template,String script,String model){
+  String policy="img-src data:;";
+  if(!once(template,policy))throw new IllegalArgumentException("Renderer CSP mismatch");
+  return mesh(template.replace(policy,"img-src data: https://sbr.invalid/__sbr_texture/;"),script,model);
+ }
  private static boolean once(String source,String token){int i=source.indexOf(token);return i>=0&&source.indexOf(token,i+token.length())<0;}
 }

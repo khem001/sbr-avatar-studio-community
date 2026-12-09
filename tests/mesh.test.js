@@ -285,3 +285,9 @@ console.log("Analytic spring: under/critical/overdamped, constant-goal timing, S
 
 // V15 paired keyform residual on top of legacy motion; neutral axes remain unchanged.
 {const mesh=m.grid(2),values=Array(mesh.uv.length).fill(0);values[0]=8;values[1]=-4;const layer={kind:"body",x:20,y:30,w:20,h:30,pairKeyform:{a:"yaw",b:"pitch",corners:[{x:1,y:-1,offsets:values}]}};const p=m.pose([15,-12.5,0]),a=new Float32Array(mesh.uv.length),b=a.slice();m.deform(layer,mesh.uv,p,0,a);m.deform({...layer,pairKeyform:undefined},mesh.uv,p,0,b);assert(Math.abs(a[0]-b[0]-2)<1e-6&&Math.abs(a[1]-b[1]+1)<1e-6);assert(m.geometryInputs(layer).channels.includes("yaw")&&m.geometryInputs(layer).channels.includes("pitch"));assert.equal(m.runtimeGrid({...layer,grid:12},2),12);}
+
+// Native internal split textures: no arbitrary URLs or legacy opt-in bypass.
+const splitHash="a".repeat(64),splitLayer={texture_sha256:splitHash,texture_width:128,texture_height:256};
+assert.deepEqual(m.textureDescriptor(splitLayer,true),{src:"https://sbr.invalid/__sbr_texture/"+splitHash+".png",size:{w:128,h:256}});
+assert.throws(()=>m.textureDescriptor(splitLayer));
+for(const bad of [{...splitLayer,texture_sha256:"../x"},{...splitLayer,texture_width:4096},{...splitLayer,png:"https://example.com/a.png"},{...splitLayer,texture_height:0}])assert.throws(()=>m.textureDescriptor(bad,true));

@@ -15,18 +15,18 @@ import org.json.*;
 final class LiveRevisionWorkspace {
  private static final int PAGE=32,THUMB=64;
  private final Activity activity;private final FrameLayout canvas;private final LinearLayout layerPanel,rows;
- private final TextView title,notice,historyStatus;private final EditText layerSearch;private final Button prev,next;private final CheckBox recordHistory;
+ private final TextView title,notice,historyStatus;private final EditText layerSearch;private final Button prev,next;private final CheckBox recordHistory,splitPreview;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final Handler main=new Handler(Looper.getMainLooper());
  private LiveRevisionRef wanted,loaded;private Data data;private boolean busy,closed,paused,poseVisible;private int page;
- private volatile boolean recordEnabled;private volatile long recordEpoch;private long activeCapture;private LiveRevisionRef captured;private boolean recording;private long captureDeadline;
- private WebView web;private long started;
+ private volatile boolean splitEnabled;private volatile boolean recordEnabled;private volatile long recordEpoch;private long activeCapture;private LiveRevisionRef captured;private boolean recording;private long captureDeadline;
+ private WebView web;private long started;private java.util.concurrent.atomic.AtomicBoolean textureSession;
  private static final class Layer {
   String id,name,kind,group;boolean hidden,locked,requested;Bitmap thumb;
  }
  private static final class Data {
-  String name,html,command;final ArrayList<Layer> layers=new ArrayList<>();
-  void release(){for(Layer layer:layers)if(layer.thumb!=null&&!layer.thumb.isRecycled())layer.thumb.recycle();layers.clear();html=null;}
+  String name,html,command;RendererTexturePage split;final ArrayList<Layer> layers=new ArrayList<>();
+  void release(){for(Layer layer:layers)if(layer.thumb!=null&&!layer.thumb.isRecycled())layer.thumb.recycle();layers.clear();html=null;if(split!=null){split.close();split=null;}}
  }
  LiveRevisionWorkspace(Activity a,FrameLayout canvas){
   activity=a;this.canvas=canvas;layerPanel=new LinearLayout(a);layerPanel.setOrientation(LinearLayout.VERTICAL);layerPanel.setPadding(dp(10),dp(8),dp(10),dp(8));layerPanel.setBackground(StudioStyle.shape(a,0xff201c30,14,0xff41354f));
@@ -35,6 +35,8 @@ final class LiveRevisionWorkspace {
   notice=text("รอคำสั่งสร้างหรือบันทึก Draft จริง",12);layerPanel.addView(notice);
   recordHistory=new CheckBox(a);recordHistory.setText("เก็บประวัติภาพ Revision");recordHistory.setTextColor(0xffeee5fb);layerPanel.addView(recordHistory);historyStatus=text("ปิด · เก็บเฉพาะภาพที่เรนเดอร์จริงเมื่อเปิดใช้งาน",11);layerPanel.addView(historyStatus);
   recordHistory.setOnCheckedChangeListener((button,on)->{recordEnabled=on;recordEpoch++;activeCapture=0;recording=false;historyStatus.setText(on?"เปิด · สูงสุด 24 ภาพต่อโปรเจกต์":"ปิดการเก็บภาพใหม่");if(on&&web!=null){captured=null;main.post(probe);}});
+  splitPreview=new CheckBox(a);splitPreview.setText("ทดลอง Texture แยกไฟล์");splitPreview.setTextColor(0xffeee5fb);layerPanel.addView(splitPreview);
+  splitPreview.setOnCheckedChangeListener((v,on)->{splitEnabled=on;destroyWeb();loaded=null;clearData();page=0;drawRows();if(!paused&&!busy&&wanted!=null)load();});
   ScrollView scroll=new ScrollView(a);rows=new LinearLayout(a);rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);layerPanel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout buttons=new LinearLayout(a);prev=new Button(a);next=new Button(a);prev.setText("‹");next.setText("›");prev.setContentDescription("เลเยอร์หน้าก่อน");next.setContentDescription("เลเยอร์หน้าถัดไป");StudioStyle.darkButton(prev,false);StudioStyle.darkButton(next,false);buttons.addView(prev,new LinearLayout.LayoutParams(0,-2,1));buttons.addView(next,new LinearLayout.LayoutParams(0,-2,1));layerPanel.addView(buttons);
   prev.setOnClickListener(v->{if(page>0){page--;drawRows();}});next.setOnClickListener(v->{if((page+1)*PAGE<filtered().size()){page++;drawRows();}});layerSearch.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){page=0;drawRows();}public void afterTextChanged(android.text.Editable e){}});drawRows();
@@ -51,12 +53,12 @@ final class LiveRevisionWorkspace {
   else if(web==null&&!paused&&!poseVisible&&data!=null&&data.html!=null)showWeb();
  }
  private void load(){
-  final LiveRevisionRef ref=wanted;if(ref==null)return;busy=true;
-  worker.execute(()->{Data result=null;try{result=read(ref);}catch(Exception|OutOfMemoryError ignored){}final Data ready=result;
-   main.post(()->{busy=false;if(closed||paused||wanted!=ref||!HubQueueService.running||HubQueueService.monitorRevision()!=ref||!new HubCredentials(activity).creatorGranted()){if(ready!=null)ready.release();return;}loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+ref.operation));if(ready!=null&&!poseVisible)showWeb();});
+  final LiveRevisionRef ref=wanted;if(ref==null)return;final boolean useSplit=splitEnabled;busy=true;
+  worker.execute(()->{Data result=null;try{result=read(ref,useSplit);}catch(Exception|OutOfMemoryError ignored){}final Data ready=result;
+   main.post(()->{busy=false;if(closed||paused||wanted!=ref||useSplit!=splitEnabled||!HubQueueService.running||HubQueueService.monitorRevision()!=ref||!new HubCredentials(activity).creatorGranted()){if(ready!=null)ready.release();return;}loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+ref.operation));if(ready!=null&&!poseVisible)showWeb();});
   });
  }
- private Data read(LiveRevisionRef ref)throws Exception{
+ private Data read(LiveRevisionRef ref,boolean useSplit)throws Exception{
   CreatorProjectStore store=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
   RigDraftArchive.Data archive=null;for(CreatorProjectStore.Revision row:store.revisions(ref.project))if(row.number==ref.revision){archive=RigDraftArchive.load(row.file);break;}
   if(archive==null)throw new IOException("Revision unavailable");
@@ -68,7 +70,7 @@ final class LiveRevisionWorkspace {
    JSONArray info=org==null?null:org.optJSONArray(x.id);if(info!=null){x.name=info.optString(0,x.name);x.group=info.optString(1,"");x.hidden=info.optBoolean(2);x.locked=info.optBoolean(3);}
    x.thumb=thumbnail(row.getString("png"));d.layers.add(x);
   }
-  d.html=ModelLibrary.draftMonitorHtml(activity,mesh);d.command=HubPreviewContract.command(new JSONObject(),mesh);success=true;return d;
+  if(useSplit){d.split=RendererTexturePage.draft(mesh);d.html=ModelLibrary.splitDraftMonitorHtml(activity,d.split);}else d.html=ModelLibrary.draftMonitorHtml(activity,mesh);d.command=HubPreviewContract.command(new JSONObject(),mesh);success=true;return d;
   }finally{if(!success)d.release();}
  }
  private static Bitmap thumbnail(String png)throws IOException{
@@ -91,7 +93,24 @@ final class LiveRevisionWorkspace {
  private void showWeb(){
   if(closed||paused||poseVisible||data==null||web!=null||data.html==null)return;
   PowerManager pm=activity.getSystemService(PowerManager.class);if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE){notice.setText("พัก Renderer · อุณหภูมิสูง");return;}
-  try{web=RendererHost.create(activity);web.setWebViewClient(new WebViewClient(){@Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==web)failRender();return true;}});canvas.addView(web,1,new FrameLayout.LayoutParams(-1,-1));started=SystemClock.elapsedRealtime();RendererHost.load(web,"https://sbr.invalid/connect-preview?fps=15&dpr=1&frame=full&physics=0",data.html);main.postDelayed(probe,300);}catch(Exception|OutOfMemoryError e){failRender();}
+  try{
+   final Data rendered=data;final LiveRevisionRef bound=loaded;final RendererTextureSource source=rendered.split==null?null:rendered.split.source;
+   final java.util.concurrent.atomic.AtomicBoolean sessionOpen=new java.util.concurrent.atomic.AtomicBoolean(true);textureSession=sessionOpen;
+   final java.util.function.BooleanSupplier allowed=()->sessionOpen.get()&&HubQueueService.running&&HubQueueService.monitorRevision()==bound&&new HubCredentials(activity).creatorGranted();
+   web=RendererHost.create(activity);web.setWebViewClient(new WebViewClient(){
+    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){return true;}
+    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest request){
+     if(source!=null){
+      RendererTextureSource.Body body=source.open(request.getMethod(),request.getUrl().toString(),request.isForMainFrame(),allowed);
+      if(body!=null){Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("Content-Length",Integer.toString(body.length));headers.put("X-Content-Type-Options","nosniff");return new WebResourceResponse("image/png",null,200,"OK",headers,body.stream);}
+     }
+     return RendererResourceGuard.intercept(request);
+    }
+    @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==web)failRender();return true;}
+   });
+   canvas.addView(web,1,new FrameLayout.LayoutParams(-1,-1));started=SystemClock.elapsedRealtime();
+   RendererHost.load(web,"https://sbr.invalid/connect-preview?fps=15&dpr=1&frame=full&physics=0"+(source==null?"":"&splitTextures=1"),rendered.html);main.postDelayed(probe,300);
+  }catch(Exception|OutOfMemoryError e){failRender();}
  }
  private final Runnable probe=new Runnable(){public void run(){
   WebView target=web;if(target==null||closed||paused)return;
@@ -125,8 +144,8 @@ final class LiveRevisionWorkspace {
    main.post(()->{if(activeCapture!=ticket)return;recording=false;if(!closed&&recordEpoch==ticket&&loaded==ref){historyStatus.setText(ok?"เก็บภาพ R"+ref.revision+" แล้ว":"ไม่เก็บภาพ · Revision เปลี่ยนหรือเกินขอบเขต");}if(!closed&&web!=null)main.post(probe);});});
   });
  }
- private void failRender(){destroyWeb();if(data!=null)data.html=null;notice.setText("Renderer ไม่พร้อม · ยังดูเลเยอร์จริงได้");}
- private void destroyWeb(){recordEpoch++;activeCapture=0;recording=false;main.removeCallbacks(probe);WebView old=web;web=null;RendererHost.release(old);}
+ private void failRender(){destroyWeb();if(data!=null)data.html=null;notice.setText(splitEnabled?"Texture ทดลองไม่พร้อม · ปิดตัวเลือกเพื่อใช้ Renderer เดิม":"Renderer ไม่พร้อม · ยังดูเลเยอร์จริงได้");}
+ private void destroyWeb(){if(textureSession!=null){textureSession.set(false);textureSession=null;}recordEpoch++;activeCapture=0;recording=false;main.removeCallbacks(probe);WebView old=web;web=null;RendererHost.release(old);}
  void pause(){paused=true;recordEpoch++;recordHistory.setChecked(false);destroyWeb();wanted=null;loaded=null;clearData();page=0;drawRows();}
  void resume(){paused=false;}
  void close(){closed=true;pause();worker.shutdownNow();}
