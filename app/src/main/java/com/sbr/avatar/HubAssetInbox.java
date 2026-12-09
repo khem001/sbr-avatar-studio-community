@@ -48,12 +48,12 @@ final class HubAssetInbox {
   */
  JSONObject receiveDirectResponse(String hash,HubDirectPngResponse.Range range,int status,String type,String encoding,String length,String contentRange,String etag,String expectedEtag,InputStream body,BooleanSupplier permitted,PngDecoder decoder)throws Exception{
   if(body==null)throw new IOException("Missing direct body");
-  try(InputStream in=body){
+  try{
    check(permitted);if(decoder==null||!MeshRevision.validHash(hash))throw new IOException("Direct identity");
    HubDirectPngResponse.validate(range,status,type,encoding,length,contentRange,etag,expectedEtag);
-   byte[] bytes=HubDirectPngResponse.read(range,in,permitted);
-   return acceptDirectRange(hash,range.total,range.start,bytes,permitted,decoder);
-  }
+  }catch(Exception e){try{body.close();}catch(IOException close){e.addSuppressed(close);}throw e;}
+  byte[] bytes=HubDirectPngResponse.read(range,body,permitted);
+  return acceptDirectRange(hash,range.total,range.start,bytes,permitted,decoder);
  }
  private JSONObject appendBytes(String hash,int total,int offset,byte[] bytes,BooleanSupplier permitted,PngDecoder decoder)throws Exception{
   File dest=file(hash,".png"),stage=file(hash,".part");

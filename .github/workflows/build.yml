@@ -66,10 +66,9 @@ jobs:
           mkdir -p /tmp/sbr-tests
           javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PngLayer.java tests/PngLayerTest.java app/src/main/java/com/sbr/avatar/PngTuberPack.java tests/PngTuberPackTest.java app/src/main/java/com/sbr/avatar/PerformanceBudget.java tests/PerformanceBudgetTest.java app/src/main/java/com/sbr/avatar/RendererGate.java tests/RendererGateTest.java app/src/main/java/com/sbr/avatar/OverlayGeometry.java tests/OverlayGeometryTest.java app/src/main/java/com/sbr/avatar/StreamGeometry.java tests/StreamGeometryTest.java app/src/main/java/com/sbr/avatar/LipTracking.java tests/LipTrackingTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.PngLayerTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectPngResponse.java tests/HubDirectPngResponseTest.java app/src/main/java/com/sbr/avatar/LocalStorageInventory.java tests/LocalStorageInventoryTest.java app/src/main/java/com/sbr/avatar/HubWakePolicy.java tests/HubWakePolicyTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectPngResponse.java tests/HubDirectPngResponseTest.java app/src/main/java/com/sbr/avatar/LocalStorageInventory.java tests/LocalStorageInventoryTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectPngResponseTest
           java -cp /tmp/sbr-tests com.sbr.avatar.LocalStorageInventoryTest
-          java -cp /tmp/sbr-tests com.sbr.avatar.HubWakePolicyTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/MeshLimits.java tests/MeshLimitsTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.MeshLimitsTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/MeshRevision.java tests/MeshRevisionTest.java

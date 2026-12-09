@@ -29,6 +29,15 @@ public final class HubAssetInboxTest{
   rejected=false;try{box.acceptDirectRange(hash,png.length,0,png,()->true,bytes->{throw new IOException("decode rejected");});}catch(IOException e){rejected=true;}
   check(rejected&&!box.status(hash,png.length).getBoolean("ready"));
   rejected=false;try{box.acceptDirectRange(hash,png.length,0,png,()->true,null);}catch(IOException e){rejected=true;}check(rejected);
+  // Integrated local candidate: rejected headers/length do not create inbox data.
+  HubDirectPngResponse.Range full=HubDirectPngResponse.plan(png.length,0,HubDirectPngResponse.MAX_BYTES);
+  String tag="\""+hash+"\"",length=Integer.toString(png.length);
+  rejected=false;try{box.receiveDirectResponse(hash,full,302,"image/png",null,length,null,tag,tag,new ByteArrayInputStream(png),()->true,decoder);}catch(IOException e){rejected=true;}
+  check(rejected&&box.status(hash,png.length).getInt("next_offset")==0);
+  rejected=false;try{box.receiveDirectResponse(hash,full,200,"image/png",null,length,null,tag,tag,new ByteArrayInputStream(Arrays.copyOf(png,png.length-1)),()->true,decoder);}catch(IOException e){rejected=true;}
+  check(rejected&&box.status(hash,png.length).getInt("next_offset")==0);
+  check(box.receiveDirectResponse(hash,full,200,"image/png",null,length,null,tag,tag,new ByteArrayInputStream(png),()->true,decoder).getBoolean("ready"));
+  check(box.png(hash,()->true).equals(PngLayer.PREFIX+Base64.getEncoder().encodeToString(png)));
   HubAssetInbox.clearAll(root);
   try(java.util.stream.Stream<Path> paths=Files.walk(root.toPath())){for(Path p:paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(p);}
   System.out.println("Bounded asset inbox: PNG integrity, chunk retry, installation isolation, permissions");
