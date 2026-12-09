@@ -22,7 +22,7 @@ final class TextureArchive {
   if(text==null)throw new IOException("Missing archive metadata");byte[] b=text.getBytes(StandardCharsets.UTF_8);
   if(b.length<1||b.length>max)throw new IOException("Archive metadata size");return b;
  }
- private static String text(byte[] bytes)throws IOException{
+ static String text(byte[] bytes)throws IOException{
   return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes)).toString();
  }
  private static void validate(String hash,byte[] png)throws Exception{
@@ -44,7 +44,7 @@ final class TextureArchive {
   }
   if(file.length()>MAX_ARCHIVE)throw new IOException("Texture archive size");
  }
- private static byte[] read(ZipFile zip,ZipEntry e,int max,BooleanSupplier stop)throws IOException{
+ static byte[] read(ZipFile zip,ZipEntry e,int max,BooleanSupplier stop)throws IOException{
   if(e.getSize()<1||e.getSize()>max||e.getCrc()<0)throw new IOException("Texture entry size");
   try(InputStream in=zip.getInputStream(e);ByteArrayOutputStream out=new ByteArrayOutputStream((int)e.getSize())){
    CRC32 crc=new CRC32();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){check(stop);if(n<=0||n>e.getSize()-out.size())throw new IOException("Texture entry overflow");out.write(b,0,n);crc.update(b,0,n);}

@@ -12,7 +12,14 @@ final class MeshPack {
  static String validate(String input)throws Exception{return validate(input,false);}
  /** Local draft only: identical constraints except mandatory final layer kinds. */
  static String validateDraft(String input)throws Exception{return validate(input,true);}
- private static String validate(String input,boolean draft)throws Exception{
+ interface TextureReference {void accept(String hash)throws Exception;}
+ /** Archive-only validation: identical geometry semantics, texture bytes checked separately. */
+ static String validateSplitDraft(String input,TextureReference references)throws Exception{
+  if(references==null)throw new IOException("Missing texture resolver");
+  return validate(input,true,references);
+ }
+ private static String validate(String input,boolean draft)throws Exception{return validate(input,draft,null);}
+ private static String validate(String input,boolean draft,TextureReference references)throws Exception{
   JSONObject raw=new JSONObject(input);int version=raw.getInt("version");if(version<1||version>15||(draft&&version==1))throw new IOException("รองรับ SBR Mesh V1–V15 เท่านั้น");
   JSONArray custom=cleanParameters(raw.has("parameters")?raw.getJSONArray("parameters"):new JSONArray());if(version<8&&custom.length()>0)throw new IOException("Custom parameters require V8");Set<String> allowed=parameterNames(custom);
   JSONArray nodes=raw.has("deformers")?raw.getJSONArray("deformers"):new JSONArray();if(version<6&&nodes.length()>0)throw new IOException("Deformers require V6");JSONArray graph=cleanDeformers(nodes,allowed);if(version<7)for(int i=0;i<graph.length();i++)if(graph.getJSONObject(i).has("warp"))throw new IOException("Warp requires V7");if(version<14)for(int i=0;i<graph.length();i++){JSONObject cage=graph.getJSONObject(i).optJSONObject("warp");if(cage!=null&&cage.optInt("size",3)!=3)throw new IOException("Advanced Warp requires V14");}Set<String> nodeIds=new HashSet<>();for(int i=0;i<graph.length();i++)nodeIds.add(graph.getJSONObject(i).getString("id"));
@@ -21,7 +28,11 @@ final class MeshPack {
   for(int n=0;n<list.length();n++){
    JSONObject a=list.getJSONObject(n);String kind=a.getString("kind");if(!KINDS.contains(kind))throw new IOException("ชนิดชิ้นส่วนไม่รองรับ");
    double x=num(a,"x",0,260),y=num(a,"y",0,330),w=num(a,"w",1,260),h=num(a,"h",1,330);if(x+w>260.001||y+h>330.001)throw new IOException("ชิ้นส่วนอยู่นอกกรอบ 260×330");
-   JSONObject clean=new JSONObject();clean.put("kind",kind);clean.put("x",x);clean.put("y",y);clean.put("w",w);clean.put("h",h);clean.put("png",budget.accept(a.getString("png")));
+   JSONObject clean=new JSONObject();clean.put("kind",kind);clean.put("x",x);clean.put("y",y);clean.put("w",w);clean.put("h",h);if(references==null)clean.put("png",budget.accept(a.getString("png")));else{
+    if(a.has("png"))throw new IOException("Embedded PNG in split geometry");
+    String hash=a.getString("texture_sha256");if(!MeshRevision.validHash(hash))throw new IOException("Invalid texture reference");
+    references.accept(hash);clean.put("texture_sha256",hash);
+   }
    if(a.has("reverseMask")||a.has("blend")){if(version<9)throw new IOException("Advanced mask/blend requires V9");if(a.has("reverseMask")){Object v=a.get("reverseMask");if(!(v instanceof Boolean)||!a.has("mask"))throw new IOException("Reverse mask requires a mask source");if((Boolean)v)clean.put("reverseMask",true);}if(a.has("blend")){Object v=a.get("blend");if("multiply".equals(v)){if(version<11||++multiplyCount>4)throw new IOException("Multiply requires V11 and max 4 layers");clean.put("blend","multiply");}else if("add".equals(v))clean.put("blend","add");else if(!"normal".equals(v))throw new IOException("Unsupported blend mode");}}
    if(version>=2){
     String id=a.getString("id");if(!id.matches("[A-Za-z][A-Za-z0-9_-]{0,39}")||ids.contains(id))throw new IOException("ID ชิ้นส่วนซ้ำหรือไม่ถูกต้อง");clean.put("id",id);

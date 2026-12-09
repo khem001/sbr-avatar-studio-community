@@ -81,6 +81,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.MeshRevisionTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/TextureArchive.java tests/TextureArchiveTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.TextureArchiveTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LargeTextureBudget.java tests/LargeTextureBudgetTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.LargeTextureBudgetTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RendererTextureSource.java tests/RendererTextureSourceTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.RendererTextureSourceTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/CreatorMemoryBudget.java tests/CreatorMemoryBudgetTest.java
@@ -199,6 +201,8 @@ jobs:
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshRoundTripTest /tmp/sbr-contract
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/RigTexturePack.java tests/RigTexturePackTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.RigTexturePackTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/LargeRigTexturePack.java tests/LargeRigTexturePackTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.LargeRigTexturePackTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/SmartRigPlanner.java tests/SmartRigPlannerTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.SmartRigPlannerTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/PhysicsGroupEdit.java tests/PhysicsGroupEditTest.java

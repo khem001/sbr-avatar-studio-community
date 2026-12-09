@@ -1,0 +1,24 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import org.json.*;
+public final class LargeRigTexturePackTest{
+ static void ok(boolean b){if(!b)throw new AssertionError();}
+ public static void main(String[] args)throws Exception{
+  Path dir=Files.createTempDirectory("large-texture");File file=dir.resolve("pack.zip").toFile();
+  try{
+   byte[] png=TextureArchiveTest.png(0xff123456);String uri=PngLayer.PREFIX+Base64.getEncoder().encodeToString(png);
+   JSONObject layer=new JSONObject().put("id","a").put("kind","accessory").put("grid",2).put("x",0).put("y",0).put("w",10).put("h",10).put("png",uri);
+   String mesh=new JSONObject().put("version",14).put("layers",new JSONArray().put(layer)).toString();
+   String meta="{\"version\":1,\"type\":\"sbr-rig-draft\",\"name\":\"QA\"}";
+   LargeRigTexturePack.writeFromLegacy(file,meta,mesh,()->false);
+   LargeRigTexturePack.Info i=LargeRigTexturePack.inspect(file,()->false);
+   ok(i.layers==1&&i.textures==1&&i.uniqueBytes==png.length&&i.legacyTextureBudget&&!i.geometry.contains(PngLayer.PREFIX));
+   boolean rejected=false;try{MeshPack.validateDraft(i.geometry);}catch(Exception expected){rejected=true;}ok(rejected);
+   JSONObject bad=new JSONObject(i.geometry);bad.getJSONArray("layers").getJSONObject(0).put("x",999);
+   rejected=false;try{MeshPack.validateSplitDraft(bad.toString(),h->{});}catch(Exception expected){rejected=true;}ok(rejected);
+   System.out.println("LargeRigTexturePackTest passed");
+  }finally{Files.deleteIfExists(file.toPath());Files.deleteIfExists(dir);}
+ }
+}
