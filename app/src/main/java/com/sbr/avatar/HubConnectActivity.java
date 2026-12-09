@@ -24,6 +24,27 @@ public final class HubConnectActivity extends Activity {
  private TextView permissionHint;
  private HubPosePreview posePreview;
  private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;private LiveCreatorShell monitorShell;
+ private String selectedProject;private File selectedRoot;private LiveRevisionRef selectedRef;private boolean observingProject;private long selectionEpoch;
+ private final CreatorProjectStore.CommitListener projectCommit=(path,id,revision)->ui.post(()->{
+  if(!observingProject||closed||!path.equals(selectedRoot)||!id.equals(selectedProject))return;
+  acceptSelectedRevision(revision);refresh();
+ });
+ private void acceptSelectedRevision(long revision){
+  if(selectedProject!=null&&revision>0&&(selectedRef==null||revision>selectedRef.revision))selectedRef=LiveRevisionRef.local(selectedProject,revision);
+ }
+ private void observeSelectedProject(){
+  if(selectedProject==null||observingProject)return;
+  observingProject=true;selectedRef=null;long epoch=++selectionEpoch;
+  CreatorProjectStore.observeCommits(projectCommit);
+  final String id=selectedProject;final File path=selectedRoot;
+  worker.execute(()->{long revision=0;try{
+   CreatorProjectStore store=new CreatorProjectStore(path,RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
+   java.util.List<CreatorProjectStore.Revision> rows=store.revisions(id);if(!rows.isEmpty())revision=rows.get(0).number;
+  }catch(Exception ignored){}final long found=revision;
+   ui.post(()->{if(closed||!observingProject||selectionEpoch!=epoch)return;acceptSelectedRevision(found);refresh();});
+  });
+ }
+ private void unobserveSelectedProject(){if(observingProject){observingProject=false;++selectionEpoch;CreatorProjectStore.unobserveCommits(projectCommit);selectedRef=null;}}
  private TextView queueState;private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
  private final Runnable tick=new Runnable(){public void run(){if(!closed){refresh();ui.postDelayed(this,1000);}}};
  private volatile boolean closed=false;private boolean busy=false;
@@ -39,6 +60,7 @@ public final class HubConnectActivity extends Activity {
  @Override public void onCreate(Bundle saved){super.onCreate(saved);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   if(!HubBootstrap.enabled()){finish();return;}
   credentials=new HubCredentials(this);if(!idle()){finish();return;}
+  String chosen=getIntent().getStringExtra("live_project_id");if(chosen!=null){if(!ProjectSelection.valid(chosen)||!HubQueueService.running||!credentials.creatorGranted()){finish();return;}selectedProject=chosen;selectedRoot=new File(getFilesDir(),"rig-drafts-v1");}
   ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(14),dp(18),dp(16));page.setBackgroundColor(0xfff6f5f9);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);previewHost=new FrameLayout(this);previewHost.setVisibility(android.view.View.GONE);LinearLayout.LayoutParams previewSize=new LinearLayout.LayoutParams(dp(280),dp(355));previewSize.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,previewSize);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);posePreview=new HubPosePreview(this,previewHost);
   section("ChatGPT Connect");label("SBR Connect Hub · Avatar Studio",14);label("APK "+BuildConfig.VERSION_NAME+" · "+HubQueueContract.CAPABILITY,13);status=label("",16);
   permissionState=label("",14);deliveryState=label("",14);queueState=label("",15);
@@ -72,7 +94,7 @@ public final class HubConnectActivity extends Activity {
   label("ไม่ตรวจคิวตามเวลาเมื่อคิวว่าง · FCM ต้องตั้งค่าฝั่ง Hub และเปิดใน APK · หากยังไม่พร้อม ใช้ปุ่มรับคำสั่งเอง",13);
   forget=btn("ลืมการจับคู่ในแอป",this::forgetDialog);
   page=advancedCard;
-  btn("กลับ",this::onBackPressed);refresh();if(getIntent().getBooleanExtra("live_monitor",false))showMonitor(true);
+  btn("กลับ",this::onBackPressed);refresh();if(selectedProject!=null||getIntent().getBooleanExtra("live_monitor",false))showMonitor(true);
  }
  private void showMonitor(boolean show){
   if(monitorMode==show)return;monitorMode=show;monitorShell=null;if(revisionWorkspace!=null){revisionWorkspace.close();revisionWorkspace=null;}
@@ -80,7 +102,7 @@ public final class HubConnectActivity extends Activity {
   root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(show?0xff13111e:0xfff6f5f9);
   if(!show){monitorPanel=null;LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(280),dp(355));size.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,size);root.addView(settingsScroll,new LinearLayout.LayoutParams(-1,0,1));refresh();return;}
   monitorShell=new LiveCreatorShell(this,previewHost,()->showMonitor(false),()->{stopService(new Intent(this,HubQueueService.class));show("ปิด Connect แล้ว");},()->{if(HubQueueService.running||!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();return;}startActivity(new Intent(this,ReplayActivity.class));});
-  revisionWorkspace=monitorShell.revision;monitorPanel=monitorShell.panel;root.addView(monitorShell,new LinearLayout.LayoutParams(-1,0,1));refresh();
+  revisionWorkspace=monitorShell.revision;if(selectedProject!=null){revisionWorkspace.selectProject(selectedProject);monitorShell.selectedProject();}monitorPanel=monitorShell.panel;root.addView(monitorShell,new LinearLayout.LayoutParams(-1,0,1));refresh();
  }
  @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);if(monitorShell!=null)monitorShell.layout(c);}
  private void show(String s){notice=s;refresh();}
@@ -114,11 +136,14 @@ public final class HubConnectActivity extends Activity {
   grant.setEnabled(!busy&&paired);creatorGrant.setEnabled(!busy&&allowed&&!running);publishGrant.setEnabled(!busy&&creator&&!running);
   changed(permissionHint,running?"ปิดการเชื่อมต่อก่อนเปลี่ยนสิทธิ์สร้างหรือเพิ่มโมเดล · ปิดสิทธิ์อ่านเพื่อหยุดทั้งหมดได้ทันที":!allowed?"เปิดสิทธิ์อ่านก่อน แล้วจึงเปิดสิทธิ์อื่นและเชื่อมต่อ":!creator?"เปิดสิทธิ์สร้างและแก้ไข หากต้องการให้ ChatGPT ทำงานกับโมเดล":"สิทธิ์ที่เปิดจะถูกจดจำ ไม่ต้องอนุญาตในแอปซ้ำ");
   if(!allowed)HubQueueService.clearMonitor();if(!creator)HubQueueService.clearRevision();
-  if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed,HubQueueService.monitorReview(),HubQueueService.monitorRevision(),creator&&running);
-  if(revisionWorkspace!=null)revisionWorkspace.update(HubQueueService.monitorRevision(),creator&&running,previewHost.getVisibility()==android.view.View.VISIBLE);
+  LiveRevisionRef actual=HubQueueService.monitorRevision(),shown=selectedProject==null?actual:selectedRef;
+  LiveCreatorReview review=HubQueueService.monitorReview();
+  if(selectedProject!=null&&(shown==null||!review.matches(shown.project,shown.revision)))review=LiveCreatorReview.empty();
+  if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed,review,shown,creator&&running);
+  if(revisionWorkspace!=null)revisionWorkspace.update(shown,creator&&running,previewHost.getVisibility()==android.view.View.VISIBLE);
  }
- @Override protected void onResume(){super.onResume();if(posePreview!=null)posePreview.attach();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.refreshConnection();}
- @Override protected void onPause(){if(revisionWorkspace!=null)revisionWorkspace.pause();if(posePreview!=null)posePreview.detach();ui.removeCallbacks(tick);super.onPause();}
+ @Override protected void onResume(){super.onResume();observeSelectedProject();if(posePreview!=null)posePreview.attach();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.refreshConnection();}
+ @Override protected void onPause(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.pause();if(posePreview!=null)posePreview.detach();ui.removeCallbacks(tick);super.onPause();}
  private void togglePublish(){
   if(HubQueueService.running||!credentials.creatorGranted())return;
   if(credentials.publishGranted()){try{credentials.grantPublish(null);show("ยกเลิกสิทธิ์เพิ่มโมเดลแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
@@ -183,5 +208,5 @@ public final class HubConnectActivity extends Activity {
  }
  private void forgetDialog(){new AlertDialog.Builder(this).setTitle("ลืมการจับคู่ในเครื่อง?").setMessage("ล้างไฟล์รับส่งชั่วคราว ไม่ลบโมเดลหรือ Draft ไม่ revoke อุปกรณ์บนเว็บโดยอัตโนมัติ กรุณา revoke installation เดิมจาก Device Manager ด้วย").setNegativeButton("ยกเลิก",null).setPositiveButton("ลืม",(d,w)->{pending=null;stopService(new Intent(this,HubQueueService.class));try{credentials.forget();HubQueueService.clearMonitor();setBusy(true,"กำลังล้างไฟล์รับส่งชั่วคราว");worker.execute(()->{String msg;try{HubAssetInbox.clearAll(new File(getFilesDir(),"connect-assets-v1"));msg="ล้างการจับคู่และไฟล์รับส่งแล้ว";}catch(Exception e){msg="ล้างการจับคู่แล้ว แต่ไฟล์ชั่วคราวล้างไม่ครบ";}final String result=msg;runOnUiThread(()->{if(!closed)setBusy(false,result);});});}catch(Exception e){show("ล้างข้อมูลไม่สำเร็จ");}}).show();}
  @Override public void onBackPressed(){if(busy)return;if(monitorMode){showMonitor(false);return;}super.onBackPressed();}
- @Override protected void onDestroy(){if(revisionWorkspace!=null)revisionWorkspace.close();if(posePreview!=null)posePreview.detach();closed=true;pending=null;ui.removeCallbacks(tick);worker.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.close();if(posePreview!=null)posePreview.detach();closed=true;pending=null;ui.removeCallbacks(tick);worker.shutdown();super.onDestroy();}
 }

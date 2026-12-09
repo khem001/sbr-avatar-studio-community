@@ -18,7 +18,7 @@ final class LiveRevisionWorkspace {
  private final TextView title,notice,historyStatus;private final EditText layerSearch;private final Button prev,next;private final CheckBox recordHistory,splitPreview;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final Handler main=new Handler(Looper.getMainLooper());
- private LiveRevisionRef wanted,loaded;private Data data;private boolean busy,closed,paused,poseVisible;private int page;
+ private volatile LiveRevisionRef wanted;private LiveRevisionRef loaded;private String selectedProject;private Data data;private boolean busy,closed,paused,poseVisible;private int page;
  private volatile boolean splitEnabled;private volatile boolean recordEnabled;private volatile long recordEpoch;private long activeCapture;private LiveRevisionRef captured;private boolean recording;private long captureDeadline;
  private final CreatorMemoryBudget.Gate memoryGate=new CreatorMemoryBudget.Gate();private WebView web;private long started;private java.util.concurrent.atomic.AtomicBoolean textureSession;
  private static final class Layer {
@@ -42,10 +42,18 @@ final class LiveRevisionWorkspace {
   prev.setOnClickListener(v->{if(page>0){page--;drawRows();}});next.setOnClickListener(v->{if((page+1)*PAGE<filtered().size()){page++;drawRows();}});layerSearch.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){page=0;drawRows();}public void afterTextChanged(android.text.Editable e){}});drawRows();
  }
  LinearLayout layers(){return layerPanel;}
+ void selectProject(String id){
+  if(!ProjectSelection.valid(id))throw new IllegalArgumentException("Project ID");
+  selectedProject=id;recordHistory.setChecked(false);recordHistory.setEnabled(false);
+  historyStatus.setText("ดู Revision ที่บันทึกแล้วเท่านั้น · ไม่แก้ไขหรือเก็บภาพเพิ่ม");
+ }
+ private boolean valid(LiveRevisionRef ref){
+  return ref!=null&&HubQueueService.running&&new HubCredentials(activity).creatorGranted()&&(selectedProject==null?HubQueueService.monitorRevision()==ref:selectedProject.equals(ref.project)&&wanted==ref);
+ }
  private int dp(int n){return StudioStyle.dp(activity,n);}
  private TextView text(String s,int size){TextView t=new TextView(activity);t.setText(s);t.setTextSize(size);t.setTextColor(0xffeee5fb);t.setPadding(dp(3),dp(4),dp(3),dp(4));return t;}
  void update(LiveRevisionRef ref,boolean allowed,boolean pose){
-  if(closed)return;poseVisible=pose;
+  if(closed)return;poseVisible=pose;if(ref!=null&&selectedProject!=null&&!selectedProject.equals(ref.project))ref=null;
   if(!allowed||ref==null){if(wanted!=null||loaded!=null){wanted=null;loaded=null;destroyWeb();clearData();page=0;drawRows();notice.setText("รอคำสั่งสร้างหรือบันทึก Draft จริง");}return;}
   if(wanted!=ref){wanted=ref;loaded=null;destroyWeb();clearData();page=0;drawRows();notice.setText("กำลังอ่าน Revision "+ref.revision+" ในเครื่อง");}
   if(!paused&&!busy&&loaded!=wanted)load();
@@ -56,13 +64,12 @@ final class LiveRevisionWorkspace {
  private void load(){
   final LiveRevisionRef ref=wanted;if(ref==null)return;final boolean useSplit=splitEnabled;busy=true;
   worker.execute(()->{Data result=null;try{result=read(ref,useSplit);}catch(Exception|OutOfMemoryError ignored){}final Data ready=result;
-   main.post(()->{busy=false;if(closed||paused||wanted!=ref||useSplit!=splitEnabled||!HubQueueService.running||HubQueueService.monitorRevision()!=ref||!new HubCredentials(activity).creatorGranted()){if(ready!=null)ready.release();return;}loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+ref.operation+(ready.split==null?"":" · Cache "+CreatorTextureUsage.mib(ready.split.source.storedBytes())+" MiB")));if(ready!=null&&!poseVisible)showWeb();});
+   main.post(()->{busy=false;if(closed||paused||wanted!=ref||useSplit!=splitEnabled||!valid(ref)){if(ready!=null)ready.release();return;}loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+(selectedProject==null?ref.operation:"ดูอย่างเดียว · บันทึกในเครื่อง")+(ready.split==null?"":" · Cache "+CreatorTextureUsage.mib(ready.split.source.storedBytes())+" MiB")));if(ready!=null&&!poseVisible)showWeb();});
   });
  }
  private Data read(LiveRevisionRef ref,boolean useSplit)throws Exception{
   CreatorProjectStore store=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
-  RigDraftArchive.Data archive=null;for(CreatorProjectStore.Revision row:store.revisions(ref.project))if(row.number==ref.revision){archive=RigDraftArchive.load(row.file);break;}
-  if(archive==null)throw new IOException("Revision unavailable");
+  RigDraftArchive.Data archive=store.withRevision(ref.project,ref.revision,row->RigDraftArchive.load(row.file));
   String mesh=MeshPack.validateDraft(archive.mesh);JSONObject model=new JSONObject(mesh),meta=new JSONObject(archive.meta);JSONArray list=model.getJSONArray("layers");JSONObject org=meta.optJSONObject("organization");
   Data d=new Data();d.name=meta.optString("name","Draft");boolean success=false;
   try{for(int i=0;i<list.length();i++){
@@ -105,7 +112,7 @@ final class LiveRevisionWorkspace {
   try{
    final Data rendered=data;final LiveRevisionRef bound=loaded;final RendererTextureSource source=rendered.split==null?null:rendered.split.source;
    final java.util.concurrent.atomic.AtomicBoolean sessionOpen=new java.util.concurrent.atomic.AtomicBoolean(true);textureSession=sessionOpen;
-   final java.util.function.BooleanSupplier allowed=()->sessionOpen.get()&&HubQueueService.running&&HubQueueService.monitorRevision()==bound&&new HubCredentials(activity).creatorGranted();
+   final java.util.function.BooleanSupplier allowed=()->sessionOpen.get()&&valid(bound);
    web=RendererHost.create(activity);web.setWebViewClient(new WebViewClient(){
     @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){return true;}
     @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest request){
@@ -123,13 +130,13 @@ final class LiveRevisionWorkspace {
  }
  private final Runnable probe=new Runnable(){public void run(){
   WebView target=web;if(target==null||closed||paused)return;
-  if(!new HubCredentials(activity).creatorGranted()){update(null,false,false);return;}
+  if(!valid(loaded)){update(null,false,false);return;}
   if(data!=null&&data.split!=null&&!splitMemoryAllowed(data.split.pixels)){destroyWeb();notice.setText("พัก Texture ทดลอง · หน่วยความจำหรือความร้อน");return;}
   if(poseVisible){main.postDelayed(this,500);return;}
   target.evaluateJavascript(RendererGate.READY_PROBE,value->{if(target!=web)return;int code=RendererGate.parse(value);if(RendererGate.ready(code)){captureHistory(target);return;}if(code==-2||code==-3||RendererGate.expired(started,SystemClock.elapsedRealtime())){failRender();return;}main.postDelayed(this,300);});
  }};
  private boolean captureAllowed(LiveRevisionRef ref,long ticket){
-  return recordEnabled&&recordEpoch==ticket&&HubQueueService.running&&HubQueueService.monitorRevision()==ref&&new HubCredentials(activity).creatorGranted();
+  return selectedProject==null&&recordEnabled&&recordEpoch==ticket&&valid(ref);
  }
  private void captureHistory(WebView target){
   if(!recordEnabled||recording||loaded==null||captured==loaded||data==null||poseVisible)return;

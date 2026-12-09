@@ -9,6 +9,17 @@ final class CreatorProjectStore {
  static final long MIB=1048576L, MAX_REVISION=96*MIB, MAX_TOTAL=1024*MIB, RESERVE=128*MIB;
  static final int MAX_PROJECTS=8, KEEP=3,VISUAL_KEEP=24,VISUAL_MAX=256*1024;
  private static final Object LOCK=new Object();
+ /** Local commit notification only. Listeners must not perform I/O or call the store synchronously. */
+ interface CommitListener {void committed(File root,String project,long revision);}
+ private static final java.util.concurrent.CopyOnWriteArrayList<CommitListener> listeners=new java.util.concurrent.CopyOnWriteArrayList<>();
+ static void observeCommits(CommitListener listener){listeners.addIfAbsent(Objects.requireNonNull(listener));}
+ static void unobserveCommits(CommitListener listener){listeners.remove(listener);}
+ private void notifyCommit(String project,long revision){for(CommitListener l:listeners)try{l.committed(root,project,revision);}catch(RuntimeException ignored){}}
+ <T> T withRevision(String id,long number,LatestAction<T> action)throws Exception{synchronized(LOCK){
+  for(Revision row:revisionsUnlocked(id))if(row.number==number)return action.apply(row);
+  throw new IOException("Revision unavailable");
+ }}
+
  final File root;private final long revisionLimit,totalLimit;
  CreatorProjectStore(File root){this(root,MAX_REVISION,MAX_TOTAL);}
  CreatorProjectStore(File root,long revisionLimit,long totalLimit){if(revisionLimit<1||revisionLimit>MAX_REVISION||totalLimit<revisionLimit||totalLimit>MAX_TOTAL)throw new IllegalArgumentException("Invalid project limits");this.root=root;this.revisionLimit=revisionLimit;this.totalLimit=totalLimit;}
@@ -80,7 +91,7 @@ final class CreatorProjectStore {
    Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);committed=true;pruneRecovery(d,-1);
    // Never delete a previous revision before the new one is committed.
    List<Revision> after=revisionsUnlocked(id);for(int i=KEEP;i<after.size();i++)try{Files.deleteIfExists(after.get(i).file.toPath());}catch(IOException ignored){}
-   return new Revision(id,next,dest);
+   notifyCommit(id,next);return new Revision(id,next,dest);
   }finally{if(!committed){stage.delete();if(before.isEmpty())d.delete();}}
  }}
  /** Derived preview PNGs, separate from immutable editable archives. */

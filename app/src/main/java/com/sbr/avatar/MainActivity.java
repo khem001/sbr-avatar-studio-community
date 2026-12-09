@@ -394,7 +394,12 @@ public class MainActivity extends Activity {
     }
     private void openLibraryProject(String id,boolean rig){
         if(!ProjectSelection.valid(id)){toast("รหัสโปรเจกต์ไม่ถูกต้อง");return;}
-        if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และ Studio ก่อนเปิดโปรเจกต์");return;}
+        if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุด Studio ก่อนเปิดโปรเจกต์");return;}
+        if(HubQueueService.running){
+            if(!rig){toast("Image Editor ยังต้องหยุด Connect ก่อนแก้ไข");return;}
+            if(!new HubCredentials(this).creatorGranted()){toast("ต้องมีสิทธิ์ Creator เพื่อดู Draft ระหว่าง Connect");return;}
+            startActivity(new Intent(this,HubConnectActivity.class).putExtra("live_monitor",true).putExtra("live_project_id",id));return;
+        }
         Intent intent=new Intent(this,rig?MeshEditorActivity.class:ImageCutoutActivity.class).putExtra("project_id",id);
         startActivityForResult(intent,rig?64:66);
     }
