@@ -227,6 +227,8 @@ jobs:
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.RigMirrorTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/KeyformSheet.java tests/KeyformSheetTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.KeyformSheetTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/LargeRigEditing.java tests/LargeRigEditingTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.LargeRigEditingTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract tests/HubCreatorAssistTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubCreatorAssistTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/LiveCreatorReview.java tests/LiveCreatorReviewTest.java

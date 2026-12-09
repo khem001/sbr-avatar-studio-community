@@ -94,11 +94,66 @@ public final class LargeTexturePreviewActivity extends Activity {
  private void editLayer(){
   if(page==null||busy)return;
   try{JSONArray rows=new JSONObject(editedModel).getJSONArray("layers");String[] labels=new String[rows.length()];for(int i=0;i<labels.length;i++){JSONObject row=rows.getJSONObject(i);labels[i]=row.getString("id")+" · "+row.getString("kind")+(locked(row.getString("id"))?" · ล็อก":"");}
-   new AlertDialog.Builder(this).setTitle("เลือกเลเยอร์").setItems(labels,(d,i)->editProperties(i)).setNegativeButton("ปิด",null).show();
+   new AlertDialog.Builder(this).setTitle("เลือกเลเยอร์").setItems(labels,(d,i)->layerTools(i)).setNegativeButton("ปิด",null).show();
   }catch(Exception e){status.setText("อ่านเลเยอร์ไม่ได้");}
  }
+ private void layerTools(int index){
+  if(page==null||busy)return;
+  try{
+   JSONObject draft=new JSONObject(editedModel),row=draft.getJSONArray("layers").getJSONObject(index);
+   if(locked(row.getString("id"))){status.setText("เลเยอร์นี้ล็อกอยู่");return;}
+   String[] actions={"ตำแหน่ง / ขนาด / Physics","แปลงเป็น Indexed Mesh","เพิ่มจุดกลางสามเหลี่ยม","ลบจุดภายใน","แก้ UV ของจุด","แก้ Keyform offset","ตรวจสามเหลี่ยมพับ"};
+   new AlertDialog.Builder(this).setTitle(row.getString("id")).setItems(actions,(d,k)->{
+    if(k==0)editProperties(index);else if(k==5)chooseAxis(index);else if(k==6)inspectMesh(index);else if(k==1)meshCommand(index,k,0,0,0);else meshFields(index,k);
+   }).setNegativeButton("ปิด",null).show();
+  }catch(Exception e){status.setText("เปิดเครื่องมือไม่ได้");}
+ }
+ private void inspectMesh(int index){
+  try{
+   JSONObject report=MeshPrecision.inspect(new JSONObject(editedModel).getJSONArray("layers").getJSONObject(index));
+   new AlertDialog.Builder(this).setTitle("Mesh Inspector").setMessage("Vertices "+report.getInt("vertex_count")+" / Triangles "+report.getInt("triangle_count")+"\nสามเหลี่ยมพับในตัวอย่าง Keyform "+report.getInt("folded_triangle_samples")+"\nตรวจเฉพาะคีย์เดี่ยว ไม่รวมท่าผสมหรือ Physics").setPositiveButton("ปิด",null).show();
+  }catch(Exception e){status.setText("ตรวจ Mesh ไม่สำเร็จ");}
+ }
+ private void meshFields(int index,int command){
+  try{
+   JSONObject row=new JSONObject(editedModel).getJSONArray("layers").getJSONObject(index);IndexedMesh mesh=MeshPrecision.mesh(row);
+   LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(20,8,20,8);
+   EditText id=field(form,command==2?"Triangle index 0–"+(mesh.triangles.length/3-1):"Vertex index 0–"+(mesh.uv.length/2-1),0);
+   EditText u=command==4?field(form,"U 0–1",0.5):null,v=command==4?field(form,"V 0–1",0.5):null;
+   AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Mesh · "+row.getString("id")).setView(form).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้",null).create();
+   dialog.setOnShowListener(a->dialog.getButton(-1).setOnClickListener(b->{try{double n=number(id);if(n!=(int)n||n<0)throw new IOException("Index");if(meshCommand(index,command,(int)n,u==null?0:number(u),v==null?0:number(v)))dialog.dismiss();else id.setError("ตรวจ index / ขอบเขต Mesh");}catch(Exception e){id.setError("ค่าตัวเลขไม่ถูกต้อง");}}));dialog.show();
+  }catch(Exception e){status.setText("เปิด Mesh ไม่ได้");}
+ }
+ private boolean meshCommand(int index,int command,int vertex,double u,double v){
+  try{
+   JSONObject draft=new JSONObject(editedModel),row=draft.getJSONArray("layers").getJSONObject(index);if(locked(row.getString("id")))return false;int version=draft.getInt("version");
+   if(command==1)LargeRigEditing.indexed(row,version);else if(command==2)LargeRigEditing.split(row,version,vertex);else if(command==3)LargeRigEditing.remove(row,version,vertex);else if(command==4)LargeRigEditing.uv(row,version,vertex,u,v);else return false;
+   return applyEdit(draft.toString(),true);
+  }catch(Exception e){status.setText("Mesh ไม่ผ่านข้อจำกัด · คงงานเดิม");return false;}
+ }
+ private void chooseAxis(int index){
+  try{
+   JSONObject draft=new JSONObject(editedModel);JSONArray custom=draft.optJSONArray("parameters");
+   Set<String> names=MeshPack.parameterNames(MeshPack.cleanParameters(custom==null?new JSONArray():custom));String[] axes=names.toArray(new String[0]);Arrays.sort(axes);
+   new AlertDialog.Builder(this).setTitle("เลือกพารามิเตอร์ Rig").setItems(axes,(d,i)->keyformFields(index,axes[i])).setNegativeButton("ปิด",null).show();
+  }catch(Exception e){status.setText("อ่าน Parameters ไม่ได้");}
+ }
+ private void keyformFields(int index,String axis){
+  try{
+   JSONObject row=new JSONObject(editedModel).getJSONArray("layers").getJSONObject(index);
+   LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(20,8,20,8);
+   EditText at=field(form,"Key value (ไม่ใช่ 0)",1),vertex=field(form,"Vertex 0–"+(RigKeyforms.vertexCount(row)-1),0),x=field(form,"Offset X −40 ถึง 40",0),y=field(form,"Offset Y −40 ถึง 40",0);
+   Button read=new Button(this);read.setText("อ่านค่าปัจจุบัน");form.addView(read);read.setOnClickListener(v->{try{double n=number(vertex),t=number(at);if(n!=(int)n||n<0||n>=RigKeyforms.vertexCount(row)||!KeyformSheet.valid(axis,t))throw new IOException("Index");float[] values=RigKeyforms.readOffsets(row,axis,t);x.setText(Float.toString(values[2*(int)n]));y.setText(Float.toString(values[2*(int)n+1]));}catch(Exception e){vertex.setError("ตรวจ Key / Vertex");}});
+   AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Keyform · "+axis).setView(form).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้",null).create();
+   dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(b->{try{
+    JSONObject draft=new JSONObject(editedModel),target=draft.getJSONArray("layers").getJSONObject(index);double n=number(vertex);
+    if(locked(target.getString("id"))||n!=(int)n||n<0)throw new IOException("Index");
+    LargeRigEditing.offset(target,axis,number(at),(int)n,number(x),number(y));if(applyEdit(draft.toString(),true))dialog.dismiss();else vertex.setError("Keyform ไม่ผ่านงบ");
+   }catch(Exception e){vertex.setError("ตรวจค่าหรือจำนวน Keyform");}}));dialog.show();
+  }catch(Exception e){status.setText("เปิด Keyform ไม่ได้");}
+ }
  private EditText field(LinearLayout root,String title,double value){
-  TextView t=new TextView(this);t.setText(title);root.addView(t);EditText e=new EditText(this);e.setSingleLine(true);e.setInputType(8194|4096);e.setText(Double.toString(value));e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(20)});root.addView(e);return e;
+  TextView t=new TextView(this);t.setText(title);root.addView(t);EditText e=new EditText(this);e.setSingleLine(true);e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);e.setText(Double.toString(value));e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(20)});root.addView(e);return e;
  }
  private static double number(EditText e)throws IOException{double v=Double.parseDouble(e.getText().toString().trim());if(!Double.isFinite(v))throw new IOException("Invalid number");return v;}
  private void editProperties(int index){
