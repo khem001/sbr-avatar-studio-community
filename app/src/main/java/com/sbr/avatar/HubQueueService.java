@@ -201,6 +201,7 @@ public final class HubQueueService extends Service {
     CreatorProjectStore images=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
     CreatorProjectStore rigs=new CreatorProjectStore(new File(getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
     result=HubLocalCommands.execute(lease.request,System.currentTimeMillis()/1000,images,rigs,new HubLocalCommands.Models(){
+     public void patchStep(String type,String layer,int index,int total,boolean finished){if(permitted()&&credentials.creatorGranted())journal.step(monitorTicket,type,layer,index,total,finished,System.currentTimeMillis());}
      public java.util.List<String> ids(){return ModelLibrary.localMeshIds(HubQueueService.this);}
      public MeshImportReview inspect(String id)throws Exception{return MeshImportReview.prepare(id,ModelLibrary.editableMesh(HubQueueService.this,id));}
      public String image(String project,long revision,String entry,java.util.function.BooleanSupplier permitted)throws Exception{return HubCreatorPixels.image(images,project,revision,entry,permitted);}

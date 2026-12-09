@@ -42,9 +42,9 @@ final class LiveCreatorPanel extends LinearLayout {
   set(state,allowed?connection:"ยังไม่ได้อนุญาตสิทธิ์อ่าน");working.setVisibility(allowed&&s.active?VISIBLE:GONE);
   long seconds=s.elapsed(System.currentTimeMillis())/1000;
   set(summary,!allowed?"":(s.operation.isEmpty()?"ยังไม่มีงานในเซสชันนี้":(s.active?"เวลาที่ผ่านไป ":"ระยะเวลางานล่าสุด ")+seconds+" วินาที")+"\nในประวัติที่แสดง: Hub รับผล "+s.acknowledged+" · ยังไม่ยืนยัน "+s.unconfirmed+" · Local error "+s.localErrors);
-  set(current,allowed&&!s.operation.isEmpty()?s.operation+" · "+label(s.phase):"รอคำสั่งจาก Hub");
+  set(current,allowed&&!s.operation.isEmpty()?s.operation+" · "+label(s.phase)+(s.detail.isEmpty()?"":"\n"+s.detail):"รอคำสั่งจาก Hub");
   StringBuilder rows=new StringBuilder();
-  if(allowed)for(int i=s.events.size()-1;i>=0;i--){LiveCreatorJournal.Event e=s.events.get(i);rows.append(clock.format(new Date(e.time))).append("  ").append(e.operation).append("\n").append(label(e.phase)).append("\n\n");}
+  if(allowed)for(int i=s.events.size()-1;i>=0;i--){LiveCreatorJournal.Event e=s.events.get(i);rows.append(clock.format(new Date(e.time))).append("  ").append(e.operation).append("\n").append(label(e.phase)).append(e.detail.isEmpty()?"":"\n"+e.detail).append("\n\n");}
   eventText=rows.length()==0?"ยังไม่มีเหตุการณ์ในเซสชันนี้":rows.toString();
   if(!creator){set(reportHeading,"ต้องมีสิทธิ์ Creator");planText=reviewText="ยังไม่ได้อนุญาต Creator";}else{set(reportHeading,report.heading(ref));planText=report.plan.isEmpty()?"รอคำสั่ง draft.creator_plan จาก Hub":report.plan;reviewText=(report.quality.isEmpty()?"รอผล draft.quality_inspect":report.quality)+"\n\n"+(report.dryRun.isEmpty()?"":report.dryRun+"\n\n")+(report.preview.isEmpty()?"รอผล Pose Preview จริง":report.preview);}
   showTab();

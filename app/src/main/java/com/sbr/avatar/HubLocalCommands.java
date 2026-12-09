@@ -9,6 +9,8 @@ final class HubLocalCommands {
  static final int MAX_REQUEST=8192,MAX_RESULT=65536;
  static final long MAX_TTL=600;
  interface Models {
+  /** Local UI observation only; not part of the wire protocol. */
+  default void patchStep(String type,String layer,int index,int total,boolean finished){}
   List<String> ids()throws Exception;
   MeshImportReview inspect(String id)throws Exception;
   default String mesh(String id)throws Exception{return inspect(id).validatedData;}

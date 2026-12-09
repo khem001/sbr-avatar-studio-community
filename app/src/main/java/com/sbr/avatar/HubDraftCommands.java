@@ -67,6 +67,7 @@ final class HubDraftCommands {
   for(int i=0;i<ops.length();i++)if("layer.inpaint".equals(ops.getJSONObject(i).optString("type")))throw new IOException("Local AI is offline-only; use an externally generated replacement asset");
   JSONObject data=new JSONObject(MeshPack.validateDraft(mesh));JSONArray list=data.getJSONArray("layers");
   for(int n=0;n<ops.length();n++){JSONObject o=ops.getJSONObject(n);String type=str(o,"type",40);
+   if(models!=null)models.patchStep(type,o.optString("layer_id",""),n+1,ops.length(),false);
    switch(type){
     case "mesh.adaptive":{
      keys(o,"type","layer_id");String id=layerId(o,"layer_id");unlocked(m,id);JSONObject l=list.getJSONObject(index(list,id));
@@ -114,6 +115,7 @@ final class HubDraftCommands {
     case "layer.organization":{keys(o,"type","layer_id","name","group","hidden","locked");String id=layerId(o,"layer_id");index(list,id);Object hidden=o.get("hidden"),locked=o.get("locked");if(!(hidden instanceof Boolean)||!(locked instanceof Boolean))throw new IOException("Boolean");LayerOrganization org=new LayerOrganization(o.getString("name"),o.getString("group"),(Boolean)hidden,(Boolean)locked);JSONObject all=m.optJSONObject("organization");if(all==null){all=new JSONObject();m.put("organization",all);}all.put(id,new JSONArray().put(org.name).put(org.group).put(org.hidden).put(org.locked));break;}
     default:if(!HubRigCommands.allowed(type))throw new IOException("Unsupported edit");String layerId=layerId(o,"layer_id");unlocked(m,layerId);HubRigCommands.apply(list.getJSONObject(index(list,layerId)),o,type);if(type.startsWith("mesh."))data.put("version",Math.max(4,data.getInt("version")));if(type.equals("keyform.pair_set"))data.put("version",15);break;
    }
+   if(models!=null)models.patchStep(type,o.optString("layer_id",""),n+1,ops.length(),true);
   }
   m.put("selected",0);m.put("param","jaw");m.put("endpoint",1);
   return MeshPack.validateDraft(data.toString());

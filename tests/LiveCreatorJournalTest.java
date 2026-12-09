@@ -11,6 +11,7 @@ public final class LiveCreatorJournalTest {
   for(int i=0;i<100;i++){long t=j.begin("draft.patch",i);j.running(t,false,i);j.local(t,true,i);j.acknowledged(t,i);}
   check(j.snapshot().events.size()==LiveCreatorJournal.LIMIT);
   long d=j.begin("invalid payload!",1);check(j.snapshot().operation.equals("unknown"));j.interrupt(2);check(!j.snapshot().active);
+  j.clear();long e=j.begin("draft.patch",1);j.running(e,false,2);j.step(e,"mesh.adaptive","hair",1,2,false,3);check(j.snapshot().detail.contains("mesh.adaptive"));j.step(e,"mesh.adaptive","hair",1,2,true,4);check(j.snapshot().detail.contains("ยังไม่บันทึก"));j.step(e,"bad type","",1,2,false,5);check(j.snapshot().events.size()==4);j.local(e,true,6);check(j.snapshot().detail.isEmpty());j.acknowledged(e,7);check(j.snapshot().acknowledged==1);j.step(e,"mesh.adaptive","hair",1,2,false,8);check(!j.snapshot().active);
   System.out.println("LiveCreatorJournalTest passed");
  }
 }
