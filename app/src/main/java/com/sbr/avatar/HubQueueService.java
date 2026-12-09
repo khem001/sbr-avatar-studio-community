@@ -3,6 +3,9 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
 import android.os.*;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import java.io.*;
 import java.util.concurrent.*;
 import org.json.JSONObject;
@@ -40,6 +43,30 @@ public final class HubQueueService extends Service {
  private static final int NOTIFICATION=31;
  private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
  private final Handler main=new Handler(Looper.getMainLooper());
+ private final HubWakePolicy.NetworkRecovery networkRecovery=new HubWakePolicy.NetworkRecovery();
+ private ConnectivityManager connectivity;
+ private ConnectivityManager.NetworkCallback networkCallback;
+ private void observeNetwork(){
+  try{
+   connectivity=getSystemService(ConnectivityManager.class);if(connectivity==null)return;
+   networkCallback=new ConnectivityManager.NetworkCallback(){
+    @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities capabilities){
+     boolean ready=capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+     if(networkRecovery.changed(network,ready)&&active==HubQueueService.this&&running&&!stopped){
+      diag(DiagnosticLog.Event.HUB_NETWORK_RECOVERED,DiagnosticLog.Outcome.OK);
+      refreshHealth.set(true);wake();
+     }
+    }
+    @Override public void onLost(Network network){networkRecovery.lost(network);}
+   };
+   connectivity.registerDefaultNetworkCallback(networkCallback);
+  }catch(RuntimeException e){networkCallback=null;diag(DiagnosticLog.Event.HUB_NETWORK_MONITOR_ERROR,DiagnosticLog.Outcome.ERROR);}
+ }
+ private void stopObservingNetwork(){
+  ConnectivityManager.NetworkCallback callback=networkCallback;networkCallback=null;
+  if(connectivity!=null&&callback!=null)try{connectivity.unregisterNetworkCallback(callback);}catch(RuntimeException ignored){}
+  connectivity=null;
+ }
  private volatile boolean stopped=false;
  private HubCredentials credentials;
  private final HubPreviewContract.Cache previewCache=new HubPreviewContract.Cache();
@@ -66,7 +93,7 @@ public final class HubQueueService extends Service {
   credentials=new HubCredentials(this);status="กำลังตรวจสิทธิ์และ Hub";delivery=HubWakePolicy.Delivery.CHECKING;receivedFcm=false;
   try{startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}catch(Exception e){end("เริ่ม Connect ไม่สำเร็จ");return START_NOT_STICKY;}
   if(!credentials.readGranted()){end("ยังไม่ได้อนุญาตสิทธิ์อ่าน");return START_NOT_STICKY;}
-  visibleJournal=journal;clearRevision();running=true;active=this;diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.START);wake();return START_NOT_STICKY;
+  visibleJournal=journal;clearRevision();running=true;active=this;diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.START);observeNetwork();wake();return START_NOT_STICKY;
  }
  private void diag(DiagnosticLog.Event event,DiagnosticLog.Outcome outcome){DiagnosticLog.get(this).event(event,outcome);}
  private boolean permitted(){return !stopped&&credentials!=null&&credentials.readGranted();}
@@ -94,6 +121,7 @@ public final class HubQueueService extends Service {
   boolean fallback=credentials.fallbackPolling();
   JSONObject credential;
   try{credential=credentials.read();}catch(Exception e){end("ข้อมูลจับคู่หมดอายุหรือไม่ถูกต้อง");return HubWakePolicy.WAIT;}
+  DiagnosticLog.Event stage=DiagnosticLog.Event.HUB_HEALTH;
   try{
    String id=credential.getString("installation_id");String scope=credentials.creatorGranted()?HubQueueContract.CREATOR:HubQueueContract.SCOPE;
    boolean refreshRequested=refreshHealth.getAndSet(false);
@@ -121,7 +149,7 @@ public final class HubQueueService extends Service {
       registeredToken=token;registeredScope=scope;diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.OK);
      }
      pushReady=true;delivery=HubWakePolicy.Delivery.REGISTERED;
-    }catch(Exception e){diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.ERROR);delivery=HubWakePolicy.Delivery.ERROR;registeredToken="";String error=e.getMessage();
+    }catch(Exception e){DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_FCM_REGISTER,e);delivery=HubWakePolicy.Delivery.ERROR;registeredToken="";String error=e.getMessage();
      // A push failure must not block an explicit queue wake. Authentication failures remain terminal.
      if("Hub HTTP 401".equals(error)||"Hub HTTP 403".equals(error))throw e;
     }
@@ -130,7 +158,8 @@ public final class HubQueueService extends Service {
    // An empty queue still waits indefinitely unless the user opts into fallback.
    if(!permitted())return HubWakePolicy.WAIT;
    if(!idle())return 15;
-   diag(HubQueueContract.CREATOR.equals(scope)?DiagnosticLog.Event.HUB_QUEUE_CREATOR_SCOPE:DiagnosticLog.Event.HUB_QUEUE_READ_SCOPE,DiagnosticLog.Outcome.START);
+   stage=HubQueueContract.CREATOR.equals(scope)?DiagnosticLog.Event.HUB_QUEUE_CREATOR_SCOPE:DiagnosticLog.Event.HUB_QUEUE_READ_SCOPE;
+   diag(stage,DiagnosticLog.Outcome.START);
    HubQueueContract.Lease lease=HubQueueContract.lease(HubTransport.poll(credential,scope),id,System.currentTimeMillis()/1000,scope);
    if(!permitted())return HubWakePolicy.WAIT;
    if(lease==null){
@@ -180,7 +209,8 @@ public final class HubQueueService extends Service {
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
    if("draft.publish".equals(lease.request.op)&&!credentials.publishGranted()&&"ok".equals(result.optString("status")))return 2;
    if(HubQueueContract.CREATOR.equals(scope)){trackRevision(lease.request,result);if(permitted()&&credentials.creatorGranted()&&active==this)visibleReview=LiveCreatorReview.accept(visibleReview,lease.request.op,lease.request.args,result);if(!permitted()||!credentials.creatorGranted())clearRevision();}
-   diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.START);
+   stage=DiagnosticLog.Event.HUB_RECEIPT;
+   diag(stage,DiagnosticLog.Outcome.START);
    JSONObject receipt=HubTransport.complete(credential,lease,result);
    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");
    diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
@@ -188,6 +218,7 @@ public final class HubQueueService extends Service {
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Drain only until the queue is empty.
   }catch(Exception e){
    if(stopped)return HubWakePolicy.WAIT;
+   DiagnosticLog.get(this).hubError(stage,e);
    diag(DiagnosticLog.Event.HUB_QUEUE_ERROR,DiagnosticLog.Outcome.ERROR);
    String message=e.getMessage();
    if("Hub HTTP 401".equals(message)||"Hub HTTP 403".equals(message)||"Hub HTTP 404".equals(message)){end("Hub ปฏิเสธสิทธิ์หรือยังไม่มี API คิว");return HubWakePolicy.WAIT;}
@@ -198,6 +229,6 @@ public final class HubQueueService extends Service {
   }
  }
  private void end(String message){stopped=true;delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
- @Override public void onTimeout(int startId,int fgsType){end("Connect ถึงขีดจำกัดเวลาของ Android");}
- @Override public void onDestroy(){diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.CANCELLED);stopped=true;delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onTimeout(int startId,int fgsType){diag(DiagnosticLog.Event.HUB_FGS_TIMEOUT,DiagnosticLog.Outcome.ERROR);end("Connect ถึงขีดจำกัดเวลาของ Android");}
+ @Override public void onDestroy(){diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.CANCELLED);stopped=true;stopObservingNetwork();delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

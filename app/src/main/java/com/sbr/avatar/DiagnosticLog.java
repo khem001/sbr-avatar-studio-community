@@ -11,7 +11,7 @@ import org.json.JSONObject;
 /** Opt-in local diagnostics. Fixed event codes and numeric values; no exception messages or user data. */
 final class DiagnosticLog {
  enum Event {OVERLAY_START,STREAM_START,SESSION_STOP,SESSION_ERROR,STREAM_FINISH,RUNTIME,RENDERER_SAMPLE,BENCHMARK_RESULT,BENCHMARK_ABORT,
- IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT}
+ IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,HUB_NETWORK_RECOVERED,HUB_NETWORK_MONITOR_ERROR,HUB_FGS_TIMEOUT,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT}
  enum Outcome {OK,ERROR,CANCELLED,OOM,NATIVE_ERROR,START,SAMPLE}
  private static volatile DiagnosticLog instance;
  private final Context context;private final SharedPreferences prefs;private final DiagnosticStore store;
@@ -36,6 +36,19 @@ final class DiagnosticLog {
  }
  private JSONObject base(Event event,Outcome outcome)throws Exception{return new JSONObject().put("schema",1).put("time_ms",System.currentTimeMillis()).put("elapsed_ms",SystemClock.elapsedRealtime()).put("app_version",BuildConfig.VERSION_NAME).put("event",event.name()).put("outcome",outcome.name());}
  void event(Event event,Outcome outcome){long t=ticket();if(t<0)return;try{enqueue(t,base(event,outcome));}catch(Exception ignored){}}
+ /** Only allowlisted error classification and numeric HTTP status; no raw exception text. */
+ void hubError(Event event,Exception error){
+  long t=ticket();if(t<0)return;
+  try{
+   JSONObject j=base(event,Outcome.ERROR);String message=error.getMessage();
+   if(message!=null&&message.matches("Hub HTTP [1-5][0-9]{2}"))j.put("http_status",Integer.parseInt(message.substring(9))).put("error_kind","http");
+   else if(error instanceof java.net.SocketTimeoutException||error instanceof java.util.concurrent.TimeoutException)j.put("error_kind","timeout");
+   else if(error instanceof java.io.IOException)j.put("error_kind","io");
+   else if(error instanceof org.json.JSONException)j.put("error_kind","contract");
+   else j.put("error_kind","other");
+   enqueue(t,j);
+  }catch(Exception ignored){}
+ }
  void job(long t,Event event,Outcome outcome,long started,int width,int height){
   if(t<0||!enabled||t!=epoch)return;
   try{JSONObject j=base(event,outcome);j.put("duration_ms",Math.max(0,SystemClock.elapsedRealtime()-started));if(width>0&&height>0){j.put("width",width);j.put("height",height);}memory(j);enqueue(t,j);}catch(Exception ignored){}

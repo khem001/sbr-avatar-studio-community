@@ -27,6 +27,16 @@ final class HubWakePolicy {
   return HubQueueContract.pollBody(installation,scope).put("push_protocol",PROTOCOL).put("fcm_token",token);
  }
  static boolean registered(JSONObject reply,String installation){return PROTOCOL.equals(reply.optString("push_protocol"))&&installation.equals(reply.optString("installation_id"))&&"registered".equals(reply.optString("state"));}
+ /** Tracks validated default-network edges; first observation is handled by startup wake. */
+ static final class NetworkRecovery {
+  private Object current; private boolean observed,validated;
+  synchronized boolean changed(Object network,boolean ready){
+   if(network==null)return false;
+   boolean wake=observed&&ready&&(!validated||!network.equals(current));
+   current=network;observed=true;validated=ready;return wake;
+  }
+  synchronized void lost(Object network){if(network!=null&&network.equals(current)){validated=false;current=null;}}
+ }
  static String idleStatus(boolean pushReady,boolean fallback){return pushReady?"Connect รอสัญญาณ FCM":fallback?"Connect · ตรวจคิวสำรอง":"Connect พร้อม · กดรับคำสั่งเอง";}
  static long empty(boolean fallback){return fallback?FALLBACK_SECONDS:WAIT;}
  static long retry(int failures,boolean fallback){return failures<=3?Math.min(60,10L*Math.max(1,failures)):empty(fallback);}
