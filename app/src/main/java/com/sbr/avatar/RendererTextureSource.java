@@ -1,22 +1,58 @@
 package com.sbr.avatar;
 import java.io.*;
-import java.net.URI;
+import java.nio.file.*;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 
-/** Read-only, page-scoped PNG source. No external URL, filesystem access or network. */
+/** Session-scoped private disk PNG source; no network or arbitrary file paths. */
 final class RendererTextureSource {
  static final String ORIGIN="https://sbr.invalid",PREFIX=ORIGIN+"/__sbr_texture/";
- private final Map<String,byte[]> bytes=new HashMap<>();
- private boolean closed;
- RendererTextureSource(Map<String,byte[]> input)throws Exception{
-  if(input==null||input.isEmpty()||input.size()>320)throw new IOException("Texture count");
-  long total=0;for(Map.Entry<String,byte[]> e:input.entrySet()){
-   byte[] b=e.getValue();if(b==null||!MeshRevision.validHash(e.getKey()))throw new IOException("Texture identity");
-   PngLayer.inspect(b);if(!e.getKey().equals(MeshRevision.hash(new ByteArrayInputStream(b))))throw new IOException("Texture hash");
-   total+=b.length;if(total>PngLayer.MAX_TOTAL_BYTES)throw new IOException("Texture source budget");bytes.put(e.getKey(),b.clone());
+ static final int MAX_SESSIONS=8,MAX_OPEN=2;
+ static final long RESERVE=128L*1024*1024,STALE_MS=24L*60*60*1000;
+ private static final Object ROOT_LOCK=new Object();
+ private static final Set<Path> ACTIVE=new HashSet<>();
+ private final Path directory;
+ private final Map<String,Integer> sizes=new HashMap<>();
+ private final Set<GuardedStream> streams=new HashSet<>();
+ private long total;private boolean closed;
+ RendererTextureSource(File cache)throws IOException{
+  synchronized(ROOT_LOCK){
+   Path root=cache.getCanonicalFile().toPath().resolve("renderer-textures-v1");
+   Files.createDirectories(root);if(!Files.isDirectory(root,LinkOption.NOFOLLOW_LINKS))throw new IOException("Texture cache root");
+   int count=0;
+   try(DirectoryStream<Path> children=Files.newDirectoryStream(root)){
+    for(Path child:children){
+     if(++count>MAX_SESSIONS+1)throw new IOException("Texture cache entry budget");
+     if(!ACTIVE.contains(child)&&child.getFileName().toString().matches("session-[0-9]+")&&Files.isDirectory(child,LinkOption.NOFOLLOW_LINKS)&&System.currentTimeMillis()-Files.getLastModifiedTime(child,LinkOption.NOFOLLOW_LINKS).toMillis()>STALE_MS)deleteSession(child);
+    }
+   }
+   count=0;try(DirectoryStream<Path> children=Files.newDirectoryStream(root)){for(Path ignored:children)if(++count>=MAX_SESSIONS)throw new IOException("Texture cache full");}
+   if(root.toFile().getUsableSpace()<RESERVE+PngLayer.MAX_TOTAL_BYTES)throw new IOException("Texture disk space");
+   directory=Files.createTempDirectory(root,"session-");ACTIVE.add(directory);
   }
  }
+ /** Only removes known temporary texture paths; never recursively follows directories. */
+ private static void deleteSession(Path dir){
+  if(!Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS))return;
+  try(DirectoryStream<Path> files=Files.newDirectoryStream(dir)){
+   int count=0;for(Path f:files){
+    if(++count>321)return;
+    if(f.getFileName().toString().matches("[a-f0-9]{64}\\.png")&&Files.isRegularFile(f,LinkOption.NOFOLLOW_LINKS))Files.deleteIfExists(f);
+   }
+  }catch(IOException|SecurityException ignored){}
+  try{Files.deleteIfExists(dir);}catch(IOException|SecurityException ignored){}
+ }
+ synchronized void put(String hash,byte[] png)throws Exception{
+  if(closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Texture closed");
+  if(png==null||!MeshRevision.validHash(hash)||!hash.equals(MeshRevision.hash(new ByteArrayInputStream(png))))throw new IOException("Texture identity");
+  PngLayer.inspect(png);if(sizes.containsKey(hash))return;
+  if(sizes.size()>=320||png.length>PngLayer.MAX_TOTAL_BYTES-total||directory.toFile().getUsableSpace()<RESERVE+png.length)throw new IOException("Texture cache budget");
+  Path file=directory.resolve(hash+".png");
+  try(OutputStream out=Files.newOutputStream(file,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)){out.write(png);}
+  catch(IOException|RuntimeException e){Files.deleteIfExists(file);throw e;}
+  sizes.put(hash,png.length);total+=png.length;
+ }
+ synchronized long storedBytes(){return total;}
  static String url(String hash)throws IOException{if(!MeshRevision.validHash(hash))throw new IOException("Texture identity");return PREFIX+hash+".png";}
  static String hashFor(String method,String url,boolean mainFrame){
   if(mainFrame||!"GET".equals(method)||url==null||!url.matches("https://sbr\\.invalid/__sbr_texture/[a-f0-9]{64}\\.png"))return null;
@@ -24,20 +60,33 @@ final class RendererTextureSource {
  }
  static final class Body {
   final int length;final InputStream stream;
-  Body(byte[] b,BooleanSupplier allowed){length=b.length;stream=new InputStream(){
-   private final ByteArrayInputStream raw=new ByteArrayInputStream(b);
-   private boolean ended;
-   private void check()throws IOException{if(ended||!allowed.getAsBoolean())throw new InterruptedIOException("Texture closed");}
-   @Override public synchronized int read()throws IOException{check();return raw.read();}
-   @Override public synchronized int read(byte[] dst,int off,int len)throws IOException{check();return raw.read(dst,off,len);}
-   @Override public synchronized void close(){ended=true;}
-  };}
+  Body(int length,InputStream stream){this.length=length;this.stream=stream;}
+ }
+ private final class GuardedStream extends InputStream{
+  private final InputStream raw;private final BooleanSupplier permitted;private int remaining;private boolean ended;
+  GuardedStream(InputStream raw,int size,BooleanSupplier permitted){this.raw=raw;remaining=size;this.permitted=permitted;}
+  private void check()throws IOException{if(ended||closed||!permitted.getAsBoolean()){finish();throw new InterruptedIOException("Texture closed");}}
+  private void finish()throws IOException{if(!ended){ended=true;streams.remove(this);raw.close();}}
+  @Override public int read()throws IOException{synchronized(RendererTextureSource.this){check();if(remaining==0)return -1;int n=raw.read();if(n<0){finish();throw new EOFException("Texture truncated");}remaining--;return n;}}
+  @Override public int read(byte[] dst,int off,int len)throws IOException{synchronized(RendererTextureSource.this){check();if(dst==null||off<0||len<0||off>dst.length-len)throw new IndexOutOfBoundsException();if(len==0)return 0;if(remaining==0)return -1;int n=raw.read(dst,off,Math.min(len,remaining));if(n<=0){finish();throw new EOFException("Texture truncated");}remaining-=n;return n;}}
+  @Override public void close()throws IOException{synchronized(RendererTextureSource.this){finish();}}
  }
  synchronized Body open(String method,String url,boolean mainFrame,BooleanSupplier permitted){
-  String hash=hashFor(method,url,mainFrame);if(closed||hash==null||permitted==null||!permitted.getAsBoolean())return null;
-  byte[] b=bytes.get(hash);if(b==null)return null;
-  return new Body(b,()->isOpen()&&permitted.getAsBoolean());
+  String hash=hashFor(method,url,mainFrame);
+  if(closed||hash==null||permitted==null||!permitted.getAsBoolean()||streams.size()>=MAX_OPEN)return null;
+  Integer size=sizes.get(hash);if(size==null)return null;Path file=directory.resolve(hash+".png");InputStream raw=null;
+  try{
+   if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)!=size)return null;
+   // Recheck bytes on each open. Private file is never mutated by this class after creation.
+   if(!hash.equals(MeshRevision.hash(Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)))||!permitted.getAsBoolean())return null;
+   raw=Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS);
+   GuardedStream stream=new GuardedStream(raw,size,permitted);streams.add(stream);raw=null;return new Body(size,stream);
+  }catch(Exception e){if(raw!=null)try{raw.close();}catch(IOException ignored){}return null;}
  }
- private synchronized boolean isOpen(){return !closed;}
- synchronized void close(){closed=true;bytes.clear();}
+ synchronized void close(){
+  if(closed)return;closed=true;
+  for(GuardedStream stream:new ArrayList<>(streams))try{stream.finish();}catch(IOException ignored){}
+  sizes.clear();total=0;
+  synchronized(ROOT_LOCK){deleteSession(directory);ACTIVE.remove(directory);}
+ }
 }

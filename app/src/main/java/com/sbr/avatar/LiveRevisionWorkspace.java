@@ -35,7 +35,7 @@ final class LiveRevisionWorkspace {
   notice=text("รอคำสั่งสร้างหรือบันทึก Draft จริง",12);layerPanel.addView(notice);
   recordHistory=new CheckBox(a);recordHistory.setText("เก็บประวัติภาพ Revision");recordHistory.setTextColor(0xffeee5fb);layerPanel.addView(recordHistory);historyStatus=text("ปิด · เก็บเฉพาะภาพที่เรนเดอร์จริงเมื่อเปิดใช้งาน",11);layerPanel.addView(historyStatus);
   recordHistory.setOnCheckedChangeListener((button,on)->{recordEnabled=on;recordEpoch++;activeCapture=0;recording=false;historyStatus.setText(on?"เปิด · สูงสุด 24 ภาพต่อโปรเจกต์":"ปิดการเก็บภาพใหม่");if(on&&web!=null){captured=null;main.post(probe);}});
-  splitPreview=new CheckBox(a);splitPreview.setText("ทดลอง Texture แยกไฟล์");splitPreview.setTextColor(0xffeee5fb);layerPanel.addView(splitPreview);
+  splitPreview=new CheckBox(a);splitPreview.setText("ทดลอง Texture จากดิสก์");splitPreview.setTextColor(0xffeee5fb);layerPanel.addView(splitPreview);
   splitPreview.setOnCheckedChangeListener((v,on)->{splitEnabled=on;destroyWeb();loaded=null;clearData();page=0;drawRows();if(!paused&&!busy&&wanted!=null)load();});
   ScrollView scroll=new ScrollView(a);rows=new LinearLayout(a);rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);layerPanel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout buttons=new LinearLayout(a);prev=new Button(a);next=new Button(a);prev.setText("‹");next.setText("›");prev.setContentDescription("เลเยอร์หน้าก่อน");next.setContentDescription("เลเยอร์หน้าถัดไป");StudioStyle.darkButton(prev,false);StudioStyle.darkButton(next,false);buttons.addView(prev,new LinearLayout.LayoutParams(0,-2,1));buttons.addView(next,new LinearLayout.LayoutParams(0,-2,1));layerPanel.addView(buttons);
@@ -46,7 +46,7 @@ final class LiveRevisionWorkspace {
  private TextView text(String s,int size){TextView t=new TextView(activity);t.setText(s);t.setTextSize(size);t.setTextColor(0xffeee5fb);t.setPadding(dp(3),dp(4),dp(3),dp(4));return t;}
  void update(LiveRevisionRef ref,boolean allowed,boolean pose){
   if(closed)return;poseVisible=pose;
-  if(!allowed||ref==null){if(wanted!=null||loaded!=null){wanted=null;loaded=null;clearData();page=0;destroyWeb();drawRows();notice.setText("รอคำสั่งสร้างหรือบันทึก Draft จริง");}return;}
+  if(!allowed||ref==null){if(wanted!=null||loaded!=null){wanted=null;loaded=null;destroyWeb();clearData();page=0;drawRows();notice.setText("รอคำสั่งสร้างหรือบันทึก Draft จริง");}return;}
   if(wanted!=ref){wanted=ref;loaded=null;clearData();page=0;destroyWeb();drawRows();notice.setText("กำลังอ่าน Revision "+ref.revision+" ในเครื่อง");}
   if(!paused&&!busy&&loaded!=wanted)load();
   if(web!=null&&poseVisible)destroyWeb();
@@ -55,7 +55,7 @@ final class LiveRevisionWorkspace {
  private void load(){
   final LiveRevisionRef ref=wanted;if(ref==null)return;final boolean useSplit=splitEnabled;busy=true;
   worker.execute(()->{Data result=null;try{result=read(ref,useSplit);}catch(Exception|OutOfMemoryError ignored){}final Data ready=result;
-   main.post(()->{busy=false;if(closed||paused||wanted!=ref||useSplit!=splitEnabled||!HubQueueService.running||HubQueueService.monitorRevision()!=ref||!new HubCredentials(activity).creatorGranted()){if(ready!=null)ready.release();return;}loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+ref.operation));if(ready!=null&&!poseVisible)showWeb();});
+   main.post(()->{busy=false;if(closed||paused||wanted!=ref||useSplit!=splitEnabled||!HubQueueService.running||HubQueueService.monitorRevision()!=ref||!new HubCredentials(activity).creatorGranted()){if(ready!=null)ready.release();return;}loaded=ref;data=ready;page=0;drawRows();notice.setText(ready==null?"Revision นี้ไม่พร้อมอ่าน":("Revision "+ref.revision+" · "+ref.operation+(ready.split==null?"":" · Cache "+CreatorTextureUsage.mib(ready.split.source.storedBytes())+" MiB")));if(ready!=null&&!poseVisible)showWeb();});
   });
  }
  private Data read(LiveRevisionRef ref,boolean useSplit)throws Exception{
@@ -70,7 +70,7 @@ final class LiveRevisionWorkspace {
    JSONArray info=org==null?null:org.optJSONArray(x.id);if(info!=null){x.name=info.optString(0,x.name);x.group=info.optString(1,"");x.hidden=info.optBoolean(2);x.locked=info.optBoolean(3);}
    x.thumb=thumbnail(row.getString("png"));d.layers.add(x);
   }
-  if(useSplit){d.split=RendererTexturePage.draft(mesh);d.html=ModelLibrary.splitDraftMonitorHtml(activity,d.split);}else d.html=ModelLibrary.draftMonitorHtml(activity,mesh);d.command=HubPreviewContract.command(new JSONObject(),mesh);success=true;return d;
+  if(useSplit){d.split=RendererTexturePage.draft(mesh,activity.getCacheDir());d.html=ModelLibrary.splitDraftMonitorHtml(activity,d.split);}else d.html=ModelLibrary.draftMonitorHtml(activity,mesh);d.command=HubPreviewContract.command(new JSONObject(),mesh);success=true;return d;
   }finally{if(!success)d.release();}
  }
  private static Bitmap thumbnail(String png)throws IOException{
@@ -90,8 +90,15 @@ final class LiveRevisionWorkspace {
    TextView label=text(item.name+"\n"+(item.group.isEmpty()?item.kind:item.group)+(item.hidden?" · ซ่อน":"")+(item.locked?" · ล็อก":"")+(item.requested?" · ระบุในคำสั่งล่าสุด":""),12);row.addView(label,new LinearLayout.LayoutParams(0,-2,1));rows.addView(row);
   }
  }
+ private boolean splitMemoryAllowed(long pixels){
+  android.app.ActivityManager manager=activity.getSystemService(android.app.ActivityManager.class);PowerManager power=activity.getSystemService(PowerManager.class);
+  if(manager==null||power==null)return false;
+  android.app.ActivityManager.MemoryInfo info=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(info);
+  return CreatorMemoryBudget.permit(info.availMem,info.threshold,info.lowMemory,power.getCurrentThermalStatus(),pixels);
+ }
  private void showWeb(){
   if(closed||paused||poseVisible||data==null||web!=null||data.html==null)return;
+  if(data.split!=null&&!splitMemoryAllowed(data.split.pixels)){notice.setText("พัก Texture ทดลอง · หน่วยความจำหรือความร้อน · ปิดตัวเลือกเพื่อกลับโหมดเดิม");return;}
   PowerManager pm=activity.getSystemService(PowerManager.class);if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE){notice.setText("พัก Renderer · อุณหภูมิสูง");return;}
   try{
    final Data rendered=data;final LiveRevisionRef bound=loaded;final RendererTextureSource source=rendered.split==null?null:rendered.split.source;
@@ -115,6 +122,7 @@ final class LiveRevisionWorkspace {
  private final Runnable probe=new Runnable(){public void run(){
   WebView target=web;if(target==null||closed||paused)return;
   if(!new HubCredentials(activity).creatorGranted()){update(null,false,false);return;}
+  if(data!=null&&data.split!=null&&!splitMemoryAllowed(data.split.pixels)){destroyWeb();notice.setText("พัก Texture ทดลอง · หน่วยความจำหรือความร้อน");return;}
   if(poseVisible){main.postDelayed(this,500);return;}
   target.evaluateJavascript(RendererGate.READY_PROBE,value->{if(target!=web)return;int code=RendererGate.parse(value);if(RendererGate.ready(code)){captureHistory(target);return;}if(code==-2||code==-3||RendererGate.expired(started,SystemClock.elapsedRealtime())){failRender();return;}main.postDelayed(this,300);});
  }};
