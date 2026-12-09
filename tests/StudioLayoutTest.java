@@ -10,6 +10,10 @@ public final class StudioLayoutTest{
   ok(StudioLayout.previewHeight(600,true)==410&&StudioLayout.previewHeight(1000,true)==480&&StudioLayout.previewHeight(400,false)==230);
   ok(StudioLayout.threePane(1200,800)&&!StudioLayout.threePane(1024,600)&&!StudioLayout.threePane(1200,400));
   ok(StudioLayout.layerWidth(1080)==216&&StudioLayout.layerWidth(1600)==240&&StudioLayout.imageInspectorWidth(840)==319&&StudioLayout.imageInspectorWidth(1600)==420);
-  System.out.println("Studio layout breakpoints, rail budget, columns and preview height passed");
+  ok(!StudioLayout.creatorSplit(360,800)&&!StudioLayout.creatorSplit(899,600)&&!StudioLayout.creatorSplit(1024,359));
+  ok(StudioLayout.creatorSplit(900,360)&&StudioLayout.creatorSplit(1024,600)&&StudioLayout.creatorSplit(1280,800));
+  ok(StudioLayout.creatorInspectorWidth(900)==225&&StudioLayout.creatorInspectorWidth(1024)==256&&StudioLayout.creatorInspectorWidth(1600)==260);
+  for(int width:new int[]{900,1024,1280,1600})ok(width-StudioLayout.layerWidth(width)-StudioLayout.creatorInspectorWidth(width)-28>=400);
+  System.out.println("Studio layout breakpoints, Creator canvas budget, rail budget, columns and preview height passed");
  }
 }
