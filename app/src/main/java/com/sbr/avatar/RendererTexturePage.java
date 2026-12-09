@@ -21,6 +21,21 @@ final class RendererTexturePage {
    RendererTexturePage result=new RendererTexturePage(model.toString(),source,pixels);success=true;return result;
   }finally{if(!success)source.close();}
  }
+ /** Private, read-only preview from a selected V2 archive. No Base64 conversion. */
+ static RendererTexturePage large(File pack,File cache,java.util.function.BooleanSupplier stop)throws Exception{
+  RendererTextureSource source=new RendererTextureSource(cache,true);boolean success=false;
+  try{
+   Map<String,int[]> dimensions=new HashMap<>();
+   LargeRigTexturePack.Info info=LargeRigTexturePack.inspect(pack,stop,(hash,png,w,h)->{source.put(hash,png);dimensions.put(hash,new int[]{w,h});});
+   JSONObject model=new JSONObject(info.geometry);JSONArray layers=model.getJSONArray("layers");
+   for(int i=0;i<layers.length();i++){
+    if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");
+    JSONObject row=layers.getJSONObject(i);int[] size=dimensions.get(row.getString("texture_sha256"));
+    if(size==null)throw new IOException("Missing texture");row.put("texture_width",size[0]).put("texture_height",size[1]);
+   }
+   RendererTexturePage result=new RendererTexturePage(model.toString(),source,info.logicalPixels);success=true;return result;
+  }finally{if(!success)source.close();}
+ }
  private static int dimension(byte[] b,int p){return ((b[p]&255)<<24)|((b[p+1]&255)<<16)|((b[p+2]&255)<<8)|(b[p+3]&255);}
  void close(){source.close();}
 }

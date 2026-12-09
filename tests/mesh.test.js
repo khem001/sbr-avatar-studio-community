@@ -307,3 +307,11 @@ assert.throws(()=>m.textureLayout(Array(31).fill(duplicateTexture),true));
 const tinyPng="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
 assert.equal(m.textureLayout([{png:tinyPng},{png:tinyPng}],false).unique.length,2);
 console.log("Split texture deduplication and logical budget checks passed");
+
+const hdLayer={texture_sha256:"d".repeat(64),texture_width:4096,texture_height:4096};
+assert.equal(m.textureLayout([hdLayer],true,4096,true).logicalPixels,16777216);
+assert.throws(()=>m.textureLayout([hdLayer],true,4096));
+assert.throws(()=>m.textureLayout([hdLayer],true,2048,true));
+assert.throws(()=>m.textureLayout([hdLayer,hdLayer],true,4096,true));
+assert.throws(()=>m.textureLayout([{png:tinyPng}],true,4096,true));
+console.log("Creator preview profile bounds passed");

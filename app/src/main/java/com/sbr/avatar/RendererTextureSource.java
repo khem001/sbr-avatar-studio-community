@@ -11,11 +11,13 @@ final class RendererTextureSource {
  static final long RESERVE=128L*1024*1024,STALE_MS=24L*60*60*1000;
  private static final Object ROOT_LOCK=new Object();
  private static final Set<Path> ACTIVE=new HashSet<>();
- private final Path directory;
+ private final Path directory;private final boolean large;
  private final Map<String,Integer> sizes=new HashMap<>();
  private final Set<GuardedStream> streams=new HashSet<>();
  private long total;private boolean closed;
- RendererTextureSource(File cache)throws IOException{
+ RendererTextureSource(File cache)throws IOException{this(cache,false);}
+ RendererTextureSource(File cache,boolean large)throws IOException{
+  this.large=large;
   synchronized(ROOT_LOCK){
    Path root=cache.getCanonicalFile().toPath().resolve("renderer-textures-v1");
    Files.createDirectories(root);if(!Files.isDirectory(root,LinkOption.NOFOLLOW_LINKS))throw new IOException("Texture cache root");
@@ -27,7 +29,7 @@ final class RendererTextureSource {
     }
    }
    count=0;try(DirectoryStream<Path> children=Files.newDirectoryStream(root)){for(Path ignored:children)if(++count>=MAX_SESSIONS)throw new IOException("Texture cache full");}
-   if(root.toFile().getUsableSpace()<RESERVE+PngLayer.MAX_TOTAL_BYTES)throw new IOException("Texture disk space");
+   if(root.toFile().getUsableSpace()<RESERVE+byteLimit())throw new IOException("Texture disk space");
    directory=Files.createTempDirectory(root,"session-");ACTIVE.add(directory);
   }
  }
@@ -42,11 +44,13 @@ final class RendererTextureSource {
   }catch(IOException|SecurityException ignored){}
   try{Files.deleteIfExists(dir);}catch(IOException|SecurityException ignored){}
  }
+ private long byteLimit(){return large?LargeTextureBudget.MAX_UNIQUE_BYTES:PngLayer.MAX_TOTAL_BYTES;}
+ private String hash(InputStream in)throws Exception{return large?MeshRevision.hashCreatorTexture(in):MeshRevision.hash(in);}
  synchronized void put(String hash,byte[] png)throws Exception{
   if(closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Texture closed");
-  if(png==null||!MeshRevision.validHash(hash)||!hash.equals(MeshRevision.hash(new ByteArrayInputStream(png))))throw new IOException("Texture identity");
-  PngLayer.inspect(png);if(sizes.containsKey(hash))return;
-  if(sizes.size()>=320||png.length>PngLayer.MAX_TOTAL_BYTES-total||directory.toFile().getUsableSpace()<RESERVE+png.length)throw new IOException("Texture cache budget");
+  if(png==null||!MeshRevision.validHash(hash)||!hash.equals(hash(new ByteArrayInputStream(png))))throw new IOException("Texture identity");
+  if(large)PngLayer.inspectCreator(png);else PngLayer.inspect(png);if(sizes.containsKey(hash))return;
+  if(sizes.size()>=320||png.length>byteLimit()-total||directory.toFile().getUsableSpace()<RESERVE+png.length)throw new IOException("Texture cache budget");
   Path file=directory.resolve(hash+".png");
   try(OutputStream out=Files.newOutputStream(file,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)){out.write(png);}
   catch(IOException|RuntimeException e){Files.deleteIfExists(file);throw e;}
@@ -78,7 +82,7 @@ final class RendererTextureSource {
   try{
    if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)!=size)return null;
    // Recheck bytes on each open. Private file is never mutated by this class after creation.
-   if(!hash.equals(MeshRevision.hash(Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)))||!permitted.getAsBoolean())return null;
+   if(!hash.equals(hash(Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)))||!permitted.getAsBoolean())return null;
    raw=Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS);
    GuardedStream stream=new GuardedStream(raw,size,permitted);streams.add(stream);raw=null;return new Body(size,stream);
   }catch(Exception e){if(raw!=null)try{raw.close();}catch(IOException ignored){}return null;}

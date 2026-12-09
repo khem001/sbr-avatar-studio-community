@@ -85,7 +85,7 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.LargeTextureBudgetTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/CreatorPngProfileTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.CreatorPngProfileTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RendererTextureSource.java tests/RendererTextureSourceTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LargeTextureBudget.java app/src/main/java/com/sbr/avatar/RendererTextureSource.java tests/RendererTextureSourceTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.RendererTextureSourceTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/CreatorMemoryBudget.java tests/CreatorMemoryBudgetTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.CreatorMemoryBudgetTest

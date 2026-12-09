@@ -16,7 +16,9 @@ final class LargeRigTexturePack {
  }
  private static int dimension(byte[] b,int p){return ((b[p]&255)<<24)|((b[p+1]&255)<<16)|((b[p+2]&255)<<8)|(b[p+3]&255);}
  private static void check(BooleanSupplier stop)throws IOException{if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");}
- static Info inspect(File file,BooleanSupplier stop)throws Exception{
+ interface TextureVisitor{void accept(String hash,byte[] png,int width,int height)throws Exception;}
+ static Info inspect(File file,BooleanSupplier stop)throws Exception{return inspect(file,stop,null);}
+ static Info inspect(File file,BooleanSupplier stop,TextureVisitor visitor)throws Exception{
   check(stop);if(!file.isFile()||file.length()<1||file.length()>LargeTextureBudget.MAX_ARCHIVE)throw new IOException("Large pack size");
   String meta=null,geometry=null;LargeTextureBudget budget=new LargeTextureBudget();Set<String> names=new HashSet<>();
   try(ZipFile zip=new ZipFile(file)){
@@ -31,7 +33,7 @@ final class LargeRigTexturePack {
      if(entry.getSize()<1||entry.getSize()>PngLayer.CREATOR_MAX_BYTES||entry.getSize()>LargeTextureBudget.MAX_UNIQUE_BYTES-budget.uniqueBytes)throw new IOException("Large pack texture size");
      String hash=name.substring(9,73);byte[] bytes=TextureArchive.read(zip,entry,PngLayer.CREATOR_MAX_BYTES,stop);
      if(!hash.equals(MeshRevision.hashCreatorTexture(new ByteArrayInputStream(bytes))))throw new IOException("Large pack hash");
-     PngLayer.inspectCreator(bytes);budget.add(hash,bytes.length,dimension(bytes,16),dimension(bytes,20));
+     PngLayer.inspectCreator(bytes);int w=dimension(bytes,16),h=dimension(bytes,20);budget.add(hash,bytes.length,w,h);if(visitor!=null){check(stop);visitor.accept(hash,bytes,w,h);}
     }else throw new IOException("Unexpected large pack entry");
    }
   }
