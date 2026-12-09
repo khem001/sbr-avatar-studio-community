@@ -19,7 +19,7 @@ public final class LargeTexturePreviewActivity extends Activity {
  private final Handler main=new Handler(Looper.getMainLooper());
  private AtomicBoolean renderAccess;
  private File staged;private Uri sourceUri;private String editedModel,editedHtml;private boolean dirty,savePicker;
- private Button edit,save,undo;private String previousModel;
+ private Button edit,save,undo,preview;private String previousModel;
  private volatile boolean closed;
  private boolean busy;private long epoch,started;
  private TextView status;private Button choose;private FrameLayout canvas;private WebView web;private RendererTexturePage page;
@@ -29,7 +29,7 @@ public final class LargeTexturePreviewActivity extends Activity {
   root.setPadding(12,12,12,12);TextView title=new TextView(this);title.setText("Texture V2 · Editor ทดลอง");title.setTextSize(20);root.addView(title);
   status=new TextView(this);status.setText("เปิด ZIP ในเครื่อง · แก้คุณสมบัติเลเยอร์ · บันทึกเป็นสำเนา");root.addView(status);
   LinearLayout bar=new LinearLayout(this);choose=new Button(this);choose.setText("เลือกแพ็ก V2");choose.setOnClickListener(v->pick());bar.addView(choose,new LinearLayout.LayoutParams(0,-2,1));
-  Button stop=new Button(this);stop.setText("ปิดงาน");stop.setOnClickListener(v->discard(()->{reset();status.setText("ปิดงานแล้ว");}));bar.addView(stop,new LinearLayout.LayoutParams(0,-2,1));root.addView(bar);
+  Button stop=new Button(this);stop.setText("ปิดงาน");stop.setOnClickListener(v->discard(()->{reset();status.setText("ปิดงานแล้ว");}));bar.addView(stop,new LinearLayout.LayoutParams(0,-2,1));preview=new Button(this);preview.setText("เปิด Preview");preview.setOnClickListener(v->{if(page!=null&&!busy)show(editedHtml);});bar.addView(preview,new LinearLayout.LayoutParams(0,-2,1));root.addView(bar);
   LinearLayout actions=new LinearLayout(this);
   edit=new Button(this);edit.setText("แก้เลเยอร์");edit.setOnClickListener(v->editLayer());actions.addView(edit,new LinearLayout.LayoutParams(0,-2,1));
   undo=new Button(this);undo.setText("ย้อน 1 ครั้ง");undo.setOnClickListener(v->{if(previousModel!=null)applyEdit(previousModel,false);});actions.addView(undo,new LinearLayout.LayoutParams(0,-2,1));
@@ -38,7 +38,7 @@ public final class LargeTexturePreviewActivity extends Activity {
  }
  private void pick(){if(busy||closed)return;discard(this::pickConfirmed);}
  private void pickConfirmed(){reset();try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),91);}catch(Exception e){status.setText("เปิดตัวเลือกไฟล์ไม่ได้");}}
- @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==91&&result==RESULT_OK&&data!=null&&data.getData()!=null)load(data.getData());else if(request==92){savePicker=false;if(result==RESULT_OK&&data!=null&&data.getData()!=null)writeCopy(data.getData());else if(page!=null)show(editedHtml);}}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==91&&result==RESULT_OK&&data!=null&&data.getData()!=null)load(data.getData());else if(request==92){savePicker=false;if(result==RESULT_OK&&data!=null&&data.getData()!=null)writeCopy(data.getData());else if(page!=null){refreshActions();show(editedHtml);}}}
  private boolean allowed(long pixels){
   ActivityManager m=getSystemService(ActivityManager.class);PowerManager p=getSystemService(PowerManager.class);if(m==null||p==null)return false;
   ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();m.getMemoryInfo(info);return CreatorMemoryBudget.permitLarge(info.availMem,info.threshold,info.lowMemory,p.getCurrentThermalStatus(),pixels);
@@ -58,7 +58,7 @@ public final class LargeTexturePreviewActivity extends Activity {
     html=ModelLibrary.splitDraftMonitorHtml(this,candidate);
    }catch(Exception|OutOfMemoryError e){err="เปิด Preview ไม่ได้ · ตรวจรูปแบบ ZIP พื้นที่ RAM หรือความร้อน";}
    final File pack=temp;final RendererTexturePage ready=candidate;final String content=html,error=err;
-   main.post(()->{if(closed||ticket!=epoch||cancel.get()||error!=null){if(ready!=null)ready.close();if(pack!=null)pack.delete();if(ticket==epoch&&!closed){busy=false;refreshActions();status.setText(error==null?"ยกเลิก":error);}return;}busy=false;page=ready;staged=pack;sourceUri=uri;editedModel=ready.model;editedHtml=content;dirty=false;refreshActions();show(content);});
+   main.post(()->{if(closed||ticket!=epoch||cancel.get()||error!=null){if(ready!=null)ready.close();if(pack!=null)pack.delete();if(ticket==epoch&&!closed){busy=false;refreshActions();status.setText(error==null?"ยกเลิก":error);}return;}busy=false;jobCancel=null;page=ready;staged=pack;sourceUri=uri;editedModel=ready.model;editedHtml=content;dirty=false;refreshActions();show(content);});
   });
  }
  private AtomicBoolean jobCancel;
@@ -84,7 +84,7 @@ public final class LargeTexturePreviewActivity extends Activity {
   target.evaluateJavascript(RendererGate.READY_PROBE,value->{if(target!=web)return;int code=RendererGate.parse(value);if(RendererGate.ready(code)){status.setText("Preview พร้อม · "+page.pixels+" พิกเซล"+(dirty?" · มีการแก้ไขยังไม่บันทึก":" · สำเนาในเครื่อง"));main.postDelayed(this,5000);}else if(code==-2||code==-3||RendererGate.expired(started,SystemClock.elapsedRealtime()))fail();else main.postDelayed(this,300);});
  }};
  private void refreshActions(){
-  if(choose!=null)choose.setEnabled(!busy&&!savePicker);
+  if(choose!=null)choose.setEnabled(!busy&&!savePicker);if(preview!=null)preview.setEnabled(page!=null&&!busy&&!savePicker);
   if(edit!=null){edit.setEnabled(page!=null&&!busy&&!savePicker);save.setEnabled(page!=null&&!busy&&!savePicker);undo.setEnabled(page!=null&&!busy&&!savePicker&&previousModel!=null);}
  }
  private void discard(Runnable action){if(!dirty){action.run();return;}new AlertDialog.Builder(this).setTitle("ยังไม่ได้บันทึกสำเนา").setMessage("ทิ้งการแก้ไขในเซสชันนี้? ต้นฉบับไม่เปลี่ยน").setNegativeButton("กลับ",null).setPositiveButton("ทิ้งการแก้ไข",(d,w)->action.run()).show();}
