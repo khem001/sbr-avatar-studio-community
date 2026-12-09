@@ -2,10 +2,10 @@ package com.sbr.avatar;
 import java.io.IOException;
 import java.util.Map;
 import org.json.*;
-/** Event-only by default; bounded retries and explicit fallback. */
+/** Event-only queue; finite recovery attempts after a triggered failure. */
 final class HubWakePolicy {
  static final String PROTOCOL="sbr-avatar-fcm/1";
- static final long WAIT=-1, FALLBACK_SECONDS=60;
+ static final long WAIT=-1;
  enum Delivery {OFF,CHECKING,HUB_NOT_READY,REGISTERING,REGISTERED,ERROR}
  static String deliveryLabel(boolean enabled,boolean running,Delivery state,boolean received){
   if(!enabled)return "FCM: APK นี้ไม่เปิด FCM";
@@ -37,7 +37,7 @@ final class HubWakePolicy {
   }
   synchronized void lost(Object network){if(network!=null&&network.equals(current)){validated=false;current=null;}}
  }
- static String idleStatus(boolean pushReady,boolean fallback){return pushReady?"Connect รอสัญญาณ FCM":fallback?"Connect · ตรวจคิวสำรอง":"Connect พร้อม · กดรับคำสั่งเอง";}
- static long empty(boolean fallback){return fallback?FALLBACK_SECONDS:WAIT;}
- static long retry(int failures,boolean fallback){return failures<=3?Math.min(60,10L*Math.max(1,failures)):empty(fallback);}
+ static String idleStatus(boolean pushReady){return pushReady?"Connect รอสัญญาณ FCM":"Connect พร้อม · กดรับคำสั่งเอง";}
+ static long empty(){return WAIT;}
+ static long retry(int failures){return failures<=3?Math.min(60,10L*Math.max(1,failures)):WAIT;}
 }

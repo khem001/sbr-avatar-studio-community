@@ -20,6 +20,7 @@ for(const p of java){
   assert(!/\.loadDataWithBaseURL\s*\(/.test(source),'use RendererHost.load: '+name);
  }
 }
+for(const p of java){const s=fs.readFileSync(p,'utf8');assert(!/\b(?:fallbackPolling|fallbackSwitch|FALLBACK_SECONDS|inspectLargeTexturePack|inspectLargeTextureUri)\b/.test(s),'retired polling or duplicate inspector in '+path.relative(root,p));}
 const model=fs.readFileSync(path.join(root,'java/com/sbr/avatar/ModelLibrary.java'),'utf8');
 for(const n of ['reviewMesh','storeReviewedMesh','storeMesh'])assert(new RegExp('\\b'+n+'\\s*\\(').test(model),'required import path: '+n);
 console.log('Retired-code regression guard passed across '+java.length+' Java files');

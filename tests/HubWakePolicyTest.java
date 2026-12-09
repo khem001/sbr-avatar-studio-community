@@ -10,12 +10,10 @@ public final class HubWakePolicyTest{
   check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.REGISTERED,false).contains("รอทดสอบ"));
   check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.REGISTERED,true).contains("ได้รับสัญญาณ"));
   check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.ERROR,false).contains("ไม่สำเร็จ"));
-  check(HubWakePolicy.empty(false)==-1);check(HubWakePolicy.empty(true)==60);
-  check(HubWakePolicy.idleStatus(false,false).contains("กดรับคำสั่งเอง"));
-  check(HubWakePolicy.idleStatus(false,true).contains("ตรวจคิวสำรอง"));
-  check(HubWakePolicy.idleStatus(true,false).contains("FCM"));
-  check(HubWakePolicy.empty(false)==HubWakePolicy.WAIT); // manual mode never schedules idle polling
-  check(HubWakePolicy.retry(1,false)==10);check(HubWakePolicy.retry(3,false)==30);check(HubWakePolicy.retry(4,false)==-1);check(HubWakePolicy.retry(4,true)==60);
+  check(HubWakePolicy.empty()==HubWakePolicy.WAIT);
+  check(HubWakePolicy.idleStatus(false).contains("กดรับคำสั่งเอง"));
+  check(HubWakePolicy.idleStatus(true).contains("FCM"));
+  check(HubWakePolicy.retry(1)==10);check(HubWakePolicy.retry(3)==30);check(HubWakePolicy.retry(4)==-1);check(HubWakePolicy.retry(100)==-1);
   Map<String,String> data=new HashMap<>();data.put("protocol",HubWakePolicy.PROTOCOL);data.put("event","queue.changed");data.put("app_id","avatar");check(HubWakePolicy.wake(data));data.put("app_id","novelvault");check(!HubWakePolicy.wake(data));
   JSONObject health=new JSONObject();check(!HubWakePolicy.supported(health));health.put("avatar_push_protocol",HubWakePolicy.PROTOCOL);check(HubWakePolicy.supported(health));
   JSONObject registration=HubWakePolicy.registration("device-qa","abc123_abcdefghijk:012345");check(registration.getString("scope").equals("avatar.read"));check(!HubWakePolicy.validToken("bad"));check(!HubWakePolicy.validToken("invalid token with spaces"));
@@ -34,6 +32,6 @@ public final class HubWakePolicyTest{
   check(!recovery.changed(null,true));
   HubWakePolicy.NetworkRecovery offline=new HubWakePolicy.NetworkRecovery();
   check(!offline.changed("wifi",false));check(offline.changed("wifi",true));
-  System.out.println("FCM wake, opt-in fallback, finite retry, registration and network recovery contract checks passed");
+  System.out.println("FCM wake, event-only idle, finite retry, registration and network recovery contract checks passed");
  }
 }

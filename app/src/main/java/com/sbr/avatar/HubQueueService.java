@@ -118,7 +118,6 @@ public final class HubQueueService extends Service {
   if(!permitted()){end("Connect ปิด · สิทธิ์ถูกยกเลิก");return HubWakePolicy.WAIT;}
   // Local timer only; no network while Studio is busy.
   if(!idle()){if(!"พักรับคำสั่งระหว่างใช้ Studio".equals(status))diag(DiagnosticLog.Event.HUB_QUEUE_BUSY,DiagnosticLog.Outcome.SAMPLE);update("พักรับคำสั่งระหว่างใช้ Studio");return 15;}
-  boolean fallback=credentials.fallbackPolling();
   JSONObject credential;
   try{credential=credentials.read();}catch(Exception e){end("ข้อมูลจับคู่หมดอายุหรือไม่ถูกต้อง");return HubWakePolicy.WAIT;}
   DiagnosticLog.Event stage=DiagnosticLog.Event.HUB_HEALTH;
@@ -155,7 +154,7 @@ public final class HubQueueService extends Service {
     }
    }
    // A user-started session may drain on explicit wake even without FCM.
-   // An empty queue still waits indefinitely unless the user opts into fallback.
+   // An empty queue waits for a new wake, not a periodic poll.
    if(!permitted())return HubWakePolicy.WAIT;
    if(!idle())return 15;
    stage=HubQueueContract.CREATOR.equals(scope)?DiagnosticLog.Event.HUB_QUEUE_CREATOR_SCOPE:DiagnosticLog.Event.HUB_QUEUE_READ_SCOPE;
@@ -164,8 +163,8 @@ public final class HubQueueService extends Service {
    if(!permitted())return HubWakePolicy.WAIT;
    if(lease==null){
     diag(DiagnosticLog.Event.HUB_QUEUE_EMPTY,DiagnosticLog.Outcome.OK);
-    failures=0;update(HubWakePolicy.idleStatus(pushReady,fallback));
-    return HubWakePolicy.empty(credentials.fallbackPolling());
+    failures=0;update(HubWakePolicy.idleStatus(pushReady));
+    return HubWakePolicy.empty();
    }
    if(!idle())return 15;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
@@ -223,7 +222,7 @@ public final class HubQueueService extends Service {
    String message=e.getMessage();
    if("Hub HTTP 401".equals(message)||"Hub HTTP 403".equals(message)||"Hub HTTP 404".equals(message)){end("Hub ปฏิเสธสิทธิ์หรือยังไม่มี API คิว");return HubWakePolicy.WAIT;}
    delivery=HubWakePolicy.Delivery.ERROR;negotiated=false;failures=Math.min(4,failures+1);
-   long retry=HubWakePolicy.retry(failures,credentials.fallbackPolling());
+   long retry=HubWakePolicy.retry(failures);
    update(retry<0?"Connect รอ FCM / เปิดหน้า Connect ใหม่เพื่อเชื่อมต่อ":"Connect รอเครือข่าย / ตรวจ API ใหม่");
    return retry;
   }

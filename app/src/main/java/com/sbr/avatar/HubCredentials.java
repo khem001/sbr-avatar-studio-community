@@ -14,7 +14,7 @@ import org.json.JSONObject;
 final class HubCredentials {
  private static final String ALIAS="sbr-avatar-hub-credentials-v1";
  private final SharedPreferences prefs;
- HubCredentials(Context c){prefs=c.getSharedPreferences("avatar_hub_v1",Context.MODE_PRIVATE);}
+ HubCredentials(Context c){prefs=c.getSharedPreferences("avatar_hub_v1",Context.MODE_PRIVATE);if(prefs.contains("fallback_polling"))prefs.edit().remove("fallback_polling").apply();}
  boolean exists(){return prefs.contains("sealed");}
  boolean readGranted(){return exists()&&prefs.getBoolean("local_read_granted",false);}
  boolean creatorGranted(){return readGranted()&&prefs.getBoolean("creator_granted",false);}
@@ -22,8 +22,6 @@ final class HubCredentials {
  boolean publishGranted(){return creatorGranted()&&!prefs.getString("publish_rights","").isEmpty();}
  String publishRights()throws IOException{if(!publishGranted())throw new IOException("Publication permission required");return HubPublishPolicy.rights(prefs.getString("publish_rights",""));}
  synchronized void grantPublish(String declaration)throws IOException{SharedPreferences.Editor edit=prefs.edit();if(declaration==null)edit.remove("publish_rights");else{if(!creatorGranted())throw new IOException("Creator permission required");edit.putString("publish_rights",HubPublishPolicy.rights(declaration));}if(!edit.commit())throw new IOException("Publication grant failed");}
- boolean fallbackPolling(){return prefs.getBoolean("fallback_polling",false);}
- void fallbackPolling(boolean value){prefs.edit().putBoolean("fallback_polling",value).apply();}
  synchronized void grantRead(boolean value)throws IOException{if(value&&!exists())throw new IOException("Pair first");SharedPreferences.Editor edit=prefs.edit().putBoolean("local_read_granted",value);if(!value)edit.remove("creator_granted").remove("publish_rights");if(!edit.commit())throw new IOException("Grant save failed");}
  private static KeyStore store()throws Exception{KeyStore s=KeyStore.getInstance("AndroidKeyStore");s.load(null);return s;}
  private static SecretKey key(boolean create)throws Exception{

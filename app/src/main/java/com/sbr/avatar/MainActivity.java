@@ -325,13 +325,14 @@ public class MainActivity extends Activity {
             public void select(int index){if(!closed&&resumed&&tab==0){pendingExpression=index;if(previewReady){applyExpression(index);pendingExpression=-1;}}}
         });expressionGallery.show();
     }
+    private void previewFailure(String message){disposePreview();if(previewStatus!=null)previewStatus.setText(message+" · ลองเปิดใหม่");if(previewHost!=null)action(previewHost,"ลองเปิด Preview ใหม่",true,()->{if(resumed)refreshPreview();});}
     private void pollPreview(WebView target){
         if(closed||target!=preview||!resumed)return;
-        if(RendererGate.expired(previewStarted,android.os.SystemClock.uptimeMillis())){if(previewStatus!=null)previewStatus.setText("หมดเวลาโหลดโมเดล · เปิด Studio ใหม่");return;}
+        if(RendererGate.expired(previewStarted,android.os.SystemClock.uptimeMillis())){previewFailure("หมดเวลาโหลดโมเดล");return;}
         target.evaluateJavascript(RendererGate.READY_PROBE,value->{
             if(closed||target!=preview||!resumed)return;int code=RendererGate.parse(value);
             if(RendererGate.ready(code)){previewReady=true;if(previewStatus!=null)previewStatus.setText("พร้อมจัดเฟรม");ModelDisplay.apply(this,target,selectedModel(),false);if(pendingExpression>=0){applyExpression(pendingExpression);pendingExpression=-1;}ui.removeCallbacks(animation);ui.post(animation);}
-            else if(code==-2||code==-3){if(previewStatus!=null)previewStatus.setText("โหลดตัวละครไม่สำเร็จ · เปิด Studio ใหม่");}
+            else if(code==-2||code==-3){previewFailure("โหลดตัวละครไม่สำเร็จ");}
             else ui.postDelayed(()->pollPreview(target),250);
         });
     }
@@ -388,7 +389,6 @@ public class MainActivity extends Activity {
         action(monitor,"เปิด Live Creator",true,()->openHub(true));
         action(monitor,"Replay / ส่งออก Time-lapse",false,this::openReplay);
         LinearLayout more=advanced(live,"ข้อมูลไฟล์และเครื่องมือเพิ่มเติม");
-        action(more,"นำเข้าไฟล์ .sbrmesh",false,()->{if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนนำเข้า");return;}pickOwned(47);});
         add(more,text("PSD: Raster RGB 8-bit / RAW-RLE / Normal · ZIP: PNG โปร่งใสบนผืนภาพเดียวกัน · ไม่ดาวน์โหลด AI เพิ่ม",12,MUTED,false),8);
         add(more,text("นำเข้าโมเดลเป็นสำเนาใหม่ผ่านการตรวจสอบและยืนยันสิทธิ์เดิม",12,MUTED,false),0);
     }

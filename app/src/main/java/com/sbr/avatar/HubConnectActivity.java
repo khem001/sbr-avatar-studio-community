@@ -24,7 +24,7 @@ public final class HubConnectActivity extends Activity {
  private TextView permissionHint;
  private HubPosePreview posePreview;
  private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;private LiveCreatorShell monitorShell;
- private TextView queueState;private Switch fallbackSwitch;private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
+ private TextView queueState;private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
  private final Runnable tick=new Runnable(){public void run(){if(!closed){refresh();ui.postDelayed(this,1000);}}};
  private volatile boolean closed=false;private boolean busy=false;
  private String notice="";
@@ -68,10 +68,8 @@ public final class HubConnectActivity extends Activity {
   health=btn("ตรวจสอบ Hub / FCM ใหม่",this::checkHealth);
   btn("ตรวจประสิทธิภาพและปัญหา",()->startActivity(new Intent(this,DiagnosticsActivity.class)));
   label("การรับส่งภาพ: ใช้คิวที่รองรับอยู่ (4,500 ไบต์ต่อส่วน) · Direct Transfer ยังไม่เปิด",13);
-  fallbackSwitch=new Switch(this);fallbackSwitch.setText("ตรวจคิวสำรองทุก 60 วินาที (เลือกเปิดได้)");fallbackSwitch.setMinHeight(dp(48));fallbackSwitch.setChecked(credentials.fallbackPolling());page.addView(fallbackSwitch);
-  fallbackSwitch.setOnCheckedChangeListener((v,checked)->{credentials.fallbackPolling(checked);HubQueueService.signal();refresh();});
   label("หน้าจอ Connect ป้องกันการบันทึกภาพเพื่อรักษาข้อมูลจับคู่ · วิดีโอบันทึกหน้าจออาจแสดงเป็นสีดำ",13);
-  label("ปกติไม่ตรวจคิวตามเวลาเมื่อคิวว่าง · FCM ต้องตั้งค่าฝั่ง Hub และเปิดใน APK · หากยังไม่พร้อม ใช้ปุ่มรับคำสั่งเอง",13);
+  label("ไม่ตรวจคิวตามเวลาเมื่อคิวว่าง · FCM ต้องตั้งค่าฝั่ง Hub และเปิดใน APK · หากยังไม่พร้อม ใช้ปุ่มรับคำสั่งเอง",13);
   forget=btn("ลืมการจับคู่ในแอป",this::forgetDialog);
   page=advancedCard;
   btn("กลับ",this::onBackPressed);refresh();if(getIntent().getBooleanExtra("live_monitor",false))showMonitor(true);

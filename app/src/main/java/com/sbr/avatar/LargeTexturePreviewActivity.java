@@ -28,7 +28,7 @@ public final class LargeTexturePreviewActivity extends Activity {
  private boolean busy;private long epoch,started;
  private TextView status;private Button choose;private FrameLayout canvas;private WebView web;private RendererTexturePage page;
  @Override public void onCreate(Bundle state){
-  super.onCreate(state);workspace=new LargeWorkspace(getFilesDir());getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  super.onCreate(state);workspace=new LargeWorkspace(getFilesDir());
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
   root.setBackgroundColor(0xfffaf8fd);int padding=StudioStyle.dp(this,12);root.setPadding(padding,padding,padding,padding);TextView title=new TextView(this);title.setText("Creator Studio · V2 (ทดลอง)");title.setTextSize(20);title.setTextColor(0xff252035);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);root.addView(title);
   status=new TextView(this);status.setTextColor(0xff62596e);status.setText("สร้างจาก PNG หรือเปิดโปรเจกต์ V2 · ไฟล์อยู่ในเครื่อง");root.addView(status);
@@ -37,7 +37,7 @@ public final class LargeTexturePreviewActivity extends Activity {
   LinearLayout actions=new LinearLayout(this);
   edit=new Button(this);edit.setText("แก้เลเยอร์");edit.setOnClickListener(v->editLayer());actions.addView(edit,new LinearLayout.LayoutParams(0,-2,1));
   undo=new Button(this);undo.setText("ย้อน 1 ครั้ง");undo.setOnClickListener(v->{if(previousModel!=null)applyEdit(previousModel,false);});actions.addView(undo,new LinearLayout.LayoutParams(0,-2,1));
-  save=new Button(this);save.setText("บันทึกสำเนา");save.setOnClickListener(v->pickSave());actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));root.addView(actions);
+  save=new Button(this);save.setText("ส่งออก ZIP");save.setOnClickListener(v->pickSave());actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));root.addView(actions);
   addTexture=new Button(this);addTexture.setText("เพิ่มเลเยอร์ PNG");addTexture.setOnClickListener(v->pickTexture(-1));root.addView(addTexture);
   LinearLayout projects=new LinearLayout(this);projectList=new Button(this);projectList.setText("คลัง V2 / Revision");projectList.setOnClickListener(v->discard(this::listProjects));projects.addView(projectList,new LinearLayout.LayoutParams(0,-2,1));commitRevision=new Button(this);commitRevision.setText("บันทึก Revision");commitRevision.setOnClickListener(v->confirmRevision());projects.addView(commitRevision,new LinearLayout.LayoutParams(0,-2,1));checkpoint=new Button(this);checkpoint.setText("จุดกู้คืน");checkpoint.setOnClickListener(v->confirmCheckpoint());projects.addView(checkpoint,new LinearLayout.LayoutParams(0,-2,1));root.addView(projects);
   LinearLayout output=new LinearLayout(this);newProject=new Button(this);newProject.setText("สร้างจาก PNG");newProject.setOnClickListener(v->discard(this::newProjectDialog));output.addView(newProject,new LinearLayout.LayoutParams(0,-2,1));publish=new Button(this);publish.setText("เข้าคลังโมเดล");publish.setOnClickListener(v->reviewPublish());output.addView(publish,new LinearLayout.LayoutParams(0,-2,1));root.addView(output);
@@ -46,8 +46,8 @@ public final class LargeTexturePreviewActivity extends Activity {
   autoRecovery.setTextColor(0xff62596e);canvas=new FrameLayout(this);canvas.setBackground(StudioStyle.shape(this,0xffeeebf3,10,0xffe0dbe9));root.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
  }
  private void pick(){if(busy||closed)return;discard(this::pickConfirmed);}
- private void pickConfirmed(){reset();try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),91);}catch(Exception e){status.setText("เปิดตัวเลือกไฟล์ไม่ได้");}}
- @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==91&&result==RESULT_OK&&data!=null&&data.getData()!=null)load(data.getData());else if(request==94){savePicker=false;String name=pendingName;pendingName=null;refreshActions();if(result==RESULT_OK&&data!=null&&data.getData()!=null)createProject(data.getData(),name);else if(page!=null)show(editedHtml);}else if(request==93){savePicker=false;int index=pendingReplace;pendingReplace=-1;refreshActions();if(result==RESULT_OK&&data!=null&&data.getData()!=null)structure(index<0?"add":"replace",index,data.getData());else if(page!=null)show(editedHtml);}else if(request==92){savePicker=false;if(result==RESULT_OK&&data!=null&&data.getData()!=null)writeCopy(data.getData());else if(page!=null){refreshActions();show(editedHtml);}}}
+ private void pickConfirmed(){savePicker=true;stopRenderer();refreshActions();try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),91);}catch(Exception e){savePicker=false;refreshActions();status.setText("เปิดตัวเลือกไฟล์ไม่ได้");}}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==91){savePicker=false;refreshActions();if(result==RESULT_OK&&data!=null&&data.getData()!=null)load(data.getData());else if(page!=null)show(editedHtml);}else if(request==94){savePicker=false;String name=pendingName;pendingName=null;refreshActions();if(result==RESULT_OK&&data!=null&&data.getData()!=null)createProject(data.getData(),name);else if(page!=null)show(editedHtml);}else if(request==93){savePicker=false;int index=pendingReplace;pendingReplace=-1;refreshActions();if(result==RESULT_OK&&data!=null&&data.getData()!=null)structure(index<0?"add":"replace",index,data.getData());else if(page!=null)show(editedHtml);}else if(request==92){savePicker=false;if(result==RESULT_OK&&data!=null&&data.getData()!=null)writeCopy(data.getData());else if(page!=null){refreshActions();show(editedHtml);}}}
   private String pendingName;
  private void newProjectDialog(){
   if(busy||closed)return;
@@ -81,7 +81,7 @@ public final class LargeTexturePreviewActivity extends Activity {
  }
  private void load(Uri uri){load(uri,null,0,0);}
  private void load(Uri uri,String id,long expected,long revision){
-  reset();if(closed)return;busy=true;refreshActions();status.setText("ตรวจ ZIP และ Texture ทีละภาพ");final long ticket=epoch;final AtomicBoolean cancel=new AtomicBoolean(false);jobCancel=cancel;
+  if(closed||busy)return;stopRenderer();busy=true;refreshActions();status.setText("ตรวจ ZIP และ Texture ทีละภาพ");final long ticket=epoch;final AtomicBoolean cancel=new AtomicBoolean(false);jobCancel=cancel;
   worker.execute(()->{File temp=null;RendererTexturePage candidate=null;String html=null,err=null;
    try{
     if(!allowed(1)||getCacheDir().getUsableSpace()<RendererTextureSource.RESERVE+LargeTextureBudget.MAX_ARCHIVE+LargeTextureBudget.MAX_UNIQUE_BYTES)throw new IOException("ทรัพยากรไม่พอ");
@@ -96,7 +96,7 @@ public final class LargeTexturePreviewActivity extends Activity {
     html=ModelLibrary.splitDraftMonitorHtml(this,candidate);
    }catch(Exception|OutOfMemoryError e){err="เปิด Preview ไม่ได้ · ตรวจรูปแบบ ZIP พื้นที่ RAM หรือความร้อน";}
    final File pack=temp;final RendererTexturePage ready=candidate;final String content=html,error=err;
-   main.post(()->{if(closed||ticket!=epoch||cancel.get()||error!=null){if(ready!=null)ready.close();if(pack!=null)pack.delete();if(ticket==epoch&&!closed){busy=false;refreshActions();status.setText(error==null?"ยกเลิก":error);}return;}busy=false;jobCancel=null;page=ready;staged=pack;sourceUri=uri;projectId=id;baseRevision=expected;openedRevision=revision==0?expected:revision;editedModel=ready.model;editedHtml=content;dirty=id!=null&&revision==0;recoverySaved=dirty;refreshActions();show(content);});
+   main.post(()->{if(closed||ticket!=epoch||cancel.get()||error!=null){if(ready!=null)ready.close();if(pack!=null)pack.delete();if(ticket==epoch&&!closed){busy=false;jobCancel=null;refreshActions();status.setText(error==null?"ยกเลิก":error);scheduleRecovery();}return;}reset();page=ready;staged=pack;sourceUri=uri;projectId=id;baseRevision=expected;openedRevision=revision==0?expected:revision;editedModel=ready.model;editedHtml=content;dirty=id!=null&&revision==0;recoverySaved=dirty;refreshActions();show(content);});
   });
  }
  private AtomicBoolean jobCancel;
@@ -119,7 +119,7 @@ public final class LargeTexturePreviewActivity extends Activity {
  }
  private final Runnable probe=new Runnable(){public void run(){
   WebView target=web;if(target==null||page==null||closed)return;if(!allowed(page.pixels)){stopRenderer();status.setText("หยุด Preview · RAM หรือความร้อน · ยังบันทึกสำเนาได้");return;}
-  target.evaluateJavascript(RendererGate.READY_PROBE,value->{if(target!=web)return;int code=RendererGate.parse(value);if(RendererGate.ready(code)){status.setText("Preview พร้อม · "+page.pixels+" พิกเซล"+(projectId==null?"":" · r"+openedRevision)+(dirty?" · มีการแก้ไขยังไม่บันทึก":" · สำเนาในเครื่อง"));main.postDelayed(this,5000);}else if(code==-2||code==-3||RendererGate.expired(started,SystemClock.elapsedRealtime()))fail();else main.postDelayed(this,300);});
+  target.evaluateJavascript(RendererGate.READY_PROBE,value->{if(target!=web)return;int code=RendererGate.parse(value);if(RendererGate.ready(code)){if(!busy)status.setText("Preview พร้อม · "+page.pixels+" พิกเซล"+(projectId==null?"":" · r"+openedRevision)+(dirty?" · มีการแก้ไขยังไม่บันทึก":" · สำเนาในเครื่อง"));main.postDelayed(this,5000);}else if(code==-2||code==-3||RendererGate.expired(started,SystemClock.elapsedRealtime()))fail();else main.postDelayed(this,300);});
  }};
  private void pickTexture(int index){
   if(page==null||busy||savePicker)return;
@@ -302,7 +302,7 @@ public final class LargeTexturePreviewActivity extends Activity {
   if(choose!=null)choose.setEnabled(!busy&&!savePicker);if(newProject!=null)newProject.setEnabled(!busy&&!savePicker);if(publish!=null)publish.setEnabled(page!=null&&!busy&&!savePicker);if(checkpoint!=null)checkpoint.setEnabled(page!=null&&projectId!=null&&!busy&&!savePicker);if(projectList!=null)projectList.setEnabled(!busy&&!savePicker);if(commitRevision!=null){commitRevision.setEnabled(page!=null&&!busy&&!savePicker);commitRevision.setText(projectId==null?"บันทึกโปรเจกต์ใหม่":"บันทึก Revision "+(baseRevision+1));}if(preview!=null)preview.setEnabled(page!=null&&!busy&&!savePicker);if(addTexture!=null)addTexture.setEnabled(page!=null&&!busy&&!savePicker);
   if(edit!=null){edit.setEnabled(page!=null&&!busy&&!savePicker);save.setEnabled(page!=null&&!busy&&!savePicker);undo.setEnabled(page!=null&&!busy&&!savePicker&&previousModel!=null);}
  }
- private void discard(Runnable action){if(busy){new AlertDialog.Builder(this).setTitle("งานกำลังทำงาน").setMessage("ยกเลิกงานปัจจุบันและปิดเซสชัน? หากกำลังส่งออก ไฟล์ปลายทางอาจไม่สมบูรณ์").setNegativeButton("ทำต่อ",null).setPositiveButton("ยกเลิกงาน",(d,w)->{if(jobCancel!=null)jobCancel.set(true);action.run();}).show();return;}if(!dirty){action.run();return;}new AlertDialog.Builder(this).setTitle("ยังไม่ได้บันทึกสำเนา").setMessage("ทิ้งการแก้ไขในเซสชันนี้? ต้นฉบับไม่เปลี่ยน").setNegativeButton("กลับ",null).setPositiveButton("ทิ้งการแก้ไข",(d,w)->action.run()).show();}
+ private void discard(Runnable action){if(busy){new AlertDialog.Builder(this).setTitle("งานกำลังทำงาน").setMessage("ยกเลิกงานปัจจุบันและปิดเซสชัน? หากกำลังส่งออก ไฟล์ปลายทางอาจไม่สมบูรณ์").setNegativeButton("ทำต่อ",null).setPositiveButton("ยกเลิกงาน",(d,w)->{if(jobCancel!=null)jobCancel.set(true);action.run();}).show();return;}if(!dirty){action.run();return;}new AlertDialog.Builder(this).setTitle("ยังไม่ได้บันทึก Revision").setMessage("ทิ้งการแก้ไขในเซสชันนี้? ต้นฉบับไม่เปลี่ยน").setNegativeButton("กลับ",null).setPositiveButton("ทิ้งการแก้ไข",(d,w)->action.run()).show();}
  private boolean locked(String id)throws Exception{
   JSONObject org=new JSONObject(page.original.meta).optJSONObject("organization");JSONArray item=org==null?null:org.optJSONArray(id);return item!=null&&item.optBoolean(3);
  }
@@ -467,14 +467,14 @@ public final class LargeTexturePreviewActivity extends Activity {
     try(InputStream readback=getContentResolver().openInputStream(dest)){LargeWorkspace.verifyCopy(tmp,readback,()->cancel.get()||closed);}
     ok=true;
    }catch(Exception|OutOfMemoryError e){}finally{if(tmp!=null)tmp.delete();}
-   final boolean saved=ok;main.post(()->{if(closed||ticket!=epoch)return;busy=false;jobCancel=null;if(saved){dirty=false;main.removeCallbacks(recoveryTask);}refreshActions();status.setText(saved?"บันทึกสำเนาแล้ว · ตรวจไฟล์ปลายทางตรงกับต้นฉบับที่ส่งออก":"บันทึกหรือยืนยันไฟล์ปลายทางไม่สำเร็จ · ตรวจ ZIP ก่อนใช้ · งานเดิมยังอยู่");});
+   final boolean saved=ok;main.post(()->{if(closed||ticket!=epoch)return;busy=false;jobCancel=null;refreshActions();status.setText(saved?"ส่งออกสำเนาแล้ว · ตรวจไฟล์ปลายทางผ่าน"+(dirty?" · Revision ยังไม่ได้บันทึก":""):"บันทึกหรือยืนยันไฟล์ปลายทางไม่สำเร็จ · ตรวจ ZIP ก่อนใช้ · งานเดิมยังอยู่");scheduleRecovery();});
   });
  }
  private void fail(){stopRenderer();status.setText("Renderer ไม่พร้อม · ยังแก้คุณสมบัติหรือบันทึกสำเนาได้");}
  private void stopRenderer(){if(renderAccess!=null){renderAccess.set(false);renderAccess=null;}main.removeCallbacks(probe);WebView old=web;web=null;RendererHost.release(old);}
  private void reset(){main.removeCallbacks(recoveryTask);recoverySaved=false;autoSaving=false;epoch++;if(jobCancel!=null){jobCancel.set(true);jobCancel=null;}busy=false;savePicker=false;stopRenderer();if(page!=null){page.close();page=null;}if(staged!=null){staged.delete();staged=null;}sourceUri=null;projectId=null;baseRevision=openedRevision=0;pendingReplace=-1;editedModel=editedHtml=previousModel=null;dirty=false;refreshActions();}
  @Override public void onBackPressed(){discard(()->{reset();finish();});}
- @Override protected void onStart(){super.onStart();visible=true;scheduleRecovery();}
+ @Override protected void onStart(){super.onStart();visible=true;scheduleRecovery();if(page!=null&&web==null&&!busy&&!savePicker)show(editedHtml);}
  @Override protected void onStop(){visible=false;main.removeCallbacks(recoveryTask);stopRenderer();if(!savePicker){if(busy&&jobCancel!=null&&!autoSaving)jobCancel.set(true);if(status!=null)status.setText(dirty?"Preview หยุด · การแก้ไขอยู่ในเซสชัน":"Preview หยุด · เลือกงานใหม่หรือแก้ต่อ");}super.onStop();}
  @Override protected void onDestroy(){closed=true;reset();worker.shutdownNow();super.onDestroy();}
 }
