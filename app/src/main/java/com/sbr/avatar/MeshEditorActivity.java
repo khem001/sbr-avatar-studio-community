@@ -155,6 +155,7 @@ public final class MeshEditorActivity extends Activity {
   project.addView(btn("Autosave · "+(recoveryEnabled?"เปิด":"ปิด"),this::toggleRecovery));
   project.addView(label("Draft บันทึกชิ้นส่วนที่ยังไม่ครบได้ · โมเดลเล่นจริงต้องผ่านตัวตรวจสอบ"));
   project.addView(label(textureUsage()));
+  project.addView(btn("ส่งออกแพ็ก Texture แยกไฟล์ (.zip)",this::exportTexturePack));
   if(meshVersion<14)project.addView(btn("อัปเกรดสำเนาเป็น Mesh V14 (320 เลเยอร์)",this::upgradeV3));
   parts.addView(label("LAYERS · Import & Order"));
   Button importLayers=btn("เพิ่ม / นำเข้าเลเยอร์",this::importLayerMenu);StudioStyle.button(importLayers,true);parts.addView(importLayers);
@@ -770,7 +771,7 @@ public final class MeshEditorActivity extends Activity {
  }
  private void importAligned(Uri uri,boolean psd){importAligned(uri,psd,null);}
  private void importAligned(Uri uri,boolean psd,File consumed){if(busy||!layers.isEmpty())return;busy=true;status.setText("กำลังจัดเลเยอร์และตาข่าย");worker.execute(()->{ArrayList<JSONObject> a=new ArrayList<>();ArrayList<Bitmap> b=new ArrayList<>();String error=null;try{if(psd)PsdRigImport.prepare(getContentResolver().openInputStream(uri),a,b);else AlignedRigImport.prepare(consumed==null?getContentResolver().openInputStream(uri):new FileInputStream(consumed),a,b);}catch(Exception e){error=e.getMessage()==null?"จัดเลเยอร์ไม่สำเร็จ":e.getMessage();}catch(OutOfMemoryError e){error="หน่วยความจำไม่พอ · ลดขนาดภาพแล้วลองใหม่";}final String err=error;if(consumed!=null)consumed.delete();runOnUiThread(()->{busy=false;if(closed||err!=null){for(Bitmap image:b)image.recycle();if(!closed){rebuild();msg(err);}return;}layers.addAll(a);textures.addAll(b);sequence=layers.size()+1;selected=0;history.clear();dirty=true;draftDirty=true;rebuild();msg("จัดตาข่ายแล้ว · ตรวจตำแหน่งและบันทึกเป็นโมเดลใหม่");});});}
- @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req==74){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAdvancedAligned(data.getData());return;}if(req==73){if(res==RESULT_OK&&data!=null)importBatch(data);return;}if(req==71||req==72){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAligned(data.getData(),req==72);return;}if(req!=70||res!=RESULT_OK||data==null||data.getData()==null||importKind==null)return;
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req==75){if(res==RESULT_OK&&data!=null&&data.getData()!=null)writeTexturePack(data.getData());return;}if(req==74){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAdvancedAligned(data.getData());return;}if(req==73){if(res==RESULT_OK&&data!=null)importBatch(data);return;}if(req==71||req==72){if(res==RESULT_OK&&data!=null&&data.getData()!=null)importAligned(data.getData(),req==72);return;}if(req!=70||res!=RESULT_OK||data==null||data.getData()==null||importKind==null)return;
   final Uri uri=data.getData();final String kind=importKind;final ArrayList<String> existing=new ArrayList<>();for(JSONObject l:layers)existing.add(l.optString("png"));final int importVersion=meshVersion;busy=true;
   worker.execute(()->{Bitmap b=null;String png=null,error=null;try{PngLayer.Budget budget=new PngLayer.Budget(MeshLimits.layers(importVersion));for(String old:existing)budget.accept(old);png=budget.accept(PngLayer.PREFIX+java.util.Base64.getEncoder().encodeToString(read(getContentResolver().openInputStream(uri))));b=bitmap(png);}catch(OutOfMemoryError e){error="RAM ไม่พอ";}catch(Exception e){error=e.getMessage()==null?"นำเข้าภาพไม่ได้":e.getMessage();}
    final Bitmap image=b;final String encoded=png,err=error;runOnUiThread(()->{busy=false;if(closed){if(image!=null)image.recycle();return;}if(err!=null){if(image!=null)image.recycle();msg(err);return;}try{
@@ -1053,6 +1054,33 @@ public final class MeshEditorActivity extends Activity {
   JSONObject m=new JSONObject(text);if(m.getInt("version")!=1||!"sbr-rig-draft".equals(m.getString("type")))throw new IOException("Invalid draft version");
   String n=m.getString("name");if(n.trim().isEmpty()||n.length()>80)throw new IOException("Invalid draft name");
   return m;
+ }
+ private void exportTexturePack(){
+  if(busy||closed||layers.isEmpty()){if(layers.isEmpty())msg("เพิ่มเลเยอร์ก่อนส่งออก");return;}
+  new AlertDialog.Builder(this).setTitle("ส่งออกสำเนา Texture แยกไฟล์").setMessage("ZIP ใหม่เก็บ Mesh/Rig และ PNG แยกตาม Hash · ยังไม่ใช่ไฟล์โมเดลเล่นจริง · มีภาพส่วนตัวและไม่ได้เข้ารหัส · ไม่เปลี่ยน Draft เดิม").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือกตำแหน่ง",(d,n)->{
+   try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"SBR-rig-textures-"+System.currentTimeMillis()+".zip"),75);}catch(Exception e){msg("เปิดตัวเลือกไฟล์ไม่ได้");}
+  }).show();
+ }
+ private void writeTexturePack(Uri uri){
+  if(busy||closed||layers.isEmpty())return;stage.cancelDrag();busy=true;status.setText("กำลังตรวจแพ็ก Texture");
+  final ArrayList<JSONObject> snapshot=new ArrayList<>(layers);final LinkedHashMap<String,LayerOrganization> orgSnapshot=new LinkedHashMap<>(organization);
+  final int version=meshVersion,chosen=selected;final String paramName=parameter(),name=draftName==null?"Draft":draftName;final double end=at();
+  worker.execute(()->{File temp=null;String message;
+   try{
+    JSONArray items=new JSONArray();for(JSONObject layer:snapshot)items.put(layer);
+    String clean=MeshPack.validateDraft(withGraph(new JSONObject().put("version",version).put("layers",items),version).toString());
+    String meta=new JSONObject().put("version",1).put("type","sbr-rig-draft").put("name",name).put("selected",chosen).put("param",paramName).put("endpoint",end).put("organization",orgJson(orgSnapshot,snapshot)).toString();
+    temp=File.createTempFile("sbr-textures-",".zip",getCacheDir());RigTexturePack.write(temp,meta,clean,()->closed);
+    RigDraftArchive.Data verify=RigTexturePack.load(temp,()->closed);if(!meta.equals(verify.meta)||!MeshRevision.hash(clean).equals(MeshRevision.hash(verify.mesh)))throw new IOException("Texture roundtrip");
+    if(closed)throw new InterruptedIOException("Cancelled");
+    try(InputStream in=new FileInputStream(temp);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+     if(out==null)throw new IOException("Open export failed");byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1){if(closed)throw new InterruptedIOException("Cancelled");out.write(buf,0,n);}
+    }
+    message="ส่งออกแพ็ก Texture "+CreatorTextureUsage.mib(temp.length())+" MiB · ตรวจสำเนาชั่วคราวผ่าน";
+   }catch(Exception|OutOfMemoryError e){message="ส่งออกไม่สำเร็จ · Draft เดิมไม่เปลี่ยน · ไฟล์ปลายทางอาจไม่สมบูรณ์";}
+   finally{if(temp!=null)temp.delete();}
+   final String done=message;runOnUiThread(()->{if(!closed){busy=false;updateDraftStatus();msg(done);}});
+  });
  }
  private void saveDraft(boolean exit){
   if(busy)return;if(layers.isEmpty()){msg("เพิ่มอย่างน้อยหนึ่งชิ้นก่อนบันทึก Draft");return;}
