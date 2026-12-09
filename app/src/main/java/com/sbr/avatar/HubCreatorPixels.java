@@ -23,6 +23,8 @@ final class HubCreatorPixels {
   byte[] raw=ImageProjectArchive.creatorImage(selected.file,entry,()->!permitted.getAsBoolean());
   Bitmap b=decode(raw);try{if(!permitted.getAsBoolean())throw new IOException("Cancelled");return encode(b);}finally{b.recycle();}
  }
+ /** Native decode for a bounded raw PNG before direct inbox commit. */
+ static void validateDirectPng(byte[] raw)throws Exception{PngLayer.inspect(raw);Bitmap b=decode(raw);b.recycle();}
  static String verifiedAsset(String png)throws Exception{Bitmap b=decode(Base64.getDecoder().decode(png.substring(PngLayer.PREFIX.length())));try{return png;}finally{b.recycle();}}
  static String brush(String png,String original,float[] xy,int radius,BooleanSupplier permitted)throws Exception{
   Bitmap src=decode(Base64.getDecoder().decode(png.substring(PngLayer.PREFIX.length()))),backup=null,out=null;

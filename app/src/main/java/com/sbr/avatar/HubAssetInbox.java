@@ -43,6 +43,18 @@ final class HubAssetInbox {
   if(decoder==null||total<1||total>MAX_BYTES||offset<0||offset>=total||bytes==null||bytes.length<1||bytes.length>total-offset)throw new IOException("Direct range bounds");
   return appendBytes(hash,total,offset,bytes,permitted,decoder);
  }}
+ /** Future authenticated HTTP caller supplies expected metadata, a bounded body and a real decoder.
+  * A partial/invalid HTTP response is never appended; earlier verified ranges remain resumable.
+  */
+ JSONObject receiveDirectResponse(String hash,HubDirectPngResponse.Range range,int status,String type,String encoding,String length,String contentRange,String etag,String expectedEtag,InputStream body,BooleanSupplier permitted,PngDecoder decoder)throws Exception{
+  if(body==null)throw new IOException("Missing direct body");
+  try(InputStream in=body){
+   check(permitted);if(decoder==null||!MeshRevision.validHash(hash))throw new IOException("Direct identity");
+   HubDirectPngResponse.validate(range,status,type,encoding,length,contentRange,etag,expectedEtag);
+   byte[] bytes=HubDirectPngResponse.read(range,in,permitted);
+   return acceptDirectRange(hash,range.total,range.start,bytes,permitted,decoder);
+  }
+ }
  private JSONObject appendBytes(String hash,int total,int offset,byte[] bytes,BooleanSupplier permitted,PngDecoder decoder)throws Exception{
   File dest=file(hash,".png"),stage=file(hash,".part");
   if(ready(dest,hash,total)){if(decoder!=null)decoder.validate(read(dest));check(permitted);return progress(hash,total,total,true);}
