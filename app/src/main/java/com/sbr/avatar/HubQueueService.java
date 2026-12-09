@@ -17,7 +17,7 @@ public final class HubQueueService extends Service {
  static volatile boolean receivedFcm=false;
  static void signal(){HubQueueService service=active;if(service!=null)service.wake();}
  static void refreshConnection(){HubQueueService service=active;if(service!=null){service.refreshHealth.set(true);service.wake();}}
- static void pushSignal(){HubQueueService service=active;if(service!=null&&running&&!service.stopped){receivedFcm=true;service.wake();}}
+ static boolean pushSignal(){HubQueueService service=active;if(service!=null&&running&&!service.stopped){receivedFcm=true;service.wake();return true;}return false;}
  private final java.util.concurrent.atomic.AtomicBoolean refreshHealth=new java.util.concurrent.atomic.AtomicBoolean(false);
  private final LiveCreatorJournal journal=new LiveCreatorJournal();
  private static volatile LiveCreatorJournal visibleJournal=new LiveCreatorJournal();
@@ -66,8 +66,9 @@ public final class HubQueueService extends Service {
   credentials=new HubCredentials(this);status="กำลังตรวจสิทธิ์และ Hub";delivery=HubWakePolicy.Delivery.CHECKING;receivedFcm=false;
   try{startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}catch(Exception e){end("เริ่ม Connect ไม่สำเร็จ");return START_NOT_STICKY;}
   if(!credentials.readGranted()){end("ยังไม่ได้อนุญาตสิทธิ์อ่าน");return START_NOT_STICKY;}
-  visibleJournal=journal;clearRevision();running=true;active=this;wake();return START_NOT_STICKY;
+  visibleJournal=journal;clearRevision();running=true;active=this;diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.START);wake();return START_NOT_STICKY;
  }
+ private void diag(DiagnosticLog.Event event,DiagnosticLog.Outcome outcome){DiagnosticLog.get(this).event(event,outcome);}
  private boolean permitted(){return !stopped&&credentials!=null&&credentials.readGranted();}
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
  private void update(String message){if(stopped)return;status=message;main.post(()->{if(!stopped)try{getSystemService(NotificationManager.class).notify(NOTIFICATION,notification());}catch(Exception ignored){}});}
@@ -89,7 +90,7 @@ public final class HubQueueService extends Service {
  private long cycle(){
   if(!permitted()){end("Connect ปิด · สิทธิ์ถูกยกเลิก");return HubWakePolicy.WAIT;}
   // Local timer only; no network while Studio is busy.
-  if(!idle()){update("พักรับคำสั่งระหว่างใช้ Studio");return 15;}
+  if(!idle()){if(!"พักรับคำสั่งระหว่างใช้ Studio".equals(status))diag(DiagnosticLog.Event.HUB_QUEUE_BUSY,DiagnosticLog.Outcome.SAMPLE);update("พักรับคำสั่งระหว่างใช้ Studio");return 15;}
   boolean fallback=credentials.fallbackPolling();
   JSONObject credential;
   try{credential=credentials.read();}catch(Exception e){end("ข้อมูลจับคู่หมดอายุหรือไม่ถูกต้อง");return HubWakePolicy.WAIT;}
@@ -98,7 +99,9 @@ public final class HubQueueService extends Service {
    boolean refreshRequested=refreshHealth.getAndSet(false);
    if(refreshRequested||!negotiated||!id.equals(installation)){
     delivery=HubWakePolicy.Delivery.CHECKING;if(refreshRequested)registeredToken="";
+    diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.START);
     JSONObject health=HubTransport.health(credential);
+    diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
     if(!id.equals(installation)){registeredToken="";replay.clear();previewCache.clear();journal.clear();clearRevision();}
@@ -112,12 +115,13 @@ public final class HubQueueService extends Service {
      String token=Tasks.await(FirebaseMessaging.getInstance().getToken(),20,TimeUnit.SECONDS);
      if(!permitted())return HubWakePolicy.WAIT;
      if(!token.equals(registeredToken)||!scope.equals(registeredScope)){
+      diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.START);
       JSONObject ack=HubTransport.registerPush(credential,token,scope);
       if(!HubWakePolicy.registered(ack,id))throw new IOException("Invalid push receipt");
-      registeredToken=token;registeredScope=scope;
+      registeredToken=token;registeredScope=scope;diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.OK);
      }
      pushReady=true;delivery=HubWakePolicy.Delivery.REGISTERED;
-    }catch(Exception e){delivery=HubWakePolicy.Delivery.ERROR;registeredToken="";String error=e.getMessage();
+    }catch(Exception e){diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.ERROR);delivery=HubWakePolicy.Delivery.ERROR;registeredToken="";String error=e.getMessage();
      // A push failure must not block an explicit queue wake. Authentication failures remain terminal.
      if("Hub HTTP 401".equals(error)||"Hub HTTP 403".equals(error))throw e;
     }
@@ -126,14 +130,17 @@ public final class HubQueueService extends Service {
    // An empty queue still waits indefinitely unless the user opts into fallback.
    if(!permitted())return HubWakePolicy.WAIT;
    if(!idle())return 15;
+   diag(HubQueueContract.CREATOR.equals(scope)?DiagnosticLog.Event.HUB_QUEUE_CREATOR_SCOPE:DiagnosticLog.Event.HUB_QUEUE_READ_SCOPE,DiagnosticLog.Outcome.START);
    HubQueueContract.Lease lease=HubQueueContract.lease(HubTransport.poll(credential,scope),id,System.currentTimeMillis()/1000,scope);
    if(!permitted())return HubWakePolicy.WAIT;
    if(lease==null){
+    diag(DiagnosticLog.Event.HUB_QUEUE_EMPTY,DiagnosticLog.Outcome.OK);
     failures=0;update(HubWakePolicy.idleStatus(pushReady,fallback));
     return HubWakePolicy.empty(credentials.fallbackPolling());
    }
    if(!idle())return 15;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
+   diag(DiagnosticLog.Event.HUB_QUEUE_LEASE,DiagnosticLog.Outcome.OK);
    long monitorTicket=journal.begin(lease.request.op,System.currentTimeMillis());
    JSONObject result;
    try{
@@ -164,6 +171,7 @@ public final class HubQueueService extends Service {
     replay.remember(id,scope,lease.request,result,System.currentTimeMillis()/1000);
     }
    }catch(Exception|OutOfMemoryError e){result=HubQueueContract.failure(lease);}
+   diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,"ok".equals(result.optString("status"))?DiagnosticLog.Outcome.OK:DiagnosticLog.Outcome.ERROR);
    journal.local(monitorTicket,"ok".equals(result.optString("status")),System.currentTimeMillis());
    if(!permitted())return HubWakePolicy.WAIT;
    if(System.currentTimeMillis()/1000>=lease.request.expires){update("คำสั่งหมดอายุ · ไม่ส่งผล");return 2;}
@@ -172,12 +180,15 @@ public final class HubQueueService extends Service {
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
    if("draft.publish".equals(lease.request.op)&&!credentials.publishGranted()&&"ok".equals(result.optString("status")))return 2;
    if(HubQueueContract.CREATOR.equals(scope)){trackRevision(lease.request,result);if(permitted()&&credentials.creatorGranted()&&active==this)visibleReview=LiveCreatorReview.accept(visibleReview,lease.request.op,lease.request.args,result);if(!permitted()||!credentials.creatorGranted())clearRevision();}
+   diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.START);
    JSONObject receipt=HubTransport.complete(credential,lease,result);
    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");
+   diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Drain only until the queue is empty.
   }catch(Exception e){
    if(stopped)return HubWakePolicy.WAIT;
+   diag(DiagnosticLog.Event.HUB_QUEUE_ERROR,DiagnosticLog.Outcome.ERROR);
    String message=e.getMessage();
    if("Hub HTTP 401".equals(message)||"Hub HTTP 403".equals(message)||"Hub HTTP 404".equals(message)){end("Hub ปฏิเสธสิทธิ์หรือยังไม่มี API คิว");return HubWakePolicy.WAIT;}
    delivery=HubWakePolicy.Delivery.ERROR;negotiated=false;failures=Math.min(4,failures+1);
@@ -188,5 +199,5 @@ public final class HubQueueService extends Service {
  }
  private void end(String message){stopped=true;delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
  @Override public void onTimeout(int startId,int fgsType){end("Connect ถึงขีดจำกัดเวลาของ Android");}
- @Override public void onDestroy(){stopped=true;delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.CANCELLED);stopped=true;delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

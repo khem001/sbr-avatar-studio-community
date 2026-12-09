@@ -4,8 +4,12 @@ import com.google.firebase.messaging.RemoteMessage;
 /** FCM is a wake hint only. Never executes commands or starts a service from the background. */
 public final class HubFirebaseService extends FirebaseMessagingService {
  @Override public void onMessageReceived(RemoteMessage message){
-  if(BuildConfig.FIREBASE_ENABLED&&HubBootstrap.enabled()&&HubWakePolicy.wake(message.getData()))HubQueueService.pushSignal();
+  if(!BuildConfig.FIREBASE_ENABLED||!HubBootstrap.enabled())return;
+  DiagnosticLog log=DiagnosticLog.get(this);
+  if(!HubWakePolicy.wake(message.getData())){log.event(DiagnosticLog.Event.HUB_FCM_REJECTED,DiagnosticLog.Outcome.ERROR);return;}
+  log.event(DiagnosticLog.Event.HUB_FCM_HINT,DiagnosticLog.Outcome.OK);
+  if(!HubQueueService.pushSignal())log.event(DiagnosticLog.Event.HUB_FCM_NO_SESSION,DiagnosticLog.Outcome.ERROR);
  }
- @Override public void onNewToken(String token){if(BuildConfig.FIREBASE_ENABLED&&HubBootstrap.enabled())HubQueueService.refreshConnection();}
- @Override public void onDeletedMessages(){if(BuildConfig.FIREBASE_ENABLED&&HubBootstrap.enabled())HubQueueService.signal();}
+ @Override public void onNewToken(String token){if(BuildConfig.FIREBASE_ENABLED&&HubBootstrap.enabled()){DiagnosticLog.get(this).event(DiagnosticLog.Event.HUB_FCM_TOKEN_CHANGED,DiagnosticLog.Outcome.SAMPLE);HubQueueService.refreshConnection();}}
+ @Override public void onDeletedMessages(){if(BuildConfig.FIREBASE_ENABLED&&HubBootstrap.enabled()){DiagnosticLog.get(this).event(DiagnosticLog.Event.HUB_FCM_DELETED,DiagnosticLog.Outcome.SAMPLE);HubQueueService.signal();}}
 }
