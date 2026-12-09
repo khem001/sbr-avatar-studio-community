@@ -24,7 +24,7 @@ public final class WorkspaceBackupActivity extends Activity {
   text(root,"Storage & Backup",24);
   text(root,"ข้อมูลหลักอยู่ในอุปกรณ์ · ขนาดที่เห็นเป็นไฟล์ในโฟลเดอร์ที่ระบุ ไม่ใช่โควต้า Hub หรือขนาดแอปทั้งหมด",14);
   storage=new TextView(this);storage.setText("ยังไม่ได้ตรวจพื้นที่");root.addView(storage);
-  refreshStorage=button(root,"ตรวจพื้นที่ในเครื่อง",false,()->scanStorage());text(root,"สำรองโมเดลและโปรเจกต์ที่บันทึกแล้ว พร้อมประวัติที่ยังอยู่ในเครื่อง และการตั้งค่าบางส่วน · ไม่รวมข้อมูลจับคู่ Token กุญแจ หรือเสียง",14);
+  refreshStorage=button(root,"ตรวจพื้นที่ในเครื่อง",false,()->scanStorage());text(root,"สำรองโมเดลและโปรเจกต์ที่บันทึกแล้ว รวม Texture V2 พร้อมประวัติที่ยังอยู่ในเครื่อง และการตั้งค่าบางส่วน · ไม่รวมข้อมูลจับคู่ Token กุญแจ หรือเสียง",14);
   text(root,"ไฟล์มีภาพและข้อมูลส่วนตัว เลือกที่จัดเก็บที่คุณควบคุมได้ · ZIP ไม่ได้เข้ารหัส · กู้คืนเฉพาะไฟล์สำรองของคุณเอง · ไม่เขียนทับข้อมูลเดิม",14);
   status=new TextView(this);status.setText("พร้อม");root.addView(status);
   export=button(root,"สร้างไฟล์สำรอง ZIP",true,()->choose(EXPORT));
@@ -40,7 +40,7 @@ public final class WorkspaceBackupActivity extends Activity {
   worker.execute(()->{String result;
    try{
     LocalStorageInventory.Snapshot s=LocalStorageInventory.scan(getFilesDir(),()->closed);
-    String[] labels={"โมเดล","โปรเจกต์ภาพ / Revision","Rig Draft / Revision","Inbox รับส่งไฟล์","Diagnostics"};
+    String[] labels={"โมเดล","โปรเจกต์ภาพ / Revision","Rig Draft / Revision","Inbox รับส่งไฟล์","Diagnostics","Texture V2 / Revision"};
     StringBuilder summary=new StringBuilder("พื้นที่ว่างบนอุปกรณ์: ").append(size(s.free));
     for(int i=0;i<labels.length;i++)summary.append("\n").append(labels[i]).append(": ").append(s.complete[i]?"":"อย่างน้อย ").append(size(s.bytes[i])).append(s.complete[i]?"":" (ตรวจไม่ครบ)");
     result=summary.append("\nข้อมูล ณ เวลาตรวจ · ไม่รวมโฟลเดอร์อื่นและพื้นที่ Cloud").toString();

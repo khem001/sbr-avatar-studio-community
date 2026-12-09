@@ -7,7 +7,7 @@ import java.util.function.BooleanSupplier;
 
 /** Read-only local byte inventory. No file content, names, credentials or network access. */
 final class LocalStorageInventory {
- static final String[] ROOTS={"models","creator-projects-v1","rig-drafts-v1","connect-assets-v1","diagnostics-v1"};
+ static final String[] ROOTS={"models","creator-projects-v1","rig-drafts-v1","connect-assets-v1","diagnostics-v1","rig-texture-projects-v2"};
  static final int MAX_ENTRIES=20000, MAX_DEPTH=12;
  static final class Snapshot {
   final long[] bytes=new long[ROOTS.length];

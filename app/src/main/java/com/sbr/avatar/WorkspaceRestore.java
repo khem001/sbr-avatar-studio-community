@@ -11,7 +11,7 @@ import org.json.JSONObject;
 
 /** Owner-selected restore; bounded, validated, no overwrite and no credentials. */
 final class WorkspaceRestore {
- static final String[] PROJECTS={"creator-projects-v1","rig-drafts-v1"};
+ static final String[] PROJECTS={"creator-projects-v1","rig-drafts-v1",LargeWorkspace.ROOT};
  static void check(BooleanSupplier stop)throws IOException{if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");}
  static File[] files(File dir)throws IOException{if(!dir.exists())return new File[0];if(!dir.isDirectory()||Files.isSymbolicLink(dir.toPath()))throw new IOException("Invalid directory");File[] f=dir.listFiles();if(f==null)throw new IOException("Cannot list");Arrays.sort(f,Comparator.comparing(File::getName));return f;}
  static void clear(File f){if(f.isDirectory()&&!Files.isSymbolicLink(f.toPath())){File[] children=f.listFiles();if(children!=null)for(File c:children)clear(c);}f.delete();}
@@ -59,14 +59,16 @@ final class WorkspaceRestore {
      for(File item:files(project)){
       check(stop);String name=item.getName();
       if(!WorkspaceBackup.allowed(kind+"/"+project.getName()+"/"+name))throw new IOException("Invalid project file");
-      used+=item.length();if(used>CreatorProjectStore.MAX_TOTAL)throw new IOException("Project storage budget");
+      used+=item.length();if(used>(kind.equals(LargeWorkspace.ROOT)?LargeWorkspace.MAX_TOTAL:CreatorProjectStore.MAX_TOTAL))throw new IOException("Project storage budget");
       if(name.startsWith("visual-")){
        if(++visuals>CreatorProjectStore.VISUAL_KEEP||item.length()>CreatorProjectStore.VISUAL_MAX)throw new IOException("Visual limit");
        PngLayer.inspect(Files.readAllBytes(item.toPath()));continue;
       }
       if(name.startsWith("r-")){if(++archives>CreatorProjectStore.KEEP)throw new IOException("Revision limit");latest=Math.max(latest,Long.parseLong(name.substring(2,name.length()-4)));}
       else{if(++recoveries>1)throw new IOException("Recovery limit");recoveryBase=Long.parseLong(name.substring(9,name.length()-4));}
-      if(kind.equals("rig-drafts-v1")){
+      if(kind.equals(LargeWorkspace.ROOT)){
+       LargeRigTexturePack.inspect(item,stop);
+      }else if(kind.equals("rig-drafts-v1")){
        RigDraftArchive.Data d=RigDraftArchive.load(item);JSONObject m=new JSONObject(d.meta);
        String title=m.getString("name");if(m.getInt("version")!=1||!"sbr-rig-draft".equals(m.getString("type"))||title.trim().isEmpty()||title.length()>80)throw new IOException("Invalid rig metadata");
        MeshPack.validateDraft(d.mesh);

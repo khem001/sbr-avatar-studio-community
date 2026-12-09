@@ -11,8 +11,9 @@ public final class LocalStorageInventoryTest {
    Files.createDirectories(root.resolve("creator-projects-v1/p"));Files.write(root.resolve("creator-projects-v1/p/r.zip"),new byte[31]);
    Files.createDirectories(root.resolve("connect-assets-v1/p"));Files.write(root.resolve("connect-assets-v1/p/x.part"),new byte[7]);
    Files.createDirectories(root.resolve("private"));Files.write(root.resolve("private/credential"),new byte[80]);
+   Files.createDirectories(root.resolve("rig-texture-projects-v2/p"));Files.write(root.resolve("rig-texture-projects-v2/p/r.zip"),new byte[51]);
    LocalStorageInventory.Snapshot s=LocalStorageInventory.scan(root.toFile(),()->false);
-   ok(s.bytes[0]==21&&s.bytes[1]==31&&s.bytes[2]==0&&s.bytes[3]==7&&s.bytes[4]==0);
+   ok(s.bytes[0]==21&&s.bytes[1]==31&&s.bytes[2]==0&&s.bytes[3]==7&&s.bytes[4]==0&&s.bytes[5]==51);
    for(boolean b:s.complete)ok(b);
    Files.createSymbolicLink(root.resolve("models/link"),root.resolve("private"));
    s=LocalStorageInventory.scan(root.toFile(),()->false);ok(s.bytes[0]==21&&!s.complete[0]);

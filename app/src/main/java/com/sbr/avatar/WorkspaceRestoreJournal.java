@@ -20,7 +20,7 @@ final class WorkspaceRestoreJournal {
  }
  static boolean allowed(String path){
   return path.startsWith("models/")&&WorkspaceBackup.allowed(path)
-   ||path.matches("(creator-projects-v1|rig-drafts-v1)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+   ||path.matches("(creator-projects-v1|rig-drafts-v1|rig-texture-projects-v2)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
  }
  private static void validStage(File root,File stage)throws IOException{
   if(!stage.getAbsoluteFile().equals(checked(root,stage.getName()))||!stage.getName().startsWith(PREFIX)||stage.getName().startsWith(CLEAN)||!stage.isDirectory())throw new IOException("Invalid restore stage");
