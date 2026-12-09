@@ -40,7 +40,7 @@ public final class HubConnectActivity extends Activity {
   if(!HubBootstrap.enabled()){finish();return;}
   credentials=new HubCredentials(this);if(!idle()){finish();return;}
   ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(14),dp(18),dp(16));page.setBackgroundColor(0xfff6f5f9);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);previewHost=new FrameLayout(this);previewHost.setVisibility(android.view.View.GONE);LinearLayout.LayoutParams previewSize=new LinearLayout.LayoutParams(dp(280),dp(355));previewSize.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,previewSize);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);posePreview=new HubPosePreview(this,previewHost);
-  section("ChatGPT Connect");label("SBR Connect Hub · Avatar Studio",14);status=label("",16);
+  section("ChatGPT Connect");label("SBR Connect Hub · Avatar Studio",14);label("APK "+BuildConfig.VERSION_NAME+" · "+HubQueueContract.CAPABILITY,13);status=label("",16);
   permissionState=label("",14);deliveryState=label("",14);queueState=label("",15);
   connect=setting("เชื่อมต่อ ChatGPT",this::toggleSession);
   label("เปิดไว้เพื่อรอรับคำสั่งจาก ChatGPT · FCM ทำงานอัตโนมัติเมื่อ Hub พร้อม",13);
@@ -66,6 +66,8 @@ public final class HubConnectActivity extends Activity {
   advancedToggle.setOnClickListener(v->{boolean open=advancedPanel.getVisibility()!=android.view.View.VISIBLE;advancedPanel.setVisibility(open?android.view.View.VISIBLE:android.view.View.GONE);advancedToggle.setText(open?"การเชื่อมต่อและวินิจฉัย −":"การเชื่อมต่อและวินิจฉัย +");});
   receive=btn("รับคำสั่งด้วยตนเอง",()->{HubQueueService.signal();show("ขอตรวจคิวด้วยตนเองแล้ว");});
   health=btn("ตรวจสอบ Hub / FCM ใหม่",this::checkHealth);
+  btn("ตรวจประสิทธิภาพและปัญหา",()->startActivity(new Intent(this,DiagnosticsActivity.class)));
+  label("การรับส่งภาพ: ใช้คิวที่รองรับอยู่ (4,500 ไบต์ต่อส่วน) · Direct Transfer ยังไม่เปิด",13);
   fallbackSwitch=new Switch(this);fallbackSwitch.setText("ตรวจคิวสำรองทุก 60 วินาที (เลือกเปิดได้)");fallbackSwitch.setMinHeight(dp(48));fallbackSwitch.setChecked(credentials.fallbackPolling());page.addView(fallbackSwitch);
   fallbackSwitch.setOnCheckedChangeListener((v,checked)->{credentials.fallbackPolling(checked);HubQueueService.signal();refresh();});
   label("หน้าจอ Connect ป้องกันการบันทึกภาพเพื่อรักษาข้อมูลจับคู่ · วิดีโอบันทึกหน้าจออาจแสดงเป็นสีดำ",13);

@@ -33,6 +33,15 @@ final class HubPreviewContract {
    if(e==null||!this.project.equals(project)||this.revision!=revision||offset<0||offset>e.bytes.length)throw new IOException("Preview missing or expired");
    byte[] bytes=e.bytes;int end=Math.min(bytes.length,offset+24000);return new JSONObject().put("project_id",project).put("revision",revision).put("sha256",hash).put("mime_type","image/png").put("width",dimension(bytes,16)).put("height",dimension(bytes,20)).put("total_bytes",bytes.length).put("offset",offset).put("next_offset",end).put("done",end==bytes.length).put("base64",Base64.getEncoder().encodeToString(Arrays.copyOfRange(bytes,offset,end)));
   }
+  /** Candidate direct upload source, bound to the actual cached preview revision and raw hash. */
+  synchronized byte[] directPng(String project,long revision,String hash,long now,java.util.function.BooleanSupplier permitted)throws Exception{
+   if(!permitted.getAsBoolean())throw new InterruptedIOException("Preview permission");
+   entries.entrySet().removeIf(e->now>=e.getValue().expires);Entry e=entries.get(hash);
+   if(e==null||!this.project.equals(project)||this.revision!=revision)throw new IOException("Preview missing or expired");
+   byte[] raw=e.bytes.clone();PngLayer.inspect(raw);
+   if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(raw))))throw new IOException("Preview integrity");
+   if(!permitted.getAsBoolean())throw new InterruptedIOException("Preview permission");return raw;
+  }
   synchronized void clear(){entries.clear();project="";revision=0;}
  }
  private static int dimension(byte[] b,int p){return ((b[p]&255)<<24)|((b[p+1]&255)<<16)|((b[p+2]&255)<<8)|(b[p+3]&255);}

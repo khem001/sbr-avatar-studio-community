@@ -89,5 +89,17 @@ final class HubAssetInbox {
  String png(String hash,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
   check(permitted);byte[] b=read(file(hash,".png"));if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(b))))throw new IOException("Asset integrity");PngLayer.inspect(b);return PngLayer.PREFIX+Base64.getEncoder().encodeToString(b);
  }}
+ /** Revalidate a ready asset (including decode) before skipping network; never trust status alone. */
+ JSONObject directStatus(String hash,int total,BooleanSupplier permitted,PngDecoder decoder)throws Exception{synchronized(LOCK){
+  check(permitted);if(decoder==null||total<1||total>MAX_BYTES)throw new IOException("Direct status bounds");
+  File dest=file(hash,".png"),stage=file(hash,".part");
+  if(ready(dest,hash,total)){decoder.validate(read(dest));check(permitted);return progress(hash,total,total,true);}
+  if(stage.isFile()&&System.currentTimeMillis()-stage.lastModified()>86400000L){check(permitted);Files.deleteIfExists(stage.toPath());}
+  long n=stage.length();if(n>total)throw new IOException("Size conflict");
+  // A full staged file may remain after interruption before atomic commit.
+  if(n==total){byte[] data=read(stage);try{if(!MeshRevision.hash(new ByteArrayInputStream(data)).equals(hash))throw new IOException("Asset hash mismatch");PngLayer.inspect(data);decoder.validate(data);}catch(Exception e){Files.deleteIfExists(stage.toPath());throw e;}
+   check(permitted);Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);return progress(hash,total,total,true);}
+  check(permitted);return progress(hash,total,(int)n,false);
+ }}
  JSONObject status(String hash,int total)throws Exception{synchronized(LOCK){if(total<1||total>MAX_BYTES)throw new IOException("Size");File done=file(hash,".png");if(ready(done,hash,total))return progress(hash,total,total,true);long n=file(hash,".part").length();if(n>total)throw new IOException("Size conflict");return progress(hash,total,(int)n,false);}}
 }

@@ -68,6 +68,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.PngLayerTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectPngResponse.java tests/HubDirectPngResponseTest.java app/src/main/java/com/sbr/avatar/LocalStorageInventory.java tests/LocalStorageInventoryTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectPngResponseTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectTransferJob.java tests/HubDirectTransferJobTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectTransferJobTest
           java -cp /tmp/sbr-tests com.sbr.avatar.LocalStorageInventoryTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/MeshLimits.java tests/MeshLimitsTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.MeshLimitsTest
