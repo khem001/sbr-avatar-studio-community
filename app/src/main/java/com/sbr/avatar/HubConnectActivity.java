@@ -25,10 +25,6 @@ public final class HubConnectActivity extends Activity {
  private HubPosePreview posePreview;
  private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;private LiveCreatorShell monitorShell;
  private String selectedProject;private File selectedRoot;private LiveRevisionRef selectedRef;private boolean observingProject;private long selectionEpoch;
- private final CreatorProjectStore.CommitListener projectCommit=(path,id,revision)->ui.post(()->{
-  if(!observingProject||closed||!path.equals(selectedRoot)||!id.equals(selectedProject))return;
-  acceptSelectedRevision(revision);refresh();
- });
  private void acceptSelectedRevision(long revision){
   if(selectedProject!=null&&revision>0&&(selectedRef==null||revision>selectedRef.revision))selectedRef=LiveRevisionRef.local(selectedProject,revision);
  }
@@ -48,6 +44,11 @@ public final class HubConnectActivity extends Activity {
  private TextView queueState;private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
  private final Runnable tick=new Runnable(){public void run(){if(!closed){refresh();ui.postDelayed(this,1000);}}};
  private volatile boolean closed=false;private boolean busy=false;
+ private final CreatorProjectStore.CommitListener projectCommit=(path,id,revision)->ui.post(()->{
+  if(!observingProject||closed||!path.equals(selectedRoot)||!id.equals(selectedProject))return;
+  acceptSelectedRevision(revision);refresh();
+ });
+
  private String notice="";
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private TextView label(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xff292638);v.setPadding(0,dp(5),0,dp(8));page.addView(v);return v;}
