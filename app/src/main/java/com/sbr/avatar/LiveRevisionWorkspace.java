@@ -15,7 +15,7 @@ import org.json.*;
 final class LiveRevisionWorkspace {
  private static final int PAGE=32,THUMB=64;
  private final Activity activity;private final FrameLayout canvas;private final LinearLayout layerPanel,rows;
- private final TextView title,notice,historyStatus;private final EditText layerSearch;private final Button prev,next;private final CheckBox recordHistory,splitPreview;
+ private final TextView title,notice,historyStatus;private android.app.AlertDialog inspector;private final EditText layerSearch;private final Button prev,next;private final CheckBox recordHistory,splitPreview;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final Handler main=new Handler(Looper.getMainLooper());
  private volatile LiveRevisionRef wanted;private LiveRevisionRef loaded;private String selectedProject;private Data data;private boolean busy,closed,paused,poseVisible;private int page;
@@ -26,7 +26,7 @@ final class LiveRevisionWorkspace {
   String id,name,kind,group;boolean hidden,locked,requested;Bitmap thumb;LiveMeshGeometry geometry;
  }
  private static final class Data {
-  String name,html,command;RendererTexturePage split;final ArrayList<Layer> layers=new ArrayList<>();
+  String name,html,command;RendererTexturePage split;LiveRigGraph graph;final ArrayList<Layer> layers=new ArrayList<>();
   void release(){for(Layer layer:layers)if(layer.thumb!=null&&!layer.thumb.isRecycled())layer.thumb.recycle();layers.clear();html=null;if(split!=null){split.close();split=null;}}
  }
  LiveRevisionWorkspace(Activity a,FrameLayout canvas){
@@ -34,6 +34,7 @@ final class LiveRevisionWorkspace {
   title=text("Layers · รอ Revision",16);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);layerPanel.addView(title);
   layerSearch=new EditText(a);layerSearch.setSingleLine(true);layerSearch.setTextSize(13);layerSearch.setTextColor(StudioLayout.DARK_TEXT);layerSearch.setHintTextColor(StudioLayout.DARK_MUTED);layerSearch.setHint("ค้นหาเลเยอร์ / กลุ่ม");layerSearch.setBackground(StudioStyle.shape(a,StudioLayout.DARK_BG,8,StudioLayout.DARK_LINE));layerSearch.setPadding(dp(8),dp(6),dp(8),dp(6));layerPanel.addView(layerSearch);
   notice=text("รอคำสั่งสร้างหรือบันทึก Draft จริง",12);layerPanel.addView(notice);
+  Button graphButton=new Button(a);graphButton.setText("โครง Rig · จุดควบคุม");StudioStyle.darkButton(graphButton,false);graphButton.setOnClickListener(v->showRig());layerPanel.addView(graphButton);
   quality=new Spinner(a);quality.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"ประหยัด · Layers / Mesh เท่านั้น","สมดุล · Canvas 15 FPS","ละเอียด · Canvas 30 FPS"}));quality.setSelection(1);layerPanel.addView(quality);
 
   recordHistory=new CheckBox(a);recordHistory.setText("เก็บประวัติภาพ Revision");recordHistory.setTextColor(0xffeee5fb);layerPanel.addView(recordHistory);historyStatus=text("ปิด · เก็บเฉพาะภาพที่เรนเดอร์จริงเมื่อเปิดใช้งาน",11);layerPanel.addView(historyStatus);
@@ -76,7 +77,7 @@ final class LiveRevisionWorkspace {
   CreatorProjectStore store=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
   RigDraftArchive.Data archive=store.withRevision(ref.project,ref.revision,row->RigDraftArchive.load(row.file));
   String mesh=MeshPack.validateDraft(archive.mesh);JSONObject model=new JSONObject(mesh),meta=new JSONObject(archive.meta);JSONArray list=model.getJSONArray("layers");JSONObject org=meta.optJSONObject("organization");
-  Data d=new Data();d.name=meta.optString("name","Draft");boolean success=false;
+  Data d=new Data();d.name=meta.optString("name","Draft");d.graph=LiveRigGraph.read(model);boolean success=false;
   try{for(int i=0;i<list.length();i++){
    if(Thread.currentThread().isInterrupted())throw new InterruptedException();
    JSONObject row=list.getJSONObject(i);Layer x=new Layer();x.id=row.optString("id");x.kind=row.getString("kind");x.name=x.id.isEmpty()?x.kind:x.id;x.group="";x.requested=ref.requestedLayers.contains(x.id);
@@ -93,7 +94,7 @@ final class LiveRevisionWorkspace {
   o.inJustDecodeBounds=false;o.inPreferredConfig=Bitmap.Config.ARGB_8888;Bitmap source=BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);if(source==null)return null;
   float scale=Math.min(1f,(float)THUMB/Math.max(source.getWidth(),source.getHeight()));Bitmap small=Bitmap.createScaledBitmap(source,Math.max(1,Math.round(source.getWidth()*scale)),Math.max(1,Math.round(source.getHeight()*scale)),true);if(small!=source)source.recycle();return small;
  }
- private void clearData(){memoryGate.reset();rows.removeAllViews();Data old=data;data=null;if(old!=null)old.release();}
+ private void clearData(){if(inspector!=null){inspector.dismiss();inspector=null;}memoryGate.reset();rows.removeAllViews();Data old=data;data=null;if(old!=null)old.release();}
  private ArrayList<Layer> filtered(){ArrayList<Layer> result=new ArrayList<>();if(data!=null)for(Layer item:data.layers)if(WorkspaceDesign.matchesLayer(item.name,item.group,item.kind,layerSearch.getText().toString()))result.add(item);return result;}
  private void drawRows(){
   rows.removeAllViews();ArrayList<Layer> visible=filtered();page=Math.max(0,Math.min(page,Math.max(0,(visible.size()-1)/PAGE)));prev.setEnabled(page>0);next.setEnabled((page+1)*PAGE<visible.size());
@@ -108,7 +109,19 @@ final class LiveRevisionWorkspace {
   LiveMeshGeometry m=item.geometry;LinearLayout box=new LinearLayout(activity);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(12),dp(8),dp(12),dp(8));
   TextView info=new TextView(activity);info.setText("Mesh UV · "+m.uv.length/2+" vertices / "+m.triangles.length/3+" triangles\nDeformer: "+(m.deformer.isEmpty()?"ไม่มี":m.deformer)+" · Keyforms: "+m.keyforms+"\nPhysics: "+m.physics+"\nรูปทรง UV จาก Revision ที่บันทึกจริง (ไม่ใช่ตำแหน่งหลัง Pose)");box.addView(info);
   box.addView(new LiveMeshDiagram(activity,m),new LinearLayout.LayoutParams(-1,dp(260)));
-  new android.app.AlertDialog.Builder(activity).setTitle(item.name+" · Mesh / Rig").setView(box).setPositiveButton("ปิด",null).show();
+  showInspector(item.name+" · Mesh / Rig",box);
+ }
+ private void showInspector(String title,android.view.View box){
+  if(inspector!=null)inspector.dismiss();inspector=new android.app.AlertDialog.Builder(activity).setTitle(title).setView(box).setPositiveButton("ปิด",null).show();
+ }
+ private void showRig(){
+  if(data==null||!valid(loaded)||data.graph==null)return;
+  LinearLayout box=new LinearLayout(activity);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(12),dp(8),dp(12),dp(8));
+  box.setBackgroundColor(0xff201c30);box.addView(text("จุดควบคุม "+data.graph.nodes.size()+" · พิกัด Neutral จาก Revision "+loaded.revision,13));
+  box.addView(new LiveRigDiagram(activity,data.graph),new LinearLayout.LayoutParams(-1,dp(240)));
+  ScrollView scroll=new ScrollView(activity);LinearLayout rows=new LinearLayout(activity);rows.setOrientation(LinearLayout.VERTICAL);int n=0;
+  for(LiveRigGraph.Node node:data.graph.nodes)rows.addView(text((++n)+". "+node.id+" · "+node.param+" · parent "+(node.parent.isEmpty()?"root":node.parent),12));
+  if(n==0)rows.addView(text("Revision นี้ยังไม่มี Deformer",12));scroll.addView(rows);box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(150)));showInspector("Rig · Deformer graph",box);
  }
  private boolean splitMemoryAllowed(long pixels){
   long now=SystemClock.elapsedRealtime();if(!memoryGate.due(now))return memoryGate.allowed();
