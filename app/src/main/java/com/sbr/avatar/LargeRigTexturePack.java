@@ -43,6 +43,45 @@ final class LargeRigTexturePack {
   String clean=MeshPack.validateSplitDraft(header.getJSONObject("model").toString(),hash->{check(stop);budget.reference(hash);});budget.finish();
   check(stop);return new Info(meta,clean,budget);
  }
+ /** New creator project from an original PNG, including 4K. No legacy Base64. */
+ static Info create(File dest,String name,byte[] png,BooleanSupplier stop)throws Exception{
+  if(dest.exists()||name==null||name.trim().isEmpty()||name.length()>80)throw new IOException("New project name or file");
+  check(stop);PngLayer.inspectCreator(png);String hash=MeshRevision.hashCreatorTexture(new ByteArrayInputStream(png));
+  double[] placement=LayerOrganization.placement(dimension(png,16),dimension(png,20));
+  JSONObject layer=new JSONObject().put("id","layer_1").put("kind","body").put("grid",4).put("x",placement[0]).put("y",placement[1]).put("w",placement[2]).put("h",placement[3]).put("texture_sha256",hash);
+  String model=MeshPack.validateSplitDraft(new JSONObject().put("version",15).put("layers",new JSONArray().put(layer)).toString(),h->{if(!hash.equals(h))throw new IOException("Texture reference");});
+  String meta=new JSONObject().put("version",1).put("type","sbr-rig-draft").put("name",name.trim()).put("selected",0).toString();
+  boolean made=false,ok=false;
+  try{
+   if(!dest.createNewFile())throw new IOException("Output exists");made=true;
+   try(FileOutputStream raw=new FileOutputStream(dest);ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(raw))){
+    zip.setLevel(1);writeEntry(zip,TextureArchive.META,meta.getBytes(java.nio.charset.StandardCharsets.UTF_8),stop);
+    writeEntry(zip,TextureArchive.GEOMETRY,new JSONObject().put("format",FORMAT).put("model",new JSONObject(model)).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),stop);
+    writeEntry(zip,"textures/"+hash+".png",png,stop);zip.finish();zip.flush();raw.getFD().sync();
+   }
+   Info info=inspect(dest,stop);ok=true;return info;
+  }finally{if(made&&!ok)dest.delete();}
+ }
+ /** Compatible playback bridge only: all original PNGs retained; never silently downsample. */
+ static String playable(File source,String proposed,BooleanSupplier stop)throws Exception{
+  Info original=inspect(source,stop);
+  if(!original.legacyTextureBudget)throw new IOException("เกินงบ Renderer เล่นจริง · ใช้ V2 Editor ได้ แต่ยังไม่สามารถนำเข้าคลังเล่นจริงโดยคงภาพเดิม");
+  JSONObject model=new JSONObject(editGeometry(original,proposed));JSONArray layers=model.getJSONArray("layers");
+  try(ZipFile zip=new ZipFile(source)){
+   Map<String,String> encoded=new HashMap<>();
+   for(int i=0;i<layers.length();i++){
+    check(stop);JSONObject row=layers.getJSONObject(i);String hash=row.getString("texture_sha256"),uri=encoded.get(hash);
+    if(uri==null){
+     ZipEntry entry=zip.getEntry("textures/"+hash+".png");if(entry==null)throw new IOException("Missing texture");
+     byte[] png=TextureArchive.read(zip,entry,PngLayer.MAX_BYTES,stop);PngLayer.inspect(png);
+     if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(png))))throw new IOException("Texture changed");
+     uri=PngLayer.PREFIX+Base64.getEncoder().encodeToString(png);encoded.put(hash,uri);
+    }
+    row.remove("texture_sha256");row.put("png",uri);
+   }
+  }
+  check(stop);return MeshPack.validate(model.toString());
+ }
  /** Geometry edits may not change identity, order, or the texture references in this milestone. */
  static String editGeometry(Info original,String proposed)throws Exception{
   JSONObject before=new JSONObject(original.geometry),after=new JSONObject(MeshPack.validateSplitDraft(proposed,h->{}));
@@ -95,7 +134,8 @@ final class LargeRigTexturePack {
   }else if(!"delete".equals(action))throw new IOException("Layer action");
   if("add".equals(action)){
    String id="layer_"+UUID.randomUUID().toString().replace("-","");
-   layers.put(new JSONObject().put("id",id).put("kind","accessory").put("grid",2).put("x",80).put("y",100).put("w",100).put("h",100).put("texture_sha256",newHash));
+   double[] placement=LayerOrganization.placement(dimension(png,16),dimension(png,20));
+   layers.put(new JSONObject().put("id",id).put("kind","accessory").put("grid",2).put("x",placement[0]).put("y",placement[1]).put("w",placement[2]).put("h",placement[3]).put("texture_sha256",newHash));
    meta.put("selected",layers.length()-1);
   }else{
    if(index<0||index>=layers.length())throw new IOException("Layer index");

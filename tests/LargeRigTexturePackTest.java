@@ -52,6 +52,21 @@ public final class LargeRigTexturePackTest{
     CreatorProjectStore.Revision second=workspace.save(first.id,1,restored,changed.toString(),()->false);ok(second.number==2&&workspace.recovery(first.id)==null);restored.delete();
     boolean conflict=false;try{workspace.checkpoint(first.id,1,file,i.geometry,()->false);}catch(IOException expected){conflict=true;}ok(conflict);
    }finally{try(java.util.stream.Stream<Path> walk=Files.walk(workspaceRoot.toPath())){for(Path path:walk.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(path);}}
+   File created=dir.resolve("created.zip").toFile(),complete=dir.resolve("complete.zip").toFile();
+   try{
+    LargeRigTexturePack.Info fresh=LargeRigTexturePack.create(created,"New test",png,()->false);
+    ok(fresh.layers==1&&fresh.textures==1&&fresh.legacyTextureBudget);
+    boolean missing=false;try{LargeRigTexturePack.playable(created,fresh.geometry,()->false);}catch(IOException expected){missing=true;}ok(missing);
+    JSONObject ready=new JSONObject(fresh.geometry);JSONArray rows=ready.getJSONArray("layers");JSONObject template=rows.getJSONObject(0);
+    String[] kinds={"face","eyeL","eyeR","mouth"};String geometry=fresh.geometry;File current=created;
+    for(int j=0;j<kinds.length;j++){
+     File next=dir.resolve("piece-"+j+".zip").toFile();
+     LargeRigTexturePack.Info add=LargeRigTexturePack.modifyLayers(current,next,geometry,"add",0,png,()->false);
+     if(current!=created)current.delete();current=next;JSONObject edited=new JSONObject(add.geometry);
+     edited.getJSONArray("layers").getJSONObject(j+1).put("kind",kinds[j]);geometry=edited.toString();
+    }
+    try{String playable=LargeRigTexturePack.playable(current,geometry,()->false);ok(new JSONObject(playable).getJSONArray("layers").length()==5&&!playable.contains("texture_sha256"));LargeRigTexturePack.rewrite(current,complete,geometry,()->false);ok(LargeRigTexturePack.inspect(complete,()->false).textures==1);}finally{current.delete();}
+   }finally{created.delete();complete.delete();}
    System.out.println("LargeRigTexturePackTest passed");
   }finally{Files.deleteIfExists(file.toPath());Files.deleteIfExists(dir);}
  }
