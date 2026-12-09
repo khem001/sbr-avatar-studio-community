@@ -13,27 +13,34 @@ final class HubDirectHttpTransport implements HubDirectInboxTransfer.Transport {
  private final JSONObject credential;
  private final String session;
  private final long expiresSeconds;
- private final Map<String,String> tags;
+ static final class Binding {
+  final HubDirectTransferJob.Asset asset;final String etag;
+  Binding(HubDirectTransferJob.Asset asset,String etag)throws IOException{
+   if(asset==null)throw new IOException("Direct asset binding");this.asset=asset;this.etag=HubDirectHeaders.strongEtag(etag);
+  }
+ }
+ private final Map<String,Binding> bindings;
+ private final long credentialExpiry;
  /** Called only from future authenticated capability/lease negotiation, never from arbitrary JSON or UI input. */
- HubDirectHttpTransport(JSONObject credential,String capability,String session,long expiresSeconds,Map<String,String> expectedEtags)throws Exception{
+ HubDirectHttpTransport(JSONObject credential,String capability,String session,long expiresSeconds,List<Binding> expected)throws Exception{
   HubCredentials.validate(credential);
   long now=System.currentTimeMillis()/1000;
-  if(!PROTOCOL.equals(capability)||!HubBootstrap.token(session)||expiresSeconds<=now||expiresSeconds-now>HubLocalCommands.MAX_TTL||expectedEtags==null||expectedEtags.isEmpty()||expectedEtags.size()>HubDirectTransferJob.MAX_FILES)throw new IOException("Direct session");
-  Map<String,String> copy=new HashMap<>();
-  for(Map.Entry<String,String> e:expectedEtags.entrySet()){
-   if(e.getKey()==null||!e.getKey().matches("[A-Za-z0-9_-]{1,100}"))throw new IOException("Direct transfer identity");
-   copy.put(e.getKey(),HubDirectHeaders.strongEtag(e.getValue()));
+  if(!PROTOCOL.equals(capability)||!HubBootstrap.token(session)||expiresSeconds<=now||expiresSeconds-now>HubLocalCommands.MAX_TTL||expected==null||expected.isEmpty()||expected.size()>HubDirectTransferJob.MAX_FILES)throw new IOException("Direct session");
+  Map<String,Binding> copy=new HashMap<>();
+  for(Binding e:expected){
+   if(e==null||copy.putIfAbsent(e.asset.transferId,e)!=null)throw new IOException("Duplicate direct binding");
   }
-  this.credential=new JSONObject(credential.toString());this.session=session;this.expiresSeconds=expiresSeconds;this.tags=Collections.unmodifiableMap(copy);
+  this.credential=new JSONObject(credential.toString());this.session=session;this.expiresSeconds=expiresSeconds;this.bindings=Collections.unmodifiableMap(copy);
+  this.credentialExpiry=this.credential.getLong("expires_at");
  }
  private static void check(BooleanSupplier p)throws InterruptedIOException{
   if(!p.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Direct cancelled");
  }
  @Override public JSONObject receive(HubDirectTransferJob.Asset a,HubDirectPngResponse.Range range,HubAssetInbox inbox,HubAssetInbox.PngDecoder decoder,BooleanSupplier permitted)throws Exception{
   if(a==null||range==null||inbox==null||decoder==null||permitted==null||range.total!=a.bytes)throw new IOException("Direct request");
-  BooleanSupplier active=()->permitted.getAsBoolean()&&System.currentTimeMillis()/1000<expiresSeconds;
+  BooleanSupplier active=()->permitted.getAsBoolean()&&System.currentTimeMillis()/1000<Math.min(expiresSeconds,credentialExpiry);
   check(active);HubCredentials.validate(credential);
-  String etag=tags.get(a.transferId);if(etag==null)throw new IOException("Direct transfer not negotiated");
+  Binding bound=bindings.get(a.transferId);if(bound==null||!bound.asset.hash.equals(a.hash)||bound.asset.bytes!=a.bytes)throw new IOException("Direct transfer not negotiated");String etag=bound.etag;
   // Transfer identifier is strictly path-safe; origin is compiled and validated by HubCredentials.
   HttpsURLConnection c=(HttpsURLConnection)new URL(HubBootstrap.ORIGIN+"/api/connect/avatar/transfers/"+a.transferId+"/content").openConnection();
   try{
