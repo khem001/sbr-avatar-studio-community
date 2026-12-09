@@ -90,7 +90,7 @@ public final class HubConnectActivity extends Activity {
   receive=btn("รับคำสั่งด้วยตนเอง",()->{HubQueueService.signal();show("ขอตรวจคิวด้วยตนเองแล้ว");});
   health=btn("ตรวจสอบ Hub / FCM ใหม่",this::checkHealth);
   btn("ตรวจประสิทธิภาพและปัญหา",()->startActivity(new Intent(this,DiagnosticsActivity.class)));
-  label("การรับส่งภาพ: ใช้คิวที่รองรับอยู่ (4,500 ไบต์ต่อส่วน) · Direct Transfer ยังไม่เปิด",13);
+  label(BuildConfig.DIRECT_QA_ENABLED?"Direct QA · เปิดเฉพาะ Build ทดสอบ · ต้องได้รับ capability และ Lease QA จาก Hub · กดรับคำสั่งด้วยตนเอง · ยังไม่ใช่ Direct production":"การรับส่งภาพ: ใช้คิวที่รองรับอยู่ (4,500 ไบต์ต่อส่วน) · Direct Transfer ยังไม่เปิด",13);
   label("หน้าจอ Connect ป้องกันการบันทึกภาพเพื่อรักษาข้อมูลจับคู่ · วิดีโอบันทึกหน้าจออาจแสดงเป็นสีดำ",13);
   label("ไม่ตรวจคิวตามเวลาเมื่อคิวว่าง · FCM ต้องตั้งค่าฝั่ง Hub และเปิดใน APK · หากยังไม่พร้อม ใช้ปุ่มรับคำสั่งเอง",13);
   forget=btn("ลืมการจับคู่ในแอป",this::forgetDialog);
