@@ -29,6 +29,18 @@ public final class LargeRigTexturePackTest{
     edited.getJSONArray("layers").getJSONObject(0).put("texture_sha256","0".repeat(64));
     rejected=false;try{LargeRigTexturePack.editGeometry(i,edited.toString());}catch(IOException expected){rejected=true;}ok(rejected);
    }finally{Files.deleteIfExists(copy.toPath());}
+   File added=dir.resolve("added.zip").toFile(),replaced=dir.resolve("replaced.zip").toFile(),removed=dir.resolve("removed.zip").toFile();
+   try{
+    byte[] different=TextureArchiveTest.png(0xfffedcba);
+    LargeRigTexturePack.Info add=LargeRigTexturePack.modifyLayers(file,added,i.geometry,"add",0,different,()->false);
+    ok(add.layers==2&&add.textures==2);
+    LargeRigTexturePack.Info replace=LargeRigTexturePack.modifyLayers(added,replaced,add.geometry,"replace",0,different,()->false);
+    ok(replace.layers==2&&replace.textures==1);
+    LargeRigTexturePack.Info remove=LargeRigTexturePack.modifyLayers(replaced,removed,replace.geometry,"delete",0,null,()->false);
+    ok(remove.layers==1&&remove.textures==1&&Arrays.equals(original,Files.readAllBytes(file.toPath())));
+    File invalid=dir.resolve("invalid.zip").toFile();boolean refused=false;
+    try{LargeRigTexturePack.modifyLayers(removed,invalid,remove.geometry,"delete",0,null,()->false);}catch(IOException expected){refused=true;}ok(refused&&!invalid.exists());
+   }finally{Files.deleteIfExists(added.toPath());Files.deleteIfExists(replaced.toPath());Files.deleteIfExists(removed.toPath());}
    System.out.println("LargeRigTexturePackTest passed");
   }finally{Files.deleteIfExists(file.toPath());Files.deleteIfExists(dir);}
  }

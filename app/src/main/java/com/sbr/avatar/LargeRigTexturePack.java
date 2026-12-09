@@ -84,6 +84,63 @@ final class LargeRigTexturePack {
    complete=true;return result;
   }finally{if(created&&!complete)destination.delete();}
  }
+ /** Structural edits produce a separate verified archive; only unused PNG copies are omitted. */
+ static Info modifyLayers(File source,File destination,String proposed,String action,int index,byte[] png,BooleanSupplier stop)throws Exception{
+  if(source.getCanonicalFile().equals(destination.getCanonicalFile())||destination.exists())throw new IOException("New output required");
+  Info original=inspect(source,stop);JSONObject model=new JSONObject(editGeometry(original,proposed)),meta=new JSONObject(original.meta);
+  JSONArray layers=model.getJSONArray("layers");JSONObject organization=meta.optJSONObject("organization");
+  String newHash=null;
+  if("add".equals(action)||"replace".equals(action)){
+   check(stop);PngLayer.inspectCreator(png);newHash=MeshRevision.hashCreatorTexture(new ByteArrayInputStream(png));
+  }else if(!"delete".equals(action))throw new IOException("Layer action");
+  if("add".equals(action)){
+   String id="layer_"+UUID.randomUUID().toString().replace("-","");
+   layers.put(new JSONObject().put("id",id).put("kind","accessory").put("grid",2).put("x",80).put("y",100).put("w",100).put("h",100).put("texture_sha256",newHash));
+   meta.put("selected",layers.length()-1);
+  }else{
+   if(index<0||index>=layers.length())throw new IOException("Layer index");
+   JSONObject row=layers.getJSONObject(index);String id=row.getString("id");
+   JSONArray info=organization==null?null:organization.optJSONArray(id);
+   if(info!=null&&info.optBoolean(3))throw new IOException("Layer locked");
+   if("replace".equals(action))row.put("texture_sha256",newHash);
+   else{
+    if(layers.length()<2)throw new IOException("Cannot delete last layer");
+    for(int i=0;i<layers.length();i++)if(id.equals(layers.getJSONObject(i).optString("mask")))throw new IOException("Layer is a mask source");
+    JSONArray remaining=new JSONArray();for(int i=0;i<layers.length();i++)if(i!=index)remaining.put(layers.getJSONObject(i));
+    model.put("layers",remaining);if(organization!=null)organization.remove(id);
+    int selected=meta.optInt("selected",0);meta.put("selected",Math.max(0,Math.min(remaining.length()-1,selected>index?selected-1:selected)));
+   }
+  }
+  Set<String> needed=new HashSet<>();String clean=MeshPack.validateSplitDraft(model.toString(),needed::add);
+  byte[] metaBytes=meta.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),geometry=new JSONObject().put("format",FORMAT).put("model",new JSONObject(clean)).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+  if(metaBytes.length>TextureArchive.MAX_META||geometry.length>TextureArchive.MAX_GEOMETRY)throw new IOException("Metadata size");
+  boolean created=false,complete=false;long unique=0;Set<String> copied=new HashSet<>();
+  try{
+   if(!destination.createNewFile())throw new IOException("Output exists");created=true;
+   try(ZipFile input=new ZipFile(source);FileOutputStream raw=new FileOutputStream(destination);ZipOutputStream output=new ZipOutputStream(new BufferedOutputStream(raw))){
+    output.setLevel(1);writeEntry(output,TextureArchive.META,metaBytes,stop);writeEntry(output,TextureArchive.GEOMETRY,geometry,stop);
+    Enumeration<? extends ZipEntry> entries=input.entries();
+    while(entries.hasMoreElements()){
+     check(stop);ZipEntry entry=entries.nextElement();String name=entry.getName();
+     if(!name.matches("textures/[a-f0-9]{64}\\.png"))continue;
+     String hash=name.substring(9,73);if(!needed.contains(hash))continue;
+     if(entry.getSize()<1||entry.getSize()>LargeTextureBudget.MAX_UNIQUE_BYTES-unique)throw new IOException("Texture budget");
+     byte[] bytes=TextureArchive.read(input,entry,PngLayer.CREATOR_MAX_BYTES,stop);
+     if(!hash.equals(MeshRevision.hashCreatorTexture(new ByteArrayInputStream(bytes))))throw new IOException("Texture changed");
+     PngLayer.inspectCreator(bytes);writeEntry(output,name,bytes,stop);copied.add(hash);unique+=bytes.length;
+    }
+    if(newHash!=null&&!copied.contains(newHash)){
+     if(!needed.contains(newHash)||png.length>LargeTextureBudget.MAX_UNIQUE_BYTES-unique)throw new IOException("Texture budget");
+     writeEntry(output,"textures/"+newHash+".png",png,stop);copied.add(newHash);
+    }
+    if(!copied.equals(needed))throw new IOException("Missing texture");
+    check(stop);output.finish();output.flush();raw.getFD().sync();
+   }
+   Info verified=inspect(destination,stop);
+   if(!verified.hash.equals(MeshRevision.hash(clean))||!verified.meta.equals(meta.toString()))throw new IOException("Structural verification");
+   complete=true;return verified;
+  }finally{if(created&&!complete)destination.delete();}
+ }
  private static void writeEntry(ZipOutputStream out,String name,byte[] data,BooleanSupplier stop)throws IOException{
   check(stop);out.putNextEntry(new ZipEntry(name));for(int p=0;p<data.length;p+=65536){check(stop);out.write(data,p,Math.min(65536,data.length-p));}out.closeEntry();
  }
