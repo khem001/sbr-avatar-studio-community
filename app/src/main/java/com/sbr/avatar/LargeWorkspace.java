@@ -20,6 +20,21 @@ final class LargeWorkspace {
   if(id==null||expected<1)throw new IOException("Save project first");
   store.saveRecovery(id,expected,out->{LargeRigTexturePack.rewrite(source,out,geometry,stop);check(stop);});
  }
+ /** Exact bounded readback of a SAF export. No trust in provider length or metadata. */
+ static void verifyCopy(File expected,InputStream actual,BooleanSupplier stop)throws IOException{
+  if(actual==null||expected.length()<1||expected.length()>LargeTextureBudget.MAX_ARCHIVE)throw new IOException("Export readback");
+  try(InputStream reference=new BufferedInputStream(new FileInputStream(expected))){
+   byte[] a=new byte[65536],b=new byte[65536];long remain=expected.length();
+   while(remain>0){
+    check(stop);int n=(int)Math.min(remain,a.length);readExact(reference,a,n,stop);readExact(actual,b,n,stop);
+    for(int i=0;i<n;i++)if(a[i]!=b[i])throw new IOException("Export bytes differ");remain-=n;
+   }
+   check(stop);if(reference.read()!=-1||actual.read()!=-1)throw new IOException("Export length differs");
+  }
+ }
+ private static void readExact(InputStream in,byte[] buf,int n,BooleanSupplier stop)throws IOException{
+  int p=0;while(p<n){check(stop);int read=in.read(buf,p,n-p);if(read<=0)throw new EOFException("Export truncated");p+=read;}
+ }
  static void check(BooleanSupplier stop)throws IOException{if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");}
  void copyRevision(String id,long expected,long number,File destination,BooleanSupplier stop)throws Exception{
   store.withLatest(id,expected,latest->{

@@ -30,8 +30,8 @@ public final class LargeTexturePreviewActivity extends Activity {
  @Override public void onCreate(Bundle state){
   super.onCreate(state);workspace=new LargeWorkspace(getFilesDir());getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-  root.setPadding(12,12,12,12);TextView title=new TextView(this);title.setText("Texture V2 · Editor ทดลอง");title.setTextSize(20);root.addView(title);
-  status=new TextView(this);status.setText("เปิด ZIP ในเครื่อง · แก้คุณสมบัติเลเยอร์ · บันทึกเป็นสำเนา");root.addView(status);
+  root.setBackgroundColor(0xfffaf8fd);int padding=StudioStyle.dp(this,12);root.setPadding(padding,padding,padding,padding);TextView title=new TextView(this);title.setText("Creator Studio · V2 (ทดลอง)");title.setTextSize(20);title.setTextColor(0xff252035);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);root.addView(title);
+  status=new TextView(this);status.setTextColor(0xff62596e);status.setText("สร้างจาก PNG หรือเปิดโปรเจกต์ V2 · ไฟล์อยู่ในเครื่อง");root.addView(status);
   LinearLayout bar=new LinearLayout(this);choose=new Button(this);choose.setText("เลือกแพ็ก V2");choose.setOnClickListener(v->pick());bar.addView(choose,new LinearLayout.LayoutParams(0,-2,1));
   Button stop=new Button(this);stop.setText("ปิดงาน");stop.setOnClickListener(v->discard(()->{reset();status.setText("ปิดงานแล้ว");}));bar.addView(stop,new LinearLayout.LayoutParams(0,-2,1));preview=new Button(this);preview.setText("เปิด Preview");preview.setOnClickListener(v->{if(page!=null&&!busy)show(editedHtml);});bar.addView(preview,new LinearLayout.LayoutParams(0,-2,1));root.addView(bar);
   LinearLayout actions=new LinearLayout(this);
@@ -42,7 +42,8 @@ public final class LargeTexturePreviewActivity extends Activity {
   LinearLayout projects=new LinearLayout(this);projectList=new Button(this);projectList.setText("คลัง V2 / Revision");projectList.setOnClickListener(v->discard(this::listProjects));projects.addView(projectList,new LinearLayout.LayoutParams(0,-2,1));commitRevision=new Button(this);commitRevision.setText("บันทึก Revision");commitRevision.setOnClickListener(v->confirmRevision());projects.addView(commitRevision,new LinearLayout.LayoutParams(0,-2,1));checkpoint=new Button(this);checkpoint.setText("จุดกู้คืน");checkpoint.setOnClickListener(v->confirmCheckpoint());projects.addView(checkpoint,new LinearLayout.LayoutParams(0,-2,1));root.addView(projects);
   LinearLayout output=new LinearLayout(this);newProject=new Button(this);newProject.setText("สร้างจาก PNG");newProject.setOnClickListener(v->discard(this::newProjectDialog));output.addView(newProject,new LinearLayout.LayoutParams(0,-2,1));publish=new Button(this);publish.setText("เข้าคลังโมเดล");publish.setOnClickListener(v->reviewPublish());output.addView(publish,new LinearLayout.LayoutParams(0,-2,1));root.addView(output);
   autoRecovery=new CheckBox(this);autoRecovery.setText("กู้คืนอัตโนมัติ (โปรเจกต์ที่บันทึกแล้ว)");autoRecovery.setChecked(getPreferences(MODE_PRIVATE).getBoolean("autoRecovery",true));autoRecovery.setOnCheckedChangeListener((b,on)->{getPreferences(MODE_PRIVATE).edit().putBoolean("autoRecovery",on).apply();scheduleRecovery();});root.addView(autoRecovery);refreshActions();
-  canvas=new FrameLayout(this);root.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+  for(Button b:new Button[]{choose,stop,preview,edit,undo,save,addTexture,projectList,commitRevision,checkpoint,newProject,publish}){StudioStyle.button(b,b==commitRevision||b==newProject);b.setMinHeight(StudioStyle.dp(this,42));b.setMinimumHeight(StudioStyle.dp(this,42));b.setTextSize(13);b.setPadding(StudioStyle.dp(this,6),StudioStyle.dp(this,4),StudioStyle.dp(this,6),StudioStyle.dp(this,4));}
+  autoRecovery.setTextColor(0xff62596e);canvas=new FrameLayout(this);canvas.setBackground(StudioStyle.shape(this,0xffeeebf3,10,0xffe0dbe9));root.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
  }
  private void pick(){if(busy||closed)return;discard(this::pickConfirmed);}
  private void pickConfirmed(){reset();try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),91);}catch(Exception e){status.setText("เปิดตัวเลือกไฟล์ไม่ได้");}}
@@ -60,17 +61,17 @@ public final class LargeTexturePreviewActivity extends Activity {
  private void createProject(Uri uri,String name){
   if(closed||busy||name==null)return;
   busy=true;stopRenderer();refreshActions();long ticket=epoch;AtomicBoolean cancel=new AtomicBoolean(false);jobCancel=cancel;status.setText("สร้างแพ็ก V2 จาก PNG");
-  worker.execute(()->{File file=null;RendererTexturePage candidate=null;String html=null;boolean ok=false;
+  worker.execute(()->{File file=null;RendererTexturePage candidate=null;CreatorProjectStore.Revision created=null;String html=null;boolean ok=false;
    try{
     if(!allowed(1)||getCacheDir().getUsableSpace()<RendererTextureSource.RESERVE+LargeTextureBudget.MAX_ARCHIVE+LargeTextureBudget.MAX_UNIQUE_BYTES)throw new IOException("Resource budget");
     byte[] bytes=readCreatorPng(uri,cancel);file=new File(getCacheDir(),"sbr-v2-create-"+UUID.randomUUID()+".zip");
     LargeRigTexturePack.create(file,name,bytes,()->closed||cancel.get());candidate=RendererTexturePage.large(file,getCacheDir(),()->closed||cancel.get());
-    if(!allowed(candidate.pixels))throw new IOException("Resource budget");html=ModelLibrary.splitDraftMonitorHtml(this,candidate);ok=true;
+    if(!allowed(candidate.pixels))throw new IOException("Resource budget");html=ModelLibrary.splitDraftMonitorHtml(this,candidate);created=workspace.save(null,0,file,candidate.model,()->closed||cancel.get());ok=true;
    }catch(Exception|OutOfMemoryError ignored){}
-   final File pack=file;final RendererTexturePage ready=candidate;final String content=html;final boolean success=ok;
+   final File pack=file;final RendererTexturePage ready=candidate;final CreatorProjectStore.Revision revision=created;final String content=html;final boolean success=ok;
    main.post(()->{
     if(closed||ticket!=epoch||cancel.get()||!success){if(ready!=null)ready.close();if(pack!=null)pack.delete();if(!closed&&ticket==epoch){busy=false;jobCancel=null;refreshActions();status.setText("สร้างไม่ได้ · ตรวจ PNG หรือทรัพยากร · งานเดิมยังอยู่");}return;}
-    reset();page=ready;staged=pack;editedModel=ready.model;editedHtml=content;dirty=true;refreshActions();show(content);
+    reset();page=ready;staged=pack;projectId=revision.id;baseRevision=openedRevision=revision.number;editedModel=ready.model;editedHtml=content;dirty=false;refreshActions();show(content);
    });
   });
  }
@@ -435,9 +436,10 @@ public final class LargeTexturePreviewActivity extends Activity {
     try(InputStream in=new FileInputStream(tmp);OutputStream out=getContentResolver().openOutputStream(dest,"wt")){
      if(out==null)throw new IOException("Open output failed");byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1){if(cancel.get()||closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException();out.write(buf,0,n);}
     }
+    try(InputStream readback=getContentResolver().openInputStream(dest)){LargeWorkspace.verifyCopy(tmp,readback,()->cancel.get()||closed);}
     ok=true;
    }catch(Exception|OutOfMemoryError e){}finally{if(tmp!=null)tmp.delete();}
-   final boolean saved=ok;main.post(()->{if(closed||ticket!=epoch)return;busy=false;jobCancel=null;if(saved){dirty=false;main.removeCallbacks(recoveryTask);}refreshActions();status.setText(saved?"บันทึกสำเนาแล้ว · ตรวจแพ็กชั่วคราวผ่าน":"บันทึกไม่สำเร็จ · ไฟล์ปลายทางอาจไม่สมบูรณ์ · ต้นฉบับไม่เปลี่ยน");});
+   final boolean saved=ok;main.post(()->{if(closed||ticket!=epoch)return;busy=false;jobCancel=null;if(saved){dirty=false;main.removeCallbacks(recoveryTask);}refreshActions();status.setText(saved?"บันทึกสำเนาแล้ว · ตรวจไฟล์ปลายทางตรงกับต้นฉบับที่ส่งออก":"บันทึกหรือยืนยันไฟล์ปลายทางไม่สำเร็จ · ตรวจ ZIP ก่อนใช้ · งานเดิมยังอยู่");});
   });
  }
  private void fail(){stopRenderer();status.setText("Renderer ไม่พร้อม · ยังแก้คุณสมบัติหรือบันทึกสำเนาได้");}

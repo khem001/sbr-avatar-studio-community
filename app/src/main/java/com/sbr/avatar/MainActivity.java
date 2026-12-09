@@ -379,6 +379,8 @@ public class MainActivity extends Activity {
             action(model,"แก้ไขโมเดลที่เลือก",true,()->openMeshEditor(selected));
             action(model,"สร้างโปรเจกต์ใหม่ / นำเข้าเลเยอร์",false,()->openMeshEditor(null));
         }else action(model,"สร้างโปรเจกต์ / นำเข้าเลเยอร์",true,()->openMeshEditor(null));
+        add(model,text("Texture V2 · งานภาพ 4K และ Revision ในเครื่อง (ทดลอง)",13,MUTED,false),8);
+        action(model,"เปิด Creator V2",false,this::openLargeCreator);
         LinearLayout monitor=card(live);
         add(monitor,text("03 · Live Creator",18,INK,true),6);
         add(monitor,text("ดูคำสั่ง ผลงานที่บันทึกจริง และสถานะยืนยันจาก Hub",14,MUTED,false),8);
@@ -396,6 +398,7 @@ public class MainActivity extends Activity {
         Intent intent=new Intent(this,rig?MeshEditorActivity.class:ImageCutoutActivity.class).putExtra("project_id",id);
         startActivityForResult(intent,rig?64:66);
     }
+    private void openLargeCreator(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Creator V2");return;}startActivity(new Intent(this,LargeTexturePreviewActivity.class));}
     private void openImageCutout(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Image Editor");return;}startActivityForResult(new Intent(this,ImageCutoutActivity.class),67);}
     private void openReplay(){openReplay(null);}
     private void openReplay(String project){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และ Studio ก่อนเปิด Replay");return;}Intent intent=new Intent(this,ReplayActivity.class);if(ProjectSelection.valid(project))intent.putExtra("project_id",project);startActivity(intent);}

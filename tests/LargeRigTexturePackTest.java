@@ -67,6 +67,12 @@ public final class LargeRigTexturePackTest{
     }
     try{String playable=LargeRigTexturePack.playable(current,geometry,()->false);ok(new JSONObject(playable).getJSONArray("layers").length()==5&&!playable.contains("texture_sha256"));LargeRigTexturePack.rewrite(current,complete,geometry,()->false);ok(LargeRigTexturePack.inspect(complete,()->false).textures==1);}finally{current.delete();}
    }finally{created.delete();complete.delete();}
+   byte[] savedBytes=Files.readAllBytes(file.toPath());
+   LargeWorkspace.verifyCopy(file,new ByteArrayInputStream(savedBytes),()->false);
+   boolean different=false;byte[] damaged=savedBytes.clone();damaged[0]^=1;
+   try{LargeWorkspace.verifyCopy(file,new ByteArrayInputStream(damaged),()->false);}catch(IOException expected){different=true;}ok(different);
+   boolean shortFile=false;try{LargeWorkspace.verifyCopy(file,new ByteArrayInputStream(Arrays.copyOf(savedBytes,savedBytes.length-1)),()->false);}catch(IOException expected){shortFile=true;}ok(shortFile);
+   boolean extra=false;try{LargeWorkspace.verifyCopy(file,new ByteArrayInputStream(Arrays.copyOf(savedBytes,savedBytes.length+1)),()->false);}catch(IOException expected){extra=true;}ok(extra);
    System.out.println("LargeRigTexturePackTest passed");
   }finally{Files.deleteIfExists(file.toPath());Files.deleteIfExists(dir);}
  }
