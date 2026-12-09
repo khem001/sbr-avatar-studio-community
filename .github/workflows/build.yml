@@ -193,6 +193,8 @@ jobs:
           mkdir -p /tmp/sbr-contract
           javac -cp "/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/MeshPack.java app/src/main/java/com/sbr/avatar/PairKeyform.java app/src/main/java/com/sbr/avatar/MeshImportReview.java tests/MeshRoundTripTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshRoundTripTest /tmp/sbr-contract
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/RigTexturePack.java tests/RigTexturePackTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.RigTexturePackTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/SmartRigPlanner.java tests/SmartRigPlannerTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.SmartRigPlannerTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/PhysicsGroupEdit.java tests/PhysicsGroupEditTest.java
