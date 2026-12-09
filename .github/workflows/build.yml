@@ -72,8 +72,6 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectPngResponseTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectTransferJob.java tests/HubDirectTransferJobTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectTransferJobTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectUploadJob.java tests/HubDirectUploadJobTest.java
-          java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectUploadJobTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectHeaders.java tests/HubDirectHeadersTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectHeadersTest
           java -cp /tmp/sbr-tests com.sbr.avatar.LocalStorageInventoryTest
@@ -81,6 +79,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.MeshLimitsTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/MeshRevision.java tests/MeshRevisionTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.MeshRevisionTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectUploadJob.java tests/HubDirectUploadJobTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectUploadJobTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/TextureArchive.java tests/TextureArchiveTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.TextureArchiveTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LargeTextureBudget.java tests/LargeTextureBudgetTest.java
