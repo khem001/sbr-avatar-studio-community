@@ -7,6 +7,7 @@ import org.json.*;
 final class HubDirectSession {
  static final String PROTOCOL="sbr-avatar-direct-session/1",GET="hub_to_android",PUT="android_to_hub",PNG="image/png";
  static final int MAX_JSON=4096;
+ static final long MAX_SAFE_INTEGER=9007199254740991L;
  private static void require(boolean ok)throws IOException{if(!ok)throw new IOException("Direct session contract");}
  static JSONObject bounded(String raw)throws Exception{
   require(raw!=null&&raw.getBytes(StandardCharsets.UTF_8).length<=MAX_JSON);
@@ -16,7 +17,7 @@ final class HubDirectSession {
   Object v=j.get(key);require(v instanceof String&&((String)v).matches(pattern));return (String)v;
  }
  private static long integer(JSONObject j,String k,long min,long max)throws Exception{
-  Object v=j.get(k);require(v instanceof Integer||v instanceof Long);long n=((Number)v).longValue();require(n>=min&&n<=max);return n;
+  Object v=j.get(k);require(v instanceof Integer||v instanceof Long);long n=((Number)v).longValue();require(n>=min&&n<=max&&n<=MAX_SAFE_INTEGER);return n;
  }
  private static final String ID="[A-Za-z0-9_-]{1,100}",INSTALL="[A-Za-z0-9_-]{1,128}",LEASE="[A-Za-z0-9_-]{20,128}",HASH="[a-f0-9]{64}",PROJECT="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
  static final class Request {
@@ -29,7 +30,7 @@ final class HubDirectSession {
  }
  /** Inputs must be from the authenticated queue, never from arbitrary UI or model JSON. */
  static Request parse(String installation,String request,String lease,String op,long requestExpiry,JSONObject args,long now)throws Exception{
-  require(installation!=null&&installation.matches(INSTALL)&&request!=null&&request.matches("[A-Za-z0-9_-]{1,80}")&&lease!=null&&lease.matches(LEASE)&&now>=0&&requestExpiry>now&&requestExpiry-now<=600);
+  require(installation!=null&&installation.matches(INSTALL)&&request!=null&&request.matches("[A-Za-z0-9_-]{1,80}")&&lease!=null&&lease.matches(LEASE)&&now>=0&&requestExpiry<=MAX_SAFE_INTEGER&&requestExpiry>now&&requestExpiry-now<=600);
   boolean get="asset.fetch".equals(op);require(get||"draft.preview_upload".equals(op));
   if(get)HubLocalCommands.keys(args,"transfer_id","sha256","total_bytes");
   else HubLocalCommands.keys(args,"transfer_id","sha256","total_bytes","project_id","revision");
@@ -41,9 +42,10 @@ final class HubDirectSession {
  static final class Session {
   final Request request;final String token;final long permissionEpoch,moduleEpoch,expiry;
   private Session(Request r,String t,long p,long m,long e){request=r;token=t;permissionEpoch=p;moduleEpoch=m;expiry=e;}
-  JSONObject evidence(String state)throws Exception{return request.binding().put("permission_epoch",permissionEpoch).put("module_epoch",moduleEpoch).put("expires_at",expiry).put("state",state);}
+  JSONObject statusRequest()throws Exception{return request.binding().put("permission_epoch",permissionEpoch).put("module_epoch",moduleEpoch).put("expires_at",expiry);}
+  JSONObject evidence(String state)throws Exception{return statusRequest().put("state",state);}
  }
- private static void same(JSONObject expected,JSONObject actual)throws Exception{
+ static void same(JSONObject expected,JSONObject actual)throws Exception{
   java.util.Iterator<String> it=expected.keys();
   while(it.hasNext()){String k=it.next();Object a=actual.get(k),e=expected.get(k);
    if(e instanceof Number){require((a instanceof Integer||a instanceof Long)&&((Number)a).longValue()==((Number)e).longValue());}

@@ -21,8 +21,9 @@ final class HubDirectUploadJob {
   boolean matches(Binding other){return other!=null&&id.equals(other.id)&&hash.equals(other.hash)&&type.equals(other.type)&&bytes==other.bytes;}
  }
  static final class Receipt{
-  final Binding binding;final boolean stored;
-  Receipt(Binding binding,boolean stored){this.binding=binding;this.stored=stored;}
+  final Binding binding;final boolean stored;final String actualJson;
+  Receipt(Binding binding,boolean stored){this(binding,stored,null);}
+  Receipt(Binding binding,boolean stored,String actualJson){this.binding=binding;this.stored=stored;this.actualJson=actualJson;}
  }
  interface Source{InputStream open()throws Exception;}
  interface Validate{void check(File snapshot,Binding binding,BooleanSupplier permitted)throws Exception;}

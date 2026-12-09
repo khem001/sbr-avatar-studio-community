@@ -13,14 +13,15 @@ final class HubDirectDispatch {
   JSONObject acknowledge(HubDirectSession.Session session,JSONObject actualEvidence)throws Exception;
  }
  private static void check(BooleanSupplier p)throws IOException{HubDirectUploadJob.check(p);}
- static JSONObject run(JSONObject health,JSONObject credential,HubDirectSession.Request request,Control control,HubAssetInbox inbox,HubPreviewContract.Cache previews,File cache,BooleanSupplier permitted)throws Exception{
-  if(request==null||control==null||permitted==null||!HubDirectSession.enabled(health,request.installation))throw new IOException("Direct QA not negotiated");
+ static synchronized JSONObject run(JSONObject health,JSONObject credential,HubDirectSession.Request request,Control control,HubAssetInbox inbox,HubPreviewContract.Cache previews,File cache,HubDirectJournal journal,BooleanSupplier permitted)throws Exception{
+  if(request==null||control==null||journal==null||permitted==null||!HubDirectSession.enabled(health,request.installation))throw new IOException("Direct QA not negotiated");
   HubCredentials.validate(credential);
   if(!request.installation.equals(credential.getString("installation_id")))throw new IOException("Direct installation");
   check(permitted);
   HubDirectSession.Session session=HubDirectSession.negotiate(request,control.negotiate(request.binding()),credential.getLong("expires_at"),System.currentTimeMillis()/1000);
   BooleanSupplier active=()->permitted.getAsBoolean()&&System.currentTimeMillis()/1000<session.expiry;
   check(active);
+  String state=journal.state(session);
   String status=HubDirectSession.status(session,control.status(session),System.currentTimeMillis()/1000);
   if("error".equals(status)||"cancelled".equals(status))throw new IOException("Direct transfer stopped");
   if(HubDirectSession.GET.equals(request.direction)){
@@ -33,21 +34,30 @@ final class HubDirectDispatch {
    // Even a completed server status is not proof that this device still has verified pixels.
    JSONObject ready=inbox.directStatus(request.hash,request.bytes,active,HubCreatorPixels::validateDirectPng);
    if(!request.hash.equals(ready.getString("sha256"))||ready.getInt("total_bytes")!=request.bytes||ready.getInt("next_offset")!=request.bytes||!ready.getBoolean("ready"))throw new IOException("Direct inbox not ready");
+   journal.verifiedDownload(session);
   }else{
-   // This bridge never silently re-uploads a body after server storage or process restart.
-   if("completed".equals(status)||"server_stored".equals(status))throw new IOException("Direct upload needs durable receipt reconciliation");
-   if(!"prepared".equals(status))throw new IOException("Direct upload requires explicit recovery");
-   if(previews==null||cache==null)throw new IOException("Direct preview source missing");
-   byte[] bytes=previews.directPng(request.project,request.revision,request.hash,System.currentTimeMillis()/1000,active);
-   if(bytes.length!=request.bytes)throw new IOException("Direct preview size mismatch");
-   HubDirectUploadJob.Binding b=new HubDirectUploadJob.Binding(request.id,request.hash,HubDirectUploadJob.PNG,request.bytes);
-   HubDirectUploadHttpTransport transport=new HubDirectUploadHttpTransport(credential,HubDirectUploadHttpTransport.PROTOCOL,session.token,session.expiry,b);
-   HubDirectUploadJob.run(cache,b,()->new ByteArrayInputStream(bytes),HubDirectUploadSource::validate,transport,null,active);
+   boolean verified="verified".equals(state)||"acknowledged".equals(state);
+   if(verified){
+    if(!"server_stored".equals(status)&&!"completed".equals(status))throw new IOException("Direct upload server state conflict");
+   }else{
+    if(!"absent".equals(state)||!"prepared".equals(status))throw new IOException("Direct upload needs explicit receipt reconciliation; no body replay");
+    if(previews==null||cache==null)throw new IOException("Direct preview source missing");
+    byte[] bytes=previews.directPng(request.project,request.revision,request.hash,System.currentTimeMillis()/1000,active);
+    if(bytes.length!=request.bytes)throw new IOException("Direct preview size mismatch");
+    HubDirectUploadJob.Binding b=new HubDirectUploadJob.Binding(request.id,request.hash,HubDirectUploadJob.PNG,request.bytes);
+    HubDirectUploadHttpTransport transport=new HubDirectUploadHttpTransport(credential,HubDirectUploadHttpTransport.PROTOCOL,session.token,session.expiry,b);
+    // Record intent before any possible network PUT, even if preparation later fails.
+    journal.beginUpload(session);
+    HubDirectUploadJob.Receipt receipt=HubDirectUploadJob.run(cache,b,()->new ByteArrayInputStream(bytes),HubDirectUploadSource::validate,transport,null,active);
+    if(receipt.actualJson==null)throw new IOException("Missing actual PUT receipt");
+    journal.verifiedUpload(session,HubDirectSession.bounded(receipt.actualJson));
+   }
   }
   check(active);
   JSONObject evidence=HubDirectSession.nativeAck(session,true,System.currentTimeMillis()/1000);
   JSONObject ack=control.acknowledge(session,evidence);check(active);
   if(!"completed".equals(HubDirectSession.status(session,ack,System.currentTimeMillis()/1000)))throw new IOException("Direct native ACK not committed");
+  journal.acknowledged(session);
   return evidence;
  }
 }

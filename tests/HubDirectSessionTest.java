@@ -37,6 +37,9 @@ public final class HubDirectSessionTest{
   JSONObject upload=new JSONObject(args.toString()).put("project_id","12345678-1234-1234-1234-123456789abc").put("revision",1);
   HubDirectSession.Request u=HubDirectSession.parse("install","req",lease,"draft.preview_upload",1100,upload,now);
   ok(u.revision==1&&u.direction.equals(HubDirectSession.PUT));
+  reject(()->HubDirectSession.parse("install","req",lease,"draft.preview_upload",1100,new JSONObject(upload.toString()).put("revision",9007199254740992L),now));
+  reject(()->HubDirectSession.negotiate(r,new JSONObject(response.toString()).put("module_epoch",9007199254740992L),1090,now));
+  ok(s.statusRequest().length()==15&&r.binding().length()==12&&ack.length()==17);
   reject(()->HubDirectSession.parse("install","req",lease,"draft.preview_upload",1100,new JSONObject(upload.toString()).put("path","/data/test"),now));
   JSONObject receipt=new JSONObject().put("protocol","sbr-avatar-direct-upload/1").put("transfer_id",u.id).put("sha256",hash).put("content_type","image/png").put("total_bytes",118).put("stored",true);
   ok(HubDirectSession.uploadReceipt(u,receipt).getBoolean("stored"));

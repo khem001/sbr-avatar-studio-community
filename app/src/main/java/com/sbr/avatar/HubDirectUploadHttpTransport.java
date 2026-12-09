@@ -47,7 +47,7 @@ final class HubDirectUploadHttpTransport implements HubDirectUploadJob.Transport
    if(receipt.length()!=6||!PROTOCOL.equals(receipt.getString("protocol"))||!Boolean.TRUE.equals(receipt.get("stored")))throw new IOException("Upload receipt contract");
    HubDirectUploadJob.Binding acknowledged=new HubDirectUploadJob.Binding(receipt.getString("transfer_id"),receipt.getString("sha256"),receipt.getString("content_type"),receipt.getLong("total_bytes"));
    if(!binding.matches(acknowledged))throw new IOException("Upload receipt mismatch");
-   HubDirectUploadJob.check(active);return new HubDirectUploadJob.Receipt(acknowledged,true);
+   HubDirectUploadJob.check(active);return new HubDirectUploadJob.Receipt(acknowledged,true,receipt.toString());
   }finally{c.disconnect();}
  }
 }
