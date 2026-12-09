@@ -1,0 +1,51 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.function.BooleanSupplier;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONObject;
+
+/** Proposed PUT contract only. No queue registration, negotiation or capability advertisement. */
+final class HubDirectUploadHttpTransport implements HubDirectUploadJob.Transport {
+ static final String PROTOCOL="sbr-avatar-direct-upload/1";
+ private final JSONObject credential;
+ private final String session;private final long expiry;
+ private final HubDirectUploadJob.Binding expected;
+ HubDirectUploadHttpTransport(JSONObject credentials,String capability,String session,long expiry,HubDirectUploadJob.Binding expected)throws Exception{
+  HubCredentials.validate(credentials);long now=System.currentTimeMillis()/1000;
+  if(!PROTOCOL.equals(capability)||!HubBootstrap.token(session)||expiry<=now||expiry-now>HubLocalCommands.MAX_TTL||expected==null)throw new IOException("Upload not negotiated");
+  this.credential=new JSONObject(credentials.toString());this.session=session;this.expiry=Math.min(expiry,this.credential.getLong("expires_at"));this.expected=expected;
+ }
+ @Override public HubDirectUploadJob.Receipt send(HubDirectUploadJob.Binding binding,HubDirectUploadJob.Body body,BooleanSupplier permitted)throws Exception{
+  BooleanSupplier active=()->permitted.getAsBoolean()&&System.currentTimeMillis()/1000<expiry;
+  HubDirectUploadJob.check(active);HubCredentials.validate(credential);
+  if(!expected.matches(binding))throw new IOException("Upload not negotiated");
+  HttpsURLConnection c=(HttpsURLConnection)new URL(HubBootstrap.ORIGIN+"/api/connect/avatar/transfers/"+binding.id+"/content").openConnection();
+  try{
+   c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(12000);c.setReadTimeout(15000);c.setRequestMethod("PUT");c.setDoOutput(true);c.setFixedLengthStreamingMode(binding.bytes);
+   c.setRequestProperty("Content-Type",binding.type);c.setRequestProperty("Accept","application/json");c.setRequestProperty("Accept-Encoding","identity");
+   c.setRequestProperty("OAI-Sites-Authorization","Bearer "+credential.getString("service_token"));c.setRequestProperty("Authorization","Bearer "+credential.getString("installation_token"));
+   c.setRequestProperty(HubDirectHttpTransport.SESSION_HEADER,session);c.setRequestProperty("X-SBR-Content-SHA256",binding.hash);
+   HubDirectUploadJob.check(active);try(OutputStream out=c.getOutputStream()){body.writeTo(new FilterOutputStream(out){
+    @Override public void write(byte[] b,int off,int len)throws IOException{HubDirectUploadJob.check(active);out.write(b,off,len);HubDirectUploadJob.check(active);}
+   });}
+   HubDirectUploadJob.check(active);int status=c.getResponseCode();HubDirectUploadJob.check(active);
+   if(status!=200&&status!=201)throw new IOException("Upload HTTP "+status);
+   Map<String,List<String>> headers=c.getHeaderFields();HubDirectHeaders.requireNoTransferEncoding(headers);
+   String type=HubDirectHeaders.single(headers,"Content-Type"),encoding=HubDirectHeaders.single(headers,"Content-Encoding"),length=HubDirectHeaders.single(headers,"Content-Length");
+   if(type==null||!type.matches("(?i)application/json(?:;\\s*charset=utf-8)?")||encoding!=null&&!"identity".equalsIgnoreCase(encoding)||length==null||!length.matches("[1-9][0-9]{0,3}"))throw new IOException("Upload receipt headers");
+   int size=Integer.parseInt(length);if(size>4096)throw new IOException("Upload receipt size");byte[] bytes=new byte[size];
+   try(InputStream in=c.getInputStream()){
+    int pos=0;while(pos<size){HubDirectUploadJob.check(active);int n=in.read(bytes,pos,size-pos);if(n<=0)throw new EOFException("Upload receipt truncated");pos+=n;}
+    HubDirectUploadJob.check(active);if(in.read()!=-1)throw new IOException("Upload receipt length");
+   }
+   JSONObject receipt=new JSONObject(TextureArchive.text(bytes));
+   if(receipt.length()!=6||!PROTOCOL.equals(receipt.getString("protocol"))||!Boolean.TRUE.equals(receipt.get("stored")))throw new IOException("Upload receipt contract");
+   HubDirectUploadJob.Binding acknowledged=new HubDirectUploadJob.Binding(receipt.getString("transfer_id"),receipt.getString("sha256"),receipt.getString("content_type"),receipt.getLong("total_bytes"));
+   if(!binding.matches(acknowledged))throw new IOException("Upload receipt mismatch");
+   HubDirectUploadJob.check(active);return new HubDirectUploadJob.Receipt(acknowledged,true);
+  }finally{c.disconnect();}
+ }
+}

@@ -26,6 +26,7 @@ final class LargeRuntimeRenderer {
   release(view);
   if(!MeshRevision.validHash(expectedHash)||!allowed(c,1))throw new IOException("V2 runtime resources or rights");
   Session s=new Session(c.getApplicationContext(),view);synchronized(LargeRuntimeRenderer.class){if(SESSIONS.size()>=4)throw new IOException("V2 renderer session limit");SESSIONS.put(view,s);}
+  DiagnosticLog.get(c).event(DiagnosticLog.Event.V2_RUNTIME_LOAD,DiagnosticLog.Outcome.START);
   try{
    s.future=WORK.submit(()->{
     RendererTexturePage page=null;String html=null;boolean ok=false;
@@ -39,11 +40,11 @@ final class LargeRuntimeRenderer {
     final RendererTexturePage prepared=page;final String content=html;final boolean success=ok;
     MAIN.post(()->{
      if(!s.live.get()||session(view)!=s){if(prepared!=null)prepared.close();return;}
-     if(!success){if(prepared!=null)prepared.close();s.fail();return;}
+     if(!success){if(prepared!=null)prepared.close();DiagnosticLog.get(s.context).event(DiagnosticLog.Event.V2_RUNTIME_LOAD,DiagnosticLog.Outcome.ERROR);s.fail();return;}
      s.page=prepared;try{
       // Existing options still control pose, frame, stream and physics.
       RendererHost.load(view,"https://sbr.invalid/creator-pack-runtime?view=1&splitTextures=1&atlas=0"+options,content);
-      MAIN.postDelayed(s.watch,5000);
+      DiagnosticLog.get(s.context).event(DiagnosticLog.Event.V2_RUNTIME_LOAD,DiagnosticLog.Outcome.OK);MAIN.postDelayed(s.watch,5000);
      }catch(RuntimeException|OutOfMemoryError e){s.fail();}
     });
    });
@@ -64,7 +65,7 @@ final class LargeRuntimeRenderer {
   final Context context;final WebView view;final AtomicBoolean live=new AtomicBoolean(true);
   volatile RendererTexturePage page;volatile boolean failed;Future<?> future;
   Session(Context c,WebView v){context=c;view=v;}
-  final Runnable watch=new Runnable(){public void run(){if(!live.get()||failed||page==null)return;if(!allowed(context,page.pixels)){fail();return;}MAIN.postDelayed(this,5000);}};
+  final Runnable watch=new Runnable(){public void run(){if(!live.get()||failed||page==null)return;if(!allowed(context,page.pixels)){DiagnosticLog.get(context).event(DiagnosticLog.Event.V2_RUNTIME_RESOURCE_STOP,DiagnosticLog.Outcome.CANCELLED);fail();return;}MAIN.postDelayed(this,5000);}};
   void drop(){RendererTexturePage old=page;page=null;if(old!=null)old.close();}
   void fail(){
    if(!live.get()||failed)return;failed=true;MAIN.removeCallbacks(watch);drop();

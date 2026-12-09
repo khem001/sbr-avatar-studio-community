@@ -10,6 +10,8 @@ final class HubDirectTransferJob {
  static final int MAX_FILES=8, MAX_GETS_PER_FILE=4, MAX_GETS_PER_BATCH=32;
  static final long MAX_BATCH_BYTES=16L*1024*1024;
  private static final AtomicBoolean ACTIVE=new AtomicBoolean();
+ static boolean acquire(){return ACTIVE.compareAndSet(false,true);}
+ static void release(){ACTIVE.set(false);}
  static final class Asset {
   final String transferId,hash;final int bytes;
   Asset(String id,String hash,int bytes)throws IOException{
@@ -44,7 +46,7 @@ final class HubDirectTransferJob {
    Integer old=hashes.putIfAbsent(a.hash,a.bytes);if(old!=null&&old!=a.bytes)throw new IOException("Hash size conflict");
    if(old==null){total+=a.bytes;if(total>MAX_BATCH_BYTES)throw new IOException("Direct byte budget");}
   }
-  check(permitted);if(!ACTIVE.compareAndSet(false,true))throw new IOException("Direct transfer busy");
+  check(permitted);if(!acquire())throw new IOException("Direct transfer busy");
   try{
    int finished=0,reused=0,gets=0;long requested=0;
    for(Asset a:list){
@@ -63,6 +65,6 @@ final class HubDirectTransferJob {
     finished++;if(progress!=null)progress.update(finished,list.size(),gets,requested);
    }
    check(permitted);return new Result(finished,reused,gets,requested);
-  }finally{ACTIVE.set(false);}
+  }finally{release();}
  }
 }
