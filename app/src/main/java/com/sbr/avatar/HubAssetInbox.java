@@ -31,8 +31,21 @@ final class HubAssetInbox {
  JSONObject append(String hash,int total,int offset,String encoded,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
   check(permitted);if(total<1||total>MAX_BYTES||offset<0||offset>=total||encoded==null||encoded.length()>((CHUNK+2)/3)*4)throw new IOException("Chunk bounds");
   byte[] bytes=Base64.getDecoder().decode(encoded);if(bytes.length<1||bytes.length>CHUNK||offset+bytes.length>total||!encoded.equals(Base64.getEncoder().encodeToString(bytes)))throw new IOException("Chunk encoding");
+  return appendBytes(hash,total,offset,bytes,permitted,null);
+ }}
+ /** Candidate local raw-byte ingestion; not a queue operation or network endpoint.
+  * Caller must authenticate and validate the complete HTTP response before supplying bytes.
+  * Decoder is mandatory for direct ingress; caller must supply the native PNG decoder.
+  */
+ interface PngDecoder {void validate(byte[] png)throws Exception;}
+ JSONObject acceptDirectRange(String hash,int total,int offset,byte[] bytes,BooleanSupplier permitted,PngDecoder decoder)throws Exception{synchronized(LOCK){
+  check(permitted);
+  if(decoder==null||total<1||total>MAX_BYTES||offset<0||offset>=total||bytes==null||bytes.length<1||bytes.length>total-offset)throw new IOException("Direct range bounds");
+  return appendBytes(hash,total,offset,bytes,permitted,decoder);
+ }}
+ private JSONObject appendBytes(String hash,int total,int offset,byte[] bytes,BooleanSupplier permitted,PngDecoder decoder)throws Exception{
   File dest=file(hash,".png"),stage=file(hash,".part");
-  if(ready(dest,hash,total))return progress(hash,total,total,true);
+  if(ready(dest,hash,total)){if(decoder!=null)decoder.validate(read(dest));check(permitted);return progress(hash,total,total,true);}
   // Expire abandoned transfers; never evict finished assets silently.
   File[] parts=root.listFiles((dir,n)->n.endsWith(".part"));if(parts!=null)for(File old:parts)if(System.currentTimeMillis()-old.lastModified()>86400000L)Files.deleteIfExists(old.toPath());
   File[] files=root.listFiles((dir,n)->n.endsWith(".png")||n.endsWith(".part"));
@@ -49,12 +62,12 @@ final class HubAssetInbox {
   int current=(int)stage.length();
   if(current==total){
    byte[] data=read(stage);
-   try{if(!MeshRevision.hash(new ByteArrayInputStream(data)).equals(hash))throw new IOException("Asset hash mismatch");PngLayer.inspect(data);}catch(Exception e){Files.deleteIfExists(stage.toPath());throw e;}
+   try{if(!MeshRevision.hash(new ByteArrayInputStream(data)).equals(hash))throw new IOException("Asset hash mismatch");PngLayer.inspect(data);if(decoder!=null)decoder.validate(data);}catch(Exception e){Files.deleteIfExists(stage.toPath());throw e;}
    check(permitted);Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);
    return progress(hash,total,total,true);
   }
   return progress(hash,total,current,false);
- }}
+ }
  private static long used(File parent)throws IOException{
   long total=0;File[] dirs=parent.listFiles();if(dirs==null)return 0;for(File dir:dirs)if(dir.isDirectory()&&MeshRevision.validHash(dir.getName())&&dir.getCanonicalFile().getParentFile().equals(parent.getCanonicalFile())){File[] files=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)"));if(files!=null)for(File f:files)if(f.isFile())total+=f.length();}return total;
  }

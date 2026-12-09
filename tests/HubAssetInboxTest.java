@@ -13,6 +13,22 @@ public final class HubAssetInboxTest{
   HubAssetInbox other=new HubAssetInbox(root,"other-device");check(!other.status(hash,png.length).getBoolean("ready"));
   String bad="0".repeat(64);rejected=false;try{box.append(bad,png.length,1,Base64.getEncoder().encodeToString(new byte[]{1}),()->true);}catch(Exception e){rejected=true;}check(rejected);
   check(box.release(hash,()->true).getBoolean("removed"));check(!box.status(hash,png.length).getBoolean("ready"));check(!box.release(hash,()->true).getBoolean("removed"));
+  // Raw direct ingestion candidate: use only already validated response bytes.
+  // The decoder callback below is a test double, not Android BitmapFactory QA.
+  int half=png.length/2;int[] decoded={0};
+  HubAssetInbox.PngDecoder decoder=bytes->{check(Arrays.equals(bytes,png));decoded[0]++;};
+  check(box.acceptDirectRange(hash,png.length,0,Arrays.copyOfRange(png,0,half),()->true,decoder).getInt("next_offset")==half);
+  check(decoded[0]==0&&!box.status(hash,png.length).getBoolean("ready"));
+  rejected=false;try{box.acceptDirectRange(hash,png.length,half+1,new byte[]{1},()->true,decoder);}catch(IOException e){rejected=true;}check(rejected);
+  rejected=false;try{box.acceptDirectRange(hash,png.length,half,Arrays.copyOfRange(png,half,png.length),()->false,decoder);}catch(IOException e){rejected=true;}check(rejected);
+  check(box.status(hash,png.length).getInt("next_offset")==half);
+  check(box.acceptDirectRange(hash,png.length,half,Arrays.copyOfRange(png,half,png.length),()->true,decoder).getBoolean("ready"));
+  check(decoded[0]==1);
+  check(box.acceptDirectRange(hash,png.length,0,png,()->true,decoder).getBoolean("ready")&&decoded[0]==2);
+  box.release(hash,()->true);
+  rejected=false;try{box.acceptDirectRange(hash,png.length,0,png,()->true,bytes->{throw new IOException("decode rejected");});}catch(IOException e){rejected=true;}
+  check(rejected&&!box.status(hash,png.length).getBoolean("ready"));
+  rejected=false;try{box.acceptDirectRange(hash,png.length,0,png,()->true,null);}catch(IOException e){rejected=true;}check(rejected);
   HubAssetInbox.clearAll(root);
   try(java.util.stream.Stream<Path> paths=Files.walk(root.toPath())){for(Path p:paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(p);}
   System.out.println("Bounded asset inbox: PNG integrity, chunk retry, installation isolation, permissions");
