@@ -1,2 +1,4 @@
 # C10 V2 numerical Mesh / Rig tools
 Reuse RigKeyforms, MeshPrecision, MeshRefinement, MeshTopology, KeyformSheet in V2 editor: indexed conversion, triangle centroid insert, interior vertex removal, UV edit, single-axis keyform offset and existing fold inspector. All edits operate on a temporary geometry object; final editGeometry validates version, limits, order, ID, texture identity and locked layers. No raw PNG conversion. Index-based numeric dialogs, not full graphical touch mesh tools. Existing preview remains neutral; no pose audition yet. New test added to CI, not executed here. No new storage, network, Site, billing or permissions.
+
+Validation gate: enable the existing Community Android CI on the exact development branch, retaining the public repository ID guard, read-only permissions and manual-dispatch-only APK step. Push runs tests and lint, not APK assembly. Results must be obtained from actual Actions runs before claiming pass.

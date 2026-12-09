@@ -1,7 +1,7 @@
 name: Community Android CI
 on:
   push:
-    branches: [main]
+    branches: [main, fix/connect-diagnostics-trace]
   workflow_dispatch:
     inputs:
       build_apk:
