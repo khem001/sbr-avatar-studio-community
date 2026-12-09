@@ -36,6 +36,9 @@ final class HubDirectSession {
   else HubLocalCommands.keys(args,"transfer_id","sha256","total_bytes","project_id","revision");
   return new Request(installation,request,lease,str(args,"transfer_id",ID),get?GET:PUT,str(args,"sha256",HASH),(int)integer(args,"total_bytes",1,HubDirectPngResponse.MAX_BYTES),get?null:str(args,"project_id",PROJECT),get?0:integer(args,"revision",1,Long.MAX_VALUE),requestExpiry);
  }
+ static boolean candidateOperation(String op){return "asset.fetch".equals(op)||"draft.preview_upload".equals(op);}
+ static boolean qaAllowed(boolean build,JSONObject health,String installation,String scope){return build&&"avatar.creator".equals(scope)&&enabled(health,installation);}
+ static boolean candidateLease(JSONObject reply){JSONObject r=reply==null?null:reply.optJSONObject("request");return r!=null&&candidateOperation(r.optString("operation"));}
  static boolean enabled(JSONObject health,String installation){
   return health!=null&&HubQueueContract.supported(health,installation)&&HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"))&&PROTOCOL.equals(health.optString("avatar_direct_session_protocol"))&&Boolean.TRUE.equals(health.opt("avatar_direct_qa_enabled"));
  }

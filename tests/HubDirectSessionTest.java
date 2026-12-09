@@ -34,6 +34,14 @@ public final class HubDirectSessionTest{
   JSONObject health=new JSONObject().put("state","active").put("app_id","avatar").put("installation_id","install").put("protocol","sbr-hub/1").put("avatar_queue_protocol","sbr-avatar-queue/1").put("avatar_creator_protocol","sbr-avatar-creator/1");
   ok(!HubDirectSession.enabled(health,"install"));health.put("avatar_direct_session_protocol",HubDirectSession.PROTOCOL).put("avatar_direct_qa_enabled",true);ok(HubDirectSession.enabled(health,"install"));ok(!HubDirectSession.enabled(health,"other"));
   health.put("avatar_direct_qa_enabled","true");ok(!HubDirectSession.enabled(health,"install"));
+  health.put("avatar_direct_qa_enabled",true);
+  ok(HubDirectSession.qaAllowed(true,health,"install","avatar.creator"));
+  ok(!HubDirectSession.qaAllowed(false,health,"install","avatar.creator"));
+  ok(!HubDirectSession.qaAllowed(true,health,"install","avatar.read"));
+  ok(!HubDirectSession.qaAllowed(true,health,"other","avatar.creator"));
+  ok(HubDirectSession.candidateLease(new JSONObject().put("request",new JSONObject().put("operation","asset.fetch"))));
+  ok(!HubDirectSession.candidateLease(new JSONObject().put("request",new JSONObject().put("operation","draft.get"))));
+  ok(!HubDirectSession.candidateLease(new JSONObject()));
   JSONObject upload=new JSONObject(args.toString()).put("project_id","12345678-1234-1234-1234-123456789abc").put("revision",1);
   HubDirectSession.Request u=HubDirectSession.parse("install","req",lease,"draft.preview_upload",1100,upload,now);
   ok(u.revision==1&&u.direction.equals(HubDirectSession.PUT));

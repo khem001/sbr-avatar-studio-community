@@ -18,10 +18,13 @@ public final class HubQueueService extends Service {
  private static volatile HubQueueService active;
  static volatile HubWakePolicy.Delivery delivery=HubWakePolicy.Delivery.OFF;
  static volatile boolean receivedFcm=false;
- static void signal(){HubQueueService service=active;if(service!=null)service.wake();}
+ static void signal(){HubQueueService service=active;if(service!=null){service.manualWake.set(true);service.wake();}}
  static void refreshConnection(){HubQueueService service=active;if(service!=null){service.refreshHealth.set(true);service.wake();}}
  static boolean pushSignal(){HubQueueService service=active;if(service!=null&&running&&!service.stopped){receivedFcm=true;service.wake();return true;}return false;}
  private final java.util.concurrent.atomic.AtomicBoolean refreshHealth=new java.util.concurrent.atomic.AtomicBoolean(false);
+ private final java.util.concurrent.atomic.AtomicBoolean manualWake=new java.util.concurrent.atomic.AtomicBoolean(false);
+ private JSONObject directHealth;
+ private JSONObject heldDirectLease;
  private final LiveCreatorJournal journal=new LiveCreatorJournal();
  private static volatile LiveCreatorJournal visibleJournal=new LiveCreatorJournal();
  static LiveCreatorJournal.Snapshot monitorSnapshot(){return visibleJournal.snapshot();}
@@ -131,7 +134,8 @@ public final class HubQueueService extends Service {
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
-    if(!id.equals(installation)){registeredToken="";previewCache.clear();journal.clear();clearRevision();}
+    if(!id.equals(installation)){registeredToken="";previewCache.clear();journal.clear();clearRevision();heldDirectLease=null;}
+    directHealth=health;
     installation=id;pushSupported=HubWakePolicy.supported(health);creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
    }
    if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported){end("Hub ยังไม่รองรับ Creator scope · ปิดสิทธิ์ Creator เพื่อใช้โหมดอ่าน");return HubWakePolicy.WAIT;}
@@ -159,7 +163,26 @@ public final class HubQueueService extends Service {
    if(!idle())return 15;
    stage=HubQueueContract.CREATOR.equals(scope)?DiagnosticLog.Event.HUB_QUEUE_CREATOR_SCOPE:DiagnosticLog.Event.HUB_QUEUE_READ_SCOPE;
    diag(stage,DiagnosticLog.Outcome.START);
-   HubQueueContract.Lease lease=HubQueueContract.lease(HubTransport.poll(credential,scope),id,System.currentTimeMillis()/1000,scope);
+   boolean qa=HubDirectSession.qaAllowed(BuildConfig.DIRECT_QA_ENABLED,directHealth,id,scope);
+   boolean manual=manualWake.getAndSet(false);
+   // QA-only: no FCM/automatic drain can resume a binary transfer or consume a QA lease.
+   if(qa&&!manual){update("Direct QA · กดรับคำสั่งด้วยตนเองเพื่อทดสอบ");return HubWakePolicy.WAIT;}
+   if(!qa)heldDirectLease=null;
+   if(qa&&heldDirectLease!=null&&heldDirectLease.getJSONObject("request").getLong("expires_at")<=System.currentTimeMillis()/1000){heldDirectLease=null;update("Direct QA · คำสั่งหมดอายุ · ต้องตรวจสถานะฝั่ง Hub");return HubWakePolicy.WAIT;}
+   JSONObject reply=qa&&heldDirectLease!=null?heldDirectLease:HubTransport.poll(credential,scope);
+   if(HubDirectSession.candidateLease(reply)){
+    if(!qa){update("Direct Transfer ยังไม่เปิดใน APK / Hub นี้");return HubWakePolicy.WAIT;}
+    if(!permitted()||!idle()||!credentials.creatorGranted())return HubWakePolicy.WAIT;
+    heldDirectLease=reply;long ticket=journal.begin(reply.getJSONObject("request").getString("operation"),System.currentTimeMillis());
+    journal.running(ticket,false,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.START);
+    try{
+     HubDirectQaEntry.run(this,directHealth,credential,reply,previewCache,()->permitted()&&credentials.creatorGranted()&&idle());
+     journal.local(ticket,true,System.currentTimeMillis());journal.acknowledged(ticket,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OK);
+     heldDirectLease=null;update("Direct QA · ยืนยัน Native ACK แล้ว · ไม่ปิดคิว Legacy");
+    }catch(Exception|OutOfMemoryError e){journal.local(ticket,false,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.ERROR);update("Direct QA · หยุดตรวจสอบ Lease/Receipt · ไม่ส่ง PUT ซ้ำ");}
+    return HubWakePolicy.WAIT;
+   }
+   HubQueueContract.Lease lease=HubQueueContract.lease(reply,id,System.currentTimeMillis()/1000,scope);
    if(!permitted())return HubWakePolicy.WAIT;
    if(lease==null){
     diag(DiagnosticLog.Event.HUB_QUEUE_EMPTY,DiagnosticLog.Outcome.OK);
@@ -217,7 +240,7 @@ public final class HubQueueService extends Service {
    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");
    diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
-   failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Drain only until the queue is empty.
+   failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return qa?HubWakePolicy.WAIT:2; // QA requires explicit wake; live legacy drains normally.
   }catch(Exception e){
    if(stopped)return HubWakePolicy.WAIT;
    DiagnosticLog.get(this).hubError(stage,e);
