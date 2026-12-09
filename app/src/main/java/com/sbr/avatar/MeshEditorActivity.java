@@ -20,7 +20,7 @@ public final class MeshEditorActivity extends Activity {
  private final ArrayList<Bitmap> textures=new ArrayList<>();
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
- private LinearLayout workspaceBody,inspector,sectionHost,keyformControls,layerPane;private ListView layerList;private TextView layerCount;private WorkspacePanels workspacePanels;private final ArrayList<Integer> layerRows=new ArrayList<>();private ArrayAdapter<String> layerAdapter;
+ private LinearLayout workspaceBody,inspector,sectionHost,keyformControls,layerPane;private ListView layerList;private TextView layerCount;private EditText layerSearchInline;private Button focusButton;private WorkspacePanels workspacePanels;private final ArrayList<Integer> layerRows=new ArrayList<>();private ArrayAdapter<String> layerAdapter;
  private ScrollView toolsScroll;private HorizontalScrollView tabsScroll;
  private Stage stage;private TextView status;private Spinner param,endpoint;private String endpointAxis="";
  private EditorWorkspace.Tab activeTab=EditorWorkspace.Tab.LAYERS;
@@ -54,15 +54,17 @@ public final class MeshEditorActivity extends Activity {
   workspaceBody=new LinearLayout(this);root.addView(workspaceBody,new LinearLayout.LayoutParams(-1,0,1));
   layerPane=new LinearLayout(this);layerPane.setOrientation(LinearLayout.VERTICAL);layerPane.setPadding(dp(8),dp(8),dp(8),dp(8));StudioStyle.panel(layerPane);workspaceBody.addView(layerPane);
   layerCount=label("Layers");layerCount.setTypeface(Typeface.DEFAULT,Typeface.BOLD);layerPane.addView(layerCount);
+  layerSearchInline=new EditText(this);layerSearchInline.setSingleLine(true);layerSearchInline.setTextSize(14);layerSearchInline.setHint("ค้นหาชื่อ / กลุ่ม / ID");layerSearchInline.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});layerPane.addView(layerSearchInline);
   layerList=new ListView(this);layerList.setDividerHeight(dp(1));layerList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
   layerAdapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_activated_1,new ArrayList<String>());layerList.setAdapter(layerAdapter);layerPane.addView(layerList,new LinearLayout.LayoutParams(-1,0,1));
   layerList.setOnItemClickListener((p,v,pos,id)->{if(busy||closed||pos>=layerRows.size())return;int next=layerRows.get(pos);if(next>=0&&next<layers.size()&&next!=selected){stage.cancelDrag();selected=next;rebuild();}});
-  layerList.setOnItemLongClickListener((parent,row,pos,id)->{if(busy||closed||pos>=layerRows.size())return false;int from=layerRows.get(pos);if(from<0||from>=layers.size()||!editable(layers.get(from)))return true;return row.startDragAndDrop(ClipData.newPlainText("SBR layer",""),new View.DragShadowBuilder(row),layers.get(from),0);});
+  layerList.setOnItemLongClickListener((parent,row,pos,id)->{if(busy||closed||pos>=layerRows.size()||!layerSearchInline.getText().toString().trim().isEmpty())return false;int from=layerRows.get(pos);if(from<0||from>=layers.size()||!editable(layers.get(from)))return true;return row.startDragAndDrop(ClipData.newPlainText("SBR layer",""),new View.DragShadowBuilder(row),layers.get(from),0);});
   layerList.setOnDragListener((view,event)->{if(!(event.getLocalState() instanceof JSONObject))return false;switch(event.getAction()){
-   case DragEvent.ACTION_DRAG_STARTED:return !busy&&!closed;
-   case DragEvent.ACTION_DROP:int row=layerList.pointToPosition((int)event.getX(),(int)event.getY());if(!busy&&!closed&&row>=0&&row<layerRows.size()){int from=layers.indexOf(event.getLocalState());int dest=layerRows.get(row);if(from>=0)moveLayerTo(from,dest);}return true;
+   case DragEvent.ACTION_DRAG_STARTED:return !busy&&!closed&&layerSearchInline.getText().toString().trim().isEmpty();
+   case DragEvent.ACTION_DROP:int row=layerList.pointToPosition((int)event.getX(),(int)event.getY());if(!busy&&!closed&&layerSearchInline.getText().toString().trim().isEmpty()&&row>=0&&row<layerRows.size()){int from=layers.indexOf(event.getLocalState());int dest=layerRows.get(row);if(from>=0)moveLayerTo(from,dest);}return true;
    default:return true;}});
-  layerPane.addView(btn("ค้นหา / จัดการเลเยอร์",this::layerManager));
+  layerSearchInline.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){if(!closed){stage.cancelDrag();refreshLayerPane();}}public void afterTextChanged(android.text.Editable e){}});
+  layerPane.addView(btn("จัดการกลุ่ม / เลเยอร์",this::layerManager));
   stage=new Stage();workspaceBody.addView(stage);
   inspector=new LinearLayout(this);inspector.setOrientation(LinearLayout.VERTICAL);inspector.setPadding(dp(6),dp(4),dp(6),0);inspector.setBackgroundColor(Color.WHITE);workspaceBody.addView(inspector);
   tabsScroll=new HorizontalScrollView(this);tabsScroll.setHorizontalScrollBarEnabled(false);inspector.addView(tabsScroll,new LinearLayout.LayoutParams(-1,-2));
@@ -76,7 +78,7 @@ public final class MeshEditorActivity extends Activity {
   workspacePanels=new WorkspacePanels(this,"model");
   Button workspaceButton=btn("Workspace · แผงเครื่องมือ",()->workspacePanels.show(true,()->{stage.cancelDrag();applyWorkspaceLayout(getResources().getConfiguration());}));
   LinearLayout workspaceBar=new LinearLayout(this);workspaceBar.addView(workspaceButton,new LinearLayout.LayoutParams(0,-2,1));
-  Button focusButton=btn("Canvas",()->{});focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{if(busy)return;stage.cancelDrag();workspacePanels.toggleFocus(()->applyWorkspaceLayout(getResources().getConfiguration()));});workspaceBar.addView(focusButton,new LinearLayout.LayoutParams(-2,-2));
+  focusButton=btn("ขยาย Canvas",()->{});focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{if(busy)return;stage.cancelDrag();workspacePanels.toggleFocus(()->applyWorkspaceLayout(getResources().getConfiguration()));});workspaceBar.addView(focusButton,new LinearLayout.LayoutParams(-2,-2));
   root.addView(workspaceBar,2,new LinearLayout.LayoutParams(-1,-2));
   applyWorkspaceLayout(getResources().getConfiguration());
   LinearLayout bottom=new LinearLayout(this);Button back=btn("กลับ",this::leave);LinearLayout.LayoutParams backSize=new LinearLayout.LayoutParams(0,-2,1);backSize.rightMargin=dp(10);bottom.addView(back,backSize);Button saveModel=btn("บันทึกเป็นโมเดล",this::saveDialog);StudioStyle.button(saveModel,true);bottom.addView(saveModel,new LinearLayout.LayoutParams(0,-2,1));root.addView(bottom);setContentView(root);
@@ -111,6 +113,7 @@ public final class MeshEditorActivity extends Activity {
  }
  private void applyWorkspaceLayout(android.content.res.Configuration c){
   if(workspaceBody!=null)EditorLayoutViews.mesh(c,workspaceBody,layerPane,stage,inspector,workspacePanels);
+  if(focusButton!=null)focusButton.setText(workspacePanels.focused()?"คืนแผง":"ขยาย Canvas");
  }
  @Override public void onConfigurationChanged(android.content.res.Configuration c){
   super.onConfigurationChanged(c);
@@ -132,10 +135,17 @@ public final class MeshEditorActivity extends Activity {
   Button chosen=tabButtons.get(activeTab);if(chosen!=null)tabsScroll.post(()->{if(!closed&&tabButtons.get(activeTab)==chosen)tabsScroll.smoothScrollTo(Math.max(0,chosen.getLeft()-dp(8)),0);});
   if(resetScroll)toolsScroll.scrollTo(0,0);
  }
+ private String textureUsage(){
+  long pixels=0,allocated=0,raw=0;boolean known=true;
+  for(Bitmap b:textures){if(b!=null&&!b.isRecycled()){pixels+=(long)b.getWidth()*b.getHeight();allocated+=b.getAllocationByteCount();}else known=false;}
+  for(JSONObject item:layers){String png=item.optString("png");long size=CreatorTextureUsage.encodedPngBytes(png);if(size<0){known=false;continue;}raw+=size;}
+  return "Texture ใน Draft · "+layers.size()+"/"+MeshLimits.layers(meshVersion)+" ชิ้น\n"+CreatorTextureUsage.modelSummary(pixels,raw,allocated,known&&layers.size()==textures.size());
+ }
  private void refreshLayerPane(){
   layerRows.clear();layerAdapter.setNotifyOnChange(false);layerAdapter.clear();int chosen=-1;
-  for(int i=layers.size()-1;i>=0;i--){if(i==selected)chosen=layerRows.size();layerRows.add(i);layerAdapter.add((i==selected?"✓ ":"")+layerTitle(layers.get(i)));}
-  layerAdapter.notifyDataSetChanged();layerList.clearChoices();if(chosen>=0)layerList.setItemChecked(chosen,true);layerCount.setText("Layers · "+layers.size());
+  String query=layerSearchInline.getText().toString();
+  for(int i=layers.size()-1;i>=0;i--){JSONObject item=layers.get(i);if(!org(item).matches(item.optString("id"),item.optString("kind"),query,null))continue;if(i==selected)chosen=layerRows.size();layerRows.add(i);layerAdapter.add((i==selected?"✓ ":"")+layerTitle(item));}
+  layerAdapter.notifyDataSetChanged();layerList.clearChoices();if(chosen>=0)layerList.setItemChecked(chosen,true);layerCount.setText("Layers · "+layerRows.size()+" / "+layers.size()+(query.trim().isEmpty()?"":" · ปิดค้นหาเพื่อลากเรียง"));
  }
  private void rebuild(){
   String prev=parameter();double end=at();rebuilding=true;stage.cancelDrag();sectionHost.removeAllViews();sections.clear();keyformControls.removeAllViews();updateDraftStatus();
@@ -144,6 +154,7 @@ public final class MeshEditorActivity extends Activity {
   project.addView(btn("บันทึก Rig Draft / เวอร์ชันใหม่",()->saveDraft(false)));project.addView(btn("เปิด Rig Draft / กู้คืน",this::openDrafts));
   project.addView(btn("Autosave · "+(recoveryEnabled?"เปิด":"ปิด"),this::toggleRecovery));
   project.addView(label("Draft บันทึกชิ้นส่วนที่ยังไม่ครบได้ · โมเดลเล่นจริงต้องผ่านตัวตรวจสอบ"));
+  project.addView(label(textureUsage()));
   if(meshVersion<14)project.addView(btn("อัปเกรดสำเนาเป็น Mesh V14 (320 เลเยอร์)",this::upgradeV3));
   parts.addView(label("LAYERS · Import & Order"));
   Button importLayers=btn("เพิ่ม / นำเข้าเลเยอร์",this::importLayerMenu);StudioStyle.button(importLayers,true);parts.addView(importLayers);

@@ -30,7 +30,7 @@ public final class ImageCutoutActivity extends Activity {
  private LinearLayout common;
  private CreatorProjectStore projectStore;private String projectId,projectName;private long projectRevision;
  private TextView projectStatus;private boolean restoring;
- private LinearLayout page,controls,workspace,canvasPane;private ScrollView toolsScroll;private WorkspacePanels workspacePanels;private CutView canvas;private TextView status,layerStatus,featherLabel;
+ private LinearLayout page,controls,workspace,canvasPane;private ScrollView toolsScroll;private WorkspacePanels workspacePanels;private CutView canvas;private TextView status,layerStatus,featherLabel,imageUsage;private Button focusButton;
  private Spinner kind;private CheckBox invert;private SeekBar feather;private Button cancel;private boolean showResult;
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private boolean idle(){if(busy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){status.setText("หยุด Studio หรืองานที่กำลังทำก่อน");return false;}return true;}
@@ -50,7 +50,7 @@ public final class ImageCutoutActivity extends Activity {
   workspacePanels=new WorkspacePanels(this,"image");
   LinearLayout workspaceBar=new LinearLayout(this);workspaceBar.setOrientation(LinearLayout.HORIZONTAL);root.addView(workspaceBar);
   Button workspaceButton=new Button(this);workspaceButton.setText("Workspace · แผงเครื่องมือ");StudioStyle.button(workspaceButton,false);workspaceButton.setOnClickListener(v->{if(idle())workspacePanels.show(false,()->layoutWorkspace(getResources().getConfiguration()));});workspaceBar.addView(workspaceButton,new LinearLayout.LayoutParams(0,-2,1));
-  Button focusButton=new Button(this);focusButton.setText("Canvas");StudioStyle.button(focusButton,false);focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{if(idle()){workspacePanels.toggleFocus(()->layoutWorkspace(getResources().getConfiguration()));}});workspaceBar.addView(focusButton,new LinearLayout.LayoutParams(-2,-2));
+  focusButton=new Button(this);focusButton.setText("ขยาย Canvas");StudioStyle.button(focusButton,false);focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{if(idle()){workspacePanels.toggleFocus(()->layoutWorkspace(getResources().getConfiguration()));}});workspaceBar.addView(focusButton,new LinearLayout.LayoutParams(-2,-2));
   workspace=new LinearLayout(this);root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
   canvasPane=new LinearLayout(this);canvasPane.setOrientation(LinearLayout.VERTICAL);canvasPane.setPadding(dp(4),dp(4),dp(4),dp(4));canvasPane.setBackground(StudioStyle.shape(this,StudioLayout.RAIL,12,0));workspace.addView(canvasPane);
   canvas=new CutView();canvasPane.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));
@@ -62,6 +62,7 @@ public final class ImageCutoutActivity extends Activity {
   toolsScroll=new ScrollView(this);toolsScroll.setFillViewport(true);workspace.addView(toolsScroll);
   page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(12),dp(8),dp(12),dp(12));StudioStyle.panel(page);toolsScroll.addView(page);
   label(page,"เครื่องมือ · Polygon / PNG Mask / เลเยอร์",16).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+  imageUsage=label(page,"ยังไม่มีภาพ · สูงสุด 2048 × 2048",12);
   cancel=new Button(this);cancel.setText("ยกเลิกงาน");StudioStyle.button(cancel,false);cancel.setEnabled(false);cancel.setVisibility(View.GONE);cancel.setOnClickListener(v->{cancelled=true;status.setText("กำลังยกเลิก");});root.addView(cancel);
   common=column(page);
   label(common,"บีบสองนิ้วเพื่อซูม · ลากเพื่อเลื่อนเมื่อซูม · แตะเพื่อเลือกจุด",12);
@@ -109,6 +110,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void layoutWorkspace(android.content.res.Configuration c){
   if(workspace!=null)EditorLayoutViews.image(c,workspace,canvasPane,toolsScroll,workspacePanels);
+  if(focusButton!=null)focusButton.setText(workspacePanels.focused()?"คืนแผง":"ขยาย Canvas");
  }
  @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);if(canvas!=null){canvas.tap=false;canvas.multi=true;canvas.dragging=false;}layoutWorkspace(c);}
  private void updateProjectLabel(){projectStatus.setText(projectId==null?"โปรเจกต์: ยังไม่ได้บันทึก":"โปรเจกต์: "+projectName+" · เวอร์ชันที่เปิด "+projectRevision+" (บันทึกอีกครั้งเพื่อเก็บการเปลี่ยนแปลง)");}
@@ -175,8 +177,16 @@ public final class ImageCutoutActivity extends Activity {
    }finally{if(!published){if(loaded!=null)loaded.recycle();removeWork(next);}}
   });
  }
- private void invalidateResult(){Bitmap previous=result;result=null;mask=null;inpaintResult=false;showResult=false;if(previous!=null)previous.recycle();if(canvas!=null)canvas.invalidate();}
- private void refreshLayers(){StringBuilder s=new StringBuilder();for(String k:AlignedRigSource.ORDER){File f=new File(work,k+".png");if(f.isFile()){if(s.length()>0)s.append(", ");s.append(k);}}layerStatus.setText(s.length()==0?"ยังไม่มีเลเยอร์":"เลเยอร์: "+s);}
+ private void invalidateResult(){Bitmap previous=result;result=null;mask=null;inpaintResult=false;showResult=false;if(previous!=null)previous.recycle();updateImageUsage();if(canvas!=null)canvas.invalidate();}
+ private void updateImageUsage(){
+  if(imageUsage==null)return;
+  if(source==null||source.isRecycled()){imageUsage.setText("ยังไม่มีภาพ · สูงสุด 2048 × 2048");return;}
+  long bytes=0;java.util.Set<Bitmap> seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Bitmap,Boolean>());
+  for(Bitmap b:new Bitmap[]{source,originalSource,result})if(b!=null&&!b.isRecycled()&&seen.add(b))bytes+=b.getAllocationByteCount();
+  if(mask!=null)bytes+=mask.length;if(backgroundMask!=null&&backgroundMask!=mask)bytes+=backgroundMask.length;
+  imageUsage.setText("ภาพ "+source.getWidth()+" × "+source.getHeight()+" · Bitmap/Mask ที่ถืออยู่ "+CreatorTextureUsage.mib(bytes)+" MiB\nไม่รวม RAM ทั้งแอปหรือหน่วยความจำ GPU");
+ }
+ private void refreshLayers(){updateImageUsage();StringBuilder s=new StringBuilder();for(String k:AlignedRigSource.ORDER){File f=new File(work,k+".png");if(f.isFile()){if(s.length()>0)s.append(", ");s.append(k);}}layerStatus.setText(s.length()==0?"ยังไม่มีเลเยอร์":"เลเยอร์: "+s);}
  private void pick(){if(source!=null)new AlertDialog.Builder(this).setTitle("เปลี่ยนภาพต้นฉบับ?").setMessage("จะเริ่มโปรเจกต์ใหม่เมื่อโหลดภาพสำเร็จ · บันทึกงานเดิมก่อนหากต้องการกลับมาทำต่อ").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือก",(d,w)->pickFile()).show();else pickFile();}
  private void pickFile(){startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),PICK);}
  private void check()throws IOException{ImageMaskEngine.check(()->cancelled||closed||Thread.currentThread().isInterrupted());}
@@ -258,7 +268,7 @@ public final class ImageCutoutActivity extends Activity {
    Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);boolean delivered=false,nonempty=false,transparent=false;
    try{int[] row=new int[w];for(int y=0;y<h;y++){check();src.getPixels(row,0,w,0,y,w,1);ImageMaskEngine.applyRow(row,a,y*w,w);for(int px:row){nonempty|=(px>>>24)>0;transparent|=(px>>>24)<255;}out.setPixels(row,0,w,0,y,w,1);}
     if(!nonempty)throw new IOException("ผลลัพธ์ไม่มีพิกเซลที่มองเห็น");check();final boolean hasAlpha=transparent;
-    runOnUiThread(()->{if(closed||cancelled){out.recycle();return;}invalidateResult();result=out;mask=a;showResult=true;canvas.invalidate();});delivered=true;
+    runOnUiThread(()->{if(closed||cancelled){out.recycle();return;}invalidateResult();result=out;mask=a;showResult=true;updateImageUsage();canvas.invalidate();});delivered=true;
     return hasAlpha?mode+" · สร้าง PNG โปร่งใสแล้ว":"ผลลัพธ์ทึบทั้งภาพ · ตรวจภาพและ Mask";
    }finally{if(!delivered)out.recycle();}
  }
