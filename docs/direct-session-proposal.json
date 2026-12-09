@@ -1,0 +1,106 @@
+{
+  "status": "PROPOSED_NOT_LIVE",
+  "base": "sbr-hub-v494-rc1/1",
+  "protocol": "sbr-avatar-direct-session/1",
+  "production_enabled": false,
+  "queue_registered": false,
+  "negotiation_registered": false,
+  "control_http_implemented": false,
+  "gate": {
+    "health": {
+      "avatar_direct_session_protocol": "sbr-avatar-direct-session/1",
+      "avatar_direct_qa_enabled": true
+    },
+    "scope": "avatar.creator",
+    "owner_qa_only": true,
+    "legacy_unchanged": true
+  },
+  "operations": {
+    "asset.fetch": {
+      "direction": "hub_to_android",
+      "args": [
+        "transfer_id",
+        "sha256",
+        "total_bytes"
+      ]
+    },
+    "draft.preview_upload": {
+      "direction": "android_to_hub",
+      "args": [
+        "transfer_id",
+        "sha256",
+        "total_bytes",
+        "project_id",
+        "revision"
+      ]
+    }
+  },
+  "proposed_control_routes": {
+    "negotiate": {
+      "method": "POST",
+      "path": "/api/connect/avatar/transfers/negotiate",
+      "body": "binding",
+      "reply": "binding + session + permission_epoch + module_epoch + expires_at"
+    },
+    "status": {
+      "method": "POST",
+      "path": "/api/connect/avatar/transfers/{transfer_id}/status",
+      "body": "binding + permission_epoch + module_epoch + expires_at",
+      "reply": "same fields + state"
+    },
+    "ack": {
+      "method": "POST",
+      "path": "/api/connect/avatar/transfers/{transfer_id}/ack",
+      "body": "binding + permission_epoch + module_epoch + expires_at + state + source",
+      "reply": "status with state completed"
+    }
+  },
+  "binding_fields": [
+    "protocol",
+    "installation_id",
+    "scope",
+    "request_id",
+    "lease_id",
+    "transfer_id",
+    "direction",
+    "sha256",
+    "total_bytes",
+    "content_type",
+    "project_id",
+    "revision"
+  ],
+  "auth": "dual bearer; status/ack additionally X-SBR-Transfer-Session; no session in command args or logs",
+  "limits": {
+    "png": 2097152,
+    "dimension": 2048,
+    "session_seconds": 600,
+    "one_file_per_installation": true,
+    "zip": false
+  },
+  "states": [
+    "prepared",
+    "stream",
+    "server_stored",
+    "completed",
+    "error",
+    "cancelled"
+  ],
+  "ack": {
+    "source": "android-local",
+    "download": "native_stored after local full verification",
+    "upload": "server_stored_verified after actual PUT receipt",
+    "idempotent": true
+  },
+  "recovery": {
+    "get": "revalidate durable inbox and resume only explicitly authorized; cumulative GET/byte budgets enforced at server",
+    "put": "do not replay on uncertain or already stored; needs durable receipt reconciliation",
+    "epoch": "server validates every negotiation/status/ack/body operation against current grant, lease and epochs",
+    "restart": "not yet wired; no automatic retry"
+  },
+  "notes": [
+    "No production call site, no new registered operation, no Site mutation",
+    "Server owner must implement and agree before QA activation",
+    "Session renewal and rebinding to new leases require explicit server rules, not implemented",
+    "No generic file paths, URL input or remote V2"
+  ]
+}
