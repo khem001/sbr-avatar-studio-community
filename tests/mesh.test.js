@@ -291,3 +291,19 @@ const splitHash="a".repeat(64),splitLayer={texture_sha256:splitHash,texture_widt
 assert.deepEqual(m.textureDescriptor(splitLayer,true),{src:"https://sbr.invalid/__sbr_texture/"+splitHash+".png",size:{w:128,h:256}});
 assert.throws(()=>m.textureDescriptor(splitLayer));
 for(const bad of [{...splitLayer,texture_sha256:"../x"},{...splitLayer,texture_width:4096},{...splitLayer,png:"https://example.com/a.png"},{...splitLayer,texture_height:0}])assert.throws(()=>m.textureDescriptor(bad,true));
+
+// Hash sharing is restricted to native split mode; logical validation is never discounted.
+const duplicateTexture={texture_sha256:"b".repeat(64),texture_width:512,texture_height:512};
+const distinctTexture={...duplicateTexture,texture_sha256:"c".repeat(64)};
+const sharedLayout=m.textureLayout([duplicateTexture,distinctTexture,duplicateTexture],true);
+assert.deepEqual(sharedLayout.indices,[0,1,0]);
+assert.equal(sharedLayout.unique.length,2);
+assert.equal(sharedLayout.logicalPixels,3*512*512);
+assert.equal(sharedLayout.uniquePixels,2*512*512);
+assert.throws(()=>m.textureLayout([duplicateTexture],false));
+assert.throws(()=>m.textureLayout([duplicateTexture,{...duplicateTexture,texture_width:256}],true));
+assert.throws(()=>m.textureLayout([duplicateTexture],true,256));
+assert.throws(()=>m.textureLayout(Array(31).fill(duplicateTexture),true));
+const tinyPng="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
+assert.equal(m.textureLayout([{png:tinyPng},{png:tinyPng}],false).unique.length,2);
+console.log("Split texture deduplication and logical budget checks passed");
