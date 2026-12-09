@@ -15,7 +15,7 @@ final class HubDirectUploadHttpTransport implements HubDirectUploadJob.Transport
  private final HubDirectUploadJob.Binding expected;
  HubDirectUploadHttpTransport(JSONObject credentials,String capability,String session,long expiry,HubDirectUploadJob.Binding expected)throws Exception{
   HubCredentials.validate(credentials);long now=System.currentTimeMillis()/1000;
-  if(!PROTOCOL.equals(capability)||!HubBootstrap.token(session)||expiry<=now||expiry-now>HubLocalCommands.MAX_TTL||expected==null)throw new IOException("Upload not negotiated");
+  if(!PROTOCOL.equals(capability)||!HubBootstrap.token(session)||expiry<=now||expiry-now>HubLocalCommands.MAX_TTL||expected==null||!HubDirectUploadJob.PNG.equals(expected.type))throw new IOException("Upload not negotiated");
   this.credential=new JSONObject(credentials.toString());this.session=session;this.expiry=Math.min(expiry,this.credential.getLong("expires_at"));this.expected=expected;
  }
  @Override public HubDirectUploadJob.Receipt send(HubDirectUploadJob.Binding binding,HubDirectUploadJob.Body body,BooleanSupplier permitted)throws Exception{
@@ -42,6 +42,8 @@ final class HubDirectUploadHttpTransport implements HubDirectUploadJob.Transport
     HubDirectUploadJob.check(active);if(in.read()!=-1)throw new IOException("Upload receipt length");
    }
    JSONObject receipt=new JSONObject(TextureArchive.text(bytes));
+   Object total=receipt.get("total_bytes");if(!(total instanceof Integer)&&!(total instanceof Long))throw new IOException("Upload receipt size type");
+   for(String field:new String[]{"protocol","transfer_id","sha256","content_type"})if(!(receipt.get(field) instanceof String))throw new IOException("Upload receipt field type");
    if(receipt.length()!=6||!PROTOCOL.equals(receipt.getString("protocol"))||!Boolean.TRUE.equals(receipt.get("stored")))throw new IOException("Upload receipt contract");
    HubDirectUploadJob.Binding acknowledged=new HubDirectUploadJob.Binding(receipt.getString("transfer_id"),receipt.getString("sha256"),receipt.getString("content_type"),receipt.getLong("total_bytes"));
    if(!binding.matches(acknowledged))throw new IOException("Upload receipt mismatch");

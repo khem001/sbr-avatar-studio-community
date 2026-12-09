@@ -1,30 +1,99 @@
 package com.sbr.avatar;
-import java.io.IOException;
+
+import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
 import java.util.*;
 import org.json.*;
-/** Bounded in-session successful mutation receipts. Server remains authoritative across restarts. */
+
+/** Private restart-safe mutation intent/receipt ledger. Never execute again after uncertain commit.
+ * Single Android process; server remains authoritative beyond the bounded retention period.
+ */
 final class HubReplayCache {
- static final int MAX=64;
+ static final int MAX=256, MAX_RECEIPT=4096, MAX_RECORD=8192;
+ static final long GRACE=600;
  private static final Set<String> MUTATIONS=new HashSet<>(Arrays.asList("draft.create","draft.create_image","draft.create_asset","draft.patch","draft.restore","draft.publish","asset.release"));
- private final LinkedHashMap<String,Entry> entries=new LinkedHashMap<>();
- private static final class Entry{
-  final String fingerprint,result;final long expires;
-  Entry(String f,String r,long e){fingerprint=f;result=r;expires=e;}
- }
+ private final File root;
+ HubReplayCache(File root){this.root=root;}
  static boolean tracked(String op){return MUTATIONS.contains(op);}
- private static String fingerprint(String scope,HubLocalCommands.Request r)throws Exception{return MeshRevision.hash(scope+"\n"+r.op+"\n"+r.expires+"\n"+r.args.toString());}
- private void prune(long now){entries.entrySet().removeIf(e->e.getValue().expires<=now);}
- synchronized JSONObject find(String installation,String scope,HubLocalCommands.Request r,long now)throws Exception{
-  prune(now);Entry e=entries.get(installation+":"+r.id);if(e==null)return null;
-  if(!e.fingerprint.equals(fingerprint(scope,r)))throw new IOException("Request ID reused");return new JSONObject(e.result);
+ static final class Uncertain extends IOException{Uncertain(){super("Mutation outcome uncertain");}}
+ private static String canonical(Object value)throws Exception{
+  if(value instanceof JSONObject){JSONObject o=(JSONObject)value;ArrayList<String> keys=new ArrayList<>();o.keys().forEachRemaining(keys::add);Collections.sort(keys);StringBuilder s=new StringBuilder("{");for(String k:keys){if(s.length()>1)s.append(',');s.append(JSONObject.quote(k)).append(':').append(canonical(o.get(k)));}return s.append('}').toString();}
+  if(value instanceof JSONArray){JSONArray a=(JSONArray)value;StringBuilder s=new StringBuilder("[");for(int i=0;i<a.length();i++){if(i>0)s.append(',');s.append(canonical(a.get(i)));}return s.append(']').toString();}
+  if(value instanceof String)return JSONObject.quote((String)value);
+  if(value==JSONObject.NULL||value==null)return "null";
+  if(value instanceof Number||value instanceof Boolean)return value.toString();
+  throw new IOException("Unsupported request value");
  }
- synchronized void remember(String installation,String scope,HubLocalCommands.Request r,JSONObject result,long now)throws Exception{
-  if(!tracked(r.op)||r.expires<=now||!"ok".equals(result.optString("status")))return;
-  prune(now);String value=result.toString();if(value.getBytes(StandardCharsets.UTF_8).length>4096)throw new IOException("Mutation receipt budget");
-  String key=installation+":"+r.id,fp=fingerprint(scope,r);Entry old=entries.get(key);if(old!=null&&!old.fingerprint.equals(fp))throw new IOException("Request ID reused");
-  if(old==null&&entries.size()>=MAX)entries.remove(entries.keySet().iterator().next());
-  entries.put(key,new Entry(fp,value,r.expires));
+ private static String fingerprint(String scope,HubLocalCommands.Request r)throws Exception{return MeshRevision.hash(scope+"\n"+r.op+"\n"+r.expires+"\n"+canonical(r.args));}
+ private File path(String installation,HubLocalCommands.Request r)throws Exception{
+  if(installation==null||!installation.matches("[A-Za-z0-9_-]{1,128}")||r==null)throw new IOException("Mutation identity");
+  return new File(root,MeshRevision.hash(installation+"\n"+r.id)+".json");
  }
- synchronized void clear(){entries.clear();}
+ private void prepare()throws IOException{
+  if(!root.exists()&&!root.mkdirs()&&!root.isDirectory())throw new IOException("Mutation storage unavailable");
+  if(!root.isDirectory()||Files.isSymbolicLink(root.toPath()))throw new IOException("Mutation storage unavailable");
+ }
+ private static JSONObject read(File f)throws Exception{
+  if(!Files.isRegularFile(f.toPath(),LinkOption.NOFOLLOW_LINKS)||f.length()<1||f.length()>MAX_RECORD)throw new IOException("Mutation journal invalid");
+  JSONObject j=new JSONObject(new String(Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8));
+  if(!MeshRevision.validHash(j.getString("fingerprint"))||j.getLong("expires")<=0)throw new IOException("Mutation journal invalid");
+  String state=j.getString("state");
+  if("pending".equals(state)){if(j.length()!=3)throw new IOException("Mutation journal invalid");}
+  else if("done".equals(state)){if(j.length()!=4||!(j.get("result") instanceof JSONObject))throw new IOException("Mutation journal invalid");}
+  else throw new IOException("Mutation journal invalid");
+  return j;
+ }
+ private static void write(File target,JSONObject value)throws Exception{
+  byte[] bytes=value.toString().getBytes(StandardCharsets.UTF_8);if(bytes.length>MAX_RECORD)throw new IOException("Mutation journal budget");
+  File tmp=new File(target.getParentFile(),target.getName()+".tmp");
+  if(Files.isSymbolicLink(tmp.toPath()))throw new IOException("Mutation journal path");
+  try{
+   try(FileOutputStream out=new FileOutputStream(tmp)){out.write(bytes);out.getFD().sync();}
+   Files.move(tmp.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+  }finally{Files.deleteIfExists(tmp.toPath());}
+ }
+ private int prune(long now)throws Exception{
+  File[] files=root.listFiles();if(files==null||files.length>MAX*2+8)throw new IOException("Mutation journal capacity");
+  int count=0;
+  for(File file:files){
+   String name=file.getName();
+   if(name.matches("[a-f0-9]{64}\\.json\\.tmp")){
+    if(!Files.isRegularFile(file.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IOException("Mutation journal path");Files.deleteIfExists(file.toPath());continue;
+   }
+   if(!name.matches("[a-f0-9]{64}\\.json"))throw new IOException("Mutation journal path");
+   JSONObject j=read(file);long expires=j.getLong("expires");
+   if(now>=expires&&now-expires>=GRACE){Files.deleteIfExists(file.toPath());continue;}count++;
+  }
+  return count;
+ }
+ /** Return the exact previous successful result or persist an intent before permitting execution.
+  * Pending (including process restart) and conflicts must not execute or fabricate a receipt.
+  */
+ JSONObject begin(String installation,String scope,HubLocalCommands.Request r,long now)throws Exception{
+  if(!tracked(r.op))return null;
+  synchronized(HubReplayCache.class){
+   if(now<0||r.expires<=now||r.expires-now>HubLocalCommands.MAX_TTL)throw new IOException("Mutation expired");
+   prepare();int count=prune(now);File f=path(installation,r);String fp=fingerprint(scope,r);
+   if(f.exists()){
+    JSONObject j=read(f);if(!fp.equals(j.getString("fingerprint")))throw new IOException("Mutation identity conflict");
+    if(!"done".equals(j.getString("state")))throw new Uncertain();
+    JSONObject result=j.getJSONObject("result");validateResult(r,result);return result;
+   }
+   if(count>=MAX)throw new IOException("Mutation journal capacity");
+   write(f,new JSONObject().put("fingerprint",fp).put("expires",r.expires).put("state","pending"));
+   return null;
+  }
+ }
+ private static void validateResult(HubLocalCommands.Request r,JSONObject result)throws Exception{
+  if(result==null||!HubLocalCommands.PROTOCOL.equals(result.optString("protocol"))||!r.id.equals(result.optString("request_id"))||!r.op.equals(result.optString("operation"))||!"android-local".equals(result.optString("source"))||!"ok".equals(result.optString("status"))||!(result.opt("result") instanceof JSONObject)||result.toString().getBytes(StandardCharsets.UTF_8).length>MAX_RECEIPT)throw new IOException("Mutation receipt invalid");
+ }
+ void complete(String installation,String scope,HubLocalCommands.Request r,JSONObject result)throws Exception{
+  if(!tracked(r.op))return;
+  synchronized(HubReplayCache.class){
+   validateResult(r,result);File f=path(installation,r);JSONObject old=read(f);
+   if(!fingerprint(scope,r).equals(old.getString("fingerprint"))||!"pending".equals(old.getString("state")))throw new IOException("Mutation journal conflict");
+   old.put("state","done").put("result",result);write(f,old);
+  }
+ }
 }

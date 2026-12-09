@@ -16,7 +16,7 @@ final class HubDirectHttpTransport implements HubDirectInboxTransfer.Transport {
  static final class Binding {
   final HubDirectTransferJob.Asset asset;final String etag;
   Binding(HubDirectTransferJob.Asset asset,String etag)throws IOException{
-   if(asset==null)throw new IOException("Direct asset binding");this.asset=asset;this.etag=HubDirectHeaders.strongEtag(etag);
+   if(asset==null)throw new IOException("Direct asset binding");this.asset=asset;this.etag=HubDirectHeaders.pngEtag(asset.hash,etag);
   }
  }
  private final Map<String,Binding> bindings;
@@ -25,7 +25,7 @@ final class HubDirectHttpTransport implements HubDirectInboxTransfer.Transport {
  HubDirectHttpTransport(JSONObject credential,String capability,String session,long expiresSeconds,List<Binding> expected)throws Exception{
   HubCredentials.validate(credential);
   long now=System.currentTimeMillis()/1000;
-  if(!PROTOCOL.equals(capability)||!HubBootstrap.token(session)||expiresSeconds<=now||expiresSeconds-now>HubLocalCommands.MAX_TTL||expected==null||expected.isEmpty()||expected.size()>HubDirectTransferJob.MAX_FILES)throw new IOException("Direct session");
+  if(!PROTOCOL.equals(capability)||!HubBootstrap.token(session)||expiresSeconds<=now||expiresSeconds-now>HubLocalCommands.MAX_TTL||expected==null||expected.isEmpty()||expected.size()!=1)throw new IOException("Direct session");
   Map<String,Binding> copy=new HashMap<>();
   for(Binding e:expected){
    if(e==null||copy.putIfAbsent(e.asset.transferId,e)!=null)throw new IOException("Duplicate direct binding");

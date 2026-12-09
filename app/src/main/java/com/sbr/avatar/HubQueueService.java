@@ -70,7 +70,7 @@ public final class HubQueueService extends Service {
  private volatile boolean stopped=false;
  private HubCredentials credentials;
  private final HubPreviewContract.Cache previewCache=new HubPreviewContract.Cache();
- private final HubReplayCache replay=new HubReplayCache();
+ private HubReplayCache replay;
  private boolean negotiated=false,pushSupported=false,creatorSupported=false;
  private String registeredScope="";
  private String installation="",registeredToken="";
@@ -90,7 +90,7 @@ public final class HubQueueService extends Service {
   if(intent==null||"STOP".equals(intent.getAction())){end("Connect ปิดอยู่");return START_NOT_STICKY;}
   if(!HubBootstrap.enabled()){end("Connect ยังไม่ได้ตั้งค่า");return START_NOT_STICKY;}
   if(running||stopped)return START_NOT_STICKY;
-  credentials=new HubCredentials(this);status="กำลังตรวจสิทธิ์และ Hub";delivery=HubWakePolicy.Delivery.CHECKING;receivedFcm=false;
+  credentials=new HubCredentials(this);replay=new HubReplayCache(new File(getNoBackupFilesDir(),"hub-mutation-receipts-v1"));status="กำลังตรวจสิทธิ์และ Hub";delivery=HubWakePolicy.Delivery.CHECKING;receivedFcm=false;
   try{startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}catch(Exception e){end("เริ่ม Connect ไม่สำเร็จ");return START_NOT_STICKY;}
   if(!credentials.readGranted()){end("ยังไม่ได้อนุญาตสิทธิ์อ่าน");return START_NOT_STICKY;}
   visibleJournal=journal;clearRevision();running=true;active=this;diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.START);observeNetwork();wake();return START_NOT_STICKY;
@@ -131,7 +131,7 @@ public final class HubQueueService extends Service {
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
-    if(!id.equals(installation)){registeredToken="";replay.clear();previewCache.clear();journal.clear();clearRevision();}
+    if(!id.equals(installation)){registeredToken="";previewCache.clear();journal.clear();clearRevision();}
     installation=id;pushSupported=HubWakePolicy.supported(health);creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
    }
    if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported){end("Hub ยังไม่รองรับ Creator scope · ปิดสิทธิ์ Creator เพื่อใช้โหมดอ่าน");return HubWakePolicy.WAIT;}
@@ -172,7 +172,7 @@ public final class HubQueueService extends Service {
    long monitorTicket=journal.begin(lease.request.op,System.currentTimeMillis());
    JSONObject result;
    try{
-    result=replay.find(id,scope,lease.request,System.currentTimeMillis()/1000);
+    result=replay.begin(id,scope,lease.request,System.currentTimeMillis()/1000);
     journal.running(monitorTicket,result!=null,System.currentTimeMillis());
     if(result==null){
     CreatorProjectStore images=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
@@ -196,9 +196,12 @@ public final class HubQueueService extends Service {
      public IndexedMesh adaptive(String png,int cap,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.adaptive(png,cap,permit);}
      public String composite(String png,String replacement,float[] points,int feather,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.composite(png,replacement,points,feather,permit);}
     },id,HubQueueContract.CREATOR.equals(scope),()->permitted()&&credentials.creatorGranted()&&idle()&&System.currentTimeMillis()/1000<lease.request.expires);
-    replay.remember(id,scope,lease.request,result,System.currentTimeMillis()/1000);
+    replay.complete(id,scope,lease.request,result);
     }
-   }catch(Exception|OutOfMemoryError e){result=HubQueueContract.failure(lease);}
+   }catch(Exception|OutOfMemoryError e){
+    if(HubReplayCache.tracked(lease.request.op)){diag(DiagnosticLog.Event.HUB_MUTATION_UNCERTAIN,DiagnosticLog.Outcome.ERROR);journal.local(monitorTicket,false,System.currentTimeMillis());update("Connect รอตรวจสอบคำสั่งแก้ไข · ไม่ทำซ้ำหรือส่งผลยืนยันที่ไม่แน่นอน");return HubWakePolicy.WAIT;}
+    result=HubQueueContract.failure(lease);
+   }
    diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,"ok".equals(result.optString("status"))?DiagnosticLog.Outcome.OK:DiagnosticLog.Outcome.ERROR);
    journal.local(monitorTicket,"ok".equals(result.optString("status")),System.currentTimeMillis());
    if(!permitted())return HubWakePolicy.WAIT;
@@ -229,5 +232,5 @@ public final class HubQueueService extends Service {
  }
  private void end(String message){stopped=true;delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
  @Override public void onTimeout(int startId,int fgsType){diag(DiagnosticLog.Event.HUB_FGS_TIMEOUT,DiagnosticLog.Outcome.ERROR);end("Connect ถึงขีดจำกัดเวลาของ Android");}
- @Override public void onDestroy(){diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.CANCELLED);stopped=true;stopObservingNetwork();delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();replay.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.CANCELLED);stopped=true;stopObservingNetwork();delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

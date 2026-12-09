@@ -1,18 +1,39 @@
 package com.sbr.avatar;
 import org.json.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
 public final class HubReplayCacheTest {
- static void check(boolean ok){if(!ok)throw new AssertionError();}
+ static int checks;
+ static void check(boolean ok){if(!ok)throw new AssertionError();checks++;}
+ interface Action{void run()throws Exception;}
+ static void reject(Action a)throws Exception{try{a.run();}catch(IOException e){checks++;return;}throw new AssertionError("Expected rejection");}
  static HubLocalCommands.Request request(String id,String name,long now)throws Exception{return HubLocalCommands.parse(new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id",id).put("operation","draft.create_asset").put("expires_at",now+120).put("args",new JSONObject().put("sha256","a".repeat(64)).put("name",name).put("layer_id","face").put("kind","face")).toString(),now);}
+ static JSONObject receipt(HubLocalCommands.Request r)throws Exception{return new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id",r.id).put("operation",r.op).put("source","android-local").put("status","ok").put("result",new JSONObject().put("revision",1));}
  public static void main(String[] args)throws Exception{
-  HubReplayCache cache=new HubReplayCache();long now=1000;HubLocalCommands.Request r=request("a","QA",now);
-  JSONObject receipt=new JSONObject().put("status","ok").put("result",new JSONObject().put("revision",1));
-  check(cache.find("device","avatar.creator",r,now)==null);
-  cache.remember("device","avatar.creator",r,receipt,now);check(cache.find("device","avatar.creator",r,now+1).getJSONObject("result").getInt("revision")==1);
-  check(cache.find("other","avatar.creator",r,now+1)==null);
-  boolean denied=false;try{cache.find("device","avatar.creator",request("a","Changed",now),now+1);}catch(Exception e){denied=true;}check(denied);
-  check(cache.find("device","avatar.creator",r,now+120)==null);
-  for(int i=0;i<=HubReplayCache.MAX;i++)cache.remember("device","avatar.creator",request("id"+i,"QA",now),receipt,now);
-  check(cache.find("device","avatar.creator",request("id0","QA",now),now)==null);cache.clear();check(cache.find("device","avatar.creator",request("id64","QA",now),now)==null);
-  System.out.println("Bounded replay cache: retry, immutable ID binding, expiry, installation isolation, eviction");
+  File root=Files.createTempDirectory("mutation-ledger").toFile();String scope="avatar.creator";long now=1000;
+  try{
+   HubReplayCache cache=new HubReplayCache(root);HubLocalCommands.Request r=request("a","QA",now);
+   check(cache.begin("device",scope,r,now)==null);
+   reject(()->new HubReplayCache(root).begin("device",scope,r,now+1));
+   reject(()->new HubReplayCache(root).begin("device",scope,request("a","Changed",now),now+1));
+   reject(()->cache.complete("device",scope,r,receipt(r).put("request_id","different")));
+   cache.complete("device",scope,r,receipt(r));
+   check(new HubReplayCache(root).begin("device",scope,r,now+2).getJSONObject("result").getInt("revision")==1);
+   reject(()->cache.begin("device","avatar.read",r,now+2));
+   reject(()->cache.begin("device",scope,request("a","Changed",now),now+2));
+   check(cache.begin("other",scope,r,now+2)==null);
+   reject(()->cache.begin("other",scope,r,now+3));
+   reject(()->cache.begin("device",scope,r,now+120));
+   reject(()->cache.begin("device",scope,request("a","QA",now+121),now+121));
+   HubLocalCommands.Request fresh=request("fresh","QA",now+721);
+   check(cache.begin("device",scope,fresh,now+721)==null);
+   check(root.list().length==1);
+   // Capacity must fail closed, never evict an unresolved or completed live record.
+   for(int i=1;i<HubReplayCache.MAX;i++)check(cache.begin("device",scope,request("id"+i,"QA",now+721),now+721)==null);
+   reject(()->cache.begin("device",scope,request("overflow","QA",now+721),now+721));
+   reject(()->new HubReplayCache(root).begin("device",scope,fresh,now+722));
+   System.out.println("Restart-safe mutation ledger: "+checks+" checks passed");
+  }finally{try(java.util.stream.Stream<Path> paths=Files.walk(root.toPath())){for(Path f:paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(f);}}
  }
 }

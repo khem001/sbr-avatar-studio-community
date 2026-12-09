@@ -18,6 +18,11 @@ public final class HubDirectHeadersTest {
   h.put("invalid",Collections.singletonList(null));reject(()->HubDirectHeaders.single(h,"invalid"));
   ok("\"abc\"".equals(HubDirectHeaders.strongEtag("\"abc\"")));
   reject(()->HubDirectHeaders.strongEtag("W/\"abc\""));reject(()->HubDirectHeaders.strongEtag("\"a\r\nb\""));reject(()->HubDirectHeaders.strongEtag(null));
+  String hash="a".repeat(64);
+  ok(("\""+hash+"\"").equals(HubDirectHeaders.pngEtag(hash,"\""+hash+"\"")));
+  reject(()->HubDirectHeaders.pngEtag(hash,"\"abc\""));
+  reject(()->HubDirectHeaders.pngEtag(hash,"W/\""+hash+"\""));
+  reject(()->HubDirectHeaders.pngEtag("b".repeat(64),"\""+hash+"\""));
   System.out.println("HubDirectHeadersTest: "+checks+" checks passed");
  }
 }

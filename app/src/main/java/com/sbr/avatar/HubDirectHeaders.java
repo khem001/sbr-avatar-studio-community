@@ -20,6 +20,10 @@ final class HubDirectHeaders {
  static void requireNoTransferEncoding(Map<String,List<String>> headers)throws IOException{
   if(single(headers,"Transfer-Encoding")!=null)throw new IOException("Direct ambiguous body framing");
  }
+ static String pngEtag(String hash,String tag)throws IOException{
+  if(hash==null||!hash.matches("[a-f0-9]{64}")||!("\""+hash+"\"").equals(strongEtag(tag)))throw new IOException("Direct ETag does not match PNG hash");
+  return tag;
+ }
  static String strongEtag(String tag)throws IOException{
   if(tag==null||!tag.matches("\"[\\x21\\x23-\\x7e]{1,128}\""))throw new IOException("Direct invalid ETag");
   return tag;
