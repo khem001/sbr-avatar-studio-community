@@ -18,6 +18,17 @@ public final class LargeRigTexturePackTest{
    boolean rejected=false;try{MeshPack.validateDraft(i.geometry);}catch(Exception expected){rejected=true;}ok(rejected);
    JSONObject bad=new JSONObject(i.geometry);bad.getJSONArray("layers").getJSONObject(0).put("x",999);
    rejected=false;try{MeshPack.validateSplitDraft(bad.toString(),h->{});}catch(Exception expected){rejected=true;}ok(rejected);
+   byte[] original=Files.readAllBytes(file.toPath());File copy=dir.resolve("edited.zip").toFile();
+   try{
+    JSONObject edited=new JSONObject(i.geometry);edited.getJSONArray("layers").getJSONObject(0).put("x",12).put("opacity",0.5);
+    LargeRigTexturePack.Info saved=LargeRigTexturePack.rewrite(file,copy,edited.toString(),()->false);
+    ok(new JSONObject(saved.geometry).getJSONArray("layers").getJSONObject(0).getDouble("x")==12);
+    ok(Arrays.equals(original,Files.readAllBytes(file.toPath()))&&saved.uniqueBytes==i.uniqueBytes);
+    ok(LargeRigTexturePack.inspect(copy,()->false).hash.equals(saved.hash));
+    rejected=false;try{LargeRigTexturePack.rewrite(file,file,edited.toString(),()->false);}catch(IOException expected){rejected=true;}ok(rejected);
+    edited.getJSONArray("layers").getJSONObject(0).put("texture_sha256","0".repeat(64));
+    rejected=false;try{LargeRigTexturePack.editGeometry(i,edited.toString());}catch(IOException expected){rejected=true;}ok(rejected);
+   }finally{Files.deleteIfExists(copy.toPath());}
    System.out.println("LargeRigTexturePackTest passed");
   }finally{Files.deleteIfExists(file.toPath());Files.deleteIfExists(dir);}
  }

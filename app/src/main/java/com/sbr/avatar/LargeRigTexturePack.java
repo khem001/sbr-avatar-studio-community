@@ -43,6 +43,50 @@ final class LargeRigTexturePack {
   String clean=MeshPack.validateSplitDraft(header.getJSONObject("model").toString(),hash->{check(stop);budget.reference(hash);});budget.finish();
   check(stop);return new Info(meta,clean,budget);
  }
+ /** Geometry edits may not change identity, order, or the texture references in this milestone. */
+ static String editGeometry(Info original,String proposed)throws Exception{
+  JSONObject before=new JSONObject(original.geometry),after=new JSONObject(MeshPack.validateSplitDraft(proposed,h->{}));
+  JSONArray a=before.getJSONArray("layers"),b=after.getJSONArray("layers");
+  if(before.getInt("version")!=after.getInt("version")||a.length()!=b.length())throw new IOException("Layer structure changed");
+  JSONObject org=new JSONObject(original.meta).optJSONObject("organization");
+  for(int i=0;i<a.length();i++){
+   JSONObject x=a.getJSONObject(i),y=b.getJSONObject(i);String id=x.getString("id");
+   if(!id.equals(y.getString("id"))||!x.getString("texture_sha256").equals(y.getString("texture_sha256")))throw new IOException("Layer identity changed");
+   JSONArray info=org==null?null:org.optJSONArray(id);
+   if(info!=null&&info.optBoolean(3)&&!x.toString().equals(y.toString()))throw new IOException("Layer locked");
+  }
+  return after.toString();
+ }
+ /** Copy to a NEW private file, preserving raw PNG bytes. Never writes the original archive. */
+ static Info rewrite(File source,File destination,String proposed,BooleanSupplier stop)throws Exception{
+  if(source.getCanonicalFile().equals(destination.getCanonicalFile())||destination.exists())throw new IOException("New output required");
+  Info original=inspect(source,stop);String clean=editGeometry(original,proposed);
+  boolean complete=false,created=false;
+  try{
+   if(!destination.createNewFile())throw new IOException("Output exists");created=true;
+   try(ZipFile input=new ZipFile(source);FileOutputStream raw=new FileOutputStream(destination);ZipOutputStream output=new ZipOutputStream(new BufferedOutputStream(raw))){
+    output.setLevel(1);
+    byte[] meta=original.meta.getBytes(java.nio.charset.StandardCharsets.UTF_8),geometry=new JSONObject().put("format",FORMAT).put("model",new JSONObject(clean)).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    if(geometry.length>TextureArchive.MAX_GEOMETRY)throw new IOException("Geometry size");
+    writeEntry(output,TextureArchive.META,meta,stop);writeEntry(output,TextureArchive.GEOMETRY,geometry,stop);
+    Enumeration<? extends ZipEntry> entries=input.entries();
+    while(entries.hasMoreElements()){
+     check(stop);ZipEntry entry=entries.nextElement();String name=entry.getName();
+     if(!name.startsWith("textures/"))continue;
+     byte[] bytes=TextureArchive.read(input,entry,PngLayer.CREATOR_MAX_BYTES,stop);
+     String hash=name.substring(9,73);if(!hash.equals(MeshRevision.hashCreatorTexture(new ByteArrayInputStream(bytes))))throw new IOException("Texture changed");
+     writeEntry(output,name,bytes,stop);
+    }
+    check(stop);output.finish();output.flush();raw.getFD().sync();
+   }
+   Info result=inspect(destination,stop);
+   if(!result.hash.equals(MeshRevision.hash(clean))||!result.meta.equals(original.meta)||result.uniqueBytes!=original.uniqueBytes||result.textures!=original.textures)throw new IOException("Pack verification failed");
+   complete=true;return result;
+  }finally{if(created&&!complete)destination.delete();}
+ }
+ private static void writeEntry(ZipOutputStream out,String name,byte[] data,BooleanSupplier stop)throws IOException{
+  check(stop);out.putNextEntry(new ZipEntry(name));for(int p=0;p<data.length;p+=65536){check(stop);out.write(data,p,Math.min(65536,data.length-p));}out.closeEntry();
+ }
  /** Convert an existing validated small draft to the new portable format, without mutating it. */
  static void writeFromLegacy(File file,String meta,String mesh,BooleanSupplier stop)throws Exception{
   JSONObject model=new JSONObject(MeshPack.validateDraft(mesh));JSONArray layers=model.getJSONArray("layers");Map<String,byte[]> textures=new LinkedHashMap<>();

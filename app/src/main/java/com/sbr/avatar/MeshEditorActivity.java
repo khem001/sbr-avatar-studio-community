@@ -158,7 +158,7 @@ public final class MeshEditorActivity extends Activity {
   project.addView(btn("ส่งออกแพ็ก Texture แยกไฟล์ (.zip)",this::exportTexturePack));
   project.addView(btn("นำเข้าแพ็ก Texture เป็น Draft ใหม่",this::importTexturePack));
   project.addView(btn("ตรวจแพ็ก Texture V2 ขนาดใหญ่",this::inspectLargeTexturePack));
-  project.addView(btn("เปิด Preview แพ็ก V2 (ทดลอง)",()->{if(!busy&&!closed)startActivity(new Intent(this,LargeTexturePreviewActivity.class));}));
+  project.addView(btn("เปิด Editor / Preview V2 (ทดลอง)",()->{if(!busy&&!closed)startActivity(new Intent(this,LargeTexturePreviewActivity.class));}));
   project.addView(btn("ส่งออกสำเนา Texture V2",this::exportLargeTexturePack));
   if(meshVersion<14)project.addView(btn("อัปเกรดสำเนาเป็น Mesh V14 (320 เลเยอร์)",this::upgradeV3));
   parts.addView(label("LAYERS · Import & Order"));
