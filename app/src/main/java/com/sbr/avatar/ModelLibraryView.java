@@ -46,7 +46,7 @@ final class ModelLibraryView extends LinearLayout {
   try{
    for(String id:ModelLibrary.ids(activity)){
     if(Thread.currentThread().isInterrupted()){release(loaded);return;}
-    Item item=new Item();item.id=id;item.label=ModelLibrary.label(id);item.format=ModelLibrary.mesh(id)?"SBR MESH":ModelLibrary.pngt(id)?"PNGTUBER":"SVG";
+    Item item=new Item();item.id=id;item.label=ModelLibrary.label(id);item.format=ModelLibrary.largeMesh(id)?"SBR V2":ModelLibrary.mesh(id)?"SBR MESH":ModelLibrary.pngt(id)?"PNGTUBER":"SVG";
     try{item.modified=ModelLibrary.modified(activity,id);JSONArray layers=null;if(ModelLibrary.custom(id)&&ModelLibrary.mesh(id)){String normalized=ModelLibrary.editableMesh(activity,id);layers=new JSONObject(normalized).getJSONArray("layers");item.layers=layers.length();item.key=ThumbnailKey.of(normalized);item.thumb=thumbnails.read(item.key);item.full=item.thumb!=null;}if(item.thumb==null){byte[] png=ModelLibrary.libraryPng(activity,id,layers);if(png!=null)item.thumb=LibraryThumbnail.decode(png,128);}}catch(Exception|OutOfMemoryError ignored){}
     loaded.add(item);
    }

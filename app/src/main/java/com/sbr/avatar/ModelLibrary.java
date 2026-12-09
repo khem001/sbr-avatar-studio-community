@@ -29,7 +29,7 @@ final class ModelLibrary {
     private static String asset(Context c,String name)throws IOException{return read(c.getAssets().open(name),ASSET_MAX);}
     private static File dir(Context c){File f=new File(c.getFilesDir(),"models");f.mkdirs();return f;}
     static List<String> ids(Context c){
-        List<String> out=new ArrayList<>(Arrays.asList(MESH,SORA,REN,DEFAULT,VIOLET,BLUE));File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh)"));
+        List<String> out=new ArrayList<>(Arrays.asList(MESH,SORA,REN,DEFAULT,VIOLET,BLUE));File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2)"));
         if(files!=null){Arrays.sort(files,Comparator.comparing(File::getName));for(File f:files)if(f.isFile()&&!rights(c,f.getName()).isEmpty())out.add(f.getName());}return out;
     }
     static String rights(Context c,String id){return c.getSharedPreferences("assetRights",0).getString(id,"");}
@@ -41,12 +41,36 @@ final class ModelLibrary {
         if(!c.getSharedPreferences("assetRights",0).edit().putString(id,"ผู้ใช้ยืนยันเอง: "+declaration.trim()+"\nSHA-256 ของไฟล์ที่บันทึก: "+hash+"\nวันที่บันทึก: "+System.currentTimeMillis()).commit()){f.delete();throw new IOException("บันทึกสิทธิ์ไม่ได้");}
     }
     static boolean starter(String id){return SORA.equals(id)||REN.equals(id);}
-    static String label(String id){if(SORA.equals(id))return "Test Bot A";if(REN.equals(id))return "Test Bot B";if(MESH.equals(id))return "SBR Mesh · Rig Test";if(mesh(id))return id.substring(0,id.length()-8)+" · SBR Mesh";if(DEFAULT.equals(id))return "Original · Black";if(VIOLET.equals(id))return "Original · Violet";if(BLUE.equals(id))return "Original · Blue";return id.endsWith(".pngt")?id.substring(0,id.length()-5)+" · PNGTuber":id.endsWith(".svg")?id.substring(0,id.length()-4):id;}
+    static String label(String id){if(SORA.equals(id))return "Test Bot A";if(REN.equals(id))return "Test Bot B";if(MESH.equals(id))return "SBR Mesh · Rig Test";if(largeMesh(id))return id.substring(0,id.length()-6)+" · Texture V2";if(mesh(id))return id.substring(0,id.length()-8)+" · SBR Mesh";if(DEFAULT.equals(id))return "Original · Black";if(VIOLET.equals(id))return "Original · Violet";if(BLUE.equals(id))return "Original · Blue";return id.endsWith(".pngt")?id.substring(0,id.length()-5)+" · PNGTuber":id.endsWith(".svg")?id.substring(0,id.length()-4):id;}
     static boolean mesh(String id){return MESH.equals(id)||(id!=null&&id.endsWith(".sbrmesh"));}
+    static boolean largeMesh(String id){return id!=null&&id.endsWith(".sbrv2");}
+    static String runtimeRightsHash(Context c,String id)throws IOException{
+        String note=rights(c,id),marker="\nSHA-256 ของไฟล์ที่บันทึก: ";int i=note.indexOf(marker);
+        if(!note.startsWith("ผู้ใช้ยืนยันเอง: ")||i<0||note.length()<i+marker.length()+65)throw new IOException("Missing V2 rights");
+        String hash=note.substring(i+marker.length(),i+marker.length()+64);if(!MeshRevision.validHash(hash)||note.charAt(i+marker.length()+64)!='\n')throw new IOException("Invalid V2 rights");return hash;
+    }
+    static synchronized String storeLargeMesh(Context c,String name,File source,String geometry,String declaration,java.util.function.BooleanSupplier permitted)throws Exception{
+        if(ids(c).stream().filter(ModelLibrary::custom).count()>=20)throw new IOException("เก็บโมเดลนำเข้าได้สูงสุด 20 ตัว");
+        if(declaration==null||declaration.trim().length()<5||declaration.length()>2000||!permitted.getAsBoolean())throw new IOException("Publication permission");
+        if(dir(c).getUsableSpace()<RendererTextureSource.RESERVE+LargeTextureBudget.MAX_ARCHIVE)throw new IOException("Storage reserve");
+        String base=name.replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(base.isEmpty())base="Avatar";base=base.substring(0,Math.min(65,base.length()));String id=base+".sbrv2";int n=2;
+        while(modelFile(c,id).exists())id=base+" ("+(n++)+").sbrv2";
+        File dest=modelFile(c,id),temp=new File(dir(c),"import-"+UUID.randomUUID()+".tmp");boolean published=false,success=false;
+        try{
+            LargeRigTexturePack.Info info=LargeRigTexturePack.rewrite(source,temp,geometry,()->!permitted.getAsBoolean());
+            LargeRigTexturePack.runtimeGeometry(info,info.geometry);String hash=LargeRigTexturePack.runtimeHash(temp);
+            if(!permitted.getAsBoolean()||dest.exists())throw new IOException("Publication permission or conflict");
+            java.nio.file.Files.move(temp.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);published=true;
+            recordRights(c,id,declaration,dest);
+            if(!permitted.getAsBoolean()||!hash.equals(runtimeRightsHash(c,id)))throw new IOException("Publication verification");
+            if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,"Texture V2 · experimental runtime · "+info.layers+" layers\nSHA-256: "+hash).commit())throw new IOException("Revision metadata");
+            success=true;return id;
+        }finally{temp.delete();if(published&&!success){delete(c,id);c.getSharedPreferences("assetRights",0).edit().remove(id).commit();}}
+    }
     static boolean pngt(String id){return id!=null&&id.endsWith(".pngt");}
     static boolean custom(String id){return id!=null&&!id.startsWith("builtin:");}
     private static File modelFile(Context c,String id)throws IOException{
-        if(!custom(id)||!id.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh)")||id.startsWith("."))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");
+        if(!custom(id)||!id.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2)")||id.startsWith("."))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");
         File f=new File(dir(c),id);if(!f.getCanonicalFile().getParentFile().equals(dir(c).getCanonicalFile()))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");return f;
     }
     static boolean delete(Context c,String id)throws IOException{boolean ok=modelFile(c,id).delete();if(ok){c.getSharedPreferences("assetRights",0).edit().remove(id).apply();c.getSharedPreferences("meshRevisions",0).edit().remove(id).apply();}return ok;}
@@ -160,6 +184,11 @@ final class ModelLibrary {
     }
     static void exportModel(Context c,String id,Uri uri)throws Exception{
         if(!custom(id)){exportTemplate(c,uri);return;}
+        if(largeMesh(id)){
+            File file=modelFile(c,id);if(!runtimeRightsHash(c,id).equals(LargeRigTexturePack.runtimeHash(file)))throw new IOException("V2 rights hash");
+            try(InputStream in=new FileInputStream(file);OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Output");byte[] b=new byte[65536];long left=file.length();int n;while((n=in.read(b))!=-1){if(n<=0||n>left)throw new IOException("Archive changed");out.write(b,0,n);left-=n;}if(left!=0)throw new IOException("Archive changed");}
+            try(InputStream in=c.getContentResolver().openInputStream(uri)){LargeWorkspace.verifyCopy(file,in,()->false);}return;
+        }
         if(mesh(id)){String data=MeshPack.validate(read(new FileInputStream(modelFile(c,id)),MeshPack.MAX));try(OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("สร้างไฟล์ไม่ได้");out.write(data.getBytes(StandardCharsets.UTF_8));}return;}
         if(pngt(id)){byte[][] images=PngTuberPack.read(new FileInputStream(modelFile(c,id)));PngTuberPack.write(images,c.getContentResolver().openOutputStream(uri,"wt"));return;}
         String svg=validate(read(new FileInputStream(modelFile(c,id)),MAX));
@@ -184,6 +213,7 @@ final class ModelLibrary {
     private static void loadOptions(Context c,WebView view,String id,String options)throws Exception{
         if(!ids(c).contains(id))throw new IOException("โมเดลไม่อยู่ในคลัง Foundation หรือไม่มีบันทึกสิทธิ์");
         view.getSettings().setBlockNetworkLoads(true);
+        if(largeMesh(id)){LargeRuntimeRenderer.load(c,view,modelFile(c,id),runtimeRightsHash(c,id),options);return;}
         if(mesh(id)){
             options+="&meshQuality="+ModelDisplay.get(c,"meshQuality",1,0,2)+"&adaptiveMesh="+(c.getSharedPreferences("avatar",0).getBoolean("adaptiveMeshV3",false)?"1":"0");
             String data=MESH.equals(id)?"null":MeshPack.validate(read(new FileInputStream(modelFile(c,id)),MeshPack.MAX));

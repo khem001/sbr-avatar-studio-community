@@ -14,6 +14,7 @@ final class RendererHost {
  static void load(WebView view,String url,String html){view.loadDataWithBaseURL(url,html,"text/html","UTF-8",null);}
  static void release(WebView view){
   if(view==null)return;
+  LargeRuntimeRenderer.release(view);
   // WindowManager overlays must be removed by their owner before release.
   ViewParent parent=view.getParent();if(parent instanceof ViewGroup)try{((ViewGroup)parent).removeView(view);}catch(RuntimeException ignored){}
   try{view.onPause();}catch(RuntimeException ignored){}

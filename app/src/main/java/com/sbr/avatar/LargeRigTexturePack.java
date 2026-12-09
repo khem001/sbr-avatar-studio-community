@@ -82,6 +82,16 @@ final class LargeRigTexturePack {
   }
   check(stop);return MeshPack.validate(model.toString());
  }
+ /** Full model shape (not draft) for local split runtime. PNGs already checked by inspect. */
+ static String runtimeGeometry(Info info,String proposed)throws Exception{
+  return MeshPack.validateSplitPlayable(editGeometry(info,proposed),h->{});
+ }
+ static String runtimeHash(File file)throws Exception{
+  if(!file.isFile()||file.length()<1||file.length()>LargeTextureBudget.MAX_ARCHIVE)throw new IOException("Runtime archive size");
+  java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");long count=0,expected=file.length();
+  try(InputStream in=new FileInputStream(file)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){if(Thread.currentThread().isInterrupted()||n<=0||n>expected-count)throw new IOException("Runtime archive changed");digest.update(b,0,n);count+=n;}}
+  if(count!=expected)throw new IOException("Runtime archive changed");StringBuilder s=new StringBuilder();for(byte b:digest.digest())s.append(String.format(Locale.ROOT,"%02x",b&255));return s.toString();
+ }
  /** Geometry edits may not change identity, order, or the texture references in this milestone. */
  static String editGeometry(Info original,String proposed)throws Exception{
   JSONObject before=new JSONObject(original.geometry),after=new JSONObject(MeshPack.validateSplitDraft(proposed,h->{}));

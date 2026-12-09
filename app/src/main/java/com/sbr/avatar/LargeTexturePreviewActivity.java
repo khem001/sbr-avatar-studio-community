@@ -233,7 +233,7 @@ public final class LargeTexturePreviewActivity extends Activity {
  }
  private void reviewPublish(){
   if(page==null||staged==null||busy||closed)return;
-  if(!page.original.legacyTextureBudget){new AlertDialog.Builder(this).setTitle("แพ็กนี้ยังเป็น Creator V2 เท่านั้น").setMessage("ภาพหรือ Texture รวมเกินงบ Renderer เล่นจริง 2048 / PNG รวม 3 MiB / 8 ล้านพิกเซล · ไม่ลดภาพอัตโนมัติ · เก็บและแก้ V2 ต่อได้").setPositiveButton("ปิด",null).show();return;}
+  if(!page.original.legacyTextureBudget){reviewLargePublish();return;}
   busy=true;stopRenderer();refreshActions();final File input=staged;final String geometry=editedModel,metadata=page.original.meta;final long ticket=epoch;final AtomicBoolean cancel=new AtomicBoolean(false);jobCancel=cancel;status.setText("ตรวจความเข้ากันได้กับคลังโมเดล");
   worker.execute(()->{
    MeshImportReview review=null;String failure=null;
@@ -252,6 +252,34 @@ public final class LargeTexturePreviewActivity extends Activity {
     if(closed||ticket!=epoch)return;busy=false;jobCancel=null;refreshActions();
     if(cancel.get()||!visible)return;if(result==null){status.setText("เข้าคลังไม่ได้ · "+(error==null?"ตรวจโมเดล":error));scheduleRecovery();return;}publishDialog(result);
    });
+  });
+ }
+ private void reviewLargePublish(){
+  if(page==null||staged==null||busy||closed)return;
+  try{LargeRigTexturePack.runtimeGeometry(page.original,editedModel);}catch(Exception e){status.setText("ต้องมี body, face, eyeL, eyeR, mouth และ Mesh ที่ผ่านการตรวจ");return;}
+  LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(20,8,20,8);
+  TextView hint=new TextView(this);hint.setText("เก็บสำเนา V2 แบบเดิม ไม่ลดภาพ · เล่นจริงในโหมดทดลองบน Studio/Stream · ต้องทดสอบ GPU บนเครื่อง · ไม่เลือกเป็นโมเดลปัจจุบันให้อัตโนมัติ");form.addView(hint);
+  EditText name=new EditText(this);try{name.setText(new JSONObject(page.original.meta).getString("name"));}catch(Exception ignored){name.setText("Avatar V2");}name.setSingleLine(true);name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});form.addView(name);
+  EditText rights=new EditText(this);rights.setHint("ที่มา / สิทธิ์ของภาพทั้งหมด");rights.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});form.addView(rights);
+  CheckBox consent=new CheckBox(this);consent.setText("ยืนยันสิทธิ์ใช้และดัดแปลงเชิงพาณิชย์");form.addView(consent);
+  AlertDialog d=new AlertDialog.Builder(this).setTitle("นำ V2 เข้าคลังทดลอง").setView(form).setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึกสำเนา",null).create();
+  d.setOnShowListener(v->d.getButton(-1).setOnClickListener(b->{String title=name.getText().toString().trim(),note=rights.getText().toString().trim();if(title.isEmpty()||note.length()<5||!consent.isChecked()){rights.setError("กรอกชื่อ ที่มา และยืนยันสิทธิ์");return;}d.dismiss();publishLarge(title,note);}));
+  d.setOnDismissListener(v->scheduleRecovery());d.show();
+ }
+ private void publishLarge(String title,String note){
+  if(page==null||staged==null||busy||closed)return;
+  busy=true;stopRenderer();refreshActions();long ticket=epoch;File input=staged;String geometry=editedModel;AtomicBoolean cancel=new AtomicBoolean(false);jobCancel=cancel;status.setText("ตรวจและบันทึกโมเดล V2");
+  worker.execute(()->{String id=null,error=null;
+   try{
+    LargeRigTexturePack.Info info=LargeRigTexturePack.inspect(input,()->closed||cancel.get(),(hash,png,w,h)->{
+     if(!allowed((long)w*h))throw new IOException("Memory or thermal");
+     android.graphics.Bitmap bitmap=android.graphics.BitmapFactory.decodeByteArray(png,0,png.length);
+     if(bitmap==null)throw new IOException("PNG decode failed");
+     try{if(bitmap.getWidth()!=w||bitmap.getHeight()!=h)throw new IOException("PNG dimensions");}finally{bitmap.recycle();}
+    });
+    LargeRigTexturePack.runtimeGeometry(info,geometry);id=ModelLibrary.storeLargeMesh(this,title,input,geometry,note,()->!closed&&!cancel.get());
+   }catch(Exception|OutOfMemoryError e){error=e.getMessage();}
+   final String saved=id,reason=error;main.post(()->{if(closed||ticket!=epoch)return;busy=false;jobCancel=null;refreshActions();status.setText(saved==null?"เข้าคลัง V2 ไม่สำเร็จ · "+(reason==null?"ตรวจทรัพยากร":reason):"เพิ่ม "+saved+" แล้ว · เลือกใช้เองใน Library (ทดลอง)");scheduleRecovery();});
   });
  }
  private void publishDialog(MeshImportReview review){

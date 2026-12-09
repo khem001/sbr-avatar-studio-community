@@ -9,7 +9,8 @@ import java.util.Collections;
 final class RendererResourceGuard {
  /** For existing guarded callers; keep callback overrides in their original owners. */
  static class Client extends WebViewClient {
-  @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){return intercept(request);}
+  @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){WebResourceResponse local=LargeRuntimeRenderer.intercept(view,request);return local==null?intercept(request):local;}
+  @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return LargeRuntimeRenderer.attached(view);}
  }
  static WebResourceResponse intercept(WebResourceRequest request){
   if("data".equals(request.getUrl().getScheme()))return null;

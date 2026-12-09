@@ -96,12 +96,13 @@ public class AvatarService extends LifecycleService {
     private long diagSample=0,diagCpu=0,diagSessionStart=0,diagTicket=-1,lastPssSample=0;private int diagPeakPss=0,diagPeakThermal=0;
     private final Runnable monitor=new Runnable(){public void run(){
         if(dead||!running)return;long now=SystemClock.uptimeMillis();
+        if(web!=null&&LargeRuntimeRenderer.failed(web)){fail(generation,"Texture V2 · ทรัพยากรหรือ Renderer ไม่พร้อม");return;}
         if(!ready&&RendererGate.expired(rendererStarted,now)){fail(generation,"หมดเวลาโหลดโมเดล · ยังไม่เปิดกล้อง");return;}
         if(!streamMode&&web!=null&&params!=null)reconcileOverlayViewport();
         thermalState=thermal;thermalLevel=budget.update(thermal,adaptive);int meshLevel=meshBudget.update(thermal,adaptiveMesh&&!streamMode);heatLimited=thermalLevel>0||meshLevel>0;
         if(thermal>=PowerManager.THERMAL_STATUS_CRITICAL){fail(generation,streamMode?"เครื่องร้อนมาก · หยุดและบันทึกวิดีโอ":"เครื่องร้อนระดับวิกฤต · หยุด Studio เพื่อป้องกันเครื่อง");return;}
         if(streamMode&&stream!=null){if(ready)streamStatus=stream.description()+"\n"+(stream.measuredFps()>0?String.format(Locale.US,"Output %.1f FPS (วัดจากการส่งเฟรม)",stream.measuredFps()):"Output: กำลังวัด FPS")+" · RAM "+appPssMb+" MB (PSS แอปหลัก) · Thermal "+thermal+(heatLimited?" · ลดภาระ Renderer":"");}
-        int wanted=PerformanceBudget.sharedRender(streamMode?30:ModelDisplay.fps(AvatarService.this,activeModel,true),thermalLevel,adaptive,!streamMode&&BackgroundVoiceService.busy);renderCap=wanted;
+        int wanted=PerformanceBudget.sharedRender(streamMode?30:ModelDisplay.fps(AvatarService.this,activeModel,true),thermalLevel,adaptive,!streamMode&&BackgroundVoiceService.busy);if(ModelLibrary.largeMesh(activeModel))wanted=Math.min(wanted,15);renderCap=wanted;
         if(web!=null&&pageFinished&&!hidden){
             WebView target=web;
             if(ready&&lastRenderCap!=wanted){lastRenderCap=wanted;target.evaluateJavascript("window.sbrRenderCap="+wanted+";window.sbrFpsTarget="+wanted+";",null);}

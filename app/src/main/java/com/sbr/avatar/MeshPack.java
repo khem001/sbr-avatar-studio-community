@@ -18,6 +18,11 @@ final class MeshPack {
   if(references==null)throw new IOException("Missing texture resolver");
   return validate(input,true,references);
  }
+ static String validateSplitPlayable(String input,TextureReference references)throws Exception{
+  if(references==null)throw new IOException("Missing texture resolver");
+  if(new JSONObject(input).getInt("version")<2)throw new IOException("V2+ required");
+  return validate(input,false,references);
+ }
  private static String validate(String input,boolean draft)throws Exception{return validate(input,draft,null);}
  private static String validate(String input,boolean draft,TextureReference references)throws Exception{
   JSONObject raw=new JSONObject(input);int version=raw.getInt("version");if(version<1||version>15||(draft&&version==1))throw new IOException("รองรับ SBR Mesh V1–V15 เท่านั้น");

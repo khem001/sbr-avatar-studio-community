@@ -12,10 +12,10 @@ final class WorkspaceBackup {
  static final long MIB=1048576L, MAX_TOTAL=1280*MIB, MAX_FILE=96*MIB;
  static final int MAX_ENTRIES=1024, MAX_MANIFEST=512*1024;
  static final String MANIFEST="SBR-BACKUP-SHA256.txt", HEADER="SBR-WORKSPACE-BACKUP/1\n", HEADER_V2="SBR-WORKSPACE-BACKUP/2\n";
- static boolean v2(String n){return n!=null&&n.startsWith("rig-texture-projects-v2/");}
+ static boolean v2(String n){return n!=null&&(n.startsWith("rig-texture-projects-v2/")||n.startsWith("models/")&&n.endsWith(".sbrv2"));}
  static boolean allowed(String n){
   return n!=null&&(n.equals("workspace-settings.json")||n.equals("model-metadata.json")||
-   n.matches("models/(?!\\.)[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(svg|pngt|sbrmesh)")||
+   n.matches("models/(?!\\.)[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(svg|pngt|sbrmesh|sbrv2)")||
    n.matches("rig-texture-projects-v2/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(r|recovery)-[1-9][0-9]{0,17}\\.zip")||
    n.matches("(creator-projects-v1|rig-drafts-v1)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/((r|recovery)-[1-9][0-9]{0,17}\\.zip|visual-[1-9][0-9]{0,17}\\.png)"));
  }

@@ -278,7 +278,8 @@ function mount(doc,win,manifest){
  const canvas=doc.getElementById("stage"),opts=new URLSearchParams(win.location.search),stream=opts.get("stream")==="1";
  win.sbrState="loading";win.sbrFrames=0;win.sbrModelStats=null;win.sbrLoadProgress={loaded:0,total:manifest&&Array.isArray(manifest.layers)?manifest.layers.length:0};win.sbrLoadError=null;
  const largePreview=win.location.origin==="https://sbr.invalid"&&win.location.pathname==="/creator-pack-preview"&&opts.get("splitTextures")==="1";
- const pixelLimit=largePreview?32000000:8000000,sideLimit=largePreview?4096:2048;
+ const largeRuntime=win.location.origin==="https://sbr.invalid"&&win.location.pathname==="/creator-pack-runtime"&&opts.get("splitTextures")==="1",largeProfile=largePreview||largeRuntime;
+ const pixelLimit=largeProfile?32000000:8000000,sideLimit=largeProfile?4096:2048;
  try{geometryBudget(manifest,largePreview);}catch(e){win.sbrLoadError="geometry_budget";win.sbrState="error";return;}let target=pose([]),current=target.slice(),hair=0,vel=0,last=0,queued=false,loaded=false,view=camera(opts.get("frame"),stream,Number(opts.get("zoom")||100),Number(opts.get("x")||0),Number(opts.get("y")||0));
  const nodes=deformerGraph(manifest),matrices=new Map(),chains=warpChains(nodes),locals=new Map(),values=new Map(),definitions=customDefinitions(manifest).defs,custom=new Map();let overrides=null;
  const adaptiveMesh=!!manifest&&manifest.version>=3&&opts.get("adaptiveMesh")==="1";
@@ -287,7 +288,7 @@ function mount(doc,win,manifest){
  const fps=clamp(Number(opts.get("fps")||60),15,144),physics=opts.get("physics")!=="0",quality=clamp(Number(opts.get("meshQuality")||1),0,2);
  const gl=canvas.getContext("webgl",{alpha:true,premultipliedAlpha:true,antialias:true,depth:false,stencil:true});if(!gl){win.sbrLoadError="webgl_unavailable";win.sbrState="error";return;}
  const connectPreview=win.location.pathname==="/connect-preview";
- const splitTextures=largePreview||(connectPreview&&win.location.origin==="https://sbr.invalid"&&opts.get("splitTextures")==="1");
+ const splitTextures=largeProfile||(connectPreview&&win.location.origin==="https://sbr.invalid"&&opts.get("splitTextures")==="1");
  let capturePending=false;
  let disposed=false,frameRequest=null,benchmarkRequest=null,observer=null,cancelDecode=null;
  const ownedBuffers=new Set(),ownedShaders=new Set();
@@ -514,9 +515,9 @@ function mount(doc,win,manifest){
  }
  let uniqueTextureCount=0,uniqueTexturePixels=0;
  async function load(){
-  let plan=null;const layout=manifest?textureLayout(manifest.layers,splitTextures,maxTexture,largePreview):null;
-  if(layout){if(largePreview&&uvPrecision!=="highp"&&layout.unique.some(d=>d.size.w>2048||d.size.h>2048))throw Error("texture budget");uniqueTextureCount=layout.unique.length;uniqueTexturePixels=layout.uniquePixels;}
-  if(!largePreview&&manifest&&manifest.version>=3&&uvPrecision==="highp"&&opts.get("atlas")!=="0"){
+  let plan=null;const layout=manifest?textureLayout(manifest.layers,splitTextures,maxTexture,largeProfile):null;
+  if(layout){if(largeProfile&&uvPrecision!=="highp"&&layout.unique.some(d=>d.size.w>2048||d.size.h>2048))throw Error("texture budget");uniqueTextureCount=layout.unique.length;uniqueTexturePixels=layout.uniquePixels;}
+  if(!largeProfile&&manifest&&manifest.version>=3&&uvPrecision==="highp"&&opts.get("atlas")!=="0"){
    try{plan=atlasPlan(layout.unique.map(d=>d.size),maxTexture);}catch(e){plan=null;}
   }
   if(plan){try{return await loadLayers(plan,layout);}catch(e){if(disposed||gl.isContextLost()||["image_decode","image_header","stencil unavailable"].includes(e.message))throw e;atlasFallback=true;win.sbrLoadProgress.loaded=0;}}

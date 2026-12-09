@@ -73,6 +73,8 @@ public final class LargeRigTexturePackTest{
    try{LargeWorkspace.verifyCopy(file,new ByteArrayInputStream(damaged),()->false);}catch(IOException expected){different=true;}ok(different);
    boolean shortFile=false;try{LargeWorkspace.verifyCopy(file,new ByteArrayInputStream(Arrays.copyOf(savedBytes,savedBytes.length-1)),()->false);}catch(IOException expected){shortFile=true;}ok(shortFile);
    boolean extra=false;try{LargeWorkspace.verifyCopy(file,new ByteArrayInputStream(Arrays.copyOf(savedBytes,savedBytes.length+1)),()->false);}catch(IOException expected){extra=true;}ok(extra);
+   boolean draftOnly=false;try{LargeRigTexturePack.runtimeGeometry(i,i.geometry);}catch(IOException expected){draftOnly=true;}ok(draftOnly);
+   ok(MeshRevision.validHash(LargeRigTexturePack.runtimeHash(file)));
    System.out.println("LargeRigTexturePackTest passed");
   }finally{Files.deleteIfExists(file.toPath());Files.deleteIfExists(dir);}
  }
