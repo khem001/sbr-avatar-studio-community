@@ -17,7 +17,7 @@ public final class DiagnosticsActivity extends Activity {
  private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->{if(!busy)r.run();});l.addView(b);return b;}
  @Override public void onCreate(Bundle b){super.onCreate(b);log=DiagnosticLog.get(this);
   ScrollView s=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(18),dp(12),dp(18),dp(18));l.setBackgroundColor(0xfff6f5f9);s.addView(l);setContentView(s);
-  text(l,"Diagnostics Center",24);text(l,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);text(l,"เก็บข้อมูลในเครื่องเท่านั้น · "+(BuildConfig.DIRECT_QA_ENABLED?"QA เปิดบันทึกครั้งแรกโดยอัตโนมัติ ปิดได้ทุกเมื่อ":"ปิดเป็นค่าเริ่มต้น")+" · สูงสุด 1 MiB ต่อวัน / 7 วัน (7 MiB) · ไม่มีการส่งอัตโนมัติ",14);
+  text(l,"Diagnostics Center",24);text(l,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);text(l,"เก็บข้อมูลในเครื่องเท่านั้น · "+"ปิดเป็นค่าเริ่มต้น"+" · สูงสุด 1 MiB ต่อวัน / 7 วัน (7 MiB) · ไม่มีการส่งอัตโนมัติ",14);
   enabled=new Switch(this);enabled.setText("เปิดบันทึกประสิทธิภาพและ Connect");enabled.setChecked(log.enabled());l.addView(enabled);
   enabled.setOnCheckedChangeListener((v,on)->{if(!busy){log.setEnabled(on);status.setText(on?"เปิดบันทึกแล้ว · ไปใช้งาน Studio หรือ Creator ตามปกติ":"หยุดบันทึกใหม่ · ข้อมูลเดิมยังอยู่จนกว่าจะลบหรือหมดอายุ");}});
   metrics=text(l,"",15);status=text(l,"พร้อม",14);

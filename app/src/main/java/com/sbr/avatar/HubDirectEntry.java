@@ -12,8 +12,8 @@ final class HubDirectEntry{
   if(!HubDirectSession.directAllowed(health,installation,HubQueueContract.CREATOR)||!HubQueueContract.CAPABILITY.equals(lease.optString("protocol"))||!installation.equals(lease.optString("installation_id"))||!HubQueueContract.CREATOR.equals(lease.optString("scope"))||!"leased".equals(lease.optString("state")))throw new IOException("Direct lease");
   JSONObject r=lease.getJSONObject("request");HubLocalCommands.keys(r,"protocol","request_id","operation","expires_at","args");
   if(!HubLocalCommands.PROTOCOL.equals(r.optString("protocol"))||!(r.get("request_id") instanceof String)||!(r.get("operation") instanceof String)||!(lease.get("lease_id") instanceof String))throw new IOException("Direct request");
-  Object e=r.get("expires_at");if(!(e instanceof Long)&&!(e instanceof Integer))throw new IOException("Direct expiry");
-  HubDirectSession.Request request=HubDirectSession.parse(installation,r.getString("request_id"),lease.getString("lease_id"),r.getString("operation"),((Number)e).longValue(),r.getJSONObject("args"),System.currentTimeMillis()/1000);
+  Object expiry=r.get("expires_at");if(!(expiry instanceof Long)&&!(expiry instanceof Integer))throw new IOException("Direct expiry");
+  HubDirectSession.Request request=HubDirectSession.parse(installation,r.getString("request_id"),lease.getString("lease_id"),r.getString("operation"),((Number)expiry).longValue(),r.getJSONObject("args"),System.currentTimeMillis()/1000);
   HubCredentials current=new HubCredentials(context);
   BooleanSupplier active=()->{if(!permitted.getAsBoolean()||!current.creatorGranted())return false;try{return installation.equals(current.read().getString("installation_id"));}catch(Exception ex){return false;}};
   HubDirectControlHttp control=new HubDirectControlHttp(health,credential,request,active);
