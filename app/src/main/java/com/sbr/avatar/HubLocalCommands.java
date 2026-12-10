@@ -48,6 +48,7 @@ final class HubLocalCommands {
   String op=string(j,"operation",40),kind="",target="";JSONObject args=j.getJSONObject("args");
   switch(op){
    case "project.list":case "model.list":keys(args);break;
+   case HubRemoteDiagnostics.OP:HubRemoteDiagnostics.validate(args);break;
    case "project.revisions":keys(args,"kind","project_id");kind=string(args,"kind",20);
     if(!kind.equals("image")&&!kind.equals("rig"))throw new IOException("Project kind");
     target=string(args,"project_id",36);if(!target.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))throw new IOException("Project ID");break;

@@ -38,6 +38,15 @@ final class HubTransport {
   HubCredentials.validate(credential);
   return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.directPollBody(credential.getString("installation_id"),scope,recovery));
  }
+ static JSONObject diagnosticsPoll(JSONObject credential,String scope,boolean direct,boolean recovery,boolean granted)throws Exception{
+  HubCredentials.validate(credential);
+  JSONObject body=direct?HubQueueContract.directPollBody(credential.getString("installation_id"),scope,recovery):HubQueueContract.pollBody(credential.getString("installation_id"),scope);
+  return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubRemoteDiagnostics.advertise(body,granted));
+ }
+ static JSONObject completeDiagnostics(JSONObject credential,HubQueueContract.Lease lease,JSONObject result,java.util.function.BooleanSupplier permit)throws Exception{
+  HubCredentials.validate(credential);HubRemoteDiagnostics.check(permit);
+  return post("/api/connect/avatar/complete",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.completion(credential.getString("installation_id"),lease,result),permit);
+ }
  static JSONObject complete(JSONObject credential,HubQueueContract.Lease lease,JSONObject result)throws Exception{
   HubCredentials.validate(credential);
   return post("/api/connect/avatar/complete",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.completion(credential.getString("installation_id"),lease,result));
@@ -46,7 +55,9 @@ final class HubTransport {
   HubCredentials.validate(credential);
   return post("/api/connect/avatar/push/register",credential.getString("service_token"),credential.getString("installation_token"),HubWakePolicy.registration(credential.getString("installation_id"),token,scope));
  }
- private static JSONObject post(String route,String service,String installation,JSONObject body)throws Exception{
+ private static JSONObject post(String route,String service,String installation,JSONObject body)throws Exception{return post(route,service,installation,body,()->true);}
+ private static JSONObject post(String route,String service,String installation,JSONObject body,java.util.function.BooleanSupplier permit)throws Exception{
+  HubRemoteDiagnostics.check(permit);
   if(!HubBootstrap.enabled())throw new IOException("Connect not configured");
   boolean queue=route.equals("/api/connect/avatar/poll")||route.equals("/api/connect/avatar/complete")||route.equals("/api/connect/avatar/push/register");
   if(!queue&&!route.equals("/api/connect/pair")&&!route.equals("/api/connect/health"))throw new IOException("Route not allowed");
@@ -58,7 +69,7 @@ final class HubTransport {
    c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(15000);c.setUseCaches(false);c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(bytes.length);
    c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Accept","application/json");c.setRequestProperty("OAI-Sites-Authorization","Bearer "+service);
    if(installation!=null)c.setRequestProperty("Authorization","Bearer "+installation);
-   try(OutputStream out=c.getOutputStream()){out.write(bytes);}
+   HubRemoteDiagnostics.check(permit);try(OutputStream out=c.getOutputStream()){for(int offset=0;offset<bytes.length;){HubRemoteDiagnostics.check(permit);int n=Math.min(4096,bytes.length-offset);out.write(bytes,offset,n);offset+=n;}HubRemoteDiagnostics.check(permit);}
    int code=c.getResponseCode();if(code<200||code>=300)throw new IOException("Hub HTTP "+code);
    String contentType=c.getContentType();if(contentType==null||!contentType.toLowerCase(java.util.Locale.ROOT).startsWith("application/json"))throw new IOException("Hub did not return JSON");
    JSONObject result=new JSONObject(new String(read(c.getInputStream(),MAX_REPLY),StandardCharsets.UTF_8));if(result.has("error")||result.has("ok")&&!result.optBoolean("ok",false))throw new IOException("Hub rejected request");

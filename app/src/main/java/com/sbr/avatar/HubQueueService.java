@@ -25,6 +25,7 @@ public final class HubQueueService extends Service {
  private final java.util.concurrent.atomic.AtomicBoolean refreshHealth=new java.util.concurrent.atomic.AtomicBoolean(false);
  private final java.util.concurrent.atomic.AtomicInteger manualWake=new java.util.concurrent.atomic.AtomicInteger(0);
  private JSONObject directHealth;
+ private final HubRemoteDiagnostics remoteDiagnostics=new HubRemoteDiagnostics();
  private final HubDirectRecoveryGate directRecovery=new HubDirectRecoveryGate();
  private final LiveCreatorJournal journal=new LiveCreatorJournal();
  private static volatile LiveCreatorJournal visibleJournal=new LiveCreatorJournal();
@@ -135,7 +136,7 @@ public final class HubQueueService extends Service {
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
-    if(!id.equals(installation)){registeredToken="";previewCache.clear();journal.clear();clearRevision();directRecovery.clear();}
+    if(!id.equals(installation)){registeredToken="";previewCache.clear();journal.clear();clearRevision();directRecovery.clear();remoteDiagnostics.clear();}
     directHealth=health;
     DiagnosticLog.get(this).directCapability(true,HubDirectSession.enabled(health,id),HubQueueContract.CREATOR.equals(scope),HubDirectSession.directAllowed(health,id,scope));
     installation=id;pushSupported=HubWakePolicy.supported(health);creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
@@ -170,7 +171,11 @@ public final class HubQueueService extends Service {
    if(reconcile&&(!direct||!HubDirectSession.receiptEnabled(directHealth,id))){DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.RECEIPT_UNAVAILABLE,-1);update("Direct Transfer · Hub ยังไม่รองรับการกู้ Receipt");return HubWakePolicy.WAIT;}
    if(!direct)directRecovery.clear();
    // Always ask the authenticated queue for its current lease. Never reuse a cached lease.
-   JSONObject reply=direct?HubTransport.directPoll(credential,scope,reconcile):HubTransport.poll(credential,scope);
+   DiagnosticLog diagnostic=DiagnosticLog.get(this);
+   String grant=credentials.diagnosticsGrant();
+   boolean remote=HubRemoteDiagnostics.supported(directHealth),sharing=remote&&diagnostic.enabled()&&!grant.isEmpty();
+   if(!sharing)remoteDiagnostics.clear();
+   JSONObject reply=remote?HubTransport.diagnosticsPoll(credential,scope,direct,reconcile,sharing):direct?HubTransport.directPoll(credential,scope,reconcile):HubTransport.poll(credential,scope);
    if("empty".equals(reply.optString("state"))&&HubDirectSession.recoveryRequired(reply)){
     HubQueueContract.lease(reply,id,System.currentTimeMillis()/1000,scope);
     long delay=directRecovery.pendingDelay(System.currentTimeMillis()/1000);DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.SERVER_REQUIRED,delay);update("Direct Transfer · ต้องตรวจผลเดิมที่ Hub · ไม่ส่งไฟล์ซ้ำ");return delay;
@@ -209,6 +214,20 @@ public final class HubQueueService extends Service {
    if(!idle())return 15;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
    DiagnosticLog.get(this).bindRequest(lease.request.id);diag(DiagnosticLog.Event.HUB_QUEUE_LEASE,DiagnosticLog.Outcome.OK);
+   if(HubRemoteDiagnostics.OP.equals(lease.request.op)){
+    long logEpoch=diagnostic.recordingEpoch();
+    java.util.function.BooleanSupplier allow=()->permitted()&&sharing&&diagnostic.enabled()&&diagnostic.recordingEpoch()==logEpoch&&grant.equals(credentials.diagnosticsGrant())&&System.currentTimeMillis()/1000<lease.request.expires;
+    if(!allow.getAsBoolean()){remoteDiagnostics.clear();HubTransport.complete(credential,lease,HubQueueContract.failure(lease));diag(DiagnosticLog.Event.HUB_DIAGNOSTICS_READ,DiagnosticLog.Outcome.ERROR);return 2;}
+    JSONObject result;
+    try{
+     JSONObject page=remoteDiagnostics.read(diagnostic.remoteStore(),lease.request.args,id+"\\n"+grant+"\\n"+logEpoch,System.currentTimeMillis(),allow);
+     result=new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id",lease.request.id).put("operation",lease.request.op).put("source","android-local").put("status","ok").put("result",page);
+    }catch(Exception e){remoteDiagnostics.clear();diag(DiagnosticLog.Event.HUB_DIAGNOSTICS_READ,DiagnosticLog.Outcome.ERROR);if(!permitted())return HubWakePolicy.WAIT;HubTransport.complete(credential,lease,HubQueueContract.failure(lease));return 2;}
+    if(!allow.getAsBoolean()){remoteDiagnostics.clear();return 2;}
+    JSONObject receipt=HubTransport.completeDiagnostics(credential,lease,result,allow);
+    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid diagnostics receipt");
+    diag(DiagnosticLog.Event.HUB_DIAGNOSTICS_READ,DiagnosticLog.Outcome.OK);failures=0;return 2;
+   }
    long monitorTicket=journal.begin(lease.request.op,System.currentTimeMillis());
    JSONObject result;
    try{

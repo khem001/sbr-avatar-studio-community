@@ -1,0 +1,26 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.nio.file.*;
+import org.json.*;
+public final class HubRemoteDiagnosticsTest{
+ static void ok(boolean b){if(!b)throw new AssertionError();}
+ interface Action{void run()throws Exception;}
+ static void reject(Action a)throws Exception{try{a.run();}catch(Exception e){return;}throw new AssertionError("accepted invalid request");}
+ public static void main(String[] a)throws Exception{
+  long now=1700000000000L;File root=Files.createTempDirectory("remote-log").toFile();DiagnosticStore store=new DiagnosticStore(root);
+  try{
+   for(int i=0;i<105;i++){JSONObject j=new JSONObject().put("schema",1).put("time_ms",now-i).put("elapsed_ms",i).put("app_version","4.9.5-rc.4").put("event","HUB_DIRECT_GET").put("outcome","ERROR").put("error_kind","io").put("token","secret").put("message","private").put("request_sha256","a".repeat(64));store.append(now,j.toString());}
+   HubRemoteDiagnostics r=new HubRemoteDiagnostics();
+   reject(()->r.read(store,new JSONObject(),"g",now,()->false));reject(()->r.read(store,new JSONObject().put("path","/data"),"g",now,()->true));
+   JSONObject page=r.read(store,new JSONObject().put("filter","errors"),"g",now,()->true);ok(page.getJSONArray("records").length()==100);ok(!page.toString().contains("secret")&&!page.toString().contains("private"));ok(page.getBoolean("more"));
+   String cursor=page.getString("next_cursor");reject(()->r.read(store,new JSONObject().put("cursor",cursor),"other",now,()->true));
+   page=r.read(store,new JSONObject(),"g",now,()->true);String next=page.getString("next_cursor");
+   ok(r.read(store,new JSONObject().put("cursor",next),"g",now+1,()->true).getJSONArray("records").length()==5);
+   reject(()->r.read(store,new JSONObject().put("cursor",next),"g",now+2,()->true));
+   ok(r.read(store,new JSONObject().put("filter","performance"),"g",now,()->true).getJSONArray("records").length()==0);
+   ok(!HubRemoteDiagnostics.supported(new JSONObject()));ok(HubRemoteDiagnostics.supported(new JSONObject().put("avatar_diagnostics_protocol",HubRemoteDiagnostics.PROTOCOL)));
+   reject(()->r.read(store,new JSONObject().put("from_ms",now-HubRemoteDiagnostics.MAX_AGE-1),"g",now,()->true));
+   System.out.println("Remote diagnostics consent, redaction, bounded pages, cursor and capability tests passed");
+  }finally{store.clear();root.delete();}
+ }
+}

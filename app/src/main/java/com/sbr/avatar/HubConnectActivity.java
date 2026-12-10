@@ -18,7 +18,7 @@ public final class HubConnectActivity extends Activity {
  private static final int REQUEST_FILE=81,RESPONSE_FILE=82;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private HubCredentials credentials;private HubBootstrap pending;private LinearLayout page,sections;private TextView status;
- private Button request,accept,health,forget,receive,recoverReceipt,monitorButton;private Switch grant,connect,creatorGrant,publishGrant;
+ private Button request,accept,health,forget,receive,recoverReceipt,monitorButton;private Switch grant,connect,creatorGrant,publishGrant,diagnosticsGrant;
  private LinearLayout pairingPanel,permissionsCard,permissionPanel,advancedPanel;
  private TextView permissionState,deliveryState,pairingHint;
  private TextView permissionHint;
@@ -78,6 +78,8 @@ public final class HubConnectActivity extends Activity {
   grant=setting("อ่านข้อมูล",this::toggleGrant);
   creatorGrant=setting("สร้างและแก้ไขโมเดล",this::toggleCreator);
   publishGrant=setting("เพิ่มโมเดลเข้าคลัง",this::togglePublish);
+  diagnosticsGrant=setting("อนุญาตอ่าน Log ระยะไกล",this::toggleDiagnostics);
+  label("เฉพาะ Log ที่ผ่านตัวกรอง · ต้องเปิดบันทึก Diagnostics · ใช้เมื่อ Hub รองรับ · เพิกถอนได้ทันที",13);
   permissionHint=label("",13);
   label("การเพิ่มโมเดลต้องมีสิทธิ์ใช้ภาพ · ไม่เปลี่ยนตัวละครที่กำลังใช้งาน · Hub รุ่นปัจจุบันยังอาจต้องยืนยันเผยแพร่แยก",13);
   page=permissionsCard;
@@ -133,7 +135,7 @@ public final class HubConnectActivity extends Activity {
   checked(connect,running);connect.setEnabled(!busy&&(running||(allowed&&idle())));receive.setEnabled(!busy&&running&&idle());monitorButton.setEnabled(!busy);
   health.setEnabled(!busy&&paired);forget.setEnabled(!busy&&!running&&(paired||pending!=null));
   visible(permissionsCard,paired);visible(permissionPanel,paired);
-  checked(grant,allowed);checked(creatorGrant,creator);checked(publishGrant,credentials.publishGranted());
+  checked(grant,allowed);checked(creatorGrant,creator);checked(publishGrant,credentials.publishGranted());checked(diagnosticsGrant,!credentials.diagnosticsGrant().isEmpty());diagnosticsGrant.setEnabled(!busy&&allowed);
   grant.setEnabled(!busy&&paired);creatorGrant.setEnabled(!busy&&allowed&&!running);publishGrant.setEnabled(!busy&&creator&&!running);
   changed(permissionHint,running?"ปิดการเชื่อมต่อก่อนเปลี่ยนสิทธิ์สร้างหรือเพิ่มโมเดล · ปิดสิทธิ์อ่านเพื่อหยุดทั้งหมดได้ทันที":!allowed?"เปิดสิทธิ์อ่านก่อน แล้วจึงเปิดสิทธิ์อื่นและเชื่อมต่อ":!creator?"เปิดสิทธิ์สร้างและแก้ไข หากต้องการให้ ChatGPT ทำงานกับโมเดล":"สิทธิ์ที่เปิดจะถูกจดจำ ไม่ต้องอนุญาตในแอปซ้ำ");
   if(!allowed)HubQueueService.clearMonitor();if(!creator)HubQueueService.clearRevision();
@@ -145,6 +147,12 @@ public final class HubConnectActivity extends Activity {
  }
  @Override protected void onResume(){super.onResume();observeSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.refreshConnection();}
  @Override protected void onPause(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.pause();ui.removeCallbacks(tick);super.onPause();}
+ private void toggleDiagnostics(){
+  if(!credentials.diagnosticsGrant().isEmpty()){try{credentials.grantDiagnostics(false);HubQueueService.refreshConnection();show("เพิกถอนสิทธิ์อ่าน Log แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
+  new AlertDialog.Builder(this).setTitle("อนุญาตอ่าน Diagnostics ผ่าน Hub")
+   .setMessage("ให้ Hub ที่จับคู่ไว้ขออ่าน Log ที่กรองแล้วตามคำสั่งได้ย้อนหลังไม่เกิน 7 วัน เมื่อเปิดบันทึก Diagnostics ไม่รวมภาพ เสียง ชื่อไฟล์ รหัสผ่าน หรือ Token ไม่ส่งอัตโนมัติ ยกเลิกได้ทุกเวลา")
+   .setNegativeButton("ยกเลิก",null).setPositiveButton("อนุญาต",(d,w)->{try{credentials.grantDiagnostics(true);HubQueueService.refreshConnection();show("บันทึกสิทธิ์อ่าน Log แล้ว · ต้องใช้ Hub ที่รองรับ");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}}).show();
+ }
  private void togglePublish(){
   if(HubQueueService.running||!credentials.creatorGranted())return;
   if(credentials.publishGranted()){try{credentials.grantPublish(null);show("ยกเลิกสิทธิ์เพิ่มโมเดลแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
