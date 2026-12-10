@@ -12,13 +12,18 @@ final class HubDirectDispatch {
   JSONObject negotiate(JSONObject binding)throws Exception;
   JSONObject status(HubDirectSession.Session session)throws Exception;
   JSONObject acknowledge(HubDirectSession.Session session,JSONObject actualEvidence)throws Exception;
+  default JSONObject receipt(HubDirectSession.Session session)throws Exception{throw new IOException("Direct receipt unavailable");}
  }
  private static void check(BooleanSupplier p)throws IOException{HubDirectUploadJob.check(p);}
  static synchronized JSONObject run(JSONObject health,JSONObject credential,HubDirectSession.Request request,Control control,HubAssetInbox inbox,HubPreviewContract.Cache previews,File cache,HubDirectJournal journal,BooleanSupplier permitted)throws Exception{
   return run(health,credential,request,control,inbox,previews,cache,journal,permitted,stage->{});
  }
  static synchronized JSONObject run(JSONObject health,JSONObject credential,HubDirectSession.Request request,Control control,HubAssetInbox inbox,HubPreviewContract.Cache previews,File cache,HubDirectJournal journal,BooleanSupplier permitted,java.util.function.Consumer<Stage> trace)throws Exception{
+  return run(health,credential,request,control,inbox,previews,cache,journal,permitted,trace,false);
+ }
+ static synchronized JSONObject run(JSONObject health,JSONObject credential,HubDirectSession.Request request,Control control,HubAssetInbox inbox,HubPreviewContract.Cache previews,File cache,HubDirectJournal journal,BooleanSupplier permitted,java.util.function.Consumer<Stage> trace,boolean reconcile)throws Exception{
   if(request==null||control==null||journal==null||permitted==null||!HubDirectSession.enabled(health,request.installation))throw new IOException("Direct QA not negotiated");
+  if(reconcile&&(!HubDirectSession.PUT.equals(request.direction)||!HubDirectSession.receiptEnabled(health,request.installation)))throw new IOException("Direct receipt reconciliation unavailable");
   HubCredentials.validate(credential);
   if(!request.installation.equals(credential.getString("installation_id")))throw new IOException("Direct installation");
   check(permitted);
@@ -47,7 +52,15 @@ final class HubDirectDispatch {
    journal.verifiedDownload(session);
   }else{
    boolean verified="verified".equals(state)||"acknowledged".equals(state);
-   if(verified){
+   if(reconcile){
+    if((!verified&&!"intent".equals(state))||(!"server_stored".equals(status)&&!"completed".equals(status)))throw new IOException("Direct receipt reconciliation requires existing stored upload");
+    trace.accept(Stage.STATUS);
+    JSONObject receipt=HubDirectSession.recoveredReceipt(session,control.receipt(session),System.currentTimeMillis()/1000);
+    check(active);
+    trace.accept(Stage.JOURNAL);
+    if("intent".equals(state))journal.verifiedUpload(session,receipt);
+    else journal.verifyExistingUpload(session,receipt);
+   }else if(verified){
     if(!"server_stored".equals(status)&&!"completed".equals(status))throw new IOException("Direct upload server state conflict");
    }else{
     if(!"absent".equals(state)||!"prepared".equals(status))throw new IOException("Direct upload needs explicit receipt reconciliation; no body replay");

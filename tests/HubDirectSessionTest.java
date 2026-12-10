@@ -54,6 +54,23 @@ public final class HubDirectSessionTest{
   reject(()->HubDirectSession.uploadReceipt(u,new JSONObject(receipt.toString()).put("stored","true")));
   reject(()->HubDirectSession.uploadReceipt(u,new JSONObject(receipt.toString()).put("total_bytes","118")));
   reject(()->HubDirectSession.uploadReceipt(u,new JSONObject(receipt.toString()).put("extra",true)));
+  HubDirectSession.Session us=HubDirectSession.negotiate(u,u.binding().put("session","s".repeat(20)).put("permission_epoch",2).put("module_epoch",3).put("expires_at",1080),1090,now);
+  JSONObject envelope=new JSONObject().put("protocol",HubDirectSession.RECEIPT_PROTOCOL).put("binding",us.statusRequest()).put("state","server_stored").put("receipt",receipt);
+  ok(!HubDirectSession.receiptEnabled(health,"install"));
+  health.put("avatar_direct_receipt_reconciliation_protocol",HubDirectSession.RECEIPT_PROTOCOL);
+  ok(HubDirectSession.receiptEnabled(health,"install"));ok(!HubDirectSession.receiptEnabled(health,"other"));
+  ok(HubDirectSession.recoveredReceipt(us,envelope,now).getBoolean("stored"));
+  ok(HubDirectSession.recoveredReceipt(us,new JSONObject(envelope.toString()).put("state","completed"),now).getBoolean("stored"));
+  reject(()->HubDirectSession.recoveredReceipt(us,envelope,1080));
+  reject(()->HubDirectSession.recoveredReceipt(s,envelope,now));
+  reject(()->HubDirectSession.recoveredReceipt(us,new JSONObject(envelope.toString()).put("state","stream"),now));
+  reject(()->HubDirectSession.recoveredReceipt(us,new JSONObject(envelope.toString()).put("extra",true),now));
+  reject(()->HubDirectSession.recoveredReceipt(us,new JSONObject(envelope.toString()).put("protocol","other"),now));
+  reject(()->HubDirectSession.recoveredReceipt(us,new JSONObject(envelope.toString()).put("binding",us.statusRequest().put("permission_epoch",99)),now));
+  reject(()->HubDirectSession.recoveredReceipt(us,new JSONObject(envelope.toString()).put("receipt",new JSONObject(receipt.toString()).put("sha256","b".repeat(64))),now));
+  ok(HubDirectSession.recoveryRequired(new JSONObject().put("state","empty").put("recovery_required",true)));
+  ok(!HubDirectSession.recoveryRequired(new JSONObject().put("state","empty").put("recovery_required","true")));
+  ok(!HubDirectSession.recoveryRequired(new JSONObject().put("state","leased").put("recovery_required",true)));
   System.out.println("Direct session proposal: "+checks+" contract checks passed");
  }
 }

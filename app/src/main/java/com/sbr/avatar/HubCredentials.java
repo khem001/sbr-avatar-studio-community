@@ -19,9 +19,9 @@ final class HubCredentials {
  boolean readGranted(){return exists()&&prefs.getBoolean("local_read_granted",false);}
  boolean creatorGranted(){return readGranted()&&prefs.getBoolean("creator_granted",false);}
  synchronized void grantCreator(boolean value)throws IOException{if(value&&!readGranted())throw new IOException("Read permission required");SharedPreferences.Editor edit=prefs.edit().putBoolean("creator_granted",value);if(!value)edit.remove("publish_rights");if(!edit.commit())throw new IOException("Creator grant failed");}
- boolean publishGranted(){return creatorGranted()&&!prefs.getString("publish_rights","").isEmpty();}
+ boolean publishGranted(){return !BuildConfig.DIRECT_QA_ENABLED&&creatorGranted()&&!prefs.getString("publish_rights","").isEmpty();}
  String publishRights()throws IOException{if(!publishGranted())throw new IOException("Publication permission required");return HubPublishPolicy.rights(prefs.getString("publish_rights",""));}
- synchronized void grantPublish(String declaration)throws IOException{SharedPreferences.Editor edit=prefs.edit();if(declaration==null)edit.remove("publish_rights");else{if(!creatorGranted())throw new IOException("Creator permission required");edit.putString("publish_rights",HubPublishPolicy.rights(declaration));}if(!edit.commit())throw new IOException("Publication grant failed");}
+ synchronized void grantPublish(String declaration)throws IOException{if(BuildConfig.DIRECT_QA_ENABLED&&declaration!=null)throw new IOException("Publication disabled in Direct QA");SharedPreferences.Editor edit=prefs.edit();if(declaration==null)edit.remove("publish_rights");else{if(!creatorGranted())throw new IOException("Creator permission required");edit.putString("publish_rights",HubPublishPolicy.rights(declaration));}if(!edit.commit())throw new IOException("Publication grant failed");}
  synchronized void grantRead(boolean value)throws IOException{if(value&&!exists())throw new IOException("Pair first");SharedPreferences.Editor edit=prefs.edit().putBoolean("local_read_granted",value);if(!value)edit.remove("creator_granted").remove("publish_rights");if(!edit.commit())throw new IOException("Grant save failed");}
  private static KeyStore store()throws Exception{KeyStore s=KeyStore.getInstance("AndroidKeyStore");s.load(null);return s;}
  private static SecretKey key(boolean create)throws Exception{

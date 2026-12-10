@@ -1,0 +1,268 @@
+{
+  "contract": "sbr-avatar-direct-receipt/1",
+  "document_revision": "1.0",
+  "status": "SPECIFICATION_FOR_SIGNOFF_NOT_LIVE",
+  "runtime_implemented": false,
+  "android_acceptance": "PENDING",
+  "hosted_qa_verified": false,
+  "actual_android_verified": false,
+  "production_enabled": false,
+  "existing_session_protocol": "sbr-avatar-direct-session/1",
+  "feature_advertisement": {
+    "health_field": "avatar_direct_receipt_reconciliation_protocol",
+    "value": "sbr-avatar-direct-receipt/1",
+    "requires_existing_private_qa_gate": true,
+    "currently_advertised": false
+  },
+  "endpoint": {
+    "method": "POST",
+    "path": "/api/connect/avatar/transfers/{transfer_id}/receipt",
+    "semantics": "read existing durable PUT receipt only; no body upload or server state transition",
+    "registered": false,
+    "request_fields": 15,
+    "response_fields": 4,
+    "request_schema": "evidence",
+    "response_schema": "receipt_response"
+  },
+  "auth": {
+    "request_headers": [
+      "OAI-Sites-Authorization: Bearer <existing same-Site service credential>",
+      "Authorization: Bearer <existing scoped installation credential>",
+      "X-SBR-Transfer-Session: <original negotiated session>"
+    ],
+    "dual_authorization_layers": true,
+    "sites_dispatch_consumption": "Official Sites service-access guidance states that dispatch validates and consumes its service header; original header forwarding to the Worker must be confirmed or a documented platform-validated service boundary must be used. Never remove the check or trust a client-provided identity header as a shortcut.",
+    "current_owner_installation_creator_grant_epochs_required": true,
+    "original_request_transfer_lease_session_binding_required": true,
+    "secrets_in_body_url_or_logs": false
+  },
+  "framing": {
+    "accept": "application/json",
+    "accept_encoding": "identity",
+    "request_content_type": "application/json",
+    "request_content_length": "exact positive decimal UTF-8 body byte count <=4096",
+    "response_content_type": "application/json; charset=utf-8",
+    "response_content_length": "exact positive decimal UTF-8 body byte count <=4096",
+    "forbid": [
+      "redirect",
+      "gzip",
+      "Transfer-Encoding",
+      "duplicate relevant headers",
+      "HTML sign-in response"
+    ],
+    "cache_control": "no-store, private, no-transform",
+    "valid_https_required": true,
+    "untrusted_url_input": false
+  },
+  "server_rules": [
+    "Reuse existing authenticatedSession/current-lease/epoch/owner validation; no new session or permissions stack",
+    "Only android_to_hub and an existing direct_stored or direct_completed record",
+    "Read the previously persisted exact six-field PUT receipt; never manufacture stored:true from the mere existence of an asset",
+    "Revalidate owner-bound stored PNG bytes, size, structure, CRC and RAW PNG SHA-256 against the original binding and receipt",
+    "The existing asset data-URI SHA is not the RAW PNG SHA; do not interchange them",
+    "Echo the original 15-field evidence as binding, unchanged; no session credential or asset URL in response",
+    "Do not change ledger status, counters, expiry, IDs, grants, native ACK or asset records",
+    "A receipt read does not mean Native completed; the existing ACK remains required"
+  ],
+  "native_rules": [
+    "Explicit manual reconciliation action only; no timer, FCM trigger or automatic PUT fallback",
+    "Require existing intent/verified/acknowledged record in the SAME HubDirectJournal with identical original binding, session hash, epochs and expiry",
+    "Validate four-field envelope, protocol, exact echoed evidence, allowed stored state and exact six-field receipt using existing validators",
+    "intent -> reuse existing verifiedUpload(session,receipt) atomic persistence; verified/acknowledged -> validate and do not repeat that transition",
+    "After durable local verified receipt, use existing nativeAck(server_stored_verified,android-local) and existing ACK endpoint",
+    "Mark existing journal acknowledged only after exact completed status; lost ACK retries ACK-only",
+    "If local binding/receipt is absent, corrupt, revoked, stale or expired: stop; never mint new request/transfer/lease/session to retry a write"
+  ],
+  "expiry_policy": {
+    "phase": "valid original lease/session only",
+    "same_ids_after_expiry": "retain IDs and stop for owner review; no replacement ID",
+    "allow_receipt_endpoint_after_expiry": false,
+    "renewal_or_rebind": false,
+    "historical_expired_reconciliation": "UNSPECIFIED_NOT_IMPLEMENTED; separate explicit agreement needed, not a fallback"
+  },
+  "errors": {
+    "body_schema": "error",
+    "status_codes": {
+      "400": "malformed/extra fields or existing session-binding validation error",
+      "401": "Sites service access or installation authentication rejected",
+      "403": "owner/creator/module/permission epoch or QA gate rejected",
+      "404": "transfer/receipt not owned or not found",
+      "409": "direct_receipt_not_stored, direct_receipt_unavailable, direct_receipt_integrity_mismatch or incompatible direction/state",
+      "410": "original session, lease, command or credentials expired"
+    },
+    "no_put_retry_authorized_by_error": true
+  },
+  "schemas": {
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "installation_id",
+        "scope",
+        "request_id",
+        "lease_id",
+        "transfer_id",
+        "direction",
+        "sha256",
+        "total_bytes",
+        "content_type",
+        "project_id",
+        "revision",
+        "permission_epoch",
+        "module_epoch",
+        "expires_at"
+      ],
+      "properties": {
+        "protocol": {
+          "const": "sbr-avatar-direct-session/1"
+        },
+        "installation_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "scope": {
+          "const": "avatar.creator"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,80}$"
+        },
+        "lease_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{20,128}$"
+        },
+        "transfer_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+        },
+        "direction": {
+          "const": "android_to_hub"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "total_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2097152
+        },
+        "content_type": {
+          "const": "image/png"
+        },
+        "project_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "permission_epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "module_epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "upload_receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "transfer_id",
+        "sha256",
+        "content_type",
+        "total_bytes",
+        "stored"
+      ],
+      "properties": {
+        "protocol": {
+          "const": "sbr-avatar-direct-upload/1"
+        },
+        "transfer_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "content_type": {
+          "const": "image/png"
+        },
+        "total_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2097152
+        },
+        "stored": {
+          "const": true
+        }
+      }
+    },
+    "receipt_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "binding",
+        "state",
+        "receipt"
+      ],
+      "properties": {
+        "protocol": {
+          "const": "sbr-avatar-direct-receipt/1"
+        },
+        "binding": {
+          "$ref": "#/schemas/evidence"
+        },
+        "state": {
+          "enum": [
+            "server_stored",
+            "completed"
+          ]
+        },
+        "receipt": {
+          "$ref": "#/schemas/upload_receipt"
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{2,100}$"
+        }
+      }
+    }
+  },
+  "non_goals": [
+    "new Direct Session",
+    "new Journal",
+    "new negotiation or queue",
+    "new FCM or permission system",
+    "body resend or new write IDs",
+    "model mutation",
+    "remote ZIP/SBRV2/4K",
+    "idle polling",
+    "production activation"
+  ]
+}

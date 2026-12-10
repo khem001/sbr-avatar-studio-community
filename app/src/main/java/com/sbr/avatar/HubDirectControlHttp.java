@@ -13,11 +13,12 @@ final class HubDirectControlHttp implements HubDirectDispatch.Control{
  private final JSONObject credential;
  private final HubDirectSession.Request request;
  private final BooleanSupplier permitted;
+ private final boolean receiptEnabled;
  HubDirectControlHttp(JSONObject health,JSONObject credential,HubDirectSession.Request request,BooleanSupplier permitted)throws Exception{
   if(request==null||permitted==null||!HubDirectSession.enabled(health,request.installation))throw new IOException("Direct QA capability absent");
   HubCredentials.validate(credential);
   if(!request.installation.equals(credential.getString("installation_id")))throw new IOException("Direct installation");
-  this.credential=new JSONObject(credential.toString());this.request=request;this.permitted=permitted;
+  this.credential=new JSONObject(credential.toString());this.request=request;this.permitted=permitted;this.receiptEnabled=HubDirectSession.receiptEnabled(health,request.installation);
  }
  private boolean active(long expires){return permitted.getAsBoolean()&&System.currentTimeMillis()/1000<Math.min(request.expiry,expires);}
  private JSONObject post(String suffix,JSONObject body,String token,long expires)throws Exception{
@@ -55,6 +56,11 @@ final class HubDirectControlHttp implements HubDirectDispatch.Control{
  }
  @Override public JSONObject status(HubDirectSession.Session s)throws Exception{
   sameSession(s);return post(request.id+"/status",s.statusRequest(),s.token,s.expiry);
+ }
+ @Override public JSONObject receipt(HubDirectSession.Session s)throws Exception{
+  sameSession(s);
+  if(!receiptEnabled||!HubDirectSession.PUT.equals(request.direction))throw new IOException("Direct receipt capability absent");
+  return post(request.id+"/receipt",s.statusRequest(),s.token,s.expiry);
  }
  @Override public JSONObject acknowledge(HubDirectSession.Session s,JSONObject evidence)throws Exception{
   sameSession(s);JSONObject expected=HubDirectSession.nativeAck(s,true,System.currentTimeMillis()/1000);

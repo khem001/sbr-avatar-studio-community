@@ -18,7 +18,7 @@ public final class HubConnectActivity extends Activity {
  private static final int REQUEST_FILE=81,RESPONSE_FILE=82;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private HubCredentials credentials;private HubBootstrap pending;private LinearLayout page,sections;private TextView status;
- private Button request,accept,health,forget,receive,monitorButton;private Switch grant,connect,creatorGrant,publishGrant;
+ private Button request,accept,health,forget,receive,recoverReceipt,monitorButton;private Switch grant,connect,creatorGrant,publishGrant;
  private LinearLayout pairingPanel,permissionsCard,permissionPanel,advancedPanel;
  private TextView permissionState,deliveryState,pairingHint;
  private TextView permissionHint;
@@ -88,6 +88,7 @@ public final class HubConnectActivity extends Activity {
   advancedPanel=new LinearLayout(this);advancedPanel.setOrientation(LinearLayout.VERTICAL);advancedPanel.setVisibility(android.view.View.GONE);advancedCard.addView(advancedPanel,new LinearLayout.LayoutParams(-1,-2));page=advancedPanel;
   advancedToggle.setOnClickListener(v->{boolean open=advancedPanel.getVisibility()!=android.view.View.VISIBLE;advancedPanel.setVisibility(open?android.view.View.VISIBLE:android.view.View.GONE);advancedToggle.setText(open?"การเชื่อมต่อและวินิจฉัย −":"การเชื่อมต่อและวินิจฉัย +");});
   receive=btn("รับคำสั่งด้วยตนเอง",()->{HubQueueService.signal();show("ขอตรวจคิวด้วยตนเองแล้ว");});
+  if(BuildConfig.DIRECT_QA_ENABLED)recoverReceipt=btn("กู้ Receipt เดิม (ไม่ส่งไฟล์ซ้ำ)",()->{HubQueueService.signalReceiptRecovery();show("ขอตรวจ Receipt ของคำสั่งเดิมแล้ว");});
   health=btn("ตรวจสอบ Hub / FCM ใหม่",this::checkHealth);
   btn("ตรวจประสิทธิภาพและปัญหา",()->startActivity(new Intent(this,DiagnosticsActivity.class)));
   label(BuildConfig.DIRECT_QA_ENABLED?"Direct QA · เปิดเฉพาะ Build ทดสอบ · ต้องได้รับ capability และ Lease QA จาก Hub · กดรับคำสั่งด้วยตนเอง · ยังไม่ใช่ Direct production":"การรับส่งภาพ: ใช้คิวที่รองรับอยู่ (4,500 ไบต์ต่อส่วน) · Direct Transfer ยังไม่เปิด",13);
@@ -129,12 +130,12 @@ public final class HubConnectActivity extends Activity {
   visible(pairingPanel,!paired);visible(accept,!paired&&fresh);
   changed(request,fresh?"สร้างคำขอใหม่":"สร้างไฟล์คำขอจับคู่");
   request.setEnabled(!busy&&!paired);accept.setEnabled(!busy&&!paired&&fresh);
-  visible(connect,paired);visible(receive,paired&&running);visible(monitorButton,paired);
+  visible(connect,paired);visible(receive,paired&&running);if(recoverReceipt!=null)visible(recoverReceipt,paired&&running&&creator);visible(monitorButton,paired);
   checked(connect,running);connect.setEnabled(!busy&&(running||(allowed&&idle())));receive.setEnabled(!busy&&running&&idle());monitorButton.setEnabled(!busy);
   health.setEnabled(!busy&&paired);forget.setEnabled(!busy&&!running&&(paired||pending!=null));
   visible(permissionsCard,paired);visible(permissionPanel,paired);
   checked(grant,allowed);checked(creatorGrant,creator);checked(publishGrant,credentials.publishGranted());
-  grant.setEnabled(!busy&&paired);creatorGrant.setEnabled(!busy&&allowed&&!running);publishGrant.setEnabled(!busy&&creator&&!running);
+  grant.setEnabled(!busy&&paired);creatorGrant.setEnabled(!busy&&allowed&&!running);publishGrant.setEnabled(!BuildConfig.DIRECT_QA_ENABLED&&!busy&&creator&&!running);
   changed(permissionHint,running?"ปิดการเชื่อมต่อก่อนเปลี่ยนสิทธิ์สร้างหรือเพิ่มโมเดล · ปิดสิทธิ์อ่านเพื่อหยุดทั้งหมดได้ทันที":!allowed?"เปิดสิทธิ์อ่านก่อน แล้วจึงเปิดสิทธิ์อื่นและเชื่อมต่อ":!creator?"เปิดสิทธิ์สร้างและแก้ไข หากต้องการให้ ChatGPT ทำงานกับโมเดล":"สิทธิ์ที่เปิดจะถูกจดจำ ไม่ต้องอนุญาตในแอปซ้ำ");
   if(!allowed)HubQueueService.clearMonitor();if(!creator)HubQueueService.clearRevision();
   LiveRevisionRef actual=HubQueueService.monitorRevision(),shown=selectedProject==null?actual:selectedRef;

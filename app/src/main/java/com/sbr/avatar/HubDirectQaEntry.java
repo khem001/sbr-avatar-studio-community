@@ -8,7 +8,7 @@ import org.json.JSONObject;
  * Invoked only by explicit manual wake in opt-in private QA builds; no legacy completion.
  */
 final class HubDirectQaEntry{
- static JSONObject run(Context context,JSONObject health,JSONObject credential,JSONObject lease,HubPreviewContract.Cache previews,BooleanSupplier permitted)throws Exception{
+ static JSONObject run(Context context,JSONObject health,JSONObject credential,JSONObject lease,HubPreviewContract.Cache previews,BooleanSupplier permitted,boolean reconcile)throws Exception{
   if(context==null||health==null||credential==null||lease==null||permitted==null)throw new IOException("Direct QA input");
   HubCredentials.validate(credential);String installation=credential.getString("installation_id");
   if(!HubDirectSession.qaAllowed(BuildConfig.DIRECT_QA_ENABLED,health,installation,HubQueueContract.CREATOR)||!HubQueueContract.CAPABILITY.equals(lease.optString("protocol"))||!installation.equals(lease.optString("installation_id"))||!HubQueueContract.CREATOR.equals(lease.optString("scope"))||!"leased".equals(lease.optString("state")))throw new IOException("Direct QA lease");
@@ -26,7 +26,7 @@ final class HubDirectQaEntry{
    currentStage[0]=event(stage);log.event(currentStage[0],DiagnosticLog.Outcome.START);
   };
   try{
-   JSONObject result=HubDirectDispatch.run(health,credential,request,control,new HubAssetInbox(new File(context.getFilesDir(),"connect-assets-v1"),installation),previews,context.getCacheDir(),new HubDirectJournal(new File(context.getNoBackupFilesDir(),"hub-direct-receipts-v1")),active,trace);
+   JSONObject result=HubDirectDispatch.run(health,credential,request,control,new HubAssetInbox(new File(context.getFilesDir(),"connect-assets-v1"),installation),previews,context.getCacheDir(),new HubDirectJournal(new File(context.getNoBackupFilesDir(),"hub-direct-receipts-v1")),active,trace,reconcile);
    if(currentStage[0]!=null)log.event(currentStage[0],DiagnosticLog.Outcome.OK);
    return result;
   }catch(Exception e){if(currentStage[0]!=null)log.hubError(currentStage[0],e);throw e;}

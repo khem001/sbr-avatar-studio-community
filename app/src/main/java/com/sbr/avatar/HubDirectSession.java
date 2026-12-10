@@ -6,6 +6,7 @@ import org.json.*;
 /** Proposed Site/Android control plane. Not part of the live 27-operation allowlist. */
 final class HubDirectSession {
  static final String PROTOCOL="sbr-avatar-direct-session/1",GET="hub_to_android",PUT="android_to_hub",PNG="image/png";
+ static final String RECEIPT_PROTOCOL="sbr-avatar-direct-receipt/1";
  static final int MAX_JSON=4096;
  static final long MAX_SAFE_INTEGER=9007199254740991L;
  private static void require(boolean ok)throws IOException{if(!ok)throw new IOException("Direct session contract");}
@@ -42,6 +43,10 @@ final class HubDirectSession {
  static boolean enabled(JSONObject health,String installation){
   return health!=null&&HubQueueContract.supported(health,installation)&&HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"))&&PROTOCOL.equals(health.optString("avatar_direct_session_protocol"))&&Boolean.TRUE.equals(health.opt("avatar_direct_qa_enabled"));
  }
+ static boolean receiptEnabled(JSONObject health,String installation){
+  return enabled(health,installation)&&RECEIPT_PROTOCOL.equals(health.opt("avatar_direct_receipt_reconciliation_protocol"));
+ }
+ static boolean recoveryRequired(JSONObject reply){return reply!=null&&"empty".equals(reply.opt("state"))&&Boolean.TRUE.equals(reply.opt("recovery_required"));}
  static final class Session {
   final Request request;final String token;final long permissionEpoch,moduleEpoch,expiry;
   private Session(Request r,String t,long p,long m,long e){request=r;token=t;permissionEpoch=p;moduleEpoch=m;expiry=e;}
@@ -75,6 +80,14 @@ final class HubDirectSession {
   same(expected,reply);
   require(!GET.equals(s.request.direction)||!"server_stored".equals(state));
   return state;
+ }
+ static JSONObject recoveredReceipt(Session s,JSONObject reply,long now)throws Exception{
+  require(s!=null&&PUT.equals(s.request.direction)&&now>=0&&now<s.expiry&&reply!=null&&reply.length()==4&&reply.toString().getBytes(StandardCharsets.UTF_8).length<=MAX_JSON);
+  require(RECEIPT_PROTOCOL.equals(reply.get("protocol")));
+  str(reply,"state","server_stored|completed");
+  JSONObject expected=s.statusRequest(),actual=reply.getJSONObject("binding");
+  require(actual.length()==expected.length());same(expected,actual);
+  return uploadReceipt(s.request,reply.getJSONObject("receipt"));
  }
  static JSONObject uploadReceipt(Request r,JSONObject receipt)throws Exception{
   require(r!=null&&PUT.equals(r.direction)&&receipt!=null&&receipt.length()==6&&receipt.toString().getBytes(StandardCharsets.UTF_8).length<=MAX_JSON);
