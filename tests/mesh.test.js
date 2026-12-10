@@ -23,12 +23,15 @@ console.log("Advanced rig keyforms, adaptive density, spring tests passed");
 const fixture=(version,n,g)=>({version,layers:Array.from({length:n},()=>({grid:g}))});
 assert.equal(m.geometryBudget(fixture(2,24,4)).layers,24);
 // The draft preview path allows incomplete layer counts, not unsafe geometry.
-assert.throws(()=>m.geometryBudget(fixture(14,1,4)));
-assert.equal(m.geometryBudget(fixture(14,1,4),true).layers,1);
-assert.throws(()=>m.geometryBudget(fixture(14,0,4),true));
-assert.throws(()=>m.geometryBudget(fixture(14,1,13),true));
-assert.throws(()=>m.geometryBudget(fixture(14,321,4),true));
-assert.throws(()=>m.geometryBudget(fixture(14,64,12),true));
+// V9+ requires a unique layer ID. Use a valid fixture to test each actual guard.
+const draftFixture=(n,g)=>({version:14,layers:Array.from({length:n},(_,i)=>({id:"draft_"+i,kind:"body",grid:g}))});
+assert.throws(()=>m.geometryBudget(draftFixture(1,4)),/layer budget/);
+assert.equal(m.geometryBudget(draftFixture(1,4),true).layers,1);
+assert.throws(()=>m.geometryBudget(draftFixture(0,4),true),/layer budget/);
+assert.throws(()=>m.geometryBudget(draftFixture(1,13),true),/grid budget/);
+assert.throws(()=>m.geometryBudget(draftFixture(321,4),true),/layer budget/);
+assert.throws(()=>m.geometryBudget(draftFixture(64,12),true),/vertex budget/);
+assert.throws(()=>m.geometryBudget({version:14,layers:[{kind:"body",grid:4}]},true),/layer ID/);
 assert.throws(()=>m.geometryBudget(fixture(2,25,4)));
 assert.equal(m.geometryBudget(fixture(3,64,8)).vertices,5184);
 assert.throws(()=>m.geometryBudget(fixture(3,65,4)));
