@@ -20,7 +20,6 @@ final class DiagnosticLog {
  private final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();private final Object gate=new Object();
  private DiagnosticLog(Context c){context=c.getApplicationContext();prefs=context.getSharedPreferences("diagnostics_v1",Context.MODE_PRIVATE);enabled=prefs.getBoolean("enabled",false);since=prefs.getLong("since",0);store=new DiagnosticStore(new File(context.getFilesDir(),"diagnostics-v1"));
   // Explicitly selected owner QA variant: initialize once, keep later opt-out.
-  if(BuildConfig.DIRECT_QA_ENABLED&&!prefs.getBoolean("qa_diagnostics_initialized",false)){enabled=true;since=System.currentTimeMillis();prefs.edit().putBoolean("qa_diagnostics_initialized",true).putBoolean("enabled",true).putLong("since",since).apply();}
  }
  static DiagnosticLog get(Context c){DiagnosticLog d=instance;if(d==null)synchronized(DiagnosticLog.class){if(instance==null)instance=new DiagnosticLog(c);d=instance;}return d;}
  boolean enabled(){return enabled;}
@@ -54,7 +53,7 @@ final class DiagnosticLog {
  }
  /** Actual build/health gate; no URL, tokens, owner/device IDs or payload. */
  void directCapability(boolean build,boolean server,boolean creator,boolean allowed){
-  long t=ticket();if(t<0)return;try{enqueue(t,base(Event.HUB_DIRECT_CAPABILITY,Outcome.SAMPLE).put("build_enabled",build).put("server_enabled",server).put("creator_scope",creator).put("qa_allowed",allowed));}catch(Exception ignored){}
+  long t=ticket();if(t<0)return;try{enqueue(t,base(Event.HUB_DIRECT_CAPABILITY,Outcome.SAMPLE).put("build_enabled",build).put("server_enabled",server).put("creator_scope",creator).put("direct_allowed",allowed));}catch(Exception ignored){}
  }
  void job(long t,Event event,Outcome outcome,long started,int width,int height){
   if(t<0||!enabled||t!=epoch)return;
@@ -79,7 +78,7 @@ final class DiagnosticLog {
  }
  /** Metadata and exit reason numbers only. No trace, description, process name, identifiers. */
  void export(OutputStream out)throws Exception{
-  long now=System.currentTimeMillis();JSONObject header=new JSONObject().put("schema",1).put("type","report_header").put("app_version",BuildConfig.VERSION_NAME).put("created_ms",now).put("android_api",Build.VERSION.SDK_INT).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL).put("available_processors",Runtime.getRuntime().availableProcessors()).put("recording_enabled",enabled).put("direct_qa_build",BuildConfig.DIRECT_QA_ENABLED).put("retention_days",7).put("daily_limit_bytes",DiagnosticStore.MAX_DAY).put("dropped_this_process_approx",dropped.get());
+  long now=System.currentTimeMillis();JSONObject header=new JSONObject().put("schema",1).put("type","report_header").put("app_version",BuildConfig.VERSION_NAME).put("created_ms",now).put("android_api",Build.VERSION.SDK_INT).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL).put("available_processors",Runtime.getRuntime().availableProcessors()).put("recording_enabled",enabled).put("direct_transfer_client_supported",true).put("retention_days",7).put("daily_limit_bytes",DiagnosticStore.MAX_DAY).put("dropped_this_process_approx",dropped.get());
   ActivityManager am=context.getSystemService(ActivityManager.class);
   if(am!=null){ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);header.put("total_ram_mib",m.totalMem/1048576).put("available_ram_mib",m.availMem/1048576);}
   write(out,header);

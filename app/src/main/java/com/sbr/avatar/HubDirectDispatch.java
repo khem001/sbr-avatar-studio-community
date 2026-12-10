@@ -4,7 +4,7 @@ import java.util.Collections;
 import java.util.function.BooleanSupplier;
 import org.json.JSONObject;
 
-/** Candidate dispatch bridge. No production caller or capability advertisement until Site agrees. */
+/** Direct transfer dispatcher for authenticated, capability-negotiated queue leases. */
 final class HubDirectDispatch {
  enum Stage {NEGOTIATE,STATUS,GET,VERIFY,PUT,JOURNAL,ACK}
  interface Control {
@@ -22,7 +22,7 @@ final class HubDirectDispatch {
   return run(health,credential,request,control,inbox,previews,cache,journal,permitted,trace,false);
  }
  static synchronized JSONObject run(JSONObject health,JSONObject credential,HubDirectSession.Request request,Control control,HubAssetInbox inbox,HubPreviewContract.Cache previews,File cache,HubDirectJournal journal,BooleanSupplier permitted,java.util.function.Consumer<Stage> trace,boolean reconcile)throws Exception{
-  if(request==null||control==null||journal==null||permitted==null||!HubDirectSession.enabled(health,request.installation))throw new IOException("Direct QA not negotiated");
+  if(request==null||control==null||journal==null||permitted==null||!HubDirectSession.enabled(health,request.installation))throw new IOException("Direct not negotiated");
   if(reconcile&&(!HubDirectSession.PUT.equals(request.direction)||!HubDirectSession.receiptEnabled(health,request.installation)))throw new IOException("Direct receipt reconciliation unavailable");
   HubCredentials.validate(credential);
   if(!request.installation.equals(credential.getString("installation_id")))throw new IOException("Direct installation");

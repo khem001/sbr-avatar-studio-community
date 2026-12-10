@@ -2,14 +2,11 @@ plugins { id 'com.android.application' }
 if (providers.gradleProperty('sbrLegacyImageAi').isPresent()) throw new GradleException('Legacy image inference was retired; remove sbrLegacyImageAi from build options')
 def personalBuild = providers.gradleProperty('sbrPersonal').orElse('false').get() == 'true'
 def firebaseEnabled = providers.gradleProperty('sbrFirebase').orElse('false').get() == 'true'
-def directQaEnabled = providers.gradleProperty('sbrDirectQa').orElse('false').get() == 'true'
-if (directQaEnabled && !personalBuild) throw new GradleException('Direct QA is private-personal-build only')
-if (directQaEnabled && firebaseEnabled) throw new GradleException('Direct QA does not register FCM')
 def hubOrigin = providers.gradleProperty('sbrHubOrigin').orElse('').get()
 if (hubOrigin && !(hubOrigin ==~ /https:\/\/[a-zA-Z0-9.-]+/ && new URI(hubOrigin).host != null)) {
     throw new GradleException('sbrHubOrigin must be a bare HTTPS DNS origin, without path, port, credentials or query')
 }
-if (System.getenv('SBR_COMMUNITY_CI') == 'true' && (personalBuild || firebaseEnabled || hubOrigin || directQaEnabled)) {
+if (System.getenv('SBR_COMMUNITY_CI') == 'true' && (personalBuild || firebaseEnabled || hubOrigin)) {
     throw new GradleException('Community CI must use the default configuration-free profile')
 }
 if (personalBuild && !hubOrigin) throw new GradleException('Personal build requires sbrHubOrigin')
@@ -21,12 +18,10 @@ android {
     namespace 'com.sbr.avatar'
     compileSdk 35
     defaultConfig {
-        applicationId = personalBuild ? (directQaEnabled ? 'com.sbr.avatar.foundation.directqa' : 'com.sbr.avatar.foundation') : 'com.sbr.avatar.community'
-        manifestPlaceholders = [sbrAppLabel: directQaEnabled ? 'SBR Avatar Studio QA' : 'SBR Avatar Studio Beta']
+        applicationId = personalBuild ? 'com.sbr.avatar.foundation' : 'com.sbr.avatar.community'
         minSdk 29; targetSdk 35; versionCode 109; versionName '4.9.5-rc.1'
         buildConfigField 'String', 'HUB_ORIGIN', '"' + hubOrigin + '"'
         buildConfigField 'boolean', 'FIREBASE_ENABLED', firebaseEnabled.toString()
-        buildConfigField 'boolean', 'DIRECT_QA_ENABLED', directQaEnabled.toString()
     }
     buildFeatures { buildConfig true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

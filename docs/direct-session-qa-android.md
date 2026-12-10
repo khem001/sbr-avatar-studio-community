@@ -4,3 +4,6 @@ Separate no-backup metadata journal (64 records, fail closed at capacity; no aut
 
 ## Explicit Android QA queue wiring
 Private QA build flag `-PsbrDirectQa=true` defaults false and requires `sbrPersonal=true`; rejected in community CI. In an opt-in build with authenticated matching QA health and creator scope, manual receive button gates queue fetch and direct dispatch; FCM/network/automatic drain cannot execute a QA lease. Hold a failed direct lease in memory only for explicit retry within its expiry, clear on installation change or capability loss. Direct ops bypass unchanged legacy parser only through this gate; no generic command injection, no legacy completion, no new production allowlist. The active creator permission and idle check continue across transfers. Direct QA result displayed only after server ACK. On process restart, same lease must be returned by authorized QA harness; no renewal/rebind. Server QA Worker remains undeployed, no physical hosted QA ingress or compatible queue/lease provisioning yet; private adapter workflow must separately enable flag for dedicated QA build, not normal APK. Cannot claim end-to-end working.
+
+
+> Historical candidate only. Current single-app runtime and server contract supersede separate QA package and manual-only dispatch: see direct-receipt-android-integration.md.

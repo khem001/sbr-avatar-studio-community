@@ -34,6 +34,10 @@ final class HubTransport {
   HubCredentials.validate(credential);
   return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.pollBody(credential.getString("installation_id"),scope));
  }
+ static JSONObject directPoll(JSONObject credential,String scope,boolean recovery)throws Exception{
+  HubCredentials.validate(credential);
+  return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.directPollBody(credential.getString("installation_id"),scope,recovery));
+ }
  static JSONObject complete(JSONObject credential,HubQueueContract.Lease lease,JSONObject result)throws Exception{
   HubCredentials.validate(credential);
   return post("/api/connect/avatar/complete",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.completion(credential.getString("installation_id"),lease,result));

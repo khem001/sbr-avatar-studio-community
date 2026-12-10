@@ -3,7 +3,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import org.json.*;
 
-/** Proposed Site/Android control plane. Not part of the live 27-operation allowlist. */
+/** Direct PNG control plane; authenticated negotiated capability, no separate build profile. */
 final class HubDirectSession {
  static final String PROTOCOL="sbr-avatar-direct-session/1",GET="hub_to_android",PUT="android_to_hub",PNG="image/png";
  static final String RECEIPT_PROTOCOL="sbr-avatar-direct-receipt/1";
@@ -38,10 +38,10 @@ final class HubDirectSession {
   return new Request(installation,request,lease,str(args,"transfer_id",ID),get?GET:PUT,str(args,"sha256",HASH),(int)integer(args,"total_bytes",1,HubDirectPngResponse.MAX_BYTES),get?null:str(args,"project_id",PROJECT),get?0:integer(args,"revision",1,Long.MAX_VALUE),requestExpiry);
  }
  static boolean candidateOperation(String op){return "asset.fetch".equals(op)||"draft.preview_upload".equals(op);}
- static boolean qaAllowed(boolean build,JSONObject health,String installation,String scope){return build&&"avatar.creator".equals(scope)&&enabled(health,installation);}
+ static boolean directAllowed(JSONObject health,String installation,String scope){return "avatar.creator".equals(scope)&&enabled(health,installation);}
  static boolean candidateLease(JSONObject reply){JSONObject r=reply==null?null:reply.optJSONObject("request");return r!=null&&candidateOperation(r.optString("operation"));}
  static boolean enabled(JSONObject health,String installation){
-  return health!=null&&HubQueueContract.supported(health,installation)&&HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"))&&PROTOCOL.equals(health.optString("avatar_direct_session_protocol"))&&Boolean.TRUE.equals(health.opt("avatar_direct_qa_enabled"));
+  return health!=null&&HubQueueContract.supported(health,installation)&&HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"))&&PROTOCOL.equals(health.optString("avatar_direct_session_protocol"))&&Boolean.TRUE.equals(health.opt("avatar_direct_enabled"));
  }
  static boolean receiptEnabled(JSONObject health,String installation){
   return enabled(health,installation)&&RECEIPT_PROTOCOL.equals(health.opt("avatar_direct_receipt_reconciliation_protocol"));

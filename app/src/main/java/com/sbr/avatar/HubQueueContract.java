@@ -9,6 +9,12 @@ final class HubQueueContract {
  }
  static JSONObject pollBody(String installation)throws Exception{return pollBody(installation,SCOPE);}
  static JSONObject pollBody(String installation,String scope)throws Exception{if(!SCOPE.equals(scope)&&!CREATOR.equals(scope))throw new IOException("Invalid scope");return new JSONObject().put("protocol",CAPABILITY).put("installation_id",installation).put("scope",scope);}
+ static JSONObject directPollBody(String installation,String scope,boolean recovery)throws Exception{
+  if(!CREATOR.equals(scope))throw new IOException("Direct creator scope required");
+  JSONObject body=pollBody(installation,scope).put("direct_protocol","sbr-avatar-direct-session/1");
+  if(recovery)body.put("recovery_only",true);
+  return body;
+ }
  static final class Lease {
   final String id,scope;final HubLocalCommands.Request request;
   Lease(String i,HubLocalCommands.Request r,String s){id=i;request=r;scope=s;}

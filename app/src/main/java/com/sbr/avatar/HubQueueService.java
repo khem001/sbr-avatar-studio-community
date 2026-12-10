@@ -18,8 +18,8 @@ public final class HubQueueService extends Service {
  private static volatile HubQueueService active;
  static volatile HubWakePolicy.Delivery delivery=HubWakePolicy.Delivery.OFF;
  static volatile boolean receivedFcm=false;
- static void signal(){HubQueueService service=active;if(service!=null){service.manualWake.set(1);service.wake();}}
- static void signalReceiptRecovery(){HubQueueService service=active;if(BuildConfig.DIRECT_QA_ENABLED&&service!=null){service.manualWake.set(2);service.wake();}}
+ static void signal(){HubQueueService service=active;if(service!=null){service.manualWake.compareAndSet(0,1);service.refreshHealth.set(true);service.wake();}}
+ static void signalReceiptRecovery(){HubQueueService service=active;if(service!=null){service.manualWake.set(2);service.refreshHealth.set(true);service.wake();}}
  static void refreshConnection(){HubQueueService service=active;if(service!=null){service.refreshHealth.set(true);service.wake();}}
  static boolean pushSignal(){HubQueueService service=active;if(service!=null&&running&&!service.stopped){receivedFcm=true;service.wake();return true;}return false;}
  private final java.util.concurrent.atomic.AtomicBoolean refreshHealth=new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -137,7 +137,7 @@ public final class HubQueueService extends Service {
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
     if(!id.equals(installation)){registeredToken="";previewCache.clear();journal.clear();clearRevision();heldDirectLease=null;}
     directHealth=health;
-    DiagnosticLog.get(this).directCapability(BuildConfig.DIRECT_QA_ENABLED,HubDirectSession.enabled(health,id),HubQueueContract.CREATOR.equals(scope),HubDirectSession.qaAllowed(BuildConfig.DIRECT_QA_ENABLED,health,id,scope));
+    DiagnosticLog.get(this).directCapability(true,HubDirectSession.enabled(health,id),HubQueueContract.CREATOR.equals(scope),HubDirectSession.directAllowed(health,id,scope));
     installation=id;pushSupported=HubWakePolicy.supported(health);creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
    }
    if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported){end("Hub ยังไม่รองรับ Creator scope · ปิดสิทธิ์ Creator เพื่อใช้โหมดอ่าน");return HubWakePolicy.WAIT;}
@@ -165,33 +165,33 @@ public final class HubQueueService extends Service {
    if(!idle())return 15;
    stage=HubQueueContract.CREATOR.equals(scope)?DiagnosticLog.Event.HUB_QUEUE_CREATOR_SCOPE:DiagnosticLog.Event.HUB_QUEUE_READ_SCOPE;
    diag(stage,DiagnosticLog.Outcome.START);
-   boolean qa=HubDirectSession.qaAllowed(BuildConfig.DIRECT_QA_ENABLED,directHealth,id,scope);
-   int action=manualWake.getAndSet(0);boolean manual=action!=0,reconcile=action==2;
-   if(BuildConfig.DIRECT_QA_ENABLED&&!qa){heldDirectLease=null;update("Direct QA · ต้องจับคู่กับ QA installation และ capability ที่รองรับ");return HubWakePolicy.WAIT;}
-   if(reconcile&&(!qa||!HubDirectSession.receiptEnabled(directHealth,id))){update("Direct QA · Hub ยังไม่รองรับการกู้ Receipt");return HubWakePolicy.WAIT;}
-   // QA-only: no FCM/automatic drain can resume a binary transfer or consume a QA lease.
-   if(qa&&!manual){update("Direct QA · กดรับคำสั่งด้วยตนเองเพื่อทดสอบ");return HubWakePolicy.WAIT;}
-   if(!qa)heldDirectLease=null;
-   if(qa&&heldDirectLease!=null&&heldDirectLease.getJSONObject("request").getLong("expires_at")<=System.currentTimeMillis()/1000){heldDirectLease=null;update("Direct QA · คำสั่งหมดอายุ · ต้องตรวจสถานะฝั่ง Hub");return HubWakePolicy.WAIT;}
-   JSONObject reply=qa&&heldDirectLease!=null?heldDirectLease:HubTransport.poll(credential,scope);
-   if(qa&&"empty".equals(reply.optString("state"))){
+   boolean direct=HubDirectSession.directAllowed(directHealth,id,scope);
+   boolean reconcile=manualWake.getAndSet(0)==2;
+   if(reconcile&&(!direct||!HubDirectSession.receiptEnabled(directHealth,id))){update("Direct Transfer · Hub ยังไม่รองรับการกู้ Receipt");return HubWakePolicy.WAIT;}
+   if(!direct)heldDirectLease=null;
+   if(direct&&heldDirectLease!=null&&heldDirectLease.getJSONObject("request").getLong("expires_at")<=System.currentTimeMillis()/1000){heldDirectLease=null;update("Direct Transfer · คำสั่งหมดอายุ · ตรวจผลเดิมที่ Hub");return HubWakePolicy.WAIT;}
+   JSONObject reply=direct&&heldDirectLease!=null?heldDirectLease:direct?HubTransport.directPoll(credential,scope,reconcile):HubTransport.poll(credential,scope);
+   if("empty".equals(reply.optString("state"))&&HubDirectSession.recoveryRequired(reply)){
     HubQueueContract.lease(reply,id,System.currentTimeMillis()/1000,scope);
-    update(HubDirectSession.recoveryRequired(reply)?"Direct QA · recovery_required · ตรวจ Request/Transfer เดิมที่ Hub · ไม่ส่ง PUT ซ้ำ":"Direct QA · ไม่พบคำสั่ง QA");return HubWakePolicy.WAIT;
+    update("Direct Transfer · ต้องตรวจผลเดิมที่ Hub · ไม่ส่งไฟล์ซ้ำ");return HubWakePolicy.WAIT;
    }
-   if(qa&&!HubDirectSession.candidateLease(reply)){update("Direct QA · ปฏิเสธคำสั่งที่ไม่ใช่ Direct QA");return HubWakePolicy.WAIT;}
+   if(reconcile&&!HubDirectSession.candidateLease(reply)){
+    if(!"empty".equals(reply.optString("state")))throw new IOException("Unexpected recovery lease");
+    HubQueueContract.lease(reply,id,System.currentTimeMillis()/1000,scope);
+    update("Direct Transfer · ไม่พบ Receipt เดิมที่กู้ได้");return HubWakePolicy.WAIT;
+   }
    if(HubDirectSession.candidateLease(reply)){
-    if(!qa){diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.ERROR);update("Direct Transfer ยังไม่เปิดใน APK / Hub นี้");return HubWakePolicy.WAIT;}
+    if(!direct){diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.ERROR);update("Direct Transfer ยังไม่เปิดสำหรับอุปกรณ์นี้");return HubWakePolicy.WAIT;}
     if(!permitted()||!idle()||!credentials.creatorGranted())return HubWakePolicy.WAIT;
     diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.OK);
-    if(reconcile&&!"draft.preview_upload".equals(reply.getJSONObject("request").optString("operation"))){heldDirectLease=reply;update("Direct QA · ไม่พบ PUT เดิมสำหรับกู้ Receipt");return HubWakePolicy.WAIT;}
+    if(reconcile&&!"draft.preview_upload".equals(reply.getJSONObject("request").optString("operation"))){heldDirectLease=reply;update("Direct Transfer · ไม่พบ PUT เดิมสำหรับกู้ Receipt");return HubWakePolicy.WAIT;}
     heldDirectLease=reply;long ticket=journal.begin(reply.getJSONObject("request").getString("operation"),System.currentTimeMillis());
     journal.running(ticket,false,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.START);
     try{
-     HubDirectQaEntry.run(this,directHealth,credential,reply,previewCache,()->permitted()&&credentials.creatorGranted()&&idle(),reconcile);
+     HubDirectEntry.run(this,directHealth,credential,reply,previewCache,()->permitted()&&credentials.creatorGranted()&&idle(),reconcile);
      journal.local(ticket,true,System.currentTimeMillis());journal.acknowledged(ticket,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OK);
-     heldDirectLease=null;update("Direct QA · ยืนยัน Native ACK แล้ว · ไม่ปิดคิว Legacy");
-    }catch(Exception|OutOfMemoryError e){journal.local(ticket,false,System.currentTimeMillis());if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_DIRECT_QA,(Exception)e);else diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OOM);update("Direct QA · หยุดตรวจสอบ Lease/Receipt · ไม่ส่ง PUT ซ้ำ");}
-    return HubWakePolicy.WAIT;
+     heldDirectLease=null;failures=0;update("Direct Transfer · ส่งผลยืนยันแล้ว");return 2;
+    }catch(Exception|OutOfMemoryError e){journal.local(ticket,false,System.currentTimeMillis());if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_DIRECT_QA,(Exception)e);else diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OOM);update("Direct Transfer · ตรวจ Receipt/Lease เดิม · ไม่ส่งไฟล์ซ้ำ");return HubWakePolicy.WAIT;}
    }
    HubQueueContract.Lease lease=HubQueueContract.lease(reply,id,System.currentTimeMillis()/1000,scope);
    if(!permitted())return HubWakePolicy.WAIT;
@@ -252,7 +252,7 @@ public final class HubQueueService extends Service {
    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");
    diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
-   failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return qa?HubWakePolicy.WAIT:2; // QA requires explicit wake; live legacy drains normally.
+   failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Continue an active drain only until the queue is empty.
   }catch(Exception e){
    if(stopped)return HubWakePolicy.WAIT;
    DiagnosticLog.get(this).hubError(stage,e);
