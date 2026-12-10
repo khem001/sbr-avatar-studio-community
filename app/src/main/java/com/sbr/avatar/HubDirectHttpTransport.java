@@ -41,6 +41,15 @@ final class HubDirectHttpTransport implements HubDirectInboxTransfer.Transport {
   BooleanSupplier active=()->permitted.getAsBoolean()&&System.currentTimeMillis()/1000<Math.min(expiresSeconds,credentialExpiry);
   check(active);HubCredentials.validate(credential);
   Binding bound=bindings.get(a.transferId);if(bound==null||!bound.asset.hash.equals(a.hash)||bound.asset.bytes!=a.bytes)throw new IOException("Direct transfer not negotiated");String etag=bound.etag;
+  // Only the network worker owns the HTTP connection and byte buffer. No late inbox writes.
+  byte[] bytes=HubDirectDeadline.run(45_000,active,allow->readResponse(a,range,etag,allow));
+  check(active);
+  try{return inbox.acceptDirectRange(a.hash,range.total,range.start,bytes,active,decoder);}
+  catch(InterruptedIOException e){throw e;}
+  catch(Exception e){throw new IOException("Direct GET storage or PNG validation",e);}
+ }
+ private byte[] readResponse(HubDirectTransferJob.Asset a,HubDirectPngResponse.Range range,String etag,BooleanSupplier active)throws Exception{
+  String stage="Direct GET response";
   // Transfer identifier is strictly path-safe; origin is compiled and validated by HubCredentials.
   HttpsURLConnection c=(HttpsURLConnection)new URL(HubBootstrap.ORIGIN+"/api/connect/avatar/transfers/"+a.transferId+"/content").openConnection();
   try{
@@ -51,12 +60,16 @@ final class HubDirectHttpTransport implements HubDirectInboxTransfer.Transport {
    c.setRequestProperty(SESSION_HEADER,session);
    if(range.ranged){c.setRequestProperty("Range",range.requestHeader());c.setRequestProperty("If-Range",etag);}
    check(active);int status=c.getResponseCode();check(active);
-   if(status!=(range.ranged?206:200))throw new IOException("Direct HTTP "+status);
+   if(status!=(range.ranged?206:200))throw new IOException("Direct GET HTTP "+status);
+   stage="Direct GET framing";
    Map<String,List<String>> headers=c.getHeaderFields();HubDirectHeaders.requireNoTransferEncoding(headers);
    String type=HubDirectHeaders.single(headers,"Content-Type"),encoding=HubDirectHeaders.single(headers,"Content-Encoding"),length=HubDirectHeaders.single(headers,"Content-Length"),cr=HubDirectHeaders.single(headers,"Content-Range"),received=HubDirectHeaders.single(headers,"ETag");
    HubDirectPngResponse.validate(range,status,type,encoding,length,cr,received,etag);
    check(active);
-   return inbox.receiveDirectResponse(a.hash,range,status,type,encoding,length,cr,received,etag,c.getInputStream(),active,decoder);
-  }finally{c.disconnect();}
+   stage="Direct GET body";
+   return HubDirectPngResponse.read(range,c.getInputStream(),active);
+  }catch(InterruptedIOException e){throw e;}
+  catch(IOException e){if(e.getMessage()!=null&&e.getMessage().matches("Direct GET HTTP [1-5][0-9]{2}"))throw e;throw new IOException(stage,e);}
+  finally{c.disconnect();}
  }
 }

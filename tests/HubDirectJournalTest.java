@@ -28,7 +28,10 @@ public final class HubDirectJournalTest{
    reject(()->j.beginUpload(s));reject(()->j.state(session("upload","x".repeat(20),token,2,false)));
    reject(()->j.state(session("upload",lease,"x".repeat(20),2,false)));reject(()->j.state(session("upload",lease,token,3,false)));
    j.acknowledged(s);j.acknowledged(s);ok("acknowledged".equals(new HubDirectJournal(root).state(s)));
-   HubDirectSession.Session g=session("download",lease,token,2,true);j.verifiedDownload(g);j.acknowledged(g);
+   HubDirectSession.Session g=session("download",lease,token,2,true);j.beginDownload(g);
+   ok("intent".equals(new HubDirectJournal(root).state(g)));reject(()->j.beginDownload(g));reject(()->j.acknowledged(g));
+   reject(()->j.state(session("download","x".repeat(20),token,2,true)));
+   j.verifiedDownload(g);ok("verified".equals(new HubDirectJournal(root).state(g)));j.acknowledged(g);
    ok("acknowledged".equals(new HubDirectJournal(root).state(g)));reject(()->j.beginUpload(g));
    for(File file:root.listFiles())ok(!Files.readString(file.toPath()).contains(token));
    for(int i=2;i<HubDirectJournal.MAX;i++)j.verifiedDownload(session("get"+i,lease,token,2,true));

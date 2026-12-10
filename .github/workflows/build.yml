@@ -72,6 +72,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectPngResponseTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectTransferJob.java tests/HubDirectTransferJobTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectTransferJobTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectDeadline.java app/src/main/java/com/sbr/avatar/HubDirectRecoveryGate.java tests/HubDirectDeadlineTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectDeadlineTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectHeaders.java tests/HubDirectHeadersTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectHeadersTest
           java -cp /tmp/sbr-tests com.sbr.avatar.LocalStorageInventoryTest

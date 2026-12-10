@@ -45,7 +45,9 @@ final class DiagnosticLog {
    JSONObject j=base(event,Outcome.ERROR);String message=error.getMessage();
    Throwable cause=error instanceof java.util.concurrent.ExecutionException?error.getCause():error;
    String preview=event==Event.HUB_COMMAND_EXECUTE&&cause instanceof java.io.IOException?previewFailure(cause.getMessage()):null;
+   String direct=directFailure(message);
    if(preview!=null)j.put("error_kind",preview);
+   else if(direct!=null)j.put("error_kind",direct);
    else if(message!=null&&message.matches("(?:Hub HTTP|Direct control HTTP|Direct GET HTTP|Direct PUT HTTP) [1-5][0-9]{2}"))j.put("http_status",Integer.parseInt(message.substring(message.length()-3))).put("error_kind","http");
    else if(error instanceof java.net.SocketTimeoutException||error instanceof java.util.concurrent.TimeoutException)j.put("error_kind","timeout");
    else if(error instanceof java.io.IOException)j.put("error_kind","io");
@@ -53,6 +55,20 @@ final class DiagnosticLog {
    else j.put("error_kind","other");
    enqueue(t,j);
   }catch(Exception ignored){}
+ }
+ private static String directFailure(String message){
+  if(message==null)return null;
+  switch(message){
+   case "Direct absolute deadline":return "direct_deadline";
+   case "Direct network worker busy":return "direct_network_busy";
+   case "Direct GET response":return "direct_get_response";
+   case "Direct GET framing":return "direct_get_framing";
+   case "Direct GET body":return "direct_get_body";
+   case "Direct GET storage or PNG validation":return "direct_get_storage_or_png";
+   case "Direct download needs reconciliation":return "direct_get_reconcile";
+   case "Direct cancelled":return "direct_cancelled";
+   default:return null;
+  }
  }
  /** Exact fixed messages from local preview code only; never export arbitrary exception text. */
  private static String previewFailure(String message){

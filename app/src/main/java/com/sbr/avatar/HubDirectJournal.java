@@ -62,9 +62,13 @@ final class HubDirectJournal {
   JSONObject expected=HubDirectSession.uploadReceipt(s.request,j.getJSONObject("receipt")),actual=HubDirectSession.uploadReceipt(s.request,receipt);
   HubDirectSession.same(expected,actual);
  }}
+ void beginDownload(HubDirectSession.Session s)throws Exception{synchronized(HubDirectJournal.class){
+  need(HubDirectSession.GET.equals(s.request.direction)&&load(s)==null);
+  File f=path(s);capacity(f);write(f,new JSONObject().put("binding",identity(s)).put("expires_at",s.expiry).put("state","intent"));
+ }}
  void verifiedDownload(HubDirectSession.Session s)throws Exception{synchronized(HubDirectJournal.class){
   need(HubDirectSession.GET.equals(s.request.direction));JSONObject j=load(s);
-  if(j!=null){need(!"intent".equals(j.getString("state")));return;}
+  if(j!=null){if("intent".equals(j.getString("state"))){j.put("state","verified");write(path(s),j);}return;}
   File f=path(s);capacity(f);write(f,new JSONObject().put("binding",identity(s)).put("expires_at",s.expiry).put("state","verified"));
  }}
  void acknowledged(HubDirectSession.Session s)throws Exception{synchronized(HubDirectJournal.class){

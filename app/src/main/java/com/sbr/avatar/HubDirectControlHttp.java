@@ -22,7 +22,11 @@ final class HubDirectControlHttp implements HubDirectDispatch.Control{
  }
  private boolean active(long expires){return permitted.getAsBoolean()&&System.currentTimeMillis()/1000<Math.min(request.expiry,expires);}
  private JSONObject post(String suffix,JSONObject body,String token,long expires)throws Exception{
-  BooleanSupplier allow=()->active(expires);HubDirectUploadJob.check(allow);HubCredentials.validate(credential);
+  BooleanSupplier allow=()->active(expires);HubDirectUploadJob.check(allow);
+  return HubDirectDeadline.run(30_000,allow,guard->postBounded(suffix,body,token,guard));
+ }
+ private JSONObject postBounded(String suffix,JSONObject body,String token,BooleanSupplier allow)throws Exception{
+  HubDirectUploadJob.check(allow);HubCredentials.validate(credential);
   byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
   if(bytes.length>HubDirectSession.MAX_JSON)throw new IOException("Direct control request size");
   HttpsURLConnection c=(HttpsURLConnection)new URL(HubBootstrap.ORIGIN+"/api/connect/avatar/transfers/"+suffix).openConnection();

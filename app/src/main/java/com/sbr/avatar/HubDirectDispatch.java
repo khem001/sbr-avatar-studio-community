@@ -38,7 +38,14 @@ final class HubDirectDispatch {
   if("error".equals(status)||"cancelled".equals(status))throw new IOException("Direct transfer stopped");
   if(HubDirectSession.GET.equals(request.direction)){
    if(inbox==null)throw new IOException("Direct inbox missing");
-   if(!"completed".equals(status)){
+   // Inspect and decode durable local data before any possible GET. Once an intent exists,
+   // only an already verified complete local file may proceed to ACK; no automatic body replay.
+   trace.accept(Stage.VERIFY);
+   JSONObject existing=inbox.directStatus(request.hash,request.bytes,active,HubCreatorPixels::validateDirectPng);
+   if(!"completed".equals(status)&&!existing.getBoolean("ready")){
+    if(!"absent".equals(state))throw new IOException("Direct download needs reconciliation");
+    trace.accept(Stage.JOURNAL);
+    journal.beginDownload(session);
     HubDirectTransferJob.Asset asset=new HubDirectTransferJob.Asset(request.id,request.hash,request.bytes);
     HubDirectHttpTransport transport=new HubDirectHttpTransport(credential,HubDirectHttpTransport.PROTOCOL,session.token,session.expiry,Collections.singletonList(new HubDirectHttpTransport.Binding(asset,"\""+request.hash+"\"")));
     trace.accept(Stage.GET);
