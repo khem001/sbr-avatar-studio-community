@@ -61,6 +61,10 @@ final class DiagnosticLog {
   switch(message){
    case "Direct absolute deadline":return "direct_deadline";
    case "Direct network worker busy":return "direct_network_busy";
+   case "Direct PUT body":return "direct_put_body";
+   case "Direct PUT response":return "direct_put_response";
+   case "Direct PUT framing":return "direct_put_framing";
+   case "Direct PUT receipt":return "direct_put_receipt";
    case "Direct GET response":return "direct_get_response";
    case "Direct GET framing":return "direct_get_framing";
    case "Direct GET body":return "direct_get_body";

@@ -18,7 +18,7 @@ public final class HubDirectJournalTest{
   File root=Files.createTempDirectory("direct-journal").toFile();
   try{
    String lease="l".repeat(20),token="s".repeat(20);
-   HubDirectSession.Session s=session("upload",lease,token,2,false);HubDirectJournal j=new HubDirectJournal(root);
+   HubDirectSession.Session s=session("upload",lease,token,2,false);HubDirectJournal j=new HubDirectJournal(root,()->1000);
    ok("absent".equals(j.state(s)));j.beginUpload(s);
    ok("intent".equals(new HubDirectJournal(root).state(s)));
    reject(()->new HubDirectJournal(root).beginUpload(s));reject(()->j.acknowledged(s));
@@ -36,6 +36,15 @@ public final class HubDirectJournalTest{
    for(File file:root.listFiles())ok(!Files.readString(file.toPath()).contains(token));
    for(int i=2;i<HubDirectJournal.MAX;i++)j.verifiedDownload(session("get"+i,lease,token,2,true));
    reject(()->j.verifiedDownload(session("overflow",lease,token,2,true)));
+   // Expired ACKs may move into a bounded archive, but remain discoverable and
+   // retain the old binding. Uncertain intent is never pruned.
+   HubDirectJournal later=new HubDirectJournal(root,()->1081);
+   later.beginDownload(session("next",lease,token,2,true));
+   ok(new File(root,"acknowledged").isDirectory());
+   ok("acknowledged".equals(later.state(s)));ok("acknowledged".equals(later.state(g)));
+   reject(()->later.beginUpload(s));
+   reject(()->later.state(session("upload","x".repeat(20),token,2,false)));
+   ok("intent".equals(later.state(session("next",lease,token,2,true))));
    System.out.println("Direct receipt journal: "+checks+" checks passed");
   }finally{try(java.util.stream.Stream<Path> paths=Files.walk(root.toPath())){for(Path f:paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(f);}}
  }

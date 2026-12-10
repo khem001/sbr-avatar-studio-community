@@ -6,8 +6,8 @@ import java.util.function.BooleanSupplier;
 import org.json.*;
 /** Private bounded content-addressed PNG staging. No arbitrary file names or URLs. */
 final class HubAssetInbox {
- static final int CHUNK=4500, MAX_FILES=8, MAX_BYTES=PngLayer.MAX_BYTES;
- static final long RESERVE=128L*1024*1024,GLOBAL_MAX=32L*1024*1024;
+ static final int CHUNK=4500, MAX_FILES=128, MAX_BYTES=PngLayer.MAX_BYTES;
+ static final long RESERVE=128L*1024*1024,GLOBAL_MAX=256L*1024*1024;
  private static final Object LOCK=new Object();
  private final File root;
  HubAssetInbox(File parent,String installation)throws Exception{

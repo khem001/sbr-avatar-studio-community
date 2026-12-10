@@ -8,16 +8,25 @@ import org.json.JSONObject;
  * Same session/lease only. PUT intent survives restart; uncertain outcome cannot resend.
  */
 final class HubDirectJournal {
- static final int MAX=64,MAX_BYTES=8192;
+ static final int MAX=64,MAX_ARCHIVED=4096,MAX_BYTES=8192;
  private final File root;
- HubDirectJournal(File root){this.root=root;}
+ private final java.util.function.LongSupplier seconds;
+ HubDirectJournal(File root){this(root,()->System.currentTimeMillis()/1000);}
+ HubDirectJournal(File root,java.util.function.LongSupplier seconds){this.root=root;this.seconds=seconds;}
  private static void need(boolean b)throws IOException{if(!b)throw new IOException("Direct journal conflict or unavailable");}
  private File path(HubDirectSession.Session s)throws Exception{
   need(root!=null);
   if(!root.exists()&&!root.mkdirs()&&!root.isDirectory())throw new IOException("Direct journal root");
   need(Files.isDirectory(root.toPath(),LinkOption.NOFOLLOW_LINKS));
   // Key across leases: a new lease must not silently overwrite the old transfer identity.
-  return new File(root,MeshRevision.hash(s.request.installation+"\n"+s.request.id)+".json");
+  String name=MeshRevision.hash(s.request.installation+"\n"+s.request.id)+".json";
+  File current=new File(root,name),archive=new File(root,"acknowledged");
+  if(archive.exists()){
+   need(Files.isDirectory(archive.toPath(),LinkOption.NOFOLLOW_LINKS));
+   File old=new File(archive,name);
+   if(Files.exists(old.toPath(),LinkOption.NOFOLLOW_LINKS)){need(!Files.exists(current.toPath(),LinkOption.NOFOLLOW_LINKS));return old;}
+  }
+  return current;
  }
  private static JSONObject identity(HubDirectSession.Session s)throws Exception{
   return s.statusRequest().put("session_sha256",MeshRevision.hash(s.token));
@@ -46,7 +55,25 @@ final class HubDirectJournal {
   return j;
  }
  private void capacity(File target)throws Exception{
-  if(target.exists())return;File[] list=root.listFiles();need(list!=null&&list.length<MAX);
+  if(target.exists())return;
+  File[] list=root.listFiles((dir,name)->name.matches("[a-f0-9]{64}\\.json"));need(list!=null);
+  if(list.length<MAX)return;
+  File archive=new File(root,"acknowledged");
+  if(!archive.exists())need(archive.mkdir());
+  need(Files.isDirectory(archive.toPath(),LinkOption.NOFOLLOW_LINKS));
+  File[] archived=archive.listFiles();need(archived!=null&&archived.length<=MAX_ARCHIVED);
+  int active=list.length,stored=archived.length;long now=seconds.getAsLong();
+  for(File old:list){
+   if(active<MAX||stored>=MAX_ARCHIVED)break;
+   JSONObject entry=read(old);
+   // Keep all unresolved and unexpired records in the active journal. Archive intact
+   // completed records only; path() still checks their original identity across leases.
+   if(!"acknowledged".equals(entry.getString("state"))||entry.getLong("expires_at")>=now)continue;
+   File to=new File(archive,old.getName());need(!Files.exists(to.toPath(),LinkOption.NOFOLLOW_LINKS));
+   Files.move(old.toPath(),to.toPath(),StandardCopyOption.ATOMIC_MOVE);
+   active--;stored++;
+  }
+  need(active<MAX);
  }
  String state(HubDirectSession.Session s)throws Exception{synchronized(HubDirectJournal.class){JSONObject j=load(s);return j==null?"absent":j.getString("state");}}
  void beginUpload(HubDirectSession.Session s)throws Exception{synchronized(HubDirectJournal.class){
