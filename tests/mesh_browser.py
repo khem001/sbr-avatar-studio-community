@@ -30,6 +30,8 @@ window.sbrSmoke=(gl,w,h,p,box)=>{
  }
  if(initial===null){
   initial=hash;
+  // A valid partial draft need not contain any pose-reactive facial parts.
+  if(window.expectedLayers===1){window.sbrSmokeReport.phase='passed';document.body.dataset.smoke='pass';tested=true;return;}
   if(window.expectedStressCount&&(stats.masked!==50||stats.lastMaskPasses!==20||stats.lastDrawCalls!==340||stats.lastGeometryComputations!==320||stats.lastGeometryHits!==20||!stats.persistentPositions||stats.positionBufferBytes!==7292*8||stats.lastPositionUploads!==320||stats.lastPositionUploadBytes!==7292*8)){document.body.dataset.smoke='fail';return;}
   if(window.expectedMaoCount&&(stats.masked!==37||stats.lastMaskPasses!==16||stats.lastDrawCalls!==278)){document.body.dataset.smoke='fail';return;}
   if(window.expectedMultiply){
@@ -244,7 +246,7 @@ def run_case(case,d,attempt,atlas=True,adaptive=False):
       report=call(ws,seq,"Runtime.evaluate",{"expression":"JSON.stringify(window.sbrTakeRuntimeMetrics())","returnByValue":True})
       v=json.loads(report["result"]["value"])
       if len(v)!=25 or v[17]<1 or v[18]!=340*v[17] or v[19]+v[20]!=v[18] or v[21]>v[18] or v[22]>v[21]*1352 or v[24]!=7292*8:raise RuntimeError("Invalid renderer window: "+str(v))
-     if last.get("report",{}).get("stats",{}).get("version")==2:
+     if last.get("report",{}).get("stats",{}).get("version")==2 or last.get("report",{}).get("stats",{}).get("layers")==1:
       ack=call(ws,seq,"Runtime.evaluate",{"expression":"window.sbrCapturePose([12,0,8,0,0,.8,0,0,0,0,0,0,0],[])","returnByValue":True})
       assert ack["result"]["value"] is True
       deadline_capture=time.monotonic()+10
@@ -292,8 +294,9 @@ def isolated_profile():
     time.sleep(.2*(attempt+1))
 
 captures={}
-for version,n,atlas,adaptive in [(0,0,True,False),(2,24,True,False),(3,64,False,False),(3,64,True,False),(3,64,True,True),(4,24,True,False),(5,128,False,False),(5,128,True,False),(6,24,True,False),(7,24,True,False),(8,24,True,False),(9,24,True,False),(10,24,True,False),(11,24,False,False),(11,24,True,False),(12,198,False,False),(12,198,True,False),(13,262,False,False),(13,262,True,False),(14,320,False,False),(14,320,True,False)]:
+for version,n,atlas,adaptive in [(0,0,True,False),(14,1,True,False),(2,24,True,False),(3,64,False,False),(3,64,True,False),(3,64,True,True),(4,24,True,False),(5,128,False,False),(5,128,True,False),(6,24,True,False),(7,24,True,False),(8,24,True,False),(9,24,True,False),(10,24,True,False),(11,24,False,False),(11,24,True,False),(12,198,False,False),(12,198,True,False),(13,262,False,False),(13,262,True,False),(14,320,False,False),(14,320,True,False)]:
  case=html if not n else html.replace("/*MODEL*/null",json.dumps(model(version,n))).replace("window.sbrSmokeReport={phase:'waiting_for_draw'};",f"window.expectedLayers={n};window.sbrSmokeReport={{phase:'waiting_for_draw'}};")
+ if version==14 and n==1:case=case.replace("window.expectedLayers=1;", "window.expectedLayers=1;window.expectedVertices=36;")
  if version==14:case=case.replace("window.expectedLayers=320;", "window.expectedLayers=320;window.expectedVertices=7292;window.expectedStressCount=true;")
  if version==13:case=case.replace("window.expectedLayers=262;", "window.expectedLayers=262;window.expectedVertices=6052;window.expectedMaoCount=true;")
  if version==12:case=case.replace("window.expectedLayers=198;", "window.expectedLayers=198;window.expectedVertices=7128;")

@@ -65,7 +65,8 @@ final class HubCreatorAssist {
   Set<String> names=new HashSet<>();for(int i=0;i<cases.length();i++){JSONObject c=cases.getJSONObject(i);HubLocalCommands.keys(c,"name","pose");String name=HubLocalCommands.string(c,"name",40);if(!name.matches("[A-Za-z][A-Za-z0-9_-]{0,39}")||!names.add(name))throw new IOException("Pose name");HubPreviewContract.validate(c.getJSONObject("pose"));}
  }
  static JSONObject suite(HubLocalCommands.Models models,String id,long revision,String mesh,JSONArray cases,boolean physics,BooleanSupplier permitted)throws Exception{
-  validateSuite(cases);String clean=MeshPack.validate(mesh);
+  // Preview is read-only; missing final body parts do not invalidate a working draft.
+  validateSuite(cases);String clean=MeshPack.validateDraft(mesh);
   for(int i=0;i<cases.length();i++)HubPreviewContract.command(cases.getJSONObject(i).getJSONObject("pose"),clean);
   JSONArray receipts=new JSONArray();
   for(int i=0;i<cases.length();i++){

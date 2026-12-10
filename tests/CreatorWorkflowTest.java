@@ -16,7 +16,8 @@ public final class CreatorWorkflowTest{
    public List<String> ids(){return Collections.singletonList("QA.sbrmesh");}
    public MeshImportReview inspect(String id)throws Exception{return MeshImportReview.prepare(id,raw);}
    public IndexedMesh adaptive(String png,int cap,java.util.function.BooleanSupplier permitted)throws Exception{return AdaptiveAlphaMesh.build(16,16,cap,12,(y,row)->{for(int x=0;x<16;x++)row[x]=x<4?0xff000000:0;},()->!permitted.getAsBoolean()).mesh;}
-   public JSONObject preview(String id,long rev,String mesh,JSONObject pose,boolean physics,java.util.function.BooleanSupplier permit)throws Exception{return cache.put(id,rev,BenchmarkFixture.png(++draws[0]),now);}
+   public String asset(String hash,java.util.function.BooleanSupplier permit)throws Exception{if(!permit.getAsBoolean())throw new IOException("Creator permission");byte[] png=BenchmarkFixture.png(1);ok(hash.equals(MeshRevision.hash(new ByteArrayInputStream(png))));return PngLayer.PREFIX+Base64.getEncoder().encodeToString(png);}
+   public JSONObject preview(String id,long rev,String mesh,JSONObject pose,boolean physics,java.util.function.BooleanSupplier permit)throws Exception{ok(permit.getAsBoolean());MeshPack.validateDraft(mesh);return cache.put(id,rev,BenchmarkFixture.png(++draws[0]),now);}
   };
   JSONObject create=new JSONObject().put("model_id","QA.sbrmesh").put("base_sha256",MeshRevision.hash(raw)).put("name","Workflow QA");
   String id=HubDraftCommands.execute(HubDraftCommandsTest.req("create","draft.create",create,now),rigs,models,"test",()->true).getString("project_id");
@@ -45,6 +46,24 @@ public final class CreatorWorkflowTest{
    reject(()->HubCreatorAssist.suite(models,id,4,current.toString(),invalid,false,()->true));ok(draws[0]==3);
    reject(()->HubDraftCommands.execute(HubDraftCommandsTest.req("stale","draft.patch_check",patch,now),rigs,models,"test",()->true));
    ok(rigs.revisions(id).get(0).number==4);
+   byte[] source=BenchmarkFixture.png(1);String sha=MeshRevision.hash(new ByteArrayInputStream(source));
+   JSONObject one=new JSONObject().put("name","Draft QA").put("sha256",sha).put("layer_id","body").put("kind","body");
+   String draft=HubDraftCommands.execute(HubDraftCommandsTest.req("single-create","draft.create_asset",one,now),rigs,models,"test",()->true).getString("project_id");
+   try{
+    String original=HubCreatorAssistTest.read(rigs,draft,1).toString();String originalHash=MeshRevision.hash(MeshPack.validateDraft(original));
+    JSONObject partialPlan=HubDraftCommands.execute(HubDraftCommandsTest.req("single-plan","draft.creator_plan",args(draft,1),now),rigs,models,"test",()->true);
+    ok(!partialPlan.getBoolean("final_schema_valid")&&partialPlan.getJSONObject("quality").getInt("layers")==1);
+    reject(()->MeshPack.validate(original));
+    JSONObject still=HubDraftCommands.execute(HubDraftCommandsTest.req("single-preview","draft.preview",args(draft,1).put("pose",new JSONObject()).put("physics",false),now),rigs,models,"test",()->true);
+    ok(draws[0]==4&&still.getString("project_id").equals(draft)&&still.getLong("revision")==1);
+    JSONArray two=new JSONArray().put(poses.getJSONObject(0)).put(poses.getJSONObject(1));
+    JSONObject suite=HubDraftCommands.execute(HubDraftCommandsTest.req("single-suite","draft.preview_suite",args(draft,1).put("cases",two).put("physics",false),now),rigs,models,"test",()->true);
+    ok(draws[0]==6&&suite.getString("normalized_sha256").equals(originalHash)&&suite.getJSONArray("captures").length()==2);
+    for(int i=0;i<2;i++){JSONObject r=suite.getJSONArray("captures").getJSONObject(i);String h=r.getString("sha256");byte[] bytes=cache.directPng(draft,1,h,now,()->true);ok(h.equals(MeshRevision.hash(new ByteArrayInputStream(bytes))));reject(()->cache.directPng(draft,2,h,now,()->true));reject(()->cache.directPng(draft,1,h,now,()->false));}
+    reject(()->HubDraftCommands.execute(HubDraftCommandsTest.req("single-publish","draft.publish",args(draft,1).put("base_sha256",originalHash).put("name","Draft QA"),now),rigs,models,"test",()->true));
+    reject(()->HubDraftCommands.execute(HubDraftCommandsTest.req("single-preview-denied","draft.preview",args(draft,1).put("pose",new JSONObject()).put("physics",false),now),rigs,models,"test",()->false));
+    ok(rigs.revisions(draft).size()==1&&MeshRevision.hash(MeshPack.validateDraft(HubCreatorAssistTest.read(rigs,draft,1).toString())).equals(originalHash));
+   }finally{rigs.delete(draft);}
   }finally{rigs.delete(id);dir.delete();}
   System.out.println("Creator workflow plan, dry run, mesh, warp, locked member, preview orchestration and revisions passed (fake pixel and capture adapter; Android QA separate)");
  }

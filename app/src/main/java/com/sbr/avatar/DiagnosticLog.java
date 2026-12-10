@@ -43,13 +43,32 @@ final class DiagnosticLog {
   long t=ticket();if(t<0)return;
   try{
    JSONObject j=base(event,Outcome.ERROR);String message=error.getMessage();
-   if(message!=null&&message.matches("(?:Hub HTTP|Direct control HTTP|Direct GET HTTP|Direct PUT HTTP) [1-5][0-9]{2}"))j.put("http_status",Integer.parseInt(message.substring(message.length()-3))).put("error_kind","http");
+   Throwable cause=error instanceof java.util.concurrent.ExecutionException?error.getCause():error;
+   String preview=event==Event.HUB_COMMAND_EXECUTE&&cause instanceof java.io.IOException?previewFailure(cause.getMessage()):null;
+   if(preview!=null)j.put("error_kind",preview);
+   else if(message!=null&&message.matches("(?:Hub HTTP|Direct control HTTP|Direct GET HTTP|Direct PUT HTTP) [1-5][0-9]{2}"))j.put("http_status",Integer.parseInt(message.substring(message.length()-3))).put("error_kind","http");
    else if(error instanceof java.net.SocketTimeoutException||error instanceof java.util.concurrent.TimeoutException)j.put("error_kind","timeout");
    else if(error instanceof java.io.IOException)j.put("error_kind","io");
    else if(error instanceof org.json.JSONException)j.put("error_kind","contract");
    else j.put("error_kind","other");
    enqueue(t,j);
   }catch(Exception ignored){}
+ }
+ /** Exact fixed messages from local preview code only; never export arbitrary exception text. */
+ private static String previewFailure(String message){
+  if(message==null)return null;
+  switch(message){
+   case "Open Connect page to render preview":case "Connect page not visible":case "Local preview closed":return "preview_not_visible";
+   case "Preview unavailable":return "preview_busy";
+   case "Preview permission":case "Creator permission":return "preview_permission";
+   case "Preview cancelled":case "Preview cancelled or timed out":return "preview_cancelled_or_timeout";
+   case "Thermal guard":return "preview_thermal";
+   case "Renderer stopped":case "Renderer failed":return "preview_renderer";
+   case "Preview initialization failed":return "preview_init";
+   case "Pose rejected":case "Unknown custom parameter":return "preview_pose";
+   case "Snapshot failed":return "preview_snapshot";
+   default:return null;
+  }
  }
  /** Actual build/health gate; no URL, tokens, owner/device IDs or payload. */
  void directCapability(boolean build,boolean server,boolean creator,boolean allowed){

@@ -177,7 +177,7 @@ final class HubDraftCommands {
     String expected=hash(a,"base_sha256");String title=HubPublishPolicy.name(str(a,"name",80));
     return rigs.withLatest(id,revision,current->{String clean=MeshPack.validate(RigDraftArchive.load(current.file).mesh);if(!expected.equals(MeshRevision.hash(clean)))throw new IOException("Publication hash conflict");if(!permitted.getAsBoolean())throw new IOException("Creator permission");return models.publish(id,revision,clean,title,permitted);});
    }
-   case "draft.preview":return models.preview(id,revision,MeshPack.validate(mesh),a.getJSONObject("pose"),a.getBoolean("physics"),permitted);
+   case "draft.preview":return models.preview(id,revision,mesh,a.getJSONObject("pose"),a.getBoolean("physics"),permitted);
    case "draft.preview_read":return models.previewRead(id,revision,hash(a,"sha256"),(int)integer(a,"offset",0,PngLayer.MAX_BYTES),permitted);
    case "draft.graph":{JSONObject graph=new JSONObject().put("version",model.getInt("version")).put("parameters",model.has("parameters")?model.getJSONArray("parameters"):new JSONArray()).put("deformers",model.has("deformers")?model.getJSONArray("deformers"):new JSONArray());return chunk(graph.toString().getBytes(StandardCharsets.UTF_8),(int)integer(a,"offset",0,MeshPack.MAX)).put("project_id",id).put("revision",revision);}
    case "draft.export":return chunk(MeshPack.validate(mesh).getBytes(StandardCharsets.UTF_8),(int)integer(a,"offset",0,MeshPack.MAX)).put("project_id",id).put("revision",revision);

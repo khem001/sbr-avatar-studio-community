@@ -226,7 +226,7 @@ public final class HubQueueService extends Service {
       synchronized(ModelLibrary.class){if(!allowed.getAsBoolean())throw new IOException("Publication permission");existing=ModelLibrary.duplicateMesh(HubQueueService.this,review);reused=existing!=null;modelId=reused?existing:ModelLibrary.storeReviewedMesh(HubQueueService.this,review,declaration,null,allowed);}
       return HubPublishPolicy.inspect(project,revision,mesh).put("model_id",modelId).put("already_in_library",reused).put("active_model_changed",false);
      }
-     public JSONObject preview(String project,long revision,String mesh,JSONObject pose,boolean physics,java.util.function.BooleanSupplier permit)throws Exception{if(!permit.getAsBoolean())throw new IOException("Preview permission");String command=HubPreviewContract.command(pose,mesh);byte[] png=HubPosePreview.capture(ModelLibrary.benchmarkHtml(HubQueueService.this,mesh),command,physics,permit);if(!permit.getAsBoolean())throw new IOException("Preview permission");return previewCache.put(project,revision,png,System.currentTimeMillis()/1000).put("physics",physics).put("pose",pose);}
+     public JSONObject preview(String project,long revision,String mesh,JSONObject pose,boolean physics,java.util.function.BooleanSupplier permit)throws Exception{if(!permit.getAsBoolean())throw new IOException("Preview permission");String command=HubPreviewContract.command(pose,mesh);byte[] png=HubPosePreview.capture(ModelLibrary.draftMonitorHtml(HubQueueService.this,mesh),command,physics,permit);if(!permit.getAsBoolean())throw new IOException("Preview permission");return previewCache.put(project,revision,png,System.currentTimeMillis()/1000).put("physics",physics).put("pose",pose);}
      public JSONObject previewRead(String project,long revision,String hash,int offset,java.util.function.BooleanSupplier permit)throws Exception{if(!permit.getAsBoolean())throw new IOException("Preview permission");return previewCache.read(project,revision,hash,offset,System.currentTimeMillis()/1000);}
      public IndexedMesh adaptive(String png,int cap,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.adaptive(png,cap,permit);}
      public String composite(String png,String replacement,float[] points,int feather,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.composite(png,replacement,points,feather,permit);}
@@ -235,6 +235,10 @@ public final class HubQueueService extends Service {
     }
    }catch(Exception|OutOfMemoryError e){
     if(HubReplayCache.tracked(lease.request.op)){diag(DiagnosticLog.Event.HUB_MUTATION_UNCERTAIN,DiagnosticLog.Outcome.ERROR);journal.local(monitorTicket,false,System.currentTimeMillis());update("Connect รอตรวจสอบคำสั่งแก้ไข · ไม่ทำซ้ำหรือส่งผลยืนยันที่ไม่แน่นอน");return HubWakePolicy.WAIT;}
+    if("draft.preview".equals(lease.request.op)||"draft.preview_suite".equals(lease.request.op)){
+     if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,(Exception)e);
+     else diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,DiagnosticLog.Outcome.OOM);
+    }
     result=HubQueueContract.failure(lease);
    }
    diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,"ok".equals(result.optString("status"))?DiagnosticLog.Outcome.OK:DiagnosticLog.Outcome.ERROR);
