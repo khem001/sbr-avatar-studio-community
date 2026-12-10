@@ -19,7 +19,7 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId = personalBuild ? 'com.sbr.avatar.foundation' : 'com.sbr.avatar.community'
-        minSdk 29; targetSdk 35; versionCode 110; versionName '4.9.5-rc.2'
+        minSdk 29; targetSdk 35; versionCode 111; versionName '4.9.5-rc.3'
         buildConfigField 'String', 'HUB_ORIGIN', '"' + hubOrigin + '"'
         buildConfigField 'boolean', 'FIREBASE_ENABLED', firebaseEnabled.toString()
     }

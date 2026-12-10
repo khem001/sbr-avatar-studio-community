@@ -65,6 +65,8 @@ final class DiagnosticLog {
    case "Thermal guard":return "preview_thermal";
    case "Renderer stopped":case "Renderer failed":return "preview_renderer";
    case "Preview initialization failed":return "preview_init";
+   case "Private preview display unavailable":case "Private preview display stopped":return "preview_private_display";
+   case "Private preview initialization failed":return "preview_private_init";
    case "Pose rejected":case "Unknown custom parameter":return "preview_pose";
    case "Snapshot failed":return "preview_snapshot";
    default:return null;

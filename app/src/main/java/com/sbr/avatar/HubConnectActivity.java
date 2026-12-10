@@ -22,7 +22,6 @@ public final class HubConnectActivity extends Activity {
  private LinearLayout pairingPanel,permissionsCard,permissionPanel,advancedPanel;
  private TextView permissionState,deliveryState,pairingHint;
  private TextView permissionHint;
- private HubPosePreview posePreview;
  private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;private LiveCreatorShell monitorShell;
  private String selectedProject;private File selectedRoot;private LiveRevisionRef selectedRef;private boolean observingProject;private long selectionEpoch;
  private void acceptSelectedRevision(long revision){
@@ -62,7 +61,7 @@ public final class HubConnectActivity extends Activity {
   if(!HubBootstrap.enabled()){finish();return;}
   credentials=new HubCredentials(this);if(!idle()){finish();return;}
   String chosen=getIntent().getStringExtra("live_project_id");if(chosen!=null){if(!ProjectSelection.valid(chosen)||!HubQueueService.running||!credentials.creatorGranted()){finish();return;}selectedProject=chosen;selectedRoot=new File(getFilesDir(),"rig-drafts-v1");}
-  ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(14),dp(18),dp(16));page.setBackgroundColor(0xfff6f5f9);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);previewHost=new FrameLayout(this);previewHost.setVisibility(android.view.View.GONE);LinearLayout.LayoutParams previewSize=new LinearLayout.LayoutParams(dp(280),dp(355));previewSize.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,previewSize);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);posePreview=new HubPosePreview(this,previewHost);
+  ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(14),dp(18),dp(16));page.setBackgroundColor(0xfff6f5f9);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);previewHost=new FrameLayout(this);previewHost.setVisibility(android.view.View.GONE);LinearLayout.LayoutParams previewSize=new LinearLayout.LayoutParams(dp(280),dp(355));previewSize.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,previewSize);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
   section("ChatGPT Connect");label("SBR Connect Hub · Avatar Studio",14);label("APK "+BuildConfig.VERSION_NAME+" · "+HubQueueContract.CAPABILITY,13);status=label("",16);
   permissionState=label("",14);deliveryState=label("",14);queueState=label("",15);
   connect=setting("เชื่อมต่อ ChatGPT",this::toggleSession);
@@ -144,8 +143,8 @@ public final class HubConnectActivity extends Activity {
   if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed,review,shown,creator&&running);
   if(revisionWorkspace!=null)revisionWorkspace.update(shown,creator&&running,previewHost.getVisibility()==android.view.View.VISIBLE);
  }
- @Override protected void onResume(){super.onResume();observeSelectedProject();if(posePreview!=null)posePreview.attach();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.refreshConnection();}
- @Override protected void onPause(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.pause();if(posePreview!=null)posePreview.detach();ui.removeCallbacks(tick);super.onPause();}
+ @Override protected void onResume(){super.onResume();observeSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.refreshConnection();}
+ @Override protected void onPause(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.pause();ui.removeCallbacks(tick);super.onPause();}
  private void togglePublish(){
   if(HubQueueService.running||!credentials.creatorGranted())return;
   if(credentials.publishGranted()){try{credentials.grantPublish(null);show("ยกเลิกสิทธิ์เพิ่มโมเดลแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
@@ -210,5 +209,5 @@ public final class HubConnectActivity extends Activity {
  }
  private void forgetDialog(){new AlertDialog.Builder(this).setTitle("ลืมการจับคู่ในเครื่อง?").setMessage("ล้างไฟล์รับส่งชั่วคราว ไม่ลบโมเดลหรือ Draft ไม่ revoke อุปกรณ์บนเว็บโดยอัตโนมัติ กรุณา revoke installation เดิมจาก Device Manager ด้วย").setNegativeButton("ยกเลิก",null).setPositiveButton("ลืม",(d,w)->{pending=null;stopService(new Intent(this,HubQueueService.class));try{credentials.forget();HubQueueService.clearMonitor();setBusy(true,"กำลังล้างไฟล์รับส่งชั่วคราว");worker.execute(()->{String msg;try{HubAssetInbox.clearAll(new File(getFilesDir(),"connect-assets-v1"));msg="ล้างการจับคู่และไฟล์รับส่งแล้ว";}catch(Exception e){msg="ล้างการจับคู่แล้ว แต่ไฟล์ชั่วคราวล้างไม่ครบ";}final String result=msg;runOnUiThread(()->{if(!closed)setBusy(false,result);});});}catch(Exception e){show("ล้างข้อมูลไม่สำเร็จ");}}).show();}
  @Override public void onBackPressed(){if(busy)return;if(monitorMode){showMonitor(false);return;}super.onBackPressed();}
- @Override protected void onDestroy(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.close();if(posePreview!=null)posePreview.detach();closed=true;pending=null;ui.removeCallbacks(tick);worker.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.close();closed=true;pending=null;ui.removeCallbacks(tick);worker.shutdown();super.onDestroy();}
 }

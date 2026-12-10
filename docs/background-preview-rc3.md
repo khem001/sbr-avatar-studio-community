@@ -1,0 +1,9 @@
+# RC3: Connect preview independent of the Connect Activity
+
+Device RC2 diagnostic recorded preview_not_visible after FCM, queue lease and authenticated error receipt. The old remote capture required a resumed HubConnectActivity; the queue itself did not.
+
+Remote preview uses the existing WebView/WebGL renderer on a transient private own-content virtual display with a Presentation window, created only for an authorized command. No public/mirrored display, MediaProjection, camera, microphone, overlay permission, new activity, service or dependency. The ImageReader's own presentation buffers are drained and closed without reading pixel data; output remains the actual canvas PNG from the existing capture contract. Fixed 560x710 display, 160 dpi, two buffers, existing 30/35-second capture deadlines, thermal/permission checks and PNG/cache bounds. Live Creator revision workspace remains separate. No guarantee of lock-screen, force-stopped or OEM background execution.
+
+Main-thread creation/cleanup, permission/expiry checked before and during rendering; dismissal/display stop fails closed; cancellation, completion and failure close renderer, presentation, virtual display and reader. The serial Connect worker owns each capture, no periodic background work or retry. Existing service must remain running and Creator grant active. Diagnostics use bounded fixed error categories. No Site, queue, Direct GET/PUT or receipt schema change.
+
+CI validates compilation and existing host/WebGL tests only, not actual private display support. Physical-device acceptance: preview with Connect visible, leave Connect while request active, preview with another app foreground, verify exact revision/hash and real PNG, Direct PUT and native ACK, stop/revoke during capture, confirm no lingering virtual display, no data mutation and no unintended screen capture. No auto-publish. No private APK until approved CI pin.
