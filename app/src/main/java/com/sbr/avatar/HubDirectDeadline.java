@@ -20,9 +20,10 @@ final class HubDirectDeadline {
   final long end=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(millis);
   final AtomicBoolean abandoned=new AtomicBoolean();
   BooleanSupplier active=()->!abandoned.get()&&System.nanoTime()-end<0&&permitted.getAsBoolean()&&!Thread.currentThread().isInterrupted();
+  final HubDiagnosticTrace.Context diagnostic=HubDiagnosticTrace.capture();
   final AtomicBoolean released=new AtomicBoolean();
   Runnable release=()->{if(released.compareAndSet(false,true))BUSY.set(false);};
-  FutureTask<T> task=new FutureTask<>(()->{try{if(!active.getAsBoolean())throw new InterruptedIOException("Direct cancelled");return work.run(active);}finally{release.run();}});
+  FutureTask<T> task=new FutureTask<>(()->{HubDiagnosticTrace.attach(diagnostic);try{if(!active.getAsBoolean())throw new InterruptedIOException("Direct cancelled");return work.run(active);}finally{HubDiagnosticTrace.detach();release.run();}});
   try{
    Thread thread=new Thread(()->{try{task.run();}finally{release.run();}},"sbr-direct-network");
    thread.setDaemon(true);thread.start();

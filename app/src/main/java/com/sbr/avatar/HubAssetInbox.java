@@ -64,6 +64,7 @@ final class HubAssetInbox {
   if(!stage.exists()&&files!=null&&files.length>=MAX_FILES)throw new IOException("Asset inbox full");
   if(offset>stage.length())throw new IOException("Chunk gap");
   long extra=Math.max(0L,offset+bytes.length-stage.length());if(extra>0&&(root.getUsableSpace()<RESERVE+extra||used(root.getParentFile())>GLOBAL_MAX-extra))throw new IOException("Asset storage budget");
+  try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.INBOX_WRITE)){
   try(RandomAccessFile out=new RandomAccessFile(stage,"rw")){
    long before=out.length();if(before>total)throw new IOException("Size conflict");
    int overlap=(int)Math.min(bytes.length,before-offset);
@@ -71,11 +72,15 @@ final class HubAssetInbox {
    check(permitted);
    if(overlap<bytes.length){out.seek(offset+overlap);out.write(bytes,overlap,bytes.length-overlap);out.getFD().sync();}
   }
+  span.bytes(bytes.length);span.ok();}
   int current=(int)stage.length();
   if(current==total){
    byte[] data=read(stage);
-   try{if(!MeshRevision.hash(new ByteArrayInputStream(data)).equals(hash))throw new IOException("Asset hash mismatch");PngLayer.inspect(data);if(decoder!=null)decoder.validate(data);}catch(Exception e){Files.deleteIfExists(stage.toPath());throw e;}
-   check(permitted);Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);
+   try{
+    try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.INBOX_HASH)){if(!MeshRevision.hash(new ByteArrayInputStream(data)).equals(hash))throw new IOException("Asset hash mismatch");span.bytes(data.length);span.ok();}
+    try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.PNG_DECODE)){PngLayer.inspect(data);if(decoder!=null)decoder.validate(data);span.ok();}
+   }catch(Exception e){Files.deleteIfExists(stage.toPath());throw e;}
+   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.INBOX_COMMIT)){check(permitted);Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);span.ok();}
    return progress(hash,total,total,true);
   }
   return progress(hash,total,current,false);

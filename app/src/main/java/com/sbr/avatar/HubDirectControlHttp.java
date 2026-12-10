@@ -23,7 +23,7 @@ final class HubDirectControlHttp implements HubDirectDispatch.Control{
  private boolean active(long expires){return permitted.getAsBoolean()&&System.currentTimeMillis()/1000<Math.min(request.expiry,expires);}
  private JSONObject post(String suffix,JSONObject body,String token,long expires)throws Exception{
   BooleanSupplier allow=()->active(expires);HubDirectUploadJob.check(allow);
-  return HubDirectDeadline.run(30_000,allow,guard->postBounded(suffix,body,token,guard));
+  try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(suffix.endsWith("/ack")?HubDiagnosticTrace.Phase.ACK:HubDiagnosticTrace.Phase.CONTROL)){JSONObject result=HubDirectDeadline.run(30_000,allow,guard->postBounded(suffix,body,token,guard));span.ok();return result;}
  }
  private JSONObject postBounded(String suffix,JSONObject body,String token,BooleanSupplier allow)throws Exception{
   HubDirectUploadJob.check(allow);HubCredentials.validate(credential);

@@ -11,7 +11,7 @@ import org.json.JSONObject;
 /** Opt-in local diagnostics. Fixed event codes and numeric values; no exception messages or user data. */
 final class DiagnosticLog {
  enum Event {OVERLAY_START,STREAM_START,SESSION_STOP,SESSION_ERROR,STREAM_FINISH,RUNTIME,RENDERER_SAMPLE,BENCHMARK_RESULT,BENCHMARK_ABORT,
- IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,HUB_NETWORK_RECOVERED,HUB_NETWORK_MONITOR_ERROR,HUB_FGS_TIMEOUT,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT,V2_RUNTIME_LOAD,V2_RUNTIME_RESOURCE_STOP,HUB_MUTATION_UNCERTAIN,HUB_DIRECT_QA,HUB_DIRECT_CAPABILITY,HUB_DIRECT_LEASE,HUB_DIRECT_NEGOTIATE,HUB_DIRECT_STATUS,HUB_DIRECT_GET,HUB_DIRECT_VERIFY,HUB_DIRECT_PUT,HUB_DIRECT_JOURNAL,HUB_DIRECT_ACK,HUB_LEGACY_ASSET}
+ IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,HUB_NETWORK_RECOVERED,HUB_NETWORK_MONITOR_ERROR,HUB_FGS_TIMEOUT,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT,V2_RUNTIME_LOAD,V2_RUNTIME_RESOURCE_STOP,HUB_MUTATION_UNCERTAIN,HUB_DIRECT_QA,HUB_DIRECT_CAPABILITY,HUB_DIRECT_LEASE,HUB_DIRECT_NEGOTIATE,HUB_DIRECT_STATUS,HUB_DIRECT_GET,HUB_DIRECT_VERIFY,HUB_DIRECT_PUT,HUB_DIRECT_JOURNAL,HUB_DIRECT_ACK,HUB_LEGACY_ASSET,HUB_TRACE_STAGE,HUB_RECOVERY,HUB_RESOURCE_SNAPSHOT}
  enum Outcome {OK,ERROR,CANCELLED,OOM,NATIVE_ERROR,START,SAMPLE}
  private static volatile DiagnosticLog instance;
  private final Context context;private final SharedPreferences prefs;private final DiagnosticStore store;
@@ -33,10 +33,25 @@ final class DiagnosticLog {
  private void enqueue(long ticket,JSONObject j){
   if(ticket<0||!enabled||ticket!=epoch)return;
   final long now=System.currentTimeMillis();final String line=j.toString();
-  if(writer.getQueue().remainingCapacity()==0){dropped.incrementAndGet();return;}
-  try{writer.execute(()->{synchronized(gate){if(!enabled||ticket!=epoch)return;try{if(!store.append(now,line))dropped.incrementAndGet();}catch(Exception e){dropped.incrementAndGet();}}});}catch(RuntimeException ignored){dropped.incrementAndGet();}
+  final boolean critical="ERROR".equals(j.optString("outcome"))||"OOM".equals(j.optString("outcome"))||"NATIVE_ERROR".equals(j.optString("outcome"))||"HUB_RECOVERY".equals(j.optString("event"))||"HUB_RESOURCE_SNAPSHOT".equals(j.optString("event"));
+  if(writer.getQueue().remainingCapacity()<=(critical?0:4)){dropped.incrementAndGet();return;}
+  try{writer.execute(()->{synchronized(gate){if(!enabled||ticket!=epoch)return;try{if(!store.append(now,line,critical))dropped.incrementAndGet();}catch(Exception e){dropped.incrementAndGet();}}});}catch(RuntimeException ignored){dropped.incrementAndGet();}
  }
- private JSONObject base(Event event,Outcome outcome)throws Exception{return new JSONObject().put("schema",1).put("time_ms",System.currentTimeMillis()).put("elapsed_ms",SystemClock.elapsedRealtime()).put("app_version",BuildConfig.VERSION_NAME).put("event",event.name()).put("outcome",outcome.name());}
+ private JSONObject base(Event event,Outcome outcome)throws Exception{JSONObject j=new JSONObject().put("schema",1).put("time_ms",System.currentTimeMillis()).put("elapsed_ms",SystemClock.elapsedRealtime()).put("app_version",BuildConfig.VERSION_NAME).put("event",event.name()).put("outcome",outcome.name());String correlation=HubDiagnosticTrace.correlation();if(!correlation.isEmpty())j.put("request_sha256",correlation);return j;}
+ void bindRequest(String request){long t=ticket();if(t<0){HubDiagnosticTrace.clear();return;}HubDiagnosticTrace.bind(request,r->{try{JSONObject j=base(Event.HUB_TRACE_STAGE,r.start?Outcome.START:r.ok?Outcome.OK:Outcome.ERROR).put("request_sha256",r.correlation).put("phase",r.phase.name());if(!r.start)j.put("duration_ms",r.millis);if(r.bytes>=0)j.put("bytes",r.bytes);if(r.http>=0)j.put("http_status",r.http);enqueue(t,j);}catch(Exception ignored){}});}
+ enum Recovery {SERVER_REQUIRED,LEASE_EXPIRED,LOCAL_HOLD,DIRECT_FAILED,RECEIPT_UNAVAILABLE,RECEIPT_MISSING,DIRECT_COMPLETE,QUEUE_DRAIN}
+ void recovery(Recovery reason,long delay){long t=ticket();if(t<0)return;try{enqueue(t,base(Event.HUB_RECOVERY,Outcome.SAMPLE).put("reason",reason.name()).put("next_wake_seconds",Math.max(-1,Math.min(601,delay))));}catch(Exception ignored){}}
+ // Numeric counts only; never open model files or read journal contents.
+ void resourceSnapshot(String installation){long t=ticket();if(t<0)return;try{
+  JSONObject j=base(Event.HUB_RESOURCE_SNAPSHOT,Outcome.SAMPLE);memory(j);
+  File data=context.getFilesDir(),root=new File(data,"connect-assets-v1"),inbox=new File(root,MeshRevision.hash(installation));
+  File receipts=new File(context.getNoBackupFilesDir(),"hub-direct-receipts-v1");
+  File[] assets=inbox.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)")),active=receipts.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.json")),archived=new File(receipts,"acknowledged").listFiles((d,n)->n.matches("[a-f0-9]{64}\\.json"));
+  long bytes=0;if(assets!=null)for(File f:assets)bytes+=f.length();
+  j.put("free_storage_bytes",data.getUsableSpace()).put("inbox_files",assets==null?0:assets.length).put("inbox_bytes",bytes).put("journal_active",active==null?0:active.length).put("journal_archived",archived==null?0:archived.length);
+  ActivityManager am=context.getSystemService(ActivityManager.class);if(am!=null){ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);j.put("available_ram_mib",m.availMem/1048576);}
+  enqueue(t,j);
+ }catch(Exception ignored){}}
  void event(Event event,Outcome outcome){long t=ticket();if(t<0)return;try{enqueue(t,base(event,outcome));}catch(Exception ignored){}}
  /** Only allowlisted error classification and numeric HTTP status; no raw exception text. */
  void hubError(Event event,Exception error){
@@ -119,7 +134,7 @@ final class DiagnosticLog {
  }
  /** Metadata and exit reason numbers only. No trace, description, process name, identifiers. */
  void export(OutputStream out)throws Exception{
-  long now=System.currentTimeMillis();JSONObject header=new JSONObject().put("schema",1).put("type","report_header").put("app_version",BuildConfig.VERSION_NAME).put("created_ms",now).put("android_api",Build.VERSION.SDK_INT).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL).put("available_processors",Runtime.getRuntime().availableProcessors()).put("recording_enabled",enabled).put("direct_transfer_client_supported",true).put("retention_days",7).put("daily_limit_bytes",DiagnosticStore.MAX_DAY).put("dropped_this_process_approx",dropped.get());
+  long now=System.currentTimeMillis();JSONObject header=new JSONObject().put("schema",1).put("type","report_header").put("app_version",BuildConfig.VERSION_NAME).put("created_ms",now).put("android_api",Build.VERSION.SDK_INT).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL).put("available_processors",Runtime.getRuntime().availableProcessors()).put("recording_enabled",enabled).put("direct_transfer_client_supported",true).put("retention_days",7).put("daily_limit_bytes",DiagnosticStore.MAX_DAY).put("critical_daily_limit_bytes",DiagnosticStore.MAX_CRITICAL).put("rotation","keep_recent_complete_lines").put("export_order","day_then_stream; sort time_ms for chronology").put("dropped_this_process_approx",dropped.get());
   ActivityManager am=context.getSystemService(ActivityManager.class);
   if(am!=null){ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);header.put("total_ram_mib",m.totalMem/1048576).put("available_ram_mib",m.availMem/1048576);}
   write(out,header);

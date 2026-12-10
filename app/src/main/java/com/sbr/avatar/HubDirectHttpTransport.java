@@ -59,15 +59,16 @@ final class HubDirectHttpTransport implements HubDirectInboxTransfer.Transport {
    c.setRequestProperty("Authorization","Bearer "+credential.getString("installation_token"));
    c.setRequestProperty(SESSION_HEADER,session);
    if(range.ranged){c.setRequestProperty("Range",range.requestHeader());c.setRequestProperty("If-Range",etag);}
-   check(active);int status=c.getResponseCode();check(active);
+   int status;try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.GET_HEADERS)){check(active);status=c.getResponseCode();span.http(status);check(active);span.ok();}
    if(status!=(range.ranged?206:200))throw new IOException("Direct GET HTTP "+status);
    stage="Direct GET framing";
+   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.GET_FRAMING)){
    Map<String,List<String>> headers=c.getHeaderFields();HubDirectHeaders.requireNoTransferEncoding(headers);
    String type=HubDirectHeaders.single(headers,"Content-Type"),encoding=HubDirectHeaders.single(headers,"Content-Encoding"),length=HubDirectHeaders.single(headers,"Content-Length"),cr=HubDirectHeaders.single(headers,"Content-Range"),received=HubDirectHeaders.single(headers,"ETag");
-   HubDirectPngResponse.validate(range,status,type,encoding,length,cr,received,etag);
+   HubDirectPngResponse.validate(range,status,type,encoding,length,cr,received,etag);span.ok();}
    check(active);
    stage="Direct GET body";
-   return HubDirectPngResponse.read(range,c.getInputStream(),active);
+   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.GET_BODY)){byte[] bytes=HubDirectPngResponse.read(range,c.getInputStream(),active);span.bytes(bytes.length);span.ok();return bytes;}
   }catch(InterruptedIOException e){throw e;}
   catch(IOException e){if(e.getMessage()!=null&&e.getMessage().matches("Direct GET HTTP [1-5][0-9]{2}"))throw e;throw new IOException(stage,e);}
   finally{c.disconnect();}

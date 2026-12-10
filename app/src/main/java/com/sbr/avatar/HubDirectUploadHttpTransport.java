@@ -40,18 +40,23 @@ final class HubDirectUploadHttpTransport implements HubDirectUploadJob.Transport
    c.setRequestProperty("Content-Type",binding.type);c.setRequestProperty("Accept","application/json");c.setRequestProperty("Accept-Encoding","identity");
    c.setRequestProperty("OAI-Sites-Authorization","Bearer "+credential.getString("service_token"));c.setRequestProperty("Authorization","Bearer "+credential.getString("installation_token"));
    c.setRequestProperty(HubDirectHttpTransport.SESSION_HEADER,session);c.setRequestProperty("X-SBR-Content-SHA256",binding.hash);
+   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.PUT_BODY)){
    HubDirectUploadJob.check(active);try(OutputStream out=c.getOutputStream()){
     for(int offset=0;offset<payload.length;){HubDirectUploadJob.check(active);int n=Math.min(65536,payload.length-offset);out.write(payload,offset,n);offset+=n;HubDirectUploadJob.check(active);}
    }
+   span.bytes(payload.length);span.ok();}
    stage="Direct PUT response";
-   HubDirectUploadJob.check(active);int status=c.getResponseCode();HubDirectUploadJob.check(active);
+   int status;try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.PUT_HEADERS)){HubDirectUploadJob.check(active);status=c.getResponseCode();span.http(status);HubDirectUploadJob.check(active);span.ok();}
    if(status!=200&&status!=201)throw new IOException("Direct PUT HTTP "+status);
    stage="Direct PUT framing";
+   int size;try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.PUT_FRAMING)){
    Map<String,List<String>> headers=c.getHeaderFields();HubDirectHeaders.requireNoTransferEncoding(headers);
    String type=HubDirectHeaders.single(headers,"Content-Type"),encoding=HubDirectHeaders.single(headers,"Content-Encoding"),length=HubDirectHeaders.single(headers,"Content-Length");
    if(type==null||!type.matches("(?i)application/json(?:;\\s*charset=utf-8)?")||encoding!=null&&!"identity".equalsIgnoreCase(encoding)||length==null||!length.matches("[1-9][0-9]{0,3}"))throw new IOException("Upload receipt headers");
-   int size=Integer.parseInt(length);if(size>4096)throw new IOException("Upload receipt size");byte[] bytes=new byte[size];
+   size=Integer.parseInt(length);if(size>4096)throw new IOException("Upload receipt size");span.ok();}
+   byte[] bytes=new byte[size];
    stage="Direct PUT receipt";
+   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.PUT_RECEIPT)){
    try(InputStream in=c.getInputStream()){
     int pos=0;while(pos<size){HubDirectUploadJob.check(active);int n=in.read(bytes,pos,size-pos);if(n<=0)throw new EOFException("Upload receipt truncated");pos+=n;}
     HubDirectUploadJob.check(active);if(in.read()!=-1)throw new IOException("Upload receipt length");
@@ -62,7 +67,7 @@ final class HubDirectUploadHttpTransport implements HubDirectUploadJob.Transport
    if(receipt.length()!=6||!PROTOCOL.equals(receipt.getString("protocol"))||!Boolean.TRUE.equals(receipt.get("stored")))throw new IOException("Upload receipt contract");
    HubDirectUploadJob.Binding acknowledged=new HubDirectUploadJob.Binding(receipt.getString("transfer_id"),receipt.getString("sha256"),receipt.getString("content_type"),receipt.getLong("total_bytes"));
    if(!binding.matches(acknowledged))throw new IOException("Upload receipt mismatch");
-   HubDirectUploadJob.check(active);return new HubDirectUploadJob.Receipt(acknowledged,true,receipt.toString());
+   HubDirectUploadJob.check(active);span.bytes(bytes.length);span.ok();return new HubDirectUploadJob.Receipt(acknowledged,true,receipt.toString());}
   }catch(InterruptedIOException e){throw e;}
   catch(IOException e){if(e.getMessage()!=null&&e.getMessage().matches("Direct PUT HTTP [1-5][0-9]{2}"))throw e;throw new IOException(stage,e);}
   finally{c.disconnect();}

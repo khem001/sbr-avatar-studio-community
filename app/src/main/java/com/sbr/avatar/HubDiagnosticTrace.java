@@ -1,0 +1,40 @@
+package com.sbr.avatar;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+/** Bounded local diagnostics only. No credentials, payloads or network. */
+final class HubDiagnosticTrace {
+ enum Phase {GET_HEADERS,GET_FRAMING,GET_BODY,INBOX_WRITE,INBOX_HASH,PNG_DECODE,INBOX_COMMIT,PUT_BODY,PUT_HEADERS,PUT_FRAMING,PUT_RECEIPT,CONTROL,ACK,QUEUE_EXECUTE,QUEUE_RECEIPT}
+ static final class Record {
+  final String correlation;final Phase phase;final boolean start,ok;final long millis;final int bytes,http;
+  Record(String c,Phase p,boolean s,boolean o,long m,int b,int h){correlation=c;phase=p;start=s;ok=o;millis=m;bytes=b;http=h;}
+ }
+ static final class Context {
+  final String correlation;final Consumer<Record> sink;final AtomicBoolean open=new AtomicBoolean(true);
+  Context(String c,Consumer<Record> s){correlation=c;sink=s;}
+  void emit(Record r){if(open.get())try{sink.accept(r);}catch(RuntimeException ignored){}}
+ }
+ private static final ThreadLocal<Context> CURRENT=new ThreadLocal<>();
+ static String hash(String id){
+  if(id==null||!id.matches("[A-Za-z0-9_-]{1,80}"))return "";
+  try{byte[] v=MessageDigest.getInstance("SHA-256").digest(id.getBytes(StandardCharsets.UTF_8));StringBuilder s=new StringBuilder(64);for(byte x:v){s.append(Character.forDigit((x>>>4)&15,16));s.append(Character.forDigit(x&15,16));}return s.toString();}
+  catch(Exception e){return "";}
+ }
+ static void bind(String request,Consumer<Record> sink){clear();String h=hash(request);if(!h.isEmpty()&&sink!=null)CURRENT.set(new Context(h,sink));}
+ static Context capture(){Context c=CURRENT.get();return c!=null&&c.open.get()?c:null;}
+ static void attach(Context c){if(c==null||!c.open.get())CURRENT.remove();else CURRENT.set(c);}
+ static void detach(){CURRENT.remove();}
+ static void clear(){Context c=CURRENT.get();if(c!=null)c.open.set(false);CURRENT.remove();}
+ static String correlation(){Context c=capture();return c==null?"":c.correlation;}
+ static final class Span implements AutoCloseable {
+  final Context c;final Phase p;final long started=System.nanoTime();boolean success;int bytes=-1,http=-1;
+  Span(Context c,Phase p){this.c=c;this.p=p;if(c!=null)c.emit(new Record(c.correlation,p,true,false,0,-1,-1));}
+  void bytes(int n){if(n>=0&&n<=24*1024*1024)bytes=n;}
+  void http(int code){if(code>=100&&code<=599)http=code;}
+  void ok(){success=true;}
+  public void close(){if(c!=null)c.emit(new Record(c.correlation,p,false,success,Math.max(0,(System.nanoTime()-started)/1_000_000),bytes,http));}
+ }
+ static Span begin(Phase p){return new Span(capture(),p);}
+}

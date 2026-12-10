@@ -1,0 +1,19 @@
+package com.sbr.avatar;
+import java.util.*;
+public final class HubDiagnosticTraceTest{
+ static void check(boolean ok){if(!ok)throw new AssertionError();}
+ public static void main(String[] args)throws Exception{
+  List<HubDiagnosticTrace.Record> rows=new ArrayList<>();
+  HubDiagnosticTrace.bind("abc",rows::add);
+  check(HubDiagnosticTrace.correlation().equals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+  HubDirectDeadline.run(2000,()->true,p->{try(HubDiagnosticTrace.Span s=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.GET_BODY)){s.bytes(123);s.ok();}return 1;});
+  check(rows.size()==2&&rows.get(0).start&&rows.get(1).ok&&rows.get(1).bytes==123);
+  try(HubDiagnosticTrace.Span s=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.PNG_DECODE)){}
+  check(!rows.get(3).ok&&!rows.get(3).start);
+  HubDiagnosticTrace.Context old=HubDiagnosticTrace.capture();HubDiagnosticTrace.clear();HubDiagnosticTrace.attach(old);
+  try(HubDiagnosticTrace.Span s=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.ACK)){s.ok();}
+  check(rows.size()==4&&HubDiagnosticTrace.correlation().isEmpty());
+  HubDiagnosticTrace.bind("invalid/id",rows::add);check(HubDiagnosticTrace.correlation().isEmpty());
+  System.out.println("Diagnostic trace hash, propagated stages, errors and closed-context rejection passed");
+ }
+}

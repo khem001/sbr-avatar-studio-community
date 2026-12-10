@@ -19,6 +19,15 @@ public final class DiagnosticStoreTest{
    out.reset();ok(store.write(d+7*DiagnosticStore.DAY,out)==1);ok(!out.toString("UTF-8").contains("partial"));
    ok(store.append(d+7*DiagnosticStore.DAY,"{\"recovered\":1}"));out.reset();
    ok(store.write(d+7*DiagnosticStore.DAY,out)==2);ok(out.toString("UTF-8").equals("{\"new\":1}\n{\"recovered\":1}\n"));
+   // Independent critical stream and rolling retention retain newest complete lines.
+   store.clear();String filler="a".repeat(2000);
+   ok(store.append(d,"{\"important\":1}",true));
+   for(int i=0;i<650;i++)ok(store.append(d,"{\"i\":"+i+",\"data\":\""+filler+"\"}"));
+   out.reset();store.write(d,out);String recent=out.toString("UTF-8");
+   ok(recent.contains("{\"important\":1}"));ok(recent.contains("{\"i\":649,"));ok(!recent.contains("{\"i\":0,"));
+   ok(store.size(d)<=DiagnosticStore.MAX_DAY+DiagnosticStore.MAX_CRITICAL);
+   for(String line:recent.split("\\n"))ok(line.startsWith("{")&&line.endsWith("}"));
+   store.clear();
    // Simulate a week of runtime and renderer samples, 120-second cadence, with repeated interrupted writes.
    store.clear();int days=8,records=720;
    for(int day=0;day<days;day++){
