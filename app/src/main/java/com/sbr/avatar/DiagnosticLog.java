@@ -11,14 +11,17 @@ import org.json.JSONObject;
 /** Opt-in local diagnostics. Fixed event codes and numeric values; no exception messages or user data. */
 final class DiagnosticLog {
  enum Event {OVERLAY_START,STREAM_START,SESSION_STOP,SESSION_ERROR,STREAM_FINISH,RUNTIME,RENDERER_SAMPLE,BENCHMARK_RESULT,BENCHMARK_ABORT,
- IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,HUB_NETWORK_RECOVERED,HUB_NETWORK_MONITOR_ERROR,HUB_FGS_TIMEOUT,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT,V2_RUNTIME_LOAD,V2_RUNTIME_RESOURCE_STOP,HUB_MUTATION_UNCERTAIN,HUB_DIRECT_QA}
+ IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,HUB_NETWORK_RECOVERED,HUB_NETWORK_MONITOR_ERROR,HUB_FGS_TIMEOUT,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT,V2_RUNTIME_LOAD,V2_RUNTIME_RESOURCE_STOP,HUB_MUTATION_UNCERTAIN,HUB_DIRECT_QA,HUB_DIRECT_CAPABILITY,HUB_DIRECT_LEASE,HUB_DIRECT_NEGOTIATE,HUB_DIRECT_STATUS,HUB_DIRECT_GET,HUB_DIRECT_VERIFY,HUB_DIRECT_PUT,HUB_DIRECT_JOURNAL,HUB_DIRECT_ACK,HUB_LEGACY_ASSET}
  enum Outcome {OK,ERROR,CANCELLED,OOM,NATIVE_ERROR,START,SAMPLE}
  private static volatile DiagnosticLog instance;
  private final Context context;private final SharedPreferences prefs;private final DiagnosticStore store;
  private final ThreadPoolExecutor writer=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(32),new ThreadPoolExecutor.AbortPolicy());
  private volatile boolean enabled;private volatile long epoch;private volatile long since;
  private final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();private final Object gate=new Object();
- private DiagnosticLog(Context c){context=c.getApplicationContext();prefs=context.getSharedPreferences("diagnostics_v1",Context.MODE_PRIVATE);enabled=prefs.getBoolean("enabled",false);since=prefs.getLong("since",0);store=new DiagnosticStore(new File(context.getFilesDir(),"diagnostics-v1"));}
+ private DiagnosticLog(Context c){context=c.getApplicationContext();prefs=context.getSharedPreferences("diagnostics_v1",Context.MODE_PRIVATE);enabled=prefs.getBoolean("enabled",false);since=prefs.getLong("since",0);store=new DiagnosticStore(new File(context.getFilesDir(),"diagnostics-v1"));
+  // Explicitly selected owner QA variant: initialize once, keep later opt-out.
+  if(BuildConfig.DIRECT_QA_ENABLED&&!prefs.getBoolean("qa_diagnostics_initialized",false)){enabled=true;since=System.currentTimeMillis();prefs.edit().putBoolean("qa_diagnostics_initialized",true).putBoolean("enabled",true).putLong("since",since).apply();}
+ }
  static DiagnosticLog get(Context c){DiagnosticLog d=instance;if(d==null)synchronized(DiagnosticLog.class){if(instance==null)instance=new DiagnosticLog(c);d=instance;}return d;}
  boolean enabled(){return enabled;}
  long ticket(){return enabled?epoch:-1;}
@@ -41,13 +44,17 @@ final class DiagnosticLog {
   long t=ticket();if(t<0)return;
   try{
    JSONObject j=base(event,Outcome.ERROR);String message=error.getMessage();
-   if(message!=null&&message.matches("Hub HTTP [1-5][0-9]{2}"))j.put("http_status",Integer.parseInt(message.substring(9))).put("error_kind","http");
+   if(message!=null&&message.matches("(?:Hub HTTP|Direct control HTTP|Direct GET HTTP|Direct PUT HTTP) [1-5][0-9]{2}"))j.put("http_status",Integer.parseInt(message.substring(message.length()-3))).put("error_kind","http");
    else if(error instanceof java.net.SocketTimeoutException||error instanceof java.util.concurrent.TimeoutException)j.put("error_kind","timeout");
    else if(error instanceof java.io.IOException)j.put("error_kind","io");
    else if(error instanceof org.json.JSONException)j.put("error_kind","contract");
    else j.put("error_kind","other");
    enqueue(t,j);
   }catch(Exception ignored){}
+ }
+ /** Actual build/health gate; no URL, tokens, owner/device IDs or payload. */
+ void directCapability(boolean build,boolean server,boolean creator,boolean allowed){
+  long t=ticket();if(t<0)return;try{enqueue(t,base(Event.HUB_DIRECT_CAPABILITY,Outcome.SAMPLE).put("build_enabled",build).put("server_enabled",server).put("creator_scope",creator).put("qa_allowed",allowed));}catch(Exception ignored){}
  }
  void job(long t,Event event,Outcome outcome,long started,int width,int height){
   if(t<0||!enabled||t!=epoch)return;
@@ -72,7 +79,7 @@ final class DiagnosticLog {
  }
  /** Metadata and exit reason numbers only. No trace, description, process name, identifiers. */
  void export(OutputStream out)throws Exception{
-  long now=System.currentTimeMillis();JSONObject header=new JSONObject().put("schema",1).put("type","report_header").put("app_version",BuildConfig.VERSION_NAME).put("created_ms",now).put("android_api",Build.VERSION.SDK_INT).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL).put("available_processors",Runtime.getRuntime().availableProcessors()).put("recording_enabled",enabled).put("retention_days",7).put("daily_limit_bytes",DiagnosticStore.MAX_DAY).put("dropped_this_process_approx",dropped.get());
+  long now=System.currentTimeMillis();JSONObject header=new JSONObject().put("schema",1).put("type","report_header").put("app_version",BuildConfig.VERSION_NAME).put("created_ms",now).put("android_api",Build.VERSION.SDK_INT).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL).put("available_processors",Runtime.getRuntime().availableProcessors()).put("recording_enabled",enabled).put("direct_qa_build",BuildConfig.DIRECT_QA_ENABLED).put("retention_days",7).put("daily_limit_bytes",DiagnosticStore.MAX_DAY).put("dropped_this_process_approx",dropped.get());
   ActivityManager am=context.getSystemService(ActivityManager.class);
   if(am!=null){ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);header.put("total_ram_mib",m.totalMem/1048576).put("available_ram_mib",m.availMem/1048576);}
   write(out,header);

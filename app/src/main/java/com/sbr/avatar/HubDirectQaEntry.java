@@ -19,6 +19,20 @@ final class HubDirectQaEntry{
   HubCredentials current=new HubCredentials(context);
   BooleanSupplier active=()->{if(!permitted.getAsBoolean()||!current.creatorGranted())return false;try{return installation.equals(current.read().getString("installation_id"));}catch(Exception ex){return false;}};
   HubDirectControlHttp control=new HubDirectControlHttp(health,credential,request,active);
-  return HubDirectDispatch.run(health,credential,request,control,new HubAssetInbox(new File(context.getFilesDir(),"connect-assets-v1"),installation),previews,context.getCacheDir(),new HubDirectJournal(new File(context.getNoBackupFilesDir(),"hub-direct-receipts-v1")),active);
+  DiagnosticLog log=DiagnosticLog.get(context);
+  final DiagnosticLog.Event[] currentStage={null};
+  java.util.function.Consumer<HubDirectDispatch.Stage> trace=stage->{
+   if(currentStage[0]!=null)log.event(currentStage[0],DiagnosticLog.Outcome.OK);
+   currentStage[0]=event(stage);log.event(currentStage[0],DiagnosticLog.Outcome.START);
+  };
+  try{
+   JSONObject result=HubDirectDispatch.run(health,credential,request,control,new HubAssetInbox(new File(context.getFilesDir(),"connect-assets-v1"),installation),previews,context.getCacheDir(),new HubDirectJournal(new File(context.getNoBackupFilesDir(),"hub-direct-receipts-v1")),active,trace);
+   if(currentStage[0]!=null)log.event(currentStage[0],DiagnosticLog.Outcome.OK);
+   return result;
+  }catch(Exception e){if(currentStage[0]!=null)log.hubError(currentStage[0],e);throw e;}
+  catch(OutOfMemoryError e){if(currentStage[0]!=null)log.event(currentStage[0],DiagnosticLog.Outcome.OOM);throw e;}
+ }
+ private static DiagnosticLog.Event event(HubDirectDispatch.Stage stage){
+  switch(stage){case NEGOTIATE:return DiagnosticLog.Event.HUB_DIRECT_NEGOTIATE;case STATUS:return DiagnosticLog.Event.HUB_DIRECT_STATUS;case GET:return DiagnosticLog.Event.HUB_DIRECT_GET;case VERIFY:return DiagnosticLog.Event.HUB_DIRECT_VERIFY;case PUT:return DiagnosticLog.Event.HUB_DIRECT_PUT;case JOURNAL:return DiagnosticLog.Event.HUB_DIRECT_JOURNAL;case ACK:return DiagnosticLog.Event.HUB_DIRECT_ACK;default:throw new IllegalArgumentException("Direct stage");}
  }
 }

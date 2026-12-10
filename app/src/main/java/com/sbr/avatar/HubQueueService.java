@@ -136,6 +136,7 @@ public final class HubQueueService extends Service {
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
     if(!id.equals(installation)){registeredToken="";previewCache.clear();journal.clear();clearRevision();heldDirectLease=null;}
     directHealth=health;
+    DiagnosticLog.get(this).directCapability(BuildConfig.DIRECT_QA_ENABLED,HubDirectSession.enabled(health,id),HubQueueContract.CREATOR.equals(scope),HubDirectSession.qaAllowed(BuildConfig.DIRECT_QA_ENABLED,health,id,scope));
     installation=id;pushSupported=HubWakePolicy.supported(health);creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
    }
    if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported){end("Hub ยังไม่รองรับ Creator scope · ปิดสิทธิ์ Creator เพื่อใช้โหมดอ่าน");return HubWakePolicy.WAIT;}
@@ -171,15 +172,16 @@ public final class HubQueueService extends Service {
    if(qa&&heldDirectLease!=null&&heldDirectLease.getJSONObject("request").getLong("expires_at")<=System.currentTimeMillis()/1000){heldDirectLease=null;update("Direct QA · คำสั่งหมดอายุ · ต้องตรวจสถานะฝั่ง Hub");return HubWakePolicy.WAIT;}
    JSONObject reply=qa&&heldDirectLease!=null?heldDirectLease:HubTransport.poll(credential,scope);
    if(HubDirectSession.candidateLease(reply)){
-    if(!qa){update("Direct Transfer ยังไม่เปิดใน APK / Hub นี้");return HubWakePolicy.WAIT;}
+    if(!qa){diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.ERROR);update("Direct Transfer ยังไม่เปิดใน APK / Hub นี้");return HubWakePolicy.WAIT;}
     if(!permitted()||!idle()||!credentials.creatorGranted())return HubWakePolicy.WAIT;
+    diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.OK);
     heldDirectLease=reply;long ticket=journal.begin(reply.getJSONObject("request").getString("operation"),System.currentTimeMillis());
     journal.running(ticket,false,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.START);
     try{
      HubDirectQaEntry.run(this,directHealth,credential,reply,previewCache,()->permitted()&&credentials.creatorGranted()&&idle());
      journal.local(ticket,true,System.currentTimeMillis());journal.acknowledged(ticket,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OK);
      heldDirectLease=null;update("Direct QA · ยืนยัน Native ACK แล้ว · ไม่ปิดคิว Legacy");
-    }catch(Exception|OutOfMemoryError e){journal.local(ticket,false,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.ERROR);update("Direct QA · หยุดตรวจสอบ Lease/Receipt · ไม่ส่ง PUT ซ้ำ");}
+    }catch(Exception|OutOfMemoryError e){journal.local(ticket,false,System.currentTimeMillis());if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_DIRECT_QA,(Exception)e);else diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OOM);update("Direct QA · หยุดตรวจสอบ Lease/Receipt · ไม่ส่ง PUT ซ้ำ");}
     return HubWakePolicy.WAIT;
    }
    HubQueueContract.Lease lease=HubQueueContract.lease(reply,id,System.currentTimeMillis()/1000,scope);
@@ -207,7 +209,7 @@ public final class HubQueueService extends Service {
      public String image(String project,long revision,String entry,java.util.function.BooleanSupplier permitted)throws Exception{return HubCreatorPixels.image(images,project,revision,entry,permitted);}
      public String mask(String png,float[] xy,boolean invert,int feather,java.util.function.BooleanSupplier permitted)throws Exception{return HubCreatorPixels.polygon(png,xy,invert,feather,permitted);}
      public String asset(String hash,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.verifiedAsset(new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id).png(hash,permit));}
-     public JSONObject assetTransfer(String op,JSONObject args,java.util.function.BooleanSupplier permit)throws Exception{HubAssetInbox inbox=new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id);String hash=args.getString("sha256");if(op.equals("asset.release"))return inbox.release(hash,permit);int total=args.getInt("total_bytes");return op.equals("asset.append")?inbox.append(hash,total,args.getInt("offset"),args.getString("base64"),permit):inbox.status(hash,total);}
+     public JSONObject assetTransfer(String op,JSONObject args,java.util.function.BooleanSupplier permit)throws Exception{HubAssetInbox inbox=new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id);String hash=args.getString("sha256");if(op.equals("asset.release"))return inbox.release(hash,permit);int total=args.getInt("total_bytes");if(!op.equals("asset.append"))return inbox.status(hash,total);try{JSONObject progress=inbox.append(hash,total,args.getInt("offset"),args.getString("base64"),permit);diag(DiagnosticLog.Event.HUB_LEGACY_ASSET,DiagnosticLog.Outcome.OK);return progress;}catch(Exception ex){DiagnosticLog.get(HubQueueService.this).hubError(DiagnosticLog.Event.HUB_LEGACY_ASSET,ex);throw ex;}}
      public String brush(String png,String original,float[] points,int radius,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.brush(png,original,points,radius,permit);}
      public JSONObject publish(String project,long revision,String mesh,String name,java.util.function.BooleanSupplier permit)throws Exception{
       java.util.function.BooleanSupplier allowed=()->permit.getAsBoolean()&&credentials.publishGranted();if(!allowed.getAsBoolean())throw new IOException("Publication permission required");
