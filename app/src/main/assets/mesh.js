@@ -279,8 +279,9 @@ function mount(doc,win,manifest){
  win.sbrState="loading";win.sbrFrames=0;win.sbrModelStats=null;win.sbrLoadProgress={loaded:0,total:manifest&&Array.isArray(manifest.layers)?manifest.layers.length:0};win.sbrLoadError=null;
  const largePreview=win.location.origin==="https://sbr.invalid"&&win.location.pathname==="/creator-pack-preview"&&opts.get("splitTextures")==="1";
  const largeRuntime=win.location.origin==="https://sbr.invalid"&&win.location.pathname==="/creator-pack-runtime"&&opts.get("splitTextures")==="1",largeProfile=largePreview||largeRuntime;
- const pixelLimit=largeProfile?32000000:8000000,sideLimit=largeProfile?4096:2048;
- try{geometryBudget(manifest,largePreview);}catch(e){win.sbrLoadError="geometry_budget";win.sbrState="error";return;}let target=pose([]),current=target.slice(),hair=0,vel=0,last=0,queued=false,loaded=false,view=camera(opts.get("frame"),stream,Number(opts.get("zoom")||100),Number(opts.get("x")||0),Number(opts.get("y")||0));
+ const draftCapture=win.location.pathname==="/connect-preview"&&win.location.origin==="https://sbr.invalid";
+  const pixelLimit=largeProfile?32000000:8000000,sideLimit=largeProfile?4096:2048;
+ try{geometryBudget(manifest,largePreview||draftCapture);}catch(e){win.sbrLoadError="geometry_budget";win.sbrState="error";return;}let target=pose([]),current=target.slice(),hair=0,vel=0,last=0,queued=false,loaded=false,view=camera(opts.get("frame"),stream,Number(opts.get("zoom")||100),Number(opts.get("x")||0),Number(opts.get("y")||0));
  const nodes=deformerGraph(manifest),matrices=new Map(),chains=warpChains(nodes),locals=new Map(),values=new Map(),definitions=customDefinitions(manifest).defs,custom=new Map();let overrides=null;
  const adaptiveMesh=!!manifest&&manifest.version>=3&&opts.get("adaptiveMesh")==="1";
  const maskIds=new Set(manifest?manifest.layers.filter(l=>l.mask).flatMap(l=>[l.id,l.mask]):[]);

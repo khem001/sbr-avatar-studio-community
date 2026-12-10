@@ -6,6 +6,7 @@ js=(root/"app/src/main/assets/mesh.js").read_text()
 html=(root/"app/src/main/assets/mesh.html").read_text()
 # Enable the real capture entry point in this isolated file:// test only.
 js=js.replace('const connectPreview=win.location.pathname==="/connect-preview";','const connectPreview=win.location.pathname==="/connect-preview"||win.location.protocol==="file:";')
+js=js.replace('const draftCapture=win.location.pathname==="/connect-preview"&&win.location.origin==="https://sbr.invalid";','const draftCapture=(win.location.pathname==="/connect-preview"&&win.location.origin==="https://sbr.invalid")||win.location.protocol==="file:";')
 # Observe actual WebGL pixels inside the draw, before compositor clears the back buffer.
 js=js.replace('win.sbrFrames++;win.sbrState="loaded";','win.sbrFrames++;win.sbrState="loaded";if(win.sbrSmoke)win.sbrSmoke(gl,f.w,f.h,current,f.box);')
 hook='''<script>

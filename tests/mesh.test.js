@@ -22,6 +22,13 @@ console.log("Advanced rig keyforms, adaptive density, spring tests passed");
 
 const fixture=(version,n,g)=>({version,layers:Array.from({length:n},()=>({grid:g}))});
 assert.equal(m.geometryBudget(fixture(2,24,4)).layers,24);
+// The draft preview path allows incomplete layer counts, not unsafe geometry.
+assert.throws(()=>m.geometryBudget(fixture(14,1,4)));
+assert.equal(m.geometryBudget(fixture(14,1,4),true).layers,1);
+assert.throws(()=>m.geometryBudget(fixture(14,0,4),true));
+assert.throws(()=>m.geometryBudget(fixture(14,1,13),true));
+assert.throws(()=>m.geometryBudget(fixture(14,321,4),true));
+assert.throws(()=>m.geometryBudget(fixture(14,64,12),true));
 assert.throws(()=>m.geometryBudget(fixture(2,25,4)));
 assert.equal(m.geometryBudget(fixture(3,64,8)).vertices,5184);
 assert.throws(()=>m.geometryBudget(fixture(3,65,4)));
