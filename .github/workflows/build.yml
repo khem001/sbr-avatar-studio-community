@@ -1,7 +1,7 @@
 name: Community Android CI
 on:
   push:
-    branches: [main, fix/connect-diagnostics-trace]
+    branches: [main, fix/connect-diagnostics-trace, feature/iki-creator-proof]
   workflow_dispatch:
     inputs:
       build_apk:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     if: github.repository_id == '1485858317' && github.event.repository.private == false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       SBR_COMMUNITY_CI: 'true'
@@ -138,7 +138,7 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.AlignedRigSourceTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/AdvancedAlignedSource.java tests/AdvancedAlignedSourceTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.AdvancedAlignedSourceTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PsdRigSource.java tests/PsdRigSourceTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PsdRigSource.java app/src/main/java/com/sbr/avatar/IkiPsdRoles.java tests/PsdRigSourceTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.PsdRigSourceTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/fixtures/com/sbr/avatar/BuildConfig.java app/src/main/java/com/sbr/avatar/HubBootstrap.java tests/HubBootstrapTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.HubBootstrapTest
@@ -281,4 +281,12 @@ jobs:
           "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
           "${ANDROID_HOME}/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.sbr.avatar.community'"
           sha256sum "$APK"
+      - name: Lint opt-in Iki integration
+        if: github.ref == 'refs/heads/feature/iki-creator-proof'
+        run: |
+          cd tools/iki-creator
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run build
+          cd ../..
+          gradle --no-daemon -PsbrIkiCreator=true :app:lintDebug
       # Source-only project: never upload an APK, model, report or other artifact.
