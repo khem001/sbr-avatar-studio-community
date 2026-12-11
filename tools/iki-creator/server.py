@@ -66,27 +66,43 @@ def prepare_layers(psd_path):
         buf=io.BytesIO();img.save(buf,format="PNG");payload=buf.getvalue();total+=len(payload)
         if len(payload)>MAX_INPUT or total>MAX_OUTPUT:raise ValueError("Layer output exceeds budget")
         result.append({"name":name+".png","png":base64.b64encode(payload).decode("ascii")})
-    return {"layers":result,"warnings":warnings+["Portrait starter rig: grouped clothing/accessories are not individually articulated."]}
+    return {"format":"sbrlayers/1","layers":result,"warnings":warnings+["Portrait starter rig: grouped clothing/accessories are not individually articulated."]}
 
-def decompose(data,repo,python):
+PROFILES={
+    "balanced":("inference_psd.py",["--resolution","1280","--resolution_depth","768","--group_offload"],1800),
+    "slow":("inference_psd_quantized.py",["--quant_mode","nf4","--resolution","1024","--resolution_depth","768","--group_offload"],3300),
+    "blockswap":("inference_psd_blockswap.py",["--resolution","1024","--resolution_depth","768"],3300),
+}
+def inference_command(repo,python,src,out,profile):
+    if profile not in PROFILES:raise ValueError("Unknown GPU profile")
+    script,flags,timeout=PROFILES[profile]
+    return [python,str(repo/"inference/scripts"/script),"--srcp",str(src),"--save_dir",str(out),"--save_to_psd","--tblr_split",*flags],timeout
+
+def decompose(data,repo,python,profile="slow"):
     with tempfile.TemporaryDirectory(prefix="sbr-avatar-") as folder:
         root=Path(folder); src=root/"input.png";out=root/"output"
         with Image.open(io.BytesIO(data)) as im:
             if im.format not in {"PNG","JPEG"} or not(0<im.width<=4096 and 0<im.height<=4096):raise ValueError("Unsupported image dimensions or format")
             if getattr(im,"is_animated",False):raise ValueError("Animated image not supported")
             im.convert("RGBA").save(src)
-        cmd=[python,str(repo/"inference/scripts/inference_psd.py"),"--srcp",str(src),"--save_dir",str(out),"--save_to_psd","--tblr_split","--resolution","1024","--group_offload"]
+        cmd,timeout=inference_command(repo,python,src,out,profile)
         with (root/"inference.log").open("wb") as log:
-            proc=subprocess.run(cmd,cwd=repo,stdout=log,stderr=subprocess.STDOUT,timeout=900,check=False)
-        if proc.returncode:raise RuntimeError("See-through inference failed: check GPU, dependencies and model installation")
+            proc=subprocess.run(cmd,cwd=repo,stdout=log,stderr=subprocess.STDOUT,timeout=timeout,check=False)
+        if proc.returncode:
+            with (root/"inference.log").open("rb") as log:
+                log.seek(max(0,(root/"inference.log").stat().st_size-65536))
+                tail=log.read().decode("utf-8",errors="replace").lower()
+            if "cuda out of memory" in tail or "outofmemoryerror" in tail:raise RuntimeError("GPU out of memory. Try slow/blockswap or a supported GPU; elapsed time alone cannot fix insufficient VRAM.")
+            raise RuntimeError("See-through inference failed: check GPU, profile dependencies and model installation")
         files=[p for p in out.rglob("*.psd") if not p.name.endswith("_depth.psd")]
         if len(files)!=1:raise ValueError("Expected one decomposed PSD")
         return prepare_layers(files[0])
 
 def serve(args):
-    repo=Path(args.seethrough).resolve()
-    actual=subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip()
-    if actual!=PIN:raise SystemExit("See-through revision mismatch; checkout "+PIN)
+    repo=Path(args.seethrough).resolve() if args.seethrough else None
+    if repo is not None:
+        actual=subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip()
+        if actual!=PIN:raise SystemExit("See-through revision mismatch; checkout "+PIN)
     dist=Path(__file__).resolve().parent/"dist"
     if not (dist/"index.html").is_file():raise SystemExit("Run npm install and npm run build first")
     origin="http://127.0.0.1:"+str(args.port)
@@ -97,19 +113,26 @@ def serve(args):
             raw=json.dumps(body).encode()
             self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(raw)));self.send_header("Cache-Control","no-store");self.end_headers();self.wfile.write(raw)
         def do_POST(self):
-            if self.path!="/api/decompose" or self.headers.get("Host")!="127.0.0.1:"+str(args.port) or self.headers.get("Origin")!=origin:
+            if self.path not in {"/api/decompose","/api/convert-psd"} or self.headers.get("Host")!="127.0.0.1:"+str(args.port) or self.headers.get("Origin")!=origin:
                 self.reply(403,{"error":"Only same-origin local requests are allowed"});return
-            if self.headers.get("Content-Type") not in {"image/png","image/jpeg"} or self.headers.get("Transfer-Encoding"):
-                self.reply(415,{"error":"PNG/JPEG only"});return
+            allowed={"application/octet-stream"} if self.path=="/api/convert-psd" else {"image/png","image/jpeg"}
+            if self.headers.get("Content-Type") not in allowed or self.headers.get("Transfer-Encoding"):
+                self.reply(415,{"error":"Unsupported content type"});return
             try:n=int(self.headers.get("Content-Length","0"))
             except ValueError:n=0
-            if not 0<n<=MAX_INPUT:self.reply(413,{"error":"Image exceeds input budget"});return
+            if not 0<n<=(MAX_OUTPUT if self.path=="/api/convert-psd" else MAX_INPUT):self.reply(413,{"error":"Image exceeds input budget"});return
             if not LOCK.acquire(blocking=False):self.reply(409,{"error":"GPU already processing an image"});return
             try:
                 self.connection.settimeout(60)
                 data=self.rfile.read(n)
                 if len(data)!=n:raise ValueError("Incomplete image")
-                self.reply(200,decompose(data,repo,args.python))
+                if self.path=="/api/convert-psd":
+                    with tempfile.TemporaryDirectory(prefix="sbr-psd-") as folder:
+                        path=Path(folder)/"input.psd";path.write_bytes(data)
+                        self.reply(200,prepare_layers(path))
+                else:
+                    if repo is None:raise ValueError("GPU inference is not configured. Import a decomposed PSD instead.")
+                    self.reply(200,decompose(data,repo,args.python,self.headers.get("X-SBR-Profile","slow")))
             except (ValueError,RuntimeError,subprocess.TimeoutExpired,OSError) as e:
                 self.reply(422,{"error":str(e)[:300] if isinstance(e,(ValueError,RuntimeError)) else "Local inference or transfer failed"})
             finally:LOCK.release()
@@ -117,4 +140,4 @@ def serve(args):
     ThreadingHTTPServer(("127.0.0.1",args.port),Handler).serve_forever()
 
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("--seethrough",required=True);p.add_argument("--python",default=sys.executable);p.add_argument("--port",type=int,default=8765);serve(p.parse_args())
+    p=argparse.ArgumentParser();p.add_argument("--seethrough");p.add_argument("--python",default=sys.executable);p.add_argument("--port",type=int,default=8765);serve(p.parse_args())

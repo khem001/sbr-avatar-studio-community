@@ -1,5 +1,5 @@
 import unittest
-from server import role, prepare_layers
+from server import role, prepare_layers, inference_command
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from PIL import Image
@@ -12,6 +12,14 @@ class Roles(unittest.TestCase):
     def test_fail_closed(self):
         for source in ["eyewhite","eyewear","wings","undefined"]:
             with self.assertRaises(ValueError):role(source)
+    def test_gpu_profiles(self):
+        for profile,script in [("slow","inference_psd_quantized.py"),("blockswap","inference_psd_blockswap.py"),("balanced","inference_psd.py")]:
+            cmd,timeout=inference_command(Path("/repo"),"python",Path("in.png"),Path("out"),profile)
+            self.assertTrue(cmd[1].endswith(script))
+            self.assertIn("--tblr_split",cmd)
+            self.assertGreaterEqual(timeout,1800)
+            if profile=="slow":self.assertIn("nf4",cmd)
+        with self.assertRaises(ValueError):inference_command(Path("/repo"),"python",Path("in"),Path("out"),"unknown")
     def test_actual_psd_roundtrip(self):
         with TemporaryDirectory() as tmp:
             p=Path(tmp)/"parts.psd"
