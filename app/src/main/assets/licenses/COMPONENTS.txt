@@ -28,4 +28,4 @@ Unified Studio voice milestone: ONNX Runtime 1.20.0 (MIT; MIT notice included, e
 
 Stream microphone milestone: Android AudioRecord, NoiseSuppressor (if available), MediaCodec AAC and MediaMuxer. No new third-party code; microphone audio stored locally during recording, temporary PCM/AAC removed on finalization. Original microphone only. Actual sync and permission behavior need device test.
 
-Community Test Bot A and B: newly authored geometric SVG fixtures using basic shapes; no third-party images, fonts or model files. Legacy starter asset filenames are retained for compatibility. Earlier starter character artwork is not included.
+Community Test Bot A and B: retired; geometric SVG fixtures and earlier starter character artwork are no longer bundled. Original SVG variants and Mesh diagnostic geometry remain.

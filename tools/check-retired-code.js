@@ -5,7 +5,7 @@ function walk(dir){return fs.readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.
 const java=walk(path.join(root,'java')).filter(p=>p.endsWith('.java'));
 for(const p of java){
  const source=fs.readFileSync(p,'utf8');
- for(const [name,pattern] of [['old diagnostics',/\bcopyDiagnostics\s*\(/],['old encoder selection',/\bhardwareEncoder\s*\(/],['old import bypass',/\bimportMesh\s*\(/],['retired model IDs',/\bbuiltin:(?:miko|aka|midori)\b|\b(?:MIKO|AKA|MIDORI)\b/]]){
+ for(const [name,pattern] of [['old diagnostics',/\bcopyDiagnostics\s*\(/],['old encoder selection',/\bhardwareEncoder\s*\(/],['old import bypass',/\bimportMesh\s*\(/],['retired model IDs',/\bbuiltin:(?:miko|aka|midori|sora|ren)\b|\b(?:MIKO|AKA|MIDORI)\b/]]){
   assert(!pattern.test(source),name+' reintroduced in '+path.relative(root,p));
  }
  if(path.basename(p)==='MainActivity.java')assert(!/\bprivate\s+void\s+source\s*\(/.test(source),'retired source button helper');
@@ -27,3 +27,5 @@ assert(!/if\s*\(saved\)\s*\{\s*dirty\s*=\s*false/.test(creator),'ZIP export must
 const model=fs.readFileSync(path.join(root,'java/com/sbr/avatar/ModelLibrary.java'),'utf8');
 for(const n of ['reviewMesh','storeReviewedMesh','storeMesh'])assert(new RegExp('\\b'+n+'\\s*\\(').test(model),'required import path: '+n);
 console.log('Retired-code regression guard passed across '+java.length+' Java files');
+
+for(const name of ['starter-sora.svg','starter-ren.svg'])assert(!fs.existsSync(path.join(root,'assets',name)),'retired demo asset '+name);

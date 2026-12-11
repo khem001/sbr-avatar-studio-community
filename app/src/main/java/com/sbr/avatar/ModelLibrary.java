@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class ModelLibrary {
-    static final String MESH="builtin:mesh", DEFAULT="builtin:original", VIOLET="builtin:violet", BLUE="builtin:blue", SORA="builtin:sora", REN="builtin:ren";
+    static final String MESH="builtin:mesh", DEFAULT="builtin:original", VIOLET="builtin:violet", BLUE="builtin:blue";
     static final int MAX=5*1024*1024; private static final int ASSET_MAX=512*1024;
     private static final String SVG="http://www.w3.org/2000/svg";
     private static final Set<String> TAGS=new HashSet<>(Arrays.asList("svg","g","defs","path","rect","circle","ellipse","line","polygon","polyline","linearGradient","radialGradient","stop","clipPath","image"));
@@ -29,7 +29,7 @@ final class ModelLibrary {
     private static String asset(Context c,String name)throws IOException{return read(c.getAssets().open(name),ASSET_MAX);}
     private static File dir(Context c){File f=new File(c.getFilesDir(),"models");f.mkdirs();return f;}
     static List<String> ids(Context c){
-        List<String> out=new ArrayList<>(Arrays.asList(MESH,SORA,REN,DEFAULT,VIOLET,BLUE));File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2|iki)"));
+        List<String> out=new ArrayList<>(Arrays.asList(MESH,DEFAULT,VIOLET,BLUE));File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2|iki)"));
         if(files!=null){Arrays.sort(files,Comparator.comparing(File::getName));for(File f:files)if(f.isFile()&&(!iki(f.getName())||BuildConfig.IKI_CREATOR_ENABLED)&&!rights(c,f.getName()).isEmpty())out.add(f.getName());}return out;
     }
     static String rights(Context c,String id){return c.getSharedPreferences("assetRights",0).getString(id,"");}
@@ -40,8 +40,7 @@ final class ModelLibrary {
         StringBuilder hash=new StringBuilder();for(byte b:digest.digest())hash.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
         if(!c.getSharedPreferences("assetRights",0).edit().putString(id,"ผู้ใช้ยืนยันเอง: "+declaration.trim()+"\nSHA-256 ของไฟล์ที่บันทึก: "+hash+"\nวันที่บันทึก: "+System.currentTimeMillis()).commit()){f.delete();throw new IOException("บันทึกสิทธิ์ไม่ได้");}
     }
-    static boolean starter(String id){return SORA.equals(id)||REN.equals(id);}
-    static String label(String id){if(SORA.equals(id))return "Test Bot A";if(REN.equals(id))return "Test Bot B";if(MESH.equals(id))return "SBR Mesh · Rig Test";if(iki(id))return id.substring(0,id.length()-4)+" · Iki";if(largeMesh(id))return id.substring(0,id.length()-6)+" · Texture V2";if(mesh(id))return id.substring(0,id.length()-8)+" · SBR Mesh";if(DEFAULT.equals(id))return "Original · Black";if(VIOLET.equals(id))return "Original · Violet";if(BLUE.equals(id))return "Original · Blue";return id.endsWith(".pngt")?id.substring(0,id.length()-5)+" · PNGTuber":id.endsWith(".svg")?id.substring(0,id.length()-4):id;}
+    static String label(String id){if(MESH.equals(id))return "SBR Mesh · Rig Test";if(iki(id))return id.substring(0,id.length()-4)+" · Iki";if(largeMesh(id))return id.substring(0,id.length()-6)+" · Texture V2";if(mesh(id))return id.substring(0,id.length()-8)+" · SBR Mesh";if(DEFAULT.equals(id))return "Original · Black";if(VIOLET.equals(id))return "Original · Violet";if(BLUE.equals(id))return "Original · Blue";return id.endsWith(".pngt")?id.substring(0,id.length()-5)+" · PNGTuber":id.endsWith(".svg")?id.substring(0,id.length()-4):id;}
     static boolean iki(String id){return id!=null&&id.endsWith(".iki");}
     static File ikiFile(Context c,String id)throws IOException{
         if(!BuildConfig.IKI_CREATOR_ENABLED||!iki(id)||!ids(c).contains(id))throw new IOException("Iki model unavailable");
@@ -237,9 +236,8 @@ final class ModelLibrary {
         }
         if(pngt(id)){String html=PngTuberPack.html(PngTuberPack.read(new FileInputStream(modelFile(c,id))));RendererHost.load(view,"https://sbr.invalid/pngt?view=1"+options,frameSprite(html,options));return;}
         String html=asset(c,"avatar.html");
-        boolean external=custom(id)||starter(id);
-        if(starter(id)){String svg=validate(asset(c,SORA.equals(id)?"starter-sora.svg":"starter-ren.svg"));html=html.replace(svgFrom(html),svg);}
-        else if(external){String svg=validate(read(new FileInputStream(modelFile(c,id)),MAX));html=html.replace(svgFrom(html),svg);}
+        boolean external=custom(id);
+        if(external){String svg=validate(read(new FileInputStream(modelFile(c,id)),MAX));html=html.replace(svgFrom(html),svg);}
         else if(VIOLET.equals(id))html=html.replace("#353644","#57456e").replace("#14151d","#252039").replace("#353844","#67547f").replace("#353b57","#6d4b9b");
         else if(BLUE.equals(id))html=html.replace("#353644","#264a60").replace("#14151d","#132b39").replace("#353844","#365e76").replace("#353b57","#285c85");
         html=html.replace("<meta charset=\"utf-8\">","<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">");

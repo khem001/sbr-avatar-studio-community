@@ -20,7 +20,7 @@ Private workspace sharing alone does not certify every API route. Owner-side rev
 | ONNX Runtime Android 1.20.0 | Upstream MIT; exact AAR notices and transitive components must be inventoried. https://github.com/microsoft/onnxruntime/blob/main/LICENSE |
 | CameraX 1.4.2 / Lifecycle 2.8.7 | Existing component notice identifies Apache-2.0; verify exact resolved dependencies. |
 | Firebase Messaging 24.1.2 | Verify exact resolved package and notices. |
-| Community Test Bot A/B | Newly authored geometric SVG test fixtures; earlier starter character art is excluded. |
+| Retired Test Bot A/B | Geometric SVG fixtures removed from the runtime package; earlier starter character art remains excluded. |
 | User-imported image/voice weights | Not bundled in source; no permission to redistribute user data is implied. |
 
 The community source can be evaluated separately from binary distribution. Build-time model downloads do not establish rights to redistribute APKs containing those files. Public APK upload remains blocked. Record exact dependency hashes, model hashes, provenance, notices, and approval before any distribution. Source publication also requires review of all included files and rights.
@@ -32,4 +32,4 @@ The community source can be evaluated separately from binary distribution. Build
 - Enable private vulnerability reporting where available. Review live backend authorization separately; no owner backend change is part of this source milestone.
 - Community CI tests main pushes automatically, guarded by the designated public repository ID and visibility, with no artifact upload. APK assembly remains manually requested and never published. Android build, device QA and personal integration remain unverified and must not be represented as passed.
 
-The Community snapshot replaces both earlier starter SVGs with original geometric robot test fixtures. Internal filenames and model IDs are kept for compatibility. Source publication is separate from APK redistribution; binary rights review and Android validation remain pending.
+The earlier starter SVGs and their later geometric replacements are excluded from the current runtime package. A previously selected retired ID falls back through the existing library selection guard. Source publication is separate from APK redistribution; binary rights review and Android validation remain pending.

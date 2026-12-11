@@ -45,7 +45,7 @@ Community application ID: `com.sbr.avatar.community`. Java 17, Gradle 8.9, Andro
 See [MIT license](LICENSE) and [third-party scope](NOTICE.md). Source rights, model/asset rights and APK distribution are distinct. The license applies to material the owner is entitled to license; no rights to user-supplied or third-party assets are granted. No public APK distribution is planned.
 
 ## Test avatars
-The two starter assets are newly authored geometric robot fixtures (Test Bot A/B), not the earlier character art. Internal starter IDs and filenames are retained for compatibility. No external images or models are used.
+The redundant Test Bot A/B geometric SVG fixtures are retired. Original SVG variants and the SBR Mesh rig test remain as functional offline fallbacks and diagnostics; user models and legacy import formats remain unchanged.
 
 ## Historical development
 See [archived development milestones](docs/historical-development-notes.md). These are historical records, not current release claims.
