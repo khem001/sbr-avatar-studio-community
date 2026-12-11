@@ -22,3 +22,11 @@ python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/
 python -m pip install numpy==1.26.4 onnx==1.17.0 onnxruntime==1.20.1
 ```
 This dependency combination is proposed, not yet verified against the owner's actual trained checkpoint. The CPU export does not require CUDA, FAISS, a web server or retraining. Keep the original index locally; the Android app still does not use retrieval. Never upload private model data to a public Actions run.
+
+## Verified Cool Style model: one-command private preparation
+The public CPU proof [run 48817112003](https://github.com/khem001/sbr-avatar-studio-community/actions/runs/48817112003) passed actual checkpoint export and three-model inference at 0.5 and 4 seconds. The output is **not** a listening test or Android benchmark. The workflow intentionally removed temporary weights instead of uploading artifacts. In the documented CPU Python environment, use:
+
+```sh
+python tools/voice-pack/build_cool_voice.py --output SBR-Voice.zip --source-zip "/path/to/original.zip" --license LICENSE.txt --confirm-rights
+```
+Omit --source-zip to download the identical pinned public archive. The command checks archive, checkpoint and both analysis weight SHA-256 hashes, uses the pinned upstream architecture, exports on CPU, validates actual ONNX inference, and writes the local ZIP only if all checks pass. Keep the license/provenance record for all three weights, including the source's non-identification condition and the GPL weight terms. The local pack is not published. Requires git, the CPU dependencies documented above, internet for the pinned public sources, and at least 4 GiB free storage. This convenience wrapper has not itself completed an end-to-end run; its constituent export and inference functions passed the public proof.
