@@ -101,6 +101,7 @@ public final class ImageCutoutActivity extends Activity {
   layerStatus=label(output,"ยังไม่มีเลเยอร์",13);
   btn(output,"ตรวจชุดเลเยอร์",this::prepareZip);
   StudioStyle.button(btn(output,"เปิดชุดเลเยอร์ใน Model Editor",this::openModelEditor),true);
+  if(BuildConfig.IKI_CREATOR_ENABLED)btn(output,"สร้าง Iki Rig จากชุดเลเยอร์",this::openIkiEditor);
   btn(output,"ส่งออกไฟล์",()->new AlertDialog.Builder(this).setTitle("รูปแบบไฟล์").setItems(new String[]{"ZIP ชุดเลเยอร์ที่ตรวจแล้ว","PNG ผลลัพธ์","PNG Mask"},(d,n)->{if(!idle())return;if(n==0){if(readyZip==null||!readyZip.isFile()){status.setText("ตรวจชุดเลเยอร์ก่อน");return;}createFile(ZIP,"application/zip","SBR-aligned-layers.zip");}else if(n==1)exportRequest(PNG,inpaintResult?"inpainted.png":"cutout.png");else exportRequest(MASK,inpaintResult?"inpaint-hole-mask.png":"mask.png");}).setNegativeButton("ปิด",null).show());
   label(output,"ต้องมี body / face / eyeL / eyeR / mouth · บันทึกโปรเจกต์เพื่อกลับมาทำต่อ · ส่งออก ZIP เมื่อพร้อมทำ Rig",13);
   stageSelector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){showStage(i);}});showStage(0);
@@ -300,6 +301,30 @@ public final class ImageCutoutActivity extends Activity {
     }finally{temp.delete();}
    });
   }).show();
+ }
+ private void openIkiEditor(){
+  if(!idle()||readyZip==null||!readyZip.isFile()){status.setText("ตรวจชุดเลเยอร์ก่อนสร้าง Iki Rig");return;}
+  final File sourceZip=readyZip;
+  job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังเตรียมชุดเลเยอร์ Iki",()->{
+   File target=new File(getCacheDir(),"iki-aligned-handoff.json"),temp=File.createTempFile("iki-handoff-",".tmp",getCacheDir());
+   try{
+    Map<String,byte[]> layers=AlignedRigSource.read(new FileInputStream(sourceZip));
+    org.json.JSONArray list=new org.json.JSONArray();
+    for(String kind:AlignedRigSource.ORDER){
+     check();byte[] png=layers.get(kind);if(png==null)continue;
+     // Accessory and neck cannot be auto-merged without a user decision. Reject rather than drop.
+     String role=IkiPsdRoles.role(kind);
+     if(kind.equals("neck")||kind.equals("accessory"))throw new IOException("แยก neck/accessory ไว้ใน SBR Mesh หรือรวมกับ body/hair ด้วยตนเองก่อนส่ง Iki");
+     list.put(new org.json.JSONObject().put("name",role+".png").put("png",java.util.Base64.getEncoder().encodeToString(png)));
+    }
+    byte[] data=new org.json.JSONObject().put("format","sbrlayers/1").put("layers",list).put("warnings",new org.json.JSONArray()).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    if(data.length>IkiPsdImport.MAX_BUNDLE)throw new IOException("Iki layer bundle size");
+    try(FileOutputStream out=new FileOutputStream(temp)){out.write(data);out.getFD().sync();}
+    check();Files.move(temp.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+    runOnUiThread(()->{if(closed||cancelled||isFinishing()){target.delete();return;}try{startActivity(new Intent(this,IkiCreatorActivity.class).putExtra("local_iki_handoff",true));}catch(Exception e){target.delete();status.setText("เปิด Iki Creator ไม่สำเร็จ");}});
+    return "ส่งชุดเลเยอร์ไป Iki Creator แล้ว";
+   }finally{temp.delete();}
+  });
  }
  private void prepareZip(){readyZip=null;job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจชุดเลเยอร์ด้วย Creator",()->{
   for(String k:AlignedRigSource.REQUIRED)if(!new File(work,k+".png").isFile())throw new IOException("ขาด "+k);

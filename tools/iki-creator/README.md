@@ -38,3 +38,6 @@ Default slow profile uses the upstream NF4 4-bit pipeline at 1024 with group off
 
 ### Direct Android PSD import
 Use the native Creator's PSD button to convert supported named RGB/RGBA raster PSD v1 (8-bit, normal blend, RAW/RLE, <=24 MiB, <=2048 px, <=32 million aligned pixels) into an internal layer bundle, then run Iki auto-rig in the same workspace. Unsupported layers, masks, effects, ZIP-compressed channels and reversed eye sides are rejected rather than silently flattened. PSD data is never sent to the Hub or GPU provider. Conversion creates a temporary bundle and processes one role at a time, clears old unsaved preview on new jobs, and does not publish automatically. Not a general Photoshop reader or proof that every See-through output is compatible. No GPU single-image inference on Android yet.
+
+### End-to-end browser check and Image Editor handoff
+The isolated public CI now runs a synthetic aligned portrait through the built Android-host Creator page, native chunk export and actual WebGL2 runtime pose entry points in headless Chromium. It is not a real CUDA inference or Android camera test. The existing Image Editor can send its validated aligned layers directly into Iki Creator. Separate neck/accessory roles are rejected until explicitly merged or prepared, not discarded. No Hub command, GPU or production APK is enabled by this commit.

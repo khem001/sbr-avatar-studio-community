@@ -1,0 +1,73 @@
+import {chromium} from "playwright";
+import {createServer} from "node:http";
+import {readFile} from "node:fs/promises";
+import assert from "node:assert/strict";
+import {resolve} from "node:path";
+const dist=resolve("dist");
+let saved;
+const server=createServer(async(req,res)=>{
+ try{
+  const url=new URL(req.url,"http://127.0.0.1");
+  if(url.pathname==="/local-model"){
+   if(!saved){res.writeHead(404).end();return;}
+   res.writeHead(200,{"Content-Type":"application/json"}).end(saved);return;
+  }
+  const path=url.pathname==="/"?"index.html":url.pathname.slice(1);
+  if(!/^(index\.html|runtime\.html|assets\/[A-Za-z0-9_.-]+\.(js|css))$/.test(path)){res.writeHead(404).end();return;}
+  const mime=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":"text/html";
+  res.writeHead(200,{"Content-Type":mime}).end(await readFile(resolve(dist,path)));
+ }catch{res.writeHead(500).end();}
+});
+await new Promise(r=>server.listen(0,"127.0.0.1",r));
+const origin="http://127.0.0.1:"+server.address().port;
+let browser;
+try{
+ browser=await chromium.launch({headless:true,args:["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
+ const page=await browser.newPage({viewport:{width:900,height:1000}});
+ const errors=[];page.on("pageerror",e=>errors.push(String(e)));
+ page.on("console",m=>{if(m.type()==="error")console.log("browser:",m.text());});
+ await page.goto(origin+"/index.html?host=android");
+ await page.waitForFunction(()=>typeof window.sbrIkiExportBegin==="function");
+ // Synthetic original shapes, no third-party art. The fixture is not an AI inference result.
+ const bundle=await page.evaluate(()=>{
+  const layers=[];
+  for(const [name,x,y,rx,ry,color] of [
+   ["body",128,218,74,60,"#7565a0"],
+   ["face",128,108,68,79,"#edc9ac"],
+   ["eye_R",98,103,19,11,"#fff"],
+   ["eye_L",158,103,19,11,"#fff"],
+   ["iris_R",98,103,7,8,"#6446ab"],
+   ["iris_L",158,103,7,8,"#6446ab"],
+   ["brow_R",98,83,20,3,"#4b3750"],
+   ["brow_L",158,83,20,3,"#4b3750"],
+   ["mouth",128,147,14,5,"#a65c66"],
+   ["hair_front",128,42,65,23,"#4b3750"]
+  ]){
+   const c=document.createElement("canvas");c.width=c.height=256;
+   const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
+   layers.push({name:name+".png",png:c.toDataURL("image/png").split(",")[1]});
+  }
+  return {format:"sbrlayers/1",layers,warnings:[]};
+ });
+ await page.locator("#bundle").setInputFiles({name:"fixture.sbrlayers",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(bundle))});
+ await page.waitForFunction(()=>/สร้าง Rig และโหลด Texture สำเร็จ|ไม่สำเร็จ:/.test(document.querySelector("#status").textContent),{},{timeout:60000});
+ const status=await page.locator("#status").textContent();assert.match(status,/สร้าง Rig และโหลด Texture สำเร็จ/,status);
+ const bytes=await page.evaluate(()=>{
+  const total=window.sbrIkiExportBegin();if(!total)throw Error("No native export");
+  const chunks=[];for(let offset=0;offset<total;offset+=24576)chunks.push(window.sbrIkiExportChunk(offset,Math.min(24576,total-offset)));
+  window.sbrIkiExportEnd();return {total,chunks};
+ });
+ saved=Buffer.concat(bytes.chunks.map(x=>Buffer.from(x,"base64")));assert.equal(saved.length,bytes.total);
+ const model=JSON.parse(saved);assert.ok(model.parts.length>=4);assert.ok(model.textures.length>=1);
+ // Exercise real runtime load + host pose and lifecycle interface.
+ await page.goto(origin+"/runtime.html?view=1&physics=1");
+ await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
+ assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
+ await page.evaluate(()=>{window.setPose(20,-10,8,1,0,.8,.5,.4,-.4,.3,-.3);window.sbrSetView(120,0,0,"bust");});
+ await page.waitForTimeout(250);
+ assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
+ const png=await page.locator("canvas").screenshot();assert.ok(png.length>1000,"Canvas screenshot is unexpectedly small");
+ await page.evaluate(()=>{window.sbrSetPaused(true);window.sbrSetPaused(false);});
+ assert.deepEqual(errors,[]);
+ console.log("Synthetic aligned layers -> actual Iki auto-rig -> native export -> WebGL2 runtime/pose passed");
+}finally{await browser?.close();await new Promise(r=>server.close(r));}

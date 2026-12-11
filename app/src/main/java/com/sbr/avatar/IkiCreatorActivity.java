@@ -29,7 +29,9 @@ public final class IkiCreatorActivity extends Activity {
   button(tools,"กลับ",this::finish);save=button(tools,"บันทึก",this::confirmSave);library=button(tools,"นำเข้า PSD",this::pickPsd);export=button(tools,"ส่งออก",this::exportSelected);export.setEnabled(false);
   status=new TextView(this);status.setText("Iki · สร้างจาก PSD / Layer ในเครื่อง · GPU ภายนอกเท่านั้น");root.addView(status);
   web=RendererHost.create(this);web.getSettings().setAllowContentAccess(true);web.getSettings().setBlockNetworkLoads(false);
+  if(getIntent().getBooleanExtra("local_iki_handoff",false)){File handoff=new File(getCacheDir(),"iki-aligned-handoff.json");if(handoff.isFile()&&handoff.length()<=IkiPsdImport.MAX_BUNDLE)stagedBundle=handoff;}
   web.setWebViewClient(new WebViewClient(){
+   @Override public void onPageFinished(WebView v,String url){if(!closed&&HOME.equals(url)&&stagedBundle!=null){v.evaluateJavascript("window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false",value->{if(!"true".equals(value)){status.setText("Iki Creator ยังไม่พร้อมรับชุดเลเยอร์");}});}}
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
     Uri u=r.getUrl();String p=u.getPath();

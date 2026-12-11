@@ -32,7 +32,7 @@ async function rigBundle(data:unknown){
  if(!value||value.format!=="sbrlayers/1"||!Array.isArray(value.layers)||value.layers.length<1||value.layers.length>LIMITS.layers)throw Error("Invalid layer bundle");
  let encoded=0;const names=new Set<string>();
  const files=value.layers.map(l=>{
-  if(typeof l.name!=="string"||!/^[A-Za-z0-9_]+\\.png$/.test(l.name)||names.has(l.name)||typeof l.png!=="string"||l.png.length>LIMITS.file*1.4||(encoded+=l.png.length)>MAX_BUNDLE)throw Error("Invalid layer payload");
+  if(typeof l.name!=="string"||!/^[A-Za-z0-9_]+\.png$/.test(l.name)||names.has(l.name)||typeof l.png!=="string"||l.png.length>LIMITS.file*1.4||(encoded+=l.png.length)>MAX_BUNDLE)throw Error("Invalid layer payload");
   names.add(l.name);return new File([Uint8Array.from(atob(l.png),c=>c.charCodeAt(0))],l.name,{type:"image/png"});
  });
  await rigFiles(files);lastBundle=value;
