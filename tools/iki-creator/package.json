@@ -1,0 +1,18 @@
+{
+  "name": "sbr-iki-creator-proof",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "test": "node --test limits.test.mjs"
+  },
+  "dependencies": {
+    "@ikijs/editor": "0.41.0",
+    "@ikijs/engine": "0.15.0",
+    "@ikijs/format": "0.15.0"
+  },
+  "devDependencies": {
+    "vite": "6.4.1"
+  }
+}
