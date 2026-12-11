@@ -190,10 +190,11 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.LiveProjectCommitTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ReplayTimeline.java tests/ReplayTimelineTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.ReplayTimelineTest
-          javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/VoiceMath.java tests/VoiceMathTest.java app/src/main/java/com/sbr/avatar/VoicePack.java tests/VoicePackTest.java app/src/main/java/com/sbr/avatar/StudioVoiceLink.java app/src/main/java/com/sbr/avatar/LiveVoiceMeter.java tests/StudioVoiceLinkTest.java
+          javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/VoiceMath.java tests/VoiceMathTest.java app/src/main/java/com/sbr/avatar/VoicePack.java tests/VoicePackTest.java app/src/main/java/com/sbr/avatar/StudioVoiceLink.java app/src/main/java/com/sbr/avatar/LiveVoiceMeter.java tests/StudioVoiceLinkTest.java app/src/main/java/com/sbr/avatar/CoolVoiceInstaller.java tests/CoolVoiceInstallerTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.VoiceMathTest
           java -cp /tmp/sbr-tests com.sbr.avatar.VoicePackTest
           java -cp /tmp/sbr-tests com.sbr.avatar.StudioVoiceLinkTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.CoolVoiceInstallerTest
           javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StreamAudioMath.java tests/StreamAudioMathTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.StreamAudioMathTest
           javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StreamVoiceMath.java tests/StreamVoiceMathTest.java

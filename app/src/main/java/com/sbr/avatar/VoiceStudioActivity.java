@@ -14,7 +14,7 @@ import java.util.concurrent.*;
 /** Single-app RVC batch test with owned, validated ONNX packs. No live routing claims. */
 public final class VoiceStudioActivity extends Activity{
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
- private volatile boolean busy=false,visible=false,closed=false,benchmarkCancelled=false;
+ private volatile boolean busy=false,visible=false,closed=false,benchmarkCancelled=false,presetBusy=false,presetCancelled=false;
  private volatile LiveVoiceEngine.LiveSession live;
  private File bank,work,selected;private Spinner list;private SeekBar pitch;private TextView status,pitchValue,storage;private File[] displayed=new File[0];private float[] recording;private MediaPlayer player;private String pending="";
  private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
@@ -32,7 +32,9 @@ public final class VoiceStudioActivity extends Activity{
   TextView title=text("Voice Studio");title.setTextSize(24);root.addView(title);root.addView(text("เปลี่ยนเนื้อเสียงในเครื่อง · ทดสอบเสียง 4 วินาที · ใช้กับ Stream แบบแปลงหลังบันทึกได้ · ยังไม่ส่งเสียงสดไป Discord"));
   status=text("เลือกแพ็กเสียง");root.addView(status);
   storage=text("");root.addView(storage);list=new Spinner(this);root.addView(list);
+  button(root,"ติดตั้ง Cool Style จากไฟล์ Export",this::pickCool);
   button(root,"นำเข้าแพ็กเสียง ONNX ZIP",this::pick);
+  Button cancelInstall=new Button(this);cancelInstall.setAllCaps(false);cancelInstall.setText("ยกเลิกติดตั้ง Cool Style");StudioStyle.button(cancelInstall,false);root.addView(cancelInstall);cancelInstall.setOnClickListener(v->{if(presetBusy){presetCancelled=true;msg("กำลังยกเลิกการติดตั้ง");}else msg("ไม่มีการติดตั้งที่กำลังทำงาน");});
   LinearLayout packTools=fold(root,"จัดการแพ็กเสียง");
   button(packTools,"เปลี่ยนชื่อโมเดล",this::renamePack);
   button(packTools,"รายละเอียดโมเดล",this::details);
@@ -84,6 +86,23 @@ public final class VoiceStudioActivity extends Activity{
   for(String file:VoicePack.REQUIRED)b.append(file).append(" · ").append(VoicePack.formatSize(new File(f,file).length())).append('\n');
   b.append("\nขนาดรวม ").append(VoicePack.formatSize(VoicePack.size(f))).append("\nตรวจรูปแบบตอนนำเข้าแล้ว · คุณภาพเสียงต้องทดสอบเอง");
   new AlertDialog.Builder(this).setTitle(VoicePack.name(f)).setMessage(b.toString()).setPositiveButton("ปิด",null).show();
+ }
+ private void pickCool(){
+  if(!idle()||packs().length>=4){msg("หยุดงานหรือลบแพ็กเดิมก่อน");return;}
+  for(File pack:packs())if(VoicePack.name(pack).equals("Common Voice · Cool Style")){msg("มีแพ็ก Cool Style แล้ว · เลือกในคลังเสียง");return;}
+  if(bank.getUsableSpace()<CoolVoiceInstaller.SPACE){msg("ต้องมีพื้นที่ว่างอย่างน้อย 1.1 GiB");return;}
+  new AlertDialog.Builder(this).setTitle("ติดตั้ง Cool Style")
+   .setMessage("เลือก SBR-private-voice-onnx.zip ที่ Export ไว้ · ดาวน์โหลด ContentVec และ RMVPE จาก Hugging Face เพิ่มประมาณ 741 MB ครั้งเดียว (แนะนำ Wi-Fi) · ไม่ส่งไฟล์เสียงหรือไมค์ออกจากเครื่อง\n\n"+CoolVoiceInstaller.TERMS+"\n\nกดยืนยันเมื่อได้ตรวจและยอมรับสิทธิ์ของทั้งสามไฟล์แล้ว")
+   .setNegativeButton("ยกเลิก",null).setPositiveButton("ยืนยันและเลือก ZIP",(d,w)->{if(!idle())return;pending="cool-style-v1";startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),84);}).show();
+ }
+ private void installCool(Uri u){
+  if(!idle()||packs().length>=4||bank.getUsableSpace()<CoolVoiceInstaller.SPACE){msg("พื้นที่หรือคลังไม่พร้อม");return;}
+  presetCancelled=false;presetBusy=true;busy=true;worker.execute(()->{
+   File tmp=new File(bank,"tmp-"+UUID.randomUUID());String result;
+   try{if(!tmp.mkdir())throw new IOException("สร้างโฟลเดอร์ไม่ได้");CoolVoiceInstaller.install(getContentResolver().openInputStream(u),tmp,()->!closed&&!presetCancelled,this::msg);msg("ตรวจรูปแบบ ONNX ทั้งสาม");RvcPreview.preflight(getApplicationContext(),new File(tmp,"contentvec.onnx"),new File(tmp,"rmvpe.onnx"),new File(tmp,"voice.onnx"));if(closed||presetCancelled)throw new IOException("ยกเลิกติดตั้ง");File installed=new File(bank,"pack-"+System.currentTimeMillis()+"-"+UUID.randomUUID());if(!tmp.renameTo(installed))throw new IOException("บันทึกแพ็กไม่ได้");saveSelection(installed.getName());result="ติดตั้ง Cool Style แล้ว · อัดเสียงทดสอบก่อนเริ่มเสียงสด";}
+   catch(OutOfMemoryError e){result="RAM ไม่พอสำหรับตรวจโมเดล";}catch(Exception|LinkageError e){result="ติดตั้งไม่สำเร็จ: "+e.getMessage();}finally{VoicePack.remove(tmp);presetBusy=false;busy=false;}
+   msg(result);runOnUiThread(()->{if(!closed)reload();});
+  });
  }
  private void pick(){if(!idle()||packs().length>=4){msg("หยุดงานหรือลบแพ็กเดิมก่อน · สูงสุด 4 แพ็ก");return;}LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),0,dp(16),0);EditText note=new EditText(this);note.setHint("แหล่งที่มาและใบอนุญาตทั้ง 3 โมเดล");box.addView(note);CheckBox agree=new CheckBox(this);agree.setText("ยืนยันสิทธิ์และเชื่อถือแหล่งไฟล์");box.addView(agree);AlertDialog d=new AlertDialog.Builder(this).setTitle("ข้อมูลสิทธิ์แพ็กเสียง").setView(box).setNegativeButton("ยกเลิก",null).setPositiveButton("เลือก ZIP",null).create();d.setOnShowListener(v->d.getButton(-1).setOnClickListener(x->{String s=note.getText().toString().trim();if(!agree.isChecked()||s.length()<5||s.length()>2000){msg("ระบุที่มาและยืนยันสิทธิ์ก่อน");return;}pending=s;d.dismiss();startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),81);}));d.show();}
  private void install(Uri u,String rights){if(!idle())return;busy=true;msg("กำลังตรวจ ZIP และ ONNX");worker.execute(()->{File tmp=new File(bank,"tmp-"+UUID.randomUUID());String result;try{if(!tmp.mkdir())throw new IOException("สร้างโฟลเดอร์ไม่ได้");VoicePack.extract(getContentResolver().openInputStream(u),tmp,rights,remaining->!closed&&bank.getUsableSpace()>remaining);msg("ตรวจ signature ของ ONNX · ยังไม่ใช่การทดสอบคุณภาพเสียง");RvcPreview.preflight(getApplicationContext(),new File(tmp,"contentvec.onnx"),new File(tmp,"rmvpe.onnx"),new File(tmp,"voice.onnx"));if(closed)throw new IOException("ยกเลิก");File installed=new File(bank,"pack-"+System.currentTimeMillis()+"-"+UUID.randomUUID());if(!tmp.renameTo(installed))throw new IOException("บันทึกแพ็กไม่ได้");saveSelection(installed.getName());result="นำเข้าและตรวจรูปแบบแล้ว · ทดลองแปลงเสียงเพื่อยืนยัน";}catch(OutOfMemoryError e){result="RAM ไม่พอสำหรับตรวจโมเดล";}catch(Exception|LinkageError e){result="นำเข้าไม่สำเร็จ: "+e.getMessage();}finally{VoicePack.remove(tmp);busy=false;}msg(result);runOnUiThread(()->{if(!closed)reload();});});}
@@ -190,10 +209,10 @@ public final class VoiceStudioActivity extends Activity{
   }catch(Exception e){stopPlayer();msg("เล่นเสียงไม่ได้");}
  }
  private void stopPlayer(){if(player!=null){player.release();player=null;}}
- @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null)return;Uri u=data.getData();if(req==81){String note=pending;pending="";install(u,note);}if(req==82&&idle()){busy=true;worker.execute(()->{try(InputStream in=new FileInputStream(new File(work,"converted.wav"));OutputStream out=getContentResolver().openOutputStream(u,"w")){if(out==null)throw new IOException();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);msg("ส่งออก WAV แล้ว");}catch(Exception e){msg("ส่งออกไม่ได้");}finally{busy=false;}});}}
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null)return;Uri u=data.getData();if(req==81){String note=pending;pending="";install(u,note);}if(req==84){boolean accepted="cool-style-v1".equals(pending);pending="";if(accepted)installCool(u);}if(req==82&&idle()){busy=true;worker.execute(()->{try(InputStream in=new FileInputStream(new File(work,"converted.wav"));OutputStream out=getContentResolver().openOutputStream(u,"w")){if(out==null)throw new IOException();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);msg("ส่งออก WAV แล้ว");}catch(Exception e){msg("ส่งออกไม่ได้");}finally{busy=false;}});}}
  @Override protected void onSaveInstanceState(Bundle b){b.putString("pending",pending);super.onSaveInstanceState(b);}
  @Override protected void onResume(){super.onResume();visible=true;}
- @Override protected void onPause(){visible=false;benchmarkCancelled=true;stopLive();stopPlayer();super.onPause();}
+ @Override protected void onPause(){visible=false;benchmarkCancelled=true;if(presetBusy)presetCancelled=true;stopLive();stopPlayer();super.onPause();}
  @Override public void onBackPressed(){if(live!=null){stopLive();return;}if(busy){msg("งานกำลังดำเนินการ");return;}super.onBackPressed();}
  @Override protected void onDestroy(){closed=true;visible=false;stopLive();stopPlayer();worker.shutdown();super.onDestroy();}
 }
