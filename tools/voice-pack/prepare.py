@@ -59,23 +59,53 @@ def export(checkpoint, upstream, dest, expected):
     c = torch.load(checkpoint, map_location="cpu", weights_only=True)
     if c.get("version") != "v2" or c.get("f0") != 1 or c.get("sr") != "40k" or c["config"][-1] != 40000:
         raise ValueError("This export path is RVC V2 F0 40k only")
-    del c
+    import onnx
+    # Use the exact pinned upstream neural network, not the server or its GPU dependencies.
     server = upstream / "server"
-    os.chdir(server)
     sys.path.insert(0, str(server))
-    from const import EnumInferenceTypes
-    from voice_changer.RVC.onnxExporter.export2onnx import _export2onnx
+    from voice_changer.RVC.onnxExporter.SynthesizerTrnMs768NSFsid_ONNX import SynthesizerTrnMs768NSFsid_ONNX
+    torch.set_num_threads(2)
+    net = SynthesizerTrnMs768NSFsid_ONNX(*c["config"], is_half=False).cpu().float().eval()
+    incompatible = net.load_state_dict(c["weight"], strict=False)
+    if incompatible.unexpected_keys or any(not k.startswith("enc_q.") for k in incompatible.missing_keys):
+        raise ValueError("Checkpoint does not match the pinned RVC V2 architecture")
+    del c
     meta = dict(application="VC_CLIENT", version="2.1",
-                modelType=EnumInferenceTypes.pyTorchRVCv2.value, samplingRate=40000,
+                modelType="pyTorchRVCv2", samplingRate=40000,
                 f0=True, embChannels=768, embedder="hubert_base",
                 embOutputLayer=12, useFinalProj=False)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-        raw = Path(tmp) / "raw.onnx"
-        simple = Path(tmp) / "voice.onnx"
-        # This exact upstream call exports with CPU FP32; never train a new model.
-        _export2onnx(str(checkpoint), str(raw), str(simple), False, meta)
-        verify_file(simple)
-        os.link(simple, dest)
+        raw = Path(tmp) / "voice.onnx"
+        with torch.no_grad():
+            torch.onnx.export(net, (torch.zeros(1, 64, 768), torch.tensor([64]),
+                              torch.ones(1, 64, dtype=torch.long), torch.zeros(1, 64),
+                              torch.tensor([0])), str(raw), dynamo=False,
+                              input_names=["feats", "p_len", "pitch", "pitchf", "sid"],
+                              output_names=["audio"], opset_version=17,
+                              dynamic_axes={"feats": {1: "frames"}, "pitch": {1: "frames"},
+                                            "pitchf": {1: "frames"}, "audio": {0: "samples"}})
+        graph = onnx.load(str(raw))
+        onnx.helper.set_model_props(graph, {"metadata": json.dumps(meta)})
+        onnx.checker.check_model(graph)
+        onnx.save(graph, str(raw))
+        del graph, net
+        verify_file(raw)
+        # Verify real dynamic Synth inference before publishing the output.
+        import numpy as np
+        import onnxruntime as ort
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 2
+        opts.inter_op_num_threads = 1
+        session = ort.InferenceSession(str(raw), opts, providers=["CPUExecutionProvider"])
+        for frames in (32, 96):
+            y = session.run(["audio"], {"feats": np.zeros((1, frames, 768), np.float32),
+                             "p_len": np.array([frames], np.int64),
+                             "pitch": np.full((1, frames), 80, np.int64),
+                             "pitchf": np.full((1, frames), 180, np.float32),
+                             "sid": np.array([0], np.int64)})[0]
+            if y.dtype != np.float32 or y.size != frames * 400 or not np.isfinite(y).all():
+                raise ValueError("Exported Synth failed dynamic CPU inference")
+        os.link(raw, dest)
 
 def validate(paths):
     import numpy as np

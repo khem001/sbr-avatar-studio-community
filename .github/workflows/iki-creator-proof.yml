@@ -4,6 +4,7 @@ on:
     branches: [feature/iki-creator-proof]
     paths:
       - 'tools/iki-creator/**'
+      - 'tools/voice-pack/**'
       - 'app/**'
       - 'tools/public_source.py'
       - '.github/workflows/iki-creator-proof.yml'
@@ -44,6 +45,11 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           python -m unittest -v server_test
+      - name: Check owner-local voice pack tool
+        working-directory: tools/voice-pack
+        run: |
+          python -m py_compile prepare.py
+          python -m unittest -v test_prepare
       - name: Verify public source boundary
         working-directory: .
         run: |
