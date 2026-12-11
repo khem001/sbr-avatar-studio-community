@@ -56,7 +56,9 @@ final class PsdRigSource {
   }
   if(x!=row.length)throw bad("RLE ไม่ครบแถว");
  }
- static Document read(InputStream raw)throws IOException{
+ static Document read(InputStream raw)throws IOException{return read(raw,false);}
+ static Document readSemantic(InputStream raw)throws IOException{return read(raw,true);}
+ private static Document read(InputStream raw,boolean semantic)throws IOException{
   if(raw==null)throw bad("เปิดไฟล์ไม่ได้");
   byte[] bytes;
   try(InputStream in=raw;ByteArrayOutputStream out=new ByteArrayOutputStream()){
@@ -68,12 +70,12 @@ final class PsdRigSource {
   if(channels<3||channels>4||w<1||h<1||w>PngLayer.MAX_DIM||h>PngLayer.MAX_DIM||depth!=8||color!=3)throw bad("ต้องเป็น RGB 8-bit ขนาดไม่เกิน 2048×2048");
   c.skip(c.length());c.skip(c.length());
   Cursor section=c.part(c.length());Cursor info=section.part(section.length());int count=Math.abs(info.i16());
-  if(count<5||count>AlignedRigSource.ORDER.length)throw bad("จำนวนเลเยอร์ไม่รองรับ");
-  List<Layer> records=new ArrayList<>();Map<String,Layer> byName=new HashMap<>();long pixels=0;
+  if(count<(semantic?4:5)||count>(semantic?32:AlignedRigSource.ORDER.length))throw bad("จำนวนเลเยอร์ไม่รองรับ");
+  List<Layer> records=new ArrayList<>();Map<String,Layer> byName=new LinkedHashMap<>();long pixels=0;
   for(int i=0;i<count;i++){
    Layer l=new Layer();l.top=info.i32();l.left=info.i32();l.bottom=info.i32();l.right=info.i32();
    if(l.top<0||l.left<0||l.right>w||l.bottom>h||l.right<=l.left||l.bottom<=l.top)throw bad("เลเยอร์ต้องอยู่ภายในผืนภาพ");
-   pixels+=(long)l.width()*l.height();if(pixels>PngLayer.MAX_PIXELS)throw bad("เลเยอร์เกินงบพิกเซล");
+   pixels+=(long)l.width()*l.height();if(pixels>(semantic?32_000_000L:PngLayer.MAX_PIXELS))throw bad("เลเยอร์เกินงบพิกเซล");
    int n=info.u16();if(n<3||n>4)throw bad("รองรับ RGB/RGBA เท่านั้น");
    Set<Integer> seen=new HashSet<>();
    for(int j=0;j<n;j++){int id=info.i16(),size=info.length();if(id< -1||id>2||!seen.add(id)||size<2)throw bad("channel ไม่รองรับ");l.channels.add(new Channel(id,size));}
@@ -93,14 +95,14 @@ final class PsdRigSource {
     else if(key.equals("iOpa")&&(size<1||tag.u8()!=255))throw bad("ไม่รองรับ Fill opacity");
     if((size&1)!=0)extra.skip(1);
    }
-   if(!Arrays.asList(AlignedRigSource.ORDER).contains(l.name)||byName.put(l.name,l)!=null)throw bad("ชื่อเลเยอร์ไม่รองรับหรือซ้ำ: "+l.name);
+   if(l.name.isEmpty()||l.name.length()>128||(!semantic&&!Arrays.asList(AlignedRigSource.ORDER).contains(l.name))||byName.put(l.name,l)!=null)throw bad("ชื่อเลเยอร์ไม่รองรับหรือซ้ำ: "+l.name);
    records.add(l);
   }
   for(Layer l:records)for(Channel channel:l.channels){
    Cursor data=info.part(channel.size);channel.offset=data.pos;int mode=data.u16();if(mode!=0&&mode!=1)throw bad("รองรับ RAW/RLE เท่านั้น");
   }
   if(info.left()>1)throw bad("ข้อมูลเลเยอร์เกินขนาด");
-  if(!byName.keySet().containsAll(AlignedRigSource.REQUIRED))throw bad("ขาด body, face, eyeL, eyeR หรือ mouth");
+  if(!semantic&&!byName.keySet().containsAll(AlignedRigSource.REQUIRED))throw bad("ขาด body, face, eyeL, eyeR หรือ mouth");
   // Global layer masks and global tagged data are not applied by this subset.
   if(section.left()>0){int global=section.length();if(global!=0||section.left()!=0)throw bad("ไม่รองรับ global layer mask หรือ global tags");}
   return new Document(bytes,w,h,byName);

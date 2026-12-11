@@ -14,8 +14,8 @@ Image.MAX_IMAGE_PIXELS=16_000_000
 LOCK=threading.Lock()
 DIRECT={"face":"face","nose":"nose","mouth":"mouth","front hair":"hair_front","back hair":"hair_back","hairf":"hair_front","hairb":"hair_back","eyer":"eye_R","eyel":"eye_L","browr":"brow_R","browl":"brow_L"}
 SIDES={"eyewhite":"eye","irides":"iris","eyelash":"lash","eyebrow":"brow"}
-BODY={"body","skin","topwear","bottomwear","legwear","footwear","neckwear","handwear","handwear-l","handwear-r","arm","arms","leg","legs"}
-FACE={"neck","ears","earl","earr","ears-l","ears-r","beard"}
+BODY={"body","skin","neck","topwear","bottomwear","legwear","footwear","neckwear","handwear","handwear-l","handwear-r","arm","arms","leg","legs"}
+FACE={"ears","earl","earr","ears-l","ears-r","beard"}
 HAIR={"headwear","earwear","earwear-l","earwear-r"}
 def role(name):
     n=name.lower().strip().replace("_","-")

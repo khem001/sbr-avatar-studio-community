@@ -5,7 +5,9 @@ public final class PsdRigSourceTest {
  static void ok(boolean b){if(!b)throw new AssertionError();}
  static void block(DataOutputStream d,byte[] bytes)throws IOException{d.writeInt(bytes.length);d.write(bytes);}
  static byte[] fixture(boolean rle,boolean bad)throws IOException{
-  String[] names={"body","face","eyeL","eyeR","mouth"};ByteArrayOutputStream records=new ByteArrayOutputStream();DataOutputStream r=new DataOutputStream(records);
+  return fixture(rle,bad,new String[]{"body","face","eyeL","eyeR","mouth"});
+ }
+ static byte[] fixture(boolean rle,boolean bad,String[] names)throws IOException{ByteArrayOutputStream records=new ByteArrayOutputStream();DataOutputStream r=new DataOutputStream(records);
   r.writeShort(names.length);
   for(String name:names){
    r.writeInt(1);r.writeInt(1);r.writeInt(3);r.writeInt(3);r.writeShort(4);
@@ -28,6 +30,10 @@ public final class PsdRigSourceTest {
   for(boolean rle:new boolean[]{false,true}){PsdRigSource.Document d=PsdRigSource.read(new ByteArrayInputStream(fixture(rle,false)));ok(d.layers.size()==5&&d.width==4);for(int p:d.pixels(d.layers.get("eyeL")))ok(p==0x80123456);}
   try{PsdRigSource.Document d=PsdRigSource.read(new ByteArrayInputStream(fixture(true,true)));d.pixels(d.layers.get("body"));throw new AssertionError("bad RLE accepted");}catch(IOException expected){}
   byte[] broken=fixture(false,false);try{PsdRigSource.read(new ByteArrayInputStream(Arrays.copyOf(broken,broken.length-3)));throw new AssertionError("truncation accepted");}catch(IOException expected){}
+  PsdRigSource.Document semantic=PsdRigSource.readSemantic(new ByteArrayInputStream(fixture(false,false,new String[]{"face","eyewhite-l","eyewhite-r","mouth"})));ok(semantic.layers.size()==4);
+  try{PsdRigSource.read(new ByteArrayInputStream(fixture(false,false,new String[]{"face","eyewhite-l","eyewhite-r","mouth"})));throw new AssertionError("legacy parser changed");}catch(IOException expected){}
+  ok(IkiPsdRoles.role("eyewhite-l").equals("eye_L")&&IkiPsdRoles.role("neck").equals("body")&&IkiPsdRoles.role("iris_R").equals("iris_R"));
+  try{IkiPsdRoles.role("eyewear");throw new AssertionError("unsupported layer accepted");}catch(IOException expected){}
   System.out.println("PSD restricted raster checks passed");
  }
 }
