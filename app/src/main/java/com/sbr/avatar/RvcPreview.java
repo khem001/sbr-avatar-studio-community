@@ -47,16 +47,33 @@ final class RvcPreview {
  private static float[] copy(OnnxTensor t,int max)throws Exception{
   if(t.getInfo().type!=OnnxJavaType.FLOAT)throw new IOException("รุ่นนี้รองรับโมเดล FP32 เท่านั้น");
   FloatBuffer b=t.getFloatBuffer();if(b==null||b.remaining()<1||b.remaining()>max)throw new IOException("output มีขนาดไม่รองรับ");
-  float[] f=new float[b.remaining()];b.get(f);return f;
+  float[] f=new float[b.remaining()];b.get(f);for(float value:f)if(!Float.isFinite(value))throw new IOException("AI output มี NaN หรือ Infinity");return f;
  }
  private static void inputs(OrtSession session,String... keys)throws Exception{
   if(!session.getInputNames().equals(new HashSet<>(Arrays.asList(keys))))throw new IOException("ONNX ไม่ตรงรูปแบบ: "+session.getInputNames());
  }
+ private static final class Spec{
+  final int rate,channels;final String unit;
+  Spec(OrtSession v)throws Exception{
+   inputs(v,"feats","p_len","pitch","pitchf","sid");
+   if(!v.getOutputNames().contains("audio"))throw new IOException("Synth ไม่มี audio");
+   String raw=v.getMetadata().getCustomMetadata().get("metadata");
+   if(raw==null)throw new IOException("ต้องใช้ Synth ONNX ที่ export จาก w-okada พร้อม metadata");
+   JSONObject m=new JSONObject(raw);rate=m.getInt("samplingRate");channels=m.getInt("embChannels");int layer=m.getInt("embOutputLayer");boolean proj=m.optBoolean("useFinalProj",false);
+   if(!m.optBoolean("f0",false)||(rate!=32000&&rate!=40000&&rate!=48000))throw new IOException("RVC ONNX contract ไม่รองรับ");
+   if(channels==768&&layer==12&&!proj)unit="unit12";
+   else if(channels==256&&layer==9&&proj)unit="units9";
+   else if(channels==256&&layer==12&&proj)unit="unit12s";
+   else throw new IOException("HuBERT layer / channels ไม่รองรับ");
+  }
+  void checkEmbedder(OrtSession h)throws Exception{inputs(h,"audio");if(!h.getOutputNames().contains(unit))throw new IOException("ContentVec ไม่มี "+unit+" ที่ Synth ต้องการ");}
+  void checkPitch(OrtSession p)throws Exception{inputs(p,"waveform","threshold");if(p.getOutputNames().size()!=1)throw new IOException("RMVPE ต้องมี output เดียว");}
+ }
  static void preflight(Context context,File hubert,File pitch,File synth)throws Exception{
-  OrtEnvironment env=OrtEnvironment.getEnvironment();
-  guard(context,modelBytes(hubert));try(OrtSession h=open(env,hubert)){inputs(h,"audio");Set<String> out=h.getOutputNames();if(!out.contains("unit12")&&!out.contains("units9")&&!out.contains("unit12s"))throw new IOException("ContentVec output ไม่รองรับ");}
-  guard(context,modelBytes(pitch));try(OrtSession p=open(env,pitch)){inputs(p,"waveform","threshold");if(p.getOutputNames().size()!=1)throw new IOException("RMVPE output ไม่รองรับ");}
-  guard(context,modelBytes(synth));try(OrtSession v=open(env,synth)){inputs(v,"feats","p_len","pitch","pitchf","sid");if(!v.getOutputNames().contains("audio"))throw new IOException("Synth ไม่มี audio");String raw=v.getMetadata().getCustomMetadata().get("metadata");if(raw==null)throw new IOException("Synth ต้องมี metadata");JSONObject meta=new JSONObject(raw);int rate=meta.getInt("samplingRate"),channels=meta.getInt("embChannels"),layer=meta.getInt("embOutputLayer");boolean proj=meta.optBoolean("useFinalProj",false);if(!meta.optBoolean("f0",false)||!(rate==32000||rate==40000||rate==48000)||!((channels==768&&layer==12&&!proj)||(channels==256&&proj&&(layer==9||layer==12))))throw new IOException("RVC ONNX contract ไม่รองรับ");}
+  OrtEnvironment env=OrtEnvironment.getEnvironment();Spec spec;
+  guard(context,modelBytes(synth));try(OrtSession v=open(env,synth)){spec=new Spec(v);}
+  guard(context,modelBytes(hubert));try(OrtSession h=open(env,hubert)){spec.checkEmbedder(h);}
+  guard(context,modelBytes(pitch));try(OrtSession p=open(env,pitch)){spec.checkPitch(p);}
  }
  static void convert(Context context,File hubert,File pitch,File synth,float[] speech,int semitones,int profile,File dest,Progress progress)throws Exception{
   try(Engine engine=new Engine(context,hubert,pitch,synth,profile)){Audio audio=engine.run(speech,semitones,progress);writeWav(dest,audio.samples,0,audio.samples.length,audio.rate);}
@@ -77,15 +94,10 @@ final class RvcPreview {
   if(speech.length<RATE/2||speech.length>MAX_SAMPLES)throw new IOException("เสียงต้องยาว 0.5–5 วินาที");
   // Add quiet boundary context; crop the matching time span from synth output.
   int pad=RATE/4;float[] waveform=new float[speech.length+pad*2];System.arraycopy(speech,0,waveform,pad,speech.length);
-  int sampleRate,channels;boolean finalProj;int layer;
   progress.update("กำลังตรวจโมเดลเสียง");
   {
-   String raw=voice.getMetadata().getCustomMetadata().get("metadata");
-   if(raw==null)throw new IOException("ต้องใช้ Synth ONNX ที่ export จาก w-okada พร้อม metadata");
-   JSONObject meta=new JSONObject(raw);sampleRate=meta.getInt("samplingRate");channels=meta.getInt("embChannels");finalProj=meta.optBoolean("useFinalProj",false);layer=meta.getInt("embOutputLayer");
-   if(!meta.optBoolean("f0",false)||!(sampleRate==32000||sampleRate==40000||sampleRate==48000)||(channels!=256&&channels!=768))throw new IOException("รองรับเฉพาะ RVC f0 32/40/48 kHz, 256/768 channels");
-   String unit;if(layer==12&&!finalProj&&channels==768)unit="unit12";else if(layer==9&&finalProj&&channels==256)unit="units9";else if(layer==12&&finalProj&&channels==256)unit="unit12s";else throw new IOException("HuBERT layer / channels ไม่รองรับ");
-   inputs(voice,"feats","p_len","pitch","pitchf","sid");
+   Spec spec=new Spec(voice);spec.checkEmbedder(h);spec.checkPitch(p);
+   int sampleRate=spec.rate,channels=spec.channels;String unit=spec.unit;
    progress.update("HuBERT · แยกเนื้อหาคำพูด");
    float[] embeddings;int count;
    try(OnnxTensor input=floats(env,waveform,1,waveform.length)){
