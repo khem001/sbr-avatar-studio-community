@@ -352,9 +352,9 @@ public class MainActivity extends Activity {
         action(manage,"นำเข้า PNGTuber ของเรา",false,()->pickOwned(44));
         action(manage,"คู่มือจัดไฟล์ PNGTuber",false,()->new AlertDialog.Builder(this).setTitle("PNGTuber · 4 สีหน้า").setMessage("ตั้งชื่อภาพ PNG ให้ตรงตามนี้ แล้วบีบอัดเป็น ZIP:\n\nmouth_close_eyes_open.png\nmouth_close_eyes_close.png\nmouth_open_eyes_open.png\nmouth_open_eyes_close.png\n\nทุกภาพขนาดเท่ากัน สูงสุด 2048×2048, 2 MB ต่อภาพ และ 8 ล้านพิกเซลรวม ใช้ภาพโปร่งใสที่คุณมีสิทธิ์ใช้").setPositiveButton("ตกลง",null).show());
         action(manage,"ส่งออกแม่แบบ SVG",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("image/svg+xml");i.putExtra(Intent.EXTRA_TITLE,"SBR-model.svg");startActivityForResult(i,42);});
-        if(ModelLibrary.custom(selected))action(manage,"สำรองโมเดลที่เลือก",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(ModelLibrary.mesh(selected)?"application/json":(ModelLibrary.pngt(selected)||ModelLibrary.largeMesh(selected))?"application/zip":"image/svg+xml");i.putExtra(Intent.EXTRA_TITLE,ModelLibrary.pngt(selected)?selected.substring(0,selected.length()-5)+".zip":selected);startActivityForResult(i,43);});
+        if(ModelLibrary.custom(selected))action(manage,"สำรองโมเดลที่เลือก",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType((ModelLibrary.mesh(selected)||ModelLibrary.iki(selected))?"application/json":(ModelLibrary.pngt(selected)||ModelLibrary.largeMesh(selected))?"application/zip":"image/svg+xml");i.putExtra(Intent.EXTRA_TITLE,ModelLibrary.pngt(selected)?selected.substring(0,selected.length()-5)+".zip":selected);startActivityForResult(i,43);});
         add(manage,text("ภาพ PNG โปร่งใสต้องฝัง Base64 ในกลุ่มชิ้นส่วนที่ขยับได้ · สูงสุด 32 ภาพ / 2048×2048 ต่อภาพ / 8 ล้านพิกเซลรวม",13,MUTED,false),8);
-        add(manage,text("รองรับ SVG ตามแม่แบบ SBR และภาพ PNG ฝังใน SVG (สูงสุด 5 MB ต่อโมเดล / 20 โมเดล) ยังไม่รองรับ .moc3, .model3.json · Iki เปิดจาก Creator Workspace (ยังไม่ใช่โมเดล Studio)",13,MUTED,false),8);
+        add(manage,text("รองรับ SVG ตามแม่แบบ SBR และภาพ PNG ฝังใน SVG (สูงสุด 5 MB ต่อโมเดล / 20 โมเดล) ยังไม่รองรับ .moc3, .model3.json · Iki สร้างจาก Creator Workspace และเลือกจาก Library (ทดลอง)",13,MUTED,false),8);
         add(manage,text("Foundation ไม่บรรจุ Cubism หรือโมเดลตัวอย่างบุคคลอื่น · นำเข้าเฉพาะงานที่มีสิทธิ์ใช้และดัดแปลงเชิงพาณิชย์",13,MUTED,false),8);
         if(ModelLibrary.custom(selected))action(manage,"ดูบันทึกสิทธิ์ของโมเดล",false,()->new AlertDialog.Builder(this).setTitle("บันทึกผู้ใช้ · ไม่ใช่การรับรองทางกฎหมาย").setMessage(ModelLibrary.rights(this,selected)).setPositiveButton("ปิด",null).show());
         add(manage,text("หลังเปลี่ยนโมเดล ให้กลับ Studio แล้วเริ่มตัวละครใหม่เพื่อใช้กับหน้าต่างลอย",13,MUTED,false),0);
@@ -409,7 +409,7 @@ public class MainActivity extends Activity {
         Intent intent=new Intent(this,rig?MeshEditorActivity.class:ImageCutoutActivity.class).putExtra("project_id",id);
         startActivityForResult(intent,rig?64:66);
     }
-    private void openIkiCreator(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุด Connect และเซสชันก่อนเปิด Iki Creator");return;}startActivity(new Intent(this,IkiCreatorActivity.class));}
+    private void openIkiCreator(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุด Connect และเซสชันก่อนเปิด Iki Creator");return;}startActivityForResult(new Intent(this,IkiCreatorActivity.class),64);}
     private void openLargeCreator(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Creator V2");return;}startActivity(new Intent(this,LargeTexturePreviewActivity.class));}
     private void openImageCutout(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Image Editor");return;}startActivityForResult(new Intent(this,ImageCutoutActivity.class),67);}
     private void openReplay(){openReplay(null);}
@@ -446,7 +446,7 @@ public class MainActivity extends Activity {
             
             selector(form,"ความละเอียด Renderer",key+"dpr",ModelDisplay.QUALITY,2,false);
             selector(form,"เพดาน Render FPS",key+"fps",ModelDisplay.FPS_LABELS,1,false);
-            if(!ModelLibrary.pngt(model)&&!ModelLibrary.mesh(model)&&!ModelLibrary.largeMesh(model))toggle(form,"ขยับแขนจาก Tracking (SVG)",key+"arms",false);
+            if(!ModelLibrary.pngt(model)&&!ModelLibrary.mesh(model)&&!ModelLibrary.largeMesh(model)&&!ModelLibrary.iki(model))toggle(form,"ขยับแขนจาก Tracking (SVG)",key+"arms",false);
         }
         add(form,text("ปรับค่ารายโมเดล · FPS คือเพดาน ไม่รับประกันความเร็วจริง · โมเดลครึ่งตัวจะไม่สร้างส่วนขาที่ไม่มีอยู่",13,MUTED,false),8);
         new AlertDialog.Builder(this).setTitle(ModelLibrary.label(model)).setView(scroll).setNeutralButton("คืนค่า",(d,b)->{SharedPreferences.Editor e=prefs.edit();for(boolean o:new boolean[]{false,true})for(String f:new String[]{"frame","zoom","x","y","dpr","fps","arms"})e.remove(ModelDisplay.key(model,o)+f);e.apply();showTab(0);}).setPositiveButton("ใช้ค่า / เปิด Studio",(d,b)->{showTab(0);if(AvatarService.running)toast("กดเริ่มใหม่เพื่อใช้ค่ากับหน้าต่างลอย");}).show();

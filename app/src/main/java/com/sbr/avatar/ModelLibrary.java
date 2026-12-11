@@ -29,8 +29,8 @@ final class ModelLibrary {
     private static String asset(Context c,String name)throws IOException{return read(c.getAssets().open(name),ASSET_MAX);}
     private static File dir(Context c){File f=new File(c.getFilesDir(),"models");f.mkdirs();return f;}
     static List<String> ids(Context c){
-        List<String> out=new ArrayList<>(Arrays.asList(MESH,SORA,REN,DEFAULT,VIOLET,BLUE));File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2)"));
-        if(files!=null){Arrays.sort(files,Comparator.comparing(File::getName));for(File f:files)if(f.isFile()&&!rights(c,f.getName()).isEmpty())out.add(f.getName());}return out;
+        List<String> out=new ArrayList<>(Arrays.asList(MESH,SORA,REN,DEFAULT,VIOLET,BLUE));File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2|iki)"));
+        if(files!=null){Arrays.sort(files,Comparator.comparing(File::getName));for(File f:files)if(f.isFile()&&(!iki(f.getName())||BuildConfig.IKI_CREATOR_ENABLED)&&!rights(c,f.getName()).isEmpty())out.add(f.getName());}return out;
     }
     static String rights(Context c,String id){return c.getSharedPreferences("assetRights",0).getString(id,"");}
     private static void recordRights(Context c,String id,String declaration,File f)throws Exception{
@@ -41,7 +41,20 @@ final class ModelLibrary {
         if(!c.getSharedPreferences("assetRights",0).edit().putString(id,"ผู้ใช้ยืนยันเอง: "+declaration.trim()+"\nSHA-256 ของไฟล์ที่บันทึก: "+hash+"\nวันที่บันทึก: "+System.currentTimeMillis()).commit()){f.delete();throw new IOException("บันทึกสิทธิ์ไม่ได้");}
     }
     static boolean starter(String id){return SORA.equals(id)||REN.equals(id);}
-    static String label(String id){if(SORA.equals(id))return "Test Bot A";if(REN.equals(id))return "Test Bot B";if(MESH.equals(id))return "SBR Mesh · Rig Test";if(largeMesh(id))return id.substring(0,id.length()-6)+" · Texture V2";if(mesh(id))return id.substring(0,id.length()-8)+" · SBR Mesh";if(DEFAULT.equals(id))return "Original · Black";if(VIOLET.equals(id))return "Original · Violet";if(BLUE.equals(id))return "Original · Blue";return id.endsWith(".pngt")?id.substring(0,id.length()-5)+" · PNGTuber":id.endsWith(".svg")?id.substring(0,id.length()-4):id;}
+    static String label(String id){if(SORA.equals(id))return "Test Bot A";if(REN.equals(id))return "Test Bot B";if(MESH.equals(id))return "SBR Mesh · Rig Test";if(iki(id))return id.substring(0,id.length()-4)+" · Iki";if(largeMesh(id))return id.substring(0,id.length()-6)+" · Texture V2";if(mesh(id))return id.substring(0,id.length()-8)+" · SBR Mesh";if(DEFAULT.equals(id))return "Original · Black";if(VIOLET.equals(id))return "Original · Violet";if(BLUE.equals(id))return "Original · Blue";return id.endsWith(".pngt")?id.substring(0,id.length()-5)+" · PNGTuber":id.endsWith(".svg")?id.substring(0,id.length()-4):id;}
+    static boolean iki(String id){return id!=null&&id.endsWith(".iki");}
+    static File ikiFile(Context c,String id)throws IOException{
+        if(!BuildConfig.IKI_CREATOR_ENABLED||!iki(id)||!ids(c).contains(id))throw new IOException("Iki model unavailable");
+        File f=modelFile(c,id);if(f.length()<1||f.length()>32L*1024*1024)throw new IOException("Iki size limit");return f;
+    }
+    static synchronized String storeIki(Context c,File source,String declaration)throws Exception{
+        if(!BuildConfig.IKI_CREATOR_ENABLED||ids(c).stream().filter(ModelLibrary::custom).count()>=20||source.length()<1||source.length()>32L*1024*1024)throw new IOException("Model library or Iki size limit");
+        if(declaration==null||declaration.trim().length()<5||declaration.length()>2000)throw new IOException("Rights declaration required");
+        String id="Iki Avatar.iki";int i=2;while(modelFile(c,id).exists())id="Iki Avatar ("+(i++)+").iki";
+        File dest=modelFile(c,id);boolean ok=false;
+        try{java.nio.file.Files.move(source.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);recordRights(c,id,declaration,dest);ok=true;return id;}
+        finally{if(!ok){dest.delete();c.getSharedPreferences("assetRights",0).edit().remove(id).commit();}}
+    }
     static boolean mesh(String id){return MESH.equals(id)||(id!=null&&id.endsWith(".sbrmesh"));}
     static boolean largeMesh(String id){return id!=null&&id.endsWith(".sbrv2");}
     static String runtimeRightsHash(Context c,String id)throws IOException{
@@ -70,7 +83,7 @@ final class ModelLibrary {
     static boolean pngt(String id){return id!=null&&id.endsWith(".pngt");}
     static boolean custom(String id){return id!=null&&!id.startsWith("builtin:");}
     private static File modelFile(Context c,String id)throws IOException{
-        if(!custom(id)||!id.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2)")||id.startsWith("."))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");
+        if(!custom(id)||!id.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2|iki)")||id.startsWith("."))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");
         File f=new File(dir(c),id);if(!f.getCanonicalFile().getParentFile().equals(dir(c).getCanonicalFile()))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");return f;
     }
     static boolean delete(Context c,String id)throws IOException{boolean ok=modelFile(c,id).delete();if(ok){c.getSharedPreferences("assetRights",0).edit().remove(id).apply();c.getSharedPreferences("meshRevisions",0).edit().remove(id).apply();}return ok;}
@@ -184,6 +197,7 @@ final class ModelLibrary {
     }
     static void exportModel(Context c,String id,Uri uri)throws Exception{
         if(!custom(id)){exportTemplate(c,uri);return;}
+        if(iki(id)){File f=ikiFile(c,id);IkiRuntimeRenderer.verify(c,id,f);try(InputStream in=new FileInputStream(f);OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Output");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}return;}
         if(largeMesh(id)){
             File file=modelFile(c,id);if(!runtimeRightsHash(c,id).equals(LargeRigTexturePack.runtimeHash(file)))throw new IOException("V2 rights hash");
             try(InputStream in=new FileInputStream(file);OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Output");byte[] b=new byte[65536];long left=file.length();int n;while((n=in.read(b))!=-1){if(n<=0||n>left)throw new IOException("Archive changed");out.write(b,0,n);left-=n;}if(left!=0)throw new IOException("Archive changed");}
@@ -212,7 +226,8 @@ final class ModelLibrary {
     }
     private static void loadOptions(Context c,WebView view,String id,String options)throws Exception{
         if(!ids(c).contains(id))throw new IOException("โมเดลไม่อยู่ในคลัง Foundation หรือไม่มีบันทึกสิทธิ์");
-        LargeRuntimeRenderer.release(view);view.getSettings().setBlockNetworkLoads(true);
+        LargeRuntimeRenderer.release(view);IkiRuntimeRenderer.release(view);view.getSettings().setBlockNetworkLoads(true);
+        if(iki(id)){IkiRuntimeRenderer.load(c,view,id,ikiFile(c,id),options);return;}
         if(largeMesh(id)){LargeRuntimeRenderer.load(c,view,modelFile(c,id),runtimeRightsHash(c,id),options);return;}
         if(mesh(id)){
             options+="&meshQuality="+ModelDisplay.get(c,"meshQuality",1,0,2)+"&adaptiveMesh="+(c.getSharedPreferences("avatar",0).getBoolean("adaptiveMeshV3",false)?"1":"0");

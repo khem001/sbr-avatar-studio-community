@@ -18,8 +18,8 @@ public final class IkiCreatorActivity extends Activity {
  private static final int PICK=301,EXPORT=302,MAX=32*1024*1024,CHUNK=24576;
  private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,library,export;
  private File selected,temporary;private OutputStream out;private boolean saving,closed;private int expected,offset;private volatile File opened;
- private File directory(){File d=new File(getFilesDir(),"iki-models");d.mkdirs();return d;}
- private File[] models(){File[] f=directory().listFiles((d,n)->n.matches("[0-9a-f-]{36}\\.iki")&&new File(d,n).isFile()&&!getSharedPreferences("ikiRights",MODE_PRIVATE).getString(n,"").isEmpty());if(f==null)return new File[0];Arrays.sort(f,Comparator.comparingLong(File::lastModified).reversed());return f;}
+ private File directory(){File d=new File(getFilesDir(),"models");d.mkdirs();return d;}
+ private File[] models(){java.util.List<File> list=new ArrayList<>();for(String id:ModelLibrary.ids(this))if(ModelLibrary.iki(id))try{list.add(ModelLibrary.ikiFile(this,id));}catch(IOException ignored){}return list.toArray(new File[0]);}
  private Button button(LinearLayout row,String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->{if(!saving)action.run();});row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
  @Override public void onCreate(Bundle state){super.onCreate(state);
   if(!BuildConfig.IKI_CREATOR_ENABLED||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
@@ -35,11 +35,11 @@ public final class IkiCreatorActivity extends Activity {
     Uri u=r.getUrl();String p=u.getPath();
     if(!"https".equals(u.getScheme())||!"iki.sbr.invalid".equals(u.getHost())||u.getPort()!=-1||!"GET".equals(r.getMethod())||p==null)return blocked();
     try{
-     if(p.equals("/iki/local-model")){File f=opened;if(f==null||!f.isFile()||f.length()>MAX)return blocked();return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),new FileInputStream(f));}
+     if(p.equals("/iki/local-model")){File f=opened;if(f==null||!f.isFile()||f.length()>MAX)return blocked();IkiRuntimeRenderer.verify(IkiCreatorActivity.this,f.getName(),f);return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),new FileInputStream(f));}
      if(!p.equals("/iki/index.html")&&!p.matches("/iki/assets/[a-zA-Z0-9_.-]+\\.(js|css)"))return blocked();
      String mime=p.endsWith(".js")?"application/javascript":p.endsWith(".css")?"text/css":"text/html";
      return new WebResourceResponse(mime,"UTF-8",getAssets().open(p.substring(1)));
-    }catch(IOException e){return blocked();}
+    }catch(Exception e){return blocked();}
    }
   });
   web.setWebChromeClient(new WebChromeClient(){
@@ -54,7 +54,7 @@ public final class IkiCreatorActivity extends Activity {
  private static WebResourceResponse blocked(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
  private void setSaving(boolean value){saving=value;save.setEnabled(!value);library.setEnabled(!value);export.setEnabled(!value&&selected!=null);}
  private void confirmSave(){
-  if(models().length>=20){status.setText("คลัง Iki เต็ม (20 โมเดล) · ส่งออกและจัดการก่อน");return;}
+  if(ModelLibrary.ids(this).stream().filter(ModelLibrary::custom).count()>=20){status.setText("คลัง Iki เต็ม (20 โมเดล) · ส่งออกและจัดการก่อน");return;}
   EditText declaration=new EditText(this);declaration.setHint("ระบุที่มาและสิทธิ์ที่คุณมี");
   new AlertDialog.Builder(this).setTitle("บันทึกโมเดล Iki ใหม่").setMessage("ยืนยันว่าคุณมีสิทธิ์ใช้และดัดแปลงภาพต้นฉบับ · บันทึกเป็นไฟล์ใหม่ ไม่เขียนทับงานเดิม").setView(declaration).setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก",(d,n)->{String note=declaration.getText().toString().trim();if(note.length()<5||note.length()>2000){status.setText("ระบุสิทธิ์ 5–2000 ตัวอักษร");return;}beginSave(note);}).show();
  }
@@ -76,21 +76,20 @@ public final class IkiCreatorActivity extends Activity {
  private void finishSave(String note){
   File dest=null;try{
    out.close();out=null;if(temporary.length()!=expected)throw new IOException("Export length mismatch");
-   String hash;try(InputStream in=new FileInputStream(temporary)){hash=MeshRevision.hash(in);}
-   dest=new File(directory(),UUID.randomUUID()+".iki");Files.move(temporary.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);temporary=null;
-   if(!getSharedPreferences("ikiRights",MODE_PRIVATE).edit().putString(dest.getName(),note+"\nSHA-256: "+hash).commit())throw new IOException("Rights record failed");
-   selected=dest;status.setText("บันทึกสำเนา Iki ในเครื่องแล้ว · "+expected+" bytes");setSaving(false);web.evaluateJavascript("window.sbrIkiExportEnd()",null);
+   String id=ModelLibrary.storeIki(this,temporary,note);temporary=null;
+   selected=ModelLibrary.ikiFile(this,id);getSharedPreferences("avatar",MODE_PRIVATE).edit().putString("model",id).apply();
+   setResult(RESULT_OK,new Intent().putExtra("model",id));status.setText("บันทึกเข้าคลังโมเดลหลักแล้ว · "+id);setSaving(false);web.evaluateJavascript("window.sbrIkiExportEnd()",null);
   }catch(Exception e){if(dest!=null)dest.delete();abort("บันทึกไม่สำเร็จ: "+e.getMessage());}
  }
  private void abort(String message){try{if(out!=null)out.close();}catch(IOException ignored){}out=null;if(temporary!=null)temporary.delete();temporary=null;if(!closed&&web!=null){web.evaluateJavascript("window.sbrIkiExportEnd&&window.sbrIkiExportEnd()",null);setSaving(false);status.setText(message==null?"บันทึกไม่สำเร็จ":message);}}
  private void showLibrary(){
   File[] all=models();if(all.length==0){status.setText("ยังไม่มีโมเดล Iki ที่บันทึก");return;}
-  String[] labels=new String[all.length];for(int i=0;i<all.length;i++)labels[i]=new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.ROOT).format(new Date(all[i].lastModified()))+" · "+all[i].getName().substring(0,8);
+  String[] labels=new String[all.length];for(int i=0;i<all.length;i++)labels[i]=new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.ROOT).format(new Date(all[i].lastModified()))+" · "+ModelLibrary.label(all[i].getName());
   new AlertDialog.Builder(this).setTitle("โมเดล Iki ในเครื่อง").setItems(labels,(d,n)->{
    File f=all[n];new AlertDialog.Builder(this).setTitle(labels[n]).setItems(new String[]{"เปิด Preview","ส่งออกไฟล์","ลบสำเนานี้"},(x,k)->{
     if(k==0){opened=f;selected=f;export.setEnabled(true);web.evaluateJavascript("window.sbrIkiOpenLocal()",null);}
     if(k==1){selected=f;exportSelected();}
-    if(k==2)new AlertDialog.Builder(this).setMessage("ลบสำเนานี้เท่านั้น?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(y,z)->{if(f.delete()){getSharedPreferences("ikiRights",MODE_PRIVATE).edit().remove(f.getName()).apply();if(f.equals(selected))selected=null;if(f.equals(opened))opened=null;export.setEnabled(selected!=null);}}).show();
+    if(k==2)new AlertDialog.Builder(this).setMessage("ลบสำเนานี้เท่านั้น?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(y,z)->{try{if(ModelLibrary.delete(this,f.getName())){if(f.equals(selected))selected=null;if(f.equals(opened))opened=null;export.setEnabled(selected!=null);}}catch(Exception e){status.setText("ลบโมเดลไม่ได้");}}).show();
    }).show();
   }).show();
  }
