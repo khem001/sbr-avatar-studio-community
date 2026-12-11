@@ -59,8 +59,8 @@ final class ModelLibrary {
     static boolean largeMesh(String id){return id!=null&&id.endsWith(".sbrv2");}
     static String runtimeRightsHash(Context c,String id)throws IOException{
         String note=rights(c,id),marker="\nSHA-256 ของไฟล์ที่บันทึก: ";int i=note.indexOf(marker);
-        if(!note.startsWith("ผู้ใช้ยืนยันเอง: ")||i<0||note.length()<i+marker.length()+65)throw new IOException("Missing V2 rights");
-        String hash=note.substring(i+marker.length(),i+marker.length()+64);if(!MeshRevision.validHash(hash)||note.charAt(i+marker.length()+64)!='\n')throw new IOException("Invalid V2 rights");return hash;
+        if(!note.startsWith("ผู้ใช้ยืนยันเอง: ")||i<0||note.length()<i+marker.length()+65)throw new IOException("Missing model rights");
+        String hash=note.substring(i+marker.length(),i+marker.length()+64);if(!MeshRevision.validHash(hash)||note.charAt(i+marker.length()+64)!='\n')throw new IOException("Invalid model rights");return hash;
     }
     static synchronized String storeLargeMesh(Context c,String name,File source,String geometry,String declaration,java.util.function.BooleanSupplier permitted)throws Exception{
         if(ids(c).stream().filter(ModelLibrary::custom).count()>=20)throw new IOException("เก็บโมเดลนำเข้าได้สูงสุด 20 ตัว");

@@ -25,6 +25,7 @@ public final class WorkspaceBackupActivity extends Activity {
   text(root,"ข้อมูลหลักอยู่ในอุปกรณ์ · ขนาดที่เห็นเป็นไฟล์ในโฟลเดอร์ที่ระบุ ไม่ใช่โควต้า Hub หรือขนาดแอปทั้งหมด",14);
   storage=new TextView(this);storage.setText("ยังไม่ได้ตรวจพื้นที่");root.addView(storage);
   refreshStorage=button(root,"ตรวจพื้นที่ในเครื่อง",false,()->scanStorage());text(root,"สำรองโมเดลและโปรเจกต์ที่บันทึกแล้ว รวม Texture V2 พร้อมประวัติที่ยังอยู่ในเครื่อง และการตั้งค่าบางส่วน · ไม่รวมข้อมูลจับคู่ Token กุญแจ หรือเสียง",14);
+  if(BuildConfig.IKI_CREATOR_ENABLED)text(root,"โมเดล Iki ยังไม่รวมใน Workspace ZIP · สำรอง .iki ทีละโมเดลผ่าน Library / จัดการโมเดล แล้วนำกลับผ่าน Iki Creator",14);
   text(root,"ไฟล์มีภาพและข้อมูลส่วนตัว เลือกที่จัดเก็บที่คุณควบคุมได้ · ZIP ไม่ได้เข้ารหัส · กู้คืนเฉพาะไฟล์สำรองของคุณเอง · ไม่เขียนทับข้อมูลเดิม",14);
   status=new TextView(this);status.setText("พร้อม");root.addView(status);
   export=button(root,"สร้างไฟล์สำรอง ZIP",true,()->choose(EXPORT));

@@ -369,9 +369,9 @@ public class MainActivity extends Activity {
         }
         if(BuildConfig.IKI_CREATOR_ENABLED){
             LinearLayout automatic=card(work);
-            add(automatic,text("Image to VTuber · Iki",18,INK,true),6);
-            add(automatic,text("สร้าง Rig จาก PNG แยกชิ้น หรือเปิดโมเดล .iki ในเครื่อง · การแยกภาพเดียวต้องใช้ GPU Host ที่กำหนดไว้",14,MUTED,false),12);
-            action(automatic,"เปิด Iki Creator / โมเดล Iki",true,this::openIkiCreator);
+            add(automatic,text("Auto Rig · Iki",18,INK,true),6);
+            add(automatic,text("สร้าง Rig จาก PSD หรือ PNG ที่แยกชิ้นแล้ว · เปิด .iki ที่บันทึกไว้ · AI แยกภาพเดียวต้องทำบน GPU Host ภายนอก",14,MUTED,false),12);
+            action(automatic,"สร้าง / นำเข้า Iki",true,this::openIkiCreator);
         }
         LinearLayout image=card(work);
         add(image,text("01 · Image Editor",18,INK,true),6);
@@ -444,8 +444,10 @@ public class MainActivity extends Activity {
             add(form,text(overlay?"หน้าต่างลอย":"ตัวอย่าง Studio",17,INK,true),12);
             
             
-            selector(form,"ความละเอียด Renderer",key+"dpr",ModelDisplay.QUALITY,2,false);
-            selector(form,"เพดาน Render FPS",key+"fps",ModelDisplay.FPS_LABELS,1,false);
+            if(!ModelLibrary.iki(model)){
+                selector(form,"ความละเอียด Renderer",key+"dpr",ModelDisplay.QUALITY,2,false);
+                selector(form,"เพดาน Render FPS",key+"fps",ModelDisplay.FPS_LABELS,1,false);
+            }else add(form,text("Iki ใช้ความละเอียดและจังหวะเรนเดอร์ของ Engine · ยังไม่รองรับเพดาน FPS/DPR แบบ SBR",12,MUTED,false),8);
             if(!ModelLibrary.pngt(model)&&!ModelLibrary.mesh(model)&&!ModelLibrary.largeMesh(model)&&!ModelLibrary.iki(model))toggle(form,"ขยับแขนจาก Tracking (SVG)",key+"arms",false);
         }
         add(form,text("ปรับค่ารายโมเดล · FPS คือเพดาน ไม่รับประกันความเร็วจริง · โมเดลครึ่งตัวจะไม่สร้างส่วนขาที่ไม่มีอยู่",13,MUTED,false),8);

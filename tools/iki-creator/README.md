@@ -41,3 +41,6 @@ Use the native Creator's PSD button to convert supported named RGB/RGBA raster P
 
 ### End-to-end browser check and Image Editor handoff
 The isolated public CI now runs a synthetic aligned portrait through the built Android-host Creator page, native chunk export and actual WebGL2 runtime pose entry points in headless Chromium. It is not a real CUDA inference or Android camera test. The existing Image Editor can send its validated aligned layers directly into Iki Creator. Separate neck/accessory roles are rejected until explicitly merged or prepared, not discarded. No Hub command, GPU or production APK is enabled by this commit.
+
+### Integration cleanup
+Iki uses the main model library for selection, deletion and verified export. The redundant native Iki-only library and exporter were removed. Android SAF multi-selection preserves up to 32 content URIs; background Creator rendering pauses. The FPS/DPR controls are hidden for Iki because the pinned player does not expose a supported render-cap or pixel-ratio API; thermal stop protection remains but no dynamic Iki FPS cap is claimed. Workspace ZIP intentionally excludes Iki until validated restore is implemented; individual .iki export/import is available and the Backup screen explicitly warns about this. Existing SBR V1/V2, PNGTuber, SVG, Hub and FCM paths remain untouched.
