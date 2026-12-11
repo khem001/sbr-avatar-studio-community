@@ -1,0 +1,69 @@
+name: Real RVC CPU proof
+on:
+  push:
+    branches: [feature/iki-creator-proof]
+    paths:
+      - 'tools/voice-pack/prepare.py'
+      - '.github/workflows/rvc-real-proof.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rvc-real-proof-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  proof:
+    if: github.repository_id == '1485858317' && github.event.repository.private == false && github.ref == 'refs/heads/feature/iki-creator-proof'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned CPU export dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy==1.26.4 onnx==1.17.0 onnxruntime==1.20.1
+      - name: Fetch pinned upstream architecture and public trained checkpoint
+        run: |
+          cd "$RUNNER_TEMP"
+          git init upstream
+          git -C upstream fetch --depth=1 https://github.com/w-okada/voice-changer.git 7e2ce5c4800010bbc7604968bd29b802534fac05
+          git -C upstream checkout --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = 7e2ce5c4800010bbc7604968bd29b802534fac05
+          curl --fail --location --retry 2 --max-time 240 --max-filesize 250000000 -o source.zip 'https://huggingface.co/ayurukaaa/RVC_MODEL/resolve/4f0597391c2af5c4e2ae7f2952f9a812e9ae9dcc/20230525_v2%E7%89%88_CommonVoice%E3%83%99%E3%83%BC%E3%82%B9RVC%E3%83%A2%E3%83%87%E3%83%AB_%E3%82%AF%E3%83%BC%E3%83%AB%E7%B3%BB_.zip'
+          echo '74ef99fae18caaa4e42b9f727b97266ad62ee7da9d438d141ca65dcdfbb8d276  source.zip' | sha256sum -c -
+          python "$GITHUB_WORKSPACE/tools/voice-pack/prepare.py" extract source.zip '20230525_v2版_CommonVoiceベースRVCモデル「クール系」/CommonVoice02a8V2.pth' source.pth --sha256 58358e9d0c2b6201e154313f2b4ce9f23b026db152b2c705c6e1d871678e4014
+      - name: Export actual RVC checkpoint and test dynamic CPU inference
+        run: |
+          cd "$RUNNER_TEMP"
+          python "$GITHUB_WORKSPACE/tools/voice-pack/prepare.py" export source.pth upstream voice.onnx --sha256 58358e9d0c2b6201e154313f2b4ce9f23b026db152b2c705c6e1d871678e4014
+      - name: Fetch and verify compatible public analysis weights
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 2 --max-time 240 --max-filesize 512000000 -o contentvec.onnx https://huggingface.co/wok000/weights_gpl/resolve/c2f3e4a8884dba0995347dfe24dc0ad40acb9eb7/content-vec/contentvec-f.onnx
+          curl --fail --location --retry 2 --max-time 240 --max-filesize 512000000 -o rmvpe.onnx https://huggingface.co/wok000/weights_gpl/resolve/4e52f49020cfef782268184e44a9a67798c6061e/rmvpe/rmvpe_20231006.onnx
+          echo '4b31ed3d95a568fab7952de923ff7f7d3d17128ea6fce69f665509d24c3156db  contentvec.onnx' | sha256sum -c -
+          echo '84f0586308e36157f75b77c8591bf636d6719c0c4ba95f8faf3df479e7566219  rmvpe.onnx' | sha256sum -c -
+      - name: Execute all three real ONNX graphs on CPU
+        run: |
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$GITHUB_WORKSPACE/tools/voice-pack" python - <<'PY'
+          import json
+          from pathlib import Path
+          from prepare import validate
+          print(json.dumps({"cpu_graph_smoke": validate([Path("contentvec.onnx"), Path("rmvpe.onnx"), Path("voice.onnx")]), "android_verified": False}, indent=2))
+          PY
+      - name: Remove temporary model data
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP/source.pth" "$RUNNER_TEMP/voice.onnx" "$RUNNER_TEMP/contentvec.onnx" "$RUNNER_TEMP/rmvpe.onnx"
+          rm -rf "$RUNNER_TEMP/upstream"
+      # No artifacts, caches, private Drive reads, credentials, or model distribution.
