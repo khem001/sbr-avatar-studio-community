@@ -1,5 +1,6 @@
 plugins { id 'com.android.application' }
 if (providers.gradleProperty('sbrLegacyImageAi').isPresent()) throw new GradleException('Legacy image inference was retired; remove sbrLegacyImageAi from build options')
+def ikiCreatorEnabled = providers.gradleProperty('sbrIkiCreator').orElse('false').get() == 'true'
 def personalBuild = providers.gradleProperty('sbrPersonal').orElse('false').get() == 'true'
 def firebaseEnabled = providers.gradleProperty('sbrFirebase').orElse('false').get() == 'true'
 def hubOrigin = providers.gradleProperty('sbrHubOrigin').orElse('').get()
@@ -22,11 +23,13 @@ android {
         minSdk 29; targetSdk 35; versionCode 112; versionName '4.9.5-rc.4'
         buildConfigField 'String', 'HUB_ORIGIN', '"' + hubOrigin + '"'
         buildConfigField 'boolean', 'FIREBASE_ENABLED', firebaseEnabled.toString()
+        buildConfigField 'boolean', 'IKI_CREATOR_ENABLED', ikiCreatorEnabled.toString()
     }
     buildFeatures { buildConfig true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     sourceSets {
         main.assets.srcDir(layout.buildDirectory.dir('generated/faceAssets'))
+        if (ikiCreatorEnabled) main.assets.srcDir(layout.buildDirectory.dir('generated/ikiAssets'))
         main.assets.exclude 'inochi/**', 'cubism/**', 'miko.html'
     }
     androidResources { noCompress += ['task'] }
@@ -119,4 +122,19 @@ tasks.register('inventoryVoiceRuntime') {
         new File(out,'ONNXRuntime-audit.txt').text=report.toString()
         println(report)
     }
+}
+
+// Opt-in until real Android WebView rendering and dependency review are complete.
+if (ikiCreatorEnabled) {
+    def ikiSource = rootProject.file('tools/iki-creator')
+    tasks.register('prepareIkiCreatorAssets', Sync) {
+        // Do not perform implicit network/npm installation during Android build.
+        from(new File(ikiSource, 'dist')) { into 'iki' }
+        from(new File(ikiSource, 'upstream/LICENSE')) { into 'licenses'; rename { 'Iki-MIT.txt' } }
+        into layout.buildDirectory.dir('generated/ikiAssets')
+        doFirst {
+            if (!new File(ikiSource, 'dist/index.html').isFile()) throw new GradleException('Iki Creator assets missing: build tools/iki-creator with npm first')
+        }
+    }
+    tasks.named('preBuild').configure { dependsOn 'prepareIkiCreatorAssets' }
 }

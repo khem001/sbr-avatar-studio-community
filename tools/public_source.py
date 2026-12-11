@@ -39,7 +39,8 @@ def forbidden_path(name):
         or (base.startswith(".env") and base != ".env.example")
         or base.startswith(("service-account", "firebase-adminsdk"))
         or (base not in {"license", ".gitignore", ".env.example"}
-            and path.suffix.lower() not in TEXT_SUFFIXES)
+            and path.suffix.lower() not in TEXT_SUFFIXES
+            and not (parts[:2] == ["tools", "iki-creator"] and path.suffix.lower() in {".ts", ".mjs"}))
     )
 
 

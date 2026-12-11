@@ -354,7 +354,7 @@ public class MainActivity extends Activity {
         action(manage,"ส่งออกแม่แบบ SVG",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("image/svg+xml");i.putExtra(Intent.EXTRA_TITLE,"SBR-model.svg");startActivityForResult(i,42);});
         if(ModelLibrary.custom(selected))action(manage,"สำรองโมเดลที่เลือก",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(ModelLibrary.mesh(selected)?"application/json":(ModelLibrary.pngt(selected)||ModelLibrary.largeMesh(selected))?"application/zip":"image/svg+xml");i.putExtra(Intent.EXTRA_TITLE,ModelLibrary.pngt(selected)?selected.substring(0,selected.length()-5)+".zip":selected);startActivityForResult(i,43);});
         add(manage,text("ภาพ PNG โปร่งใสต้องฝัง Base64 ในกลุ่มชิ้นส่วนที่ขยับได้ · สูงสุด 32 ภาพ / 2048×2048 ต่อภาพ / 8 ล้านพิกเซลรวม",13,MUTED,false),8);
-        add(manage,text("รองรับ SVG ตามแม่แบบ SBR และภาพ PNG ฝังใน SVG (สูงสุด 5 MB ต่อโมเดล / 20 โมเดล) ยังไม่รองรับ .moc3, .model3.json หรือ .iki",13,MUTED,false),8);
+        add(manage,text("รองรับ SVG ตามแม่แบบ SBR และภาพ PNG ฝังใน SVG (สูงสุด 5 MB ต่อโมเดล / 20 โมเดล) ยังไม่รองรับ .moc3, .model3.json · Iki เปิดจาก Creator Workspace (ยังไม่ใช่โมเดล Studio)",13,MUTED,false),8);
         add(manage,text("Foundation ไม่บรรจุ Cubism หรือโมเดลตัวอย่างบุคคลอื่น · นำเข้าเฉพาะงานที่มีสิทธิ์ใช้และดัดแปลงเชิงพาณิชย์",13,MUTED,false),8);
         if(ModelLibrary.custom(selected))action(manage,"ดูบันทึกสิทธิ์ของโมเดล",false,()->new AlertDialog.Builder(this).setTitle("บันทึกผู้ใช้ · ไม่ใช่การรับรองทางกฎหมาย").setMessage(ModelLibrary.rights(this,selected)).setPositiveButton("ปิด",null).show());
         add(manage,text("หลังเปลี่ยนโมเดล ให้กลับ Studio แล้วเริ่มตัวละครใหม่เพื่อใช้กับหน้าต่างลอย",13,MUTED,false),0);
@@ -366,6 +366,12 @@ public class MainActivity extends Activity {
         if(StudioLayout.split(workspaceWidth())){
             LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);work=column();live=column();
             LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1.4f);left.rightMargin=dp(16);split.addView(work,left);split.addView(live,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        if(BuildConfig.IKI_CREATOR_ENABLED){
+            LinearLayout automatic=card(work);
+            add(automatic,text("Image to VTuber · Iki",18,INK,true),6);
+            add(automatic,text("สร้าง Rig จาก PNG แยกชิ้น หรือเปิดโมเดล .iki ในเครื่อง · การแยกภาพเดียวต้องใช้ GPU Host ที่กำหนดไว้",14,MUTED,false),12);
+            action(automatic,"เปิด Iki Creator / โมเดล Iki",true,this::openIkiCreator);
         }
         LinearLayout image=card(work);
         add(image,text("01 · Image Editor",18,INK,true),6);
@@ -403,6 +409,7 @@ public class MainActivity extends Activity {
         Intent intent=new Intent(this,rig?MeshEditorActivity.class:ImageCutoutActivity.class).putExtra("project_id",id);
         startActivityForResult(intent,rig?64:66);
     }
+    private void openIkiCreator(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุด Connect และเซสชันก่อนเปิด Iki Creator");return;}startActivity(new Intent(this,IkiCreatorActivity.class));}
     private void openLargeCreator(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Creator V2");return;}startActivity(new Intent(this,LargeTexturePreviewActivity.class));}
     private void openImageCutout(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Image Editor");return;}startActivityForResult(new Intent(this,ImageCutoutActivity.class),67);}
     private void openReplay(){openReplay(null);}

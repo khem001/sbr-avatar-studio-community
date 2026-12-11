@@ -26,3 +26,6 @@ Open http://127.0.0.1:8765. Choose a plain-background, front-facing bust PNG/JPE
 
 ## Rights
 Iki copied DOM helpers: upstream MIT license under upstream/LICENSE (commit 8c27475ce235d71b89983daaef537e9bbd74ac64). See-through is invoked externally at pinned source revision; verify model weights and dependency terms separately. No character art included.
+
+## Android integration (opt-in source review)
+Build the browser assets first (`npm install`, `npm run build`), then enable `-PsbrIkiCreator=true` for Android compilation. The Creator workspace opens an internal offline WebView, with native document selection, rights-confirmed local copies and export. The GPU button is intentionally unavailable inside Android until a secured real inference provider exists. The existing ModelLibrary/Studio selection, remote commands, Face Tracking and streaming are unchanged; Iki files are not advertised as compatible with those paths. No network access from the offline renderer. Do not distribute until Android WebView/device and license tests pass.

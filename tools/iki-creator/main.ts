@@ -7,6 +7,8 @@ import {LIMITS,checkSelection,pngSize,checkPixels} from "./limits.mjs";
 const get=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const status=get("status"),host=get("host"),modelInput=get<HTMLInputElement>("model"),layerInput=get<HTMLInputElement>("layers"),rig=get<HTMLButtonElement>("rig"),save=get<HTMLButtonElement>("save");
 const flat=get<HTMLInputElement>("flat"),create=get<HTMLButtonElement>("create");
+const androidHost=new URLSearchParams(location.search).get("host")==="android";
+if(androidHost){get("gpuControls").hidden=true;save.hidden=true;}
 let player:IkiPlayer|undefined,motion:IkiMotion|undefined,current:IkiModel|undefined,raf=0,busy=false;
 function say(s:string){status.textContent=s;}
 function control(id:string){return Number(get<HTMLInputElement>(id).value);}
@@ -23,4 +25,12 @@ say("สร้าง Mesh และ Rig");const model=generateIkiFromLayerSet(la
 rig.onclick=()=>void run(()=>rigFiles(Array.from(layerInput.files??[])));
 create.onclick=()=>void run(async()=>{const f=flat.files?.[0];if(!f||!/^image\/(png|jpeg)$/.test(f.type)||f.size>LIMITS.file||f.size===0)throw Error("Choose a PNG/JPEG under 24 MB");say("AI แยกชิ้นส่วนและเติมส่วนที่ถูกบังบน GPU เครื่องของคุณ");const response=await fetch("/api/decompose",{method:"POST",headers:{"Content-Type":f.type},body:f,signal:AbortSignal.timeout(960000)});if(!response.ok){const error=await response.json().catch(()=>({error:"GPU provider unavailable"}));throw Error(error.error||"Decomposition failed");}const data=await response.json();if(!Array.isArray(data.layers)||data.layers.length>LIMITS.layers)throw Error("Invalid layer response");const files=data.layers.map((l:{name:string,png:string})=>{if(typeof l.name!=="string"||typeof l.png!=="string"||l.png.length>LIMITS.file*1.4)throw Error("Invalid layer payload");return new File([Uint8Array.from(atob(l.png),c=>c.charCodeAt(0))],l.name,{type:"image/png"});});await rigFiles(files);say(status.textContent+"\n"+(data.warnings??[]).join("\n"));});
 save.onclick=()=>{if(!current||busy)return;const url=URL.createObjectURL(new Blob([JSON.stringify(current)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="sbr-avatar.iki";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-window.addEventListener("pagehide",stop);
+// Native host calls these only from the bundled page. UTF-8 bytes are pulled in bounded chunks.
+let nativeExport:Uint8Array|undefined;
+Object.assign(window,{
+  sbrIkiExportBegin:()=>{if(!androidHost||busy||!current)return 0;nativeExport=new TextEncoder().encode(JSON.stringify(current));if(nativeExport.length>LIMITS.model){nativeExport=undefined;return 0;}return nativeExport.length;},
+  sbrIkiExportChunk:(offset:number,length:number)=>{if(!nativeExport||!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<1||length>24576||offset+length>nativeExport.length)return null;return btoa(String.fromCharCode(...nativeExport.subarray(offset,offset+length)));},
+  sbrIkiExportEnd:()=>{nativeExport=undefined;},
+  sbrIkiOpenLocal:()=>{if(!androidHost)return;void run(async()=>{const r=await fetch("./local-model",{cache:"no-store"});if(!r.ok)throw Error("Local model unavailable");const bytes=await r.arrayBuffer();if(bytes.byteLength>LIMITS.model)throw Error("Model too large");await preview(loadIkiModel(new TextDecoder("utf-8",{fatal:true}).decode(bytes)));});}
+});
+window.addEventListener("pagehide",()=>{nativeExport=undefined;stop();});
