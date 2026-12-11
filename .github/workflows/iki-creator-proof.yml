@@ -15,7 +15,7 @@ concurrency:
 jobs:
   check:
     if: github.repository_id == '1485858317' && github.event.repository.private == false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
