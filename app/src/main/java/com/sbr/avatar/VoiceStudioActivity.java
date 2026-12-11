@@ -170,7 +170,7 @@ public final class VoiceStudioActivity extends Activity{
   if(nm==null||!nm.areNotificationsEnabled()){msg("เปิดการแจ้งเตือนของแอปก่อน");return;}
   if(LiveVoiceEngine.wiredHeadset(this)==null){msg("ต่อหูฟังแบบสายหรือ USB ก่อน");return;}
   stopPlayer();
-  Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START").putExtra("pack",selected.getName()).putExtra("pitch",pitch.getProgress()-12).putExtra("profile",VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)));
+  Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START").putExtra("share_capture",true).putExtra("pack",selected.getName()).putExtra("pitch",pitch.getProgress()-12).putExtra("profile",VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)));
   BackgroundVoiceService.busy=true;
   try{startForegroundService(i);msg("ส่งคำสั่งเริ่มเสียงเบื้องหลัง · ดูแถบแจ้งเตือน");}
   catch(Exception e){BackgroundVoiceService.busy=false;msg("เริ่มบริการไม่ได้: "+e.getMessage());}
