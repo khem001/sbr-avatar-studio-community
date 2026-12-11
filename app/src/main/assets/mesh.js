@@ -41,15 +41,17 @@ function pairCorner(pair,a,b){if(!pair||!a||!b)return null;return pair.corners.f
 function validatePair(pair,count){if(!pair||typeof pair.a!=="string"||typeof pair.b!=="string"||pair.a===pair.b||!Array.isArray(pair.corners)||pair.corners.length<1||pair.corners.length>4)throw Error("pair schema");const seen=new Set();for(const c of pair.corners){const id=c.x+":"+c.y;if(![-1,1].includes(c.x)||![-1,1].includes(c.y)||seen.has(id)||!Array.isArray(c.offsets)||c.offsets.length!==count||c.offsets.some(v=>!Number.isFinite(v)||Math.abs(v)>40))throw Error("pair corner");for(const [axis,sign] of [[pair.a,c.x],[pair.b,c.y]]){const idx=params.indexOf(axis);if(sign<0&&idx>=0&&!(idx<3||idx>=7&&idx<=10))throw Error("pair unsigned axis");}seen.add(id);}return pair.corners.length*count;}
 function deform(l,uv,p,hair,out,custom=null){
  const [yaw,pitch,roll,bl,br,jaw,smile,gx,gy,bL,bR,pucker,funnel]=p,kind=l.kind,head=kind!=="body"&&kind!=="neck",r=roll*Math.PI/180*(head?1:.14),co=Math.cos(r),si=Math.sin(r),cx=l.x+l.w*.5,cy=l.y+l.h*.5;
+ const authored=l.authoredMotion===true;
  const pair=l.pairKeyform,pa=pair?paramValue(p,pair.a,custom):0,pb=pair?paramValue(p,pair.b,custom):0,corner=pairCorner(pair,pa,pb),weight=Math.abs(pa*pb);
  for(let k=0;k<uv.length;k+=2){const u=uv[k],v=uv[k+1];let x=l.x+u*l.w,y=l.y+v*l.h;
- if(kind==="mouth"){x=cx+(x-cx)*clamp(1+smile*.24-pucker*.42-funnel*.18,.55,1.3);y=cy+(y-cy)*(.045+.955*clamp(jaw+funnel*.25,0,1))-smile*2;}
- if(/^(eye|iris)[LR]$/.test(kind)){const blink=kind.endsWith("L")?bl:br;if(kind.startsWith("iris")){x+=gx*2;y+=gy*1.2;}y=cy+(y-cy)*Math.max(.035,1-blink);}
- if(kind==="browL"||kind==="browR")y-=(kind.endsWith("L")?bL:bR)*5;
- if(kind==="face"){x+=yaw*.17*Math.sin(Math.PI*u)*Math.sin(Math.PI*v);y+=jaw*4*v*v;}
- if(kind==="hairBack"||kind==="hairFront"||l.physics){const weight=l.physics?l.physics.weight:1;x+=hair*weight*v*v;y+=Math.abs(hair*weight)*.10*v*v;}
+ if(!authored&&kind==="mouth"){x=cx+(x-cx)*clamp(1+smile*.24-pucker*.42-funnel*.18,.55,1.3);y=cy+(y-cy)*(.045+.955*clamp(jaw+funnel*.25,0,1))-smile*2;}
+ if(!authored&&/^(eye|iris)[LR]$/.test(kind)){const blink=kind.endsWith("L")?bl:br;if(kind.startsWith("iris")){x+=gx*2;y+=gy*1.2;}y=cy+(y-cy)*Math.max(.035,1-blink);}
+ if(!authored&&(kind==="browL"||kind==="browR"))y-=(kind.endsWith("L")?bL:bR)*5;
+ if(!authored&&kind==="face"){x+=yaw*.17*Math.sin(Math.PI*u)*Math.sin(Math.PI*v);y+=jaw*4*v*v;}
+ if(l.physics||(!authored&&(kind==="hairBack"||kind==="hairFront"))){const weight=l.physics?l.physics.weight:1;x+=hair*weight*v*v;y+=Math.abs(hair*weight)*.10*v*v;}
  if(l.keyforms)for(const channel of l.keyforms){const val=paramValue(p,channel.param,custom);x+=sample(channel.keys,val,k);y+=sample(channel.keys,val,k+1);}
  if(corner){x+=weight*corner.offsets[k];y+=weight*corner.offsets[k+1];}
+ if(authored){out[k]=x;out[k+1]=y;continue;}
  if(head){x=130+(x-130)*(1-Math.abs(yaw)*.003)+yaw*.22;y+=pitch*.18;}
  const py=head?155:285,dx=x-130,dy=y-py;out[k]=130+co*dx-si*dy;out[k+1]=py+si*dx+co*dy;
  }return out;
@@ -59,6 +61,7 @@ function deform(l,uv,p,hair,out,custom=null){
 // Deformer chains are conservatively recomputed once each frame.
 function geometryInputs(layer){
  const kind=layer.kind,head=kind!=="body"&&kind!=="neck",indices=new Set([2]);
+ if(layer.authoredMotion===true)return {indices:[],channels:[...new Set([...(layer.keyforms||[]).map(c=>c.param),...(layer.pairKeyform?[layer.pairKeyform.a,layer.pairKeyform.b]:[])])],hair:!!layer.physics};
  if(head){indices.add(0);indices.add(1);}
  if(kind==="mouth")for(const i of [5,6,11,12])indices.add(i);
  if(/^(eye|iris)[LR]$/.test(kind)){indices.add(kind.endsWith("L")?3:4);if(kind.startsWith("iris")){indices.add(7);indices.add(8);}}
@@ -188,7 +191,7 @@ function validatePhysicsGroups(manifest){
 // Ungrouped hair and per-layer physics retain independent states and coefficients.
 function physicsJobs(layers){
  const jobs=[],groups=new Map();let members=0;
- for(const l of layers){if(!l.physics&&!l.kind.startsWith("hair"))continue;members++;
+ for(const l of layers){if(!l.physics&&(l.authoredMotion===true||!l.kind.startsWith("hair")))continue;members++;
   const ph=l.physics||{stiffness:85,damping:9,weight:1},id=ph.group;let job=id?groups.get(id):null;
   if(!job){job={state:{x:0,v:0},stiffness:ph.stiffness,damping:ph.damping};jobs.push(job);if(id)groups.set(id,job);}
   l.spring=job.state;
@@ -198,7 +201,7 @@ function stepPhysics(jobs,goal,dt){let moving=false;for(const j of jobs){spring(
 function geometryBudget(manifest,draftPreview=false){
  if(!manifest)return null;
  const version=manifest.version,ls=manifest.layers;if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].includes(version)||!Array.isArray(ls)||ls.length<(draftPreview?1:5)||ls.length>(version>=14?320:version===13?262:version===12?198:version>=5?128:version>=3?64:24))throw Error("layer budget");
- let vertices=0,masked=0,pairValues=0;for(const l of ls){if(l.pairKeyform!==undefined){if(version<15)throw Error("pair version");pairValues+=validatePair(l.pairKeyform,l.mesh?l.mesh.uv.length:2*(l.grid+1)*(l.grid+1));if(pairValues>80000)throw Error("pair budget");}if(l.mesh){if(version<4||l.grid!==undefined)throw Error("indexed version");vertices+=indexedGeometry(l.mesh).uv.length/2;}else{if(version>=2&&(!Number.isInteger(l.grid)||l.grid<2||l.grid>12))throw Error("grid budget");const n=l.grid||4;vertices+=(n+1)*(n+1);}if(l.mask)masked++;}
+ let vertices=0,masked=0,pairValues=0;for(const l of ls){if(l.authoredMotion!==undefined&&(version<15||l.authoredMotion!==true))throw Error("authored motion schema");if(l.pairKeyform!==undefined){if(version<15)throw Error("pair version");pairValues+=validatePair(l.pairKeyform,l.mesh?l.mesh.uv.length:2*(l.grid+1)*(l.grid+1));if(pairValues>80000)throw Error("pair budget");}if(l.mesh){if(version<4||l.grid!==undefined)throw Error("indexed version");vertices+=indexedGeometry(l.mesh).uv.length/2;}else{if(version>=2&&(!Number.isInteger(l.grid)||l.grid<2||l.grid>12))throw Error("grid budget");const n=l.grid||4;vertices+=(n+1)*(n+1);}if(l.mask)masked++;}
  if(version>=3&&vertices>8192)throw Error("vertex budget");deformerGraph(manifest);validateCompositing(manifest);validatePhysicsGroups(manifest);return {version,layers:ls.length,vertices,masked};
 }
 // Shelf packing, one extruded texel on each edge; no rotation or rescaling.
@@ -390,7 +393,7 @@ function mount(doc,win,manifest){
   else if(slot){if(width!==slot.w||height!==slot.h)throw Error("image_header");uploadTile(page,slot,source);tex=page.tex;uvRect=new Float32Array([slot.x/page.w,slot.y/page.h,width/page.w,height/page.h]);}
   else{tex=texture(width,height,source);uvRect=new Float32Array([0,0,1,1]);}
   texturePixels+=width*height;
-  return {kind:layer.kind,id:layer.id||layer.kind,mask:layer.mask||(!manifest&&layer.kind==="irisL"?"eyeL":!manifest&&layer.kind==="irisR"?"eyeR":null),x:layer.x,y:layer.y,w:layer.w,h:layer.h,opacity:layer.opacity??1,reverseMask:layer.reverseMask===true,blend:layer.blend==="add"?"add":layer.blend==="multiply"?"multiply":"normal",keyforms:layer.keyforms,pairKeyform:layer.pairKeyform,physics:layer.physics,deformer:layer.deformer,authoredGrid:layer.mesh?0:(layer.grid||resolution(layer.kind,quality)),mesh:layer.mesh?indexedFor(layer):buffers(layer.grid||resolution(layer.kind,quality)),spring:{x:0,v:0},tex,uvRect};
+  return {kind:layer.kind,id:layer.id||layer.kind,mask:layer.mask||(!manifest&&layer.kind==="irisL"?"eyeL":!manifest&&layer.kind==="irisR"?"eyeR":null),x:layer.x,y:layer.y,w:layer.w,h:layer.h,opacity:layer.opacity??1,reverseMask:layer.reverseMask===true,blend:layer.blend==="add"?"add":layer.blend==="multiply"?"multiply":"normal",authoredMotion:layer.authoredMotion===true,keyforms:layer.keyforms,pairKeyform:layer.pairKeyform,physics:layer.physics,deformer:layer.deformer,authoredGrid:layer.mesh?0:(layer.grid||resolution(layer.kind,quality)),mesh:layer.mesh?indexedFor(layer):buffers(layer.grid||resolution(layer.kind,quality)),spring:{x:0,v:0},tex,uvRect};
  }
  function selectBlend(mode){if(activeBlend===mode)return;activeBlend=mode;if(mode==="add")gl.blendFunc(gl.ONE,gl.ONE);else gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);}
  function preparePositions(list){
