@@ -38,6 +38,8 @@ public class AvatarService extends LifecycleService {
     static volatile String calibrationStatus="";
     static volatile boolean overlayHidden=false,overlayLocked=false;
     static volatile boolean faceSession=false;
+    static volatile String overlayVoiceToken="";
+    static boolean linkedVoiceReady(String token){return StudioVoiceLink.matches(token,overlayVoiceToken,running,faceSession)&&actualFps>0;}
     private String notificationBody(){if(streamMode&&streamFinalizing)return streamStatus;if(streamMode)return "บันทึกภาพและตัวละครในเครื่อง"+(streamMic?" · เปิดไมโครโฟน":" · ปิดไมโครโฟน");return demoMode?"โหมดจำลอง · ไม่เปิดกล้อง":"จับใบหน้าในเครื่อง"+(hidden?" · ซ่อนตัวละคร (กล้องยังเปิด)":"");}
     private void updateNotification(){getSystemService(NotificationManager.class).notify(11,notification(notificationBody()));}
     private void toggleVisibility(){if(web==null||!ready){Toast.makeText(this,"รอโมเดลพร้อมก่อน",Toast.LENGTH_SHORT).show();return;}hidden=!hidden;overlayHidden=hidden;gestureEpoch++;geometryEpoch++;lastRenderCount=-1;lastRenderSample=0;renderFps=hidden?0:-1;actualFps=0;
@@ -141,7 +143,7 @@ public class AvatarService extends LifecycleService {
     }};
     private final Runnable watchdog=new Runnable(){public void run(){if(dead)return;if(lastFrame>0 && SystemClock.uptimeMillis()-lastFrame>(cameraBound?10000:30000)){fail(generation,cameraBound?"กล้องไม่ส่งภาพ · เปิดใหม่จาก Studio":"เปิดกล้องไม่สำเร็จ · ลองใหม่");return;}main.postDelayed(this,2000);}};
     private final Runnable demoLoop=new Runnable(){public void run(){if(dead)return;if(hidden){main.postDelayed(this,250);return;}double t=SystemClock.uptimeMillis()/1000.0,b=t%4<.15?1:0;pose(new float[]{(float)Math.sin(t)*18,0,(float)Math.sin(t*.7)*5,(float)b,(float)b,(float)((Math.sin(t*8)+1)*.3),.35f,(float)Math.sin(t*.8)*.6f,(float)Math.sin(t*.4)*.35f,.2f,.2f,(float)((Math.sin(t*3)+1)*.2),.1f,0,(float)Math.sin(t)*35,45,-(float)Math.sin(t)*35,-45,.3f,.3f});main.postDelayed(this,50);}};
-    @Override public int onStartCommand(Intent intent,int flags,int id){super.onStartCommand(intent,flags,id);if(intent==null||"STOP".equals(intent.getAction())){if(streamMode&&stream!=null)finishStream();else if(!streamFinalizing)stopSelf();return START_NOT_STICKY;}String action=intent.getAction();
+    @Override public int onStartCommand(Intent intent,int flags,int id){super.onStartCommand(intent,flags,id);if(intent==null||"STOP".equals(intent.getAction())){if(streamMode&&stream!=null)finishStream();else if(!streamFinalizing){overlayVoiceToken="";stopSelf();}return START_NOT_STICKY;}String action=intent.getAction();
         if("START_STREAM".equals(action)){if(BackgroundVoiceService.busy){streamStatus="หยุดเสียง AI เบื้องหลังก่อนบันทึก";if(!running&&!streamFinalizing)stopSelf();return START_NOT_STICKY;}if(!running&&!streamFinalizing)startStream(intent);return START_NOT_STICKY;}
         if(streamMode){if("CALIBRATE".equals(action)&&running&&faceSession&&ready){calibrationStatus="มองตรง ปิดปากตามธรรมชาติ และอยู่นิ่งประมาณ 1 วินาที";calibrationRequest=SystemClock.uptimeMillis();}return START_NOT_STICKY;}
         if("TOGGLE_LOCK".equals(action)||"TOGGLE_VISIBILITY".equals(action)||"CALIBRATE".equals(action)||"RESET_CALIBRATION".equals(action)||"UPDATE_VIEW".equals(action)||"DOCK_BOTTOM".equals(action)||"RESET_POSITION".equals(action)||"CENTER_POSITION".equals(action)){
@@ -161,6 +163,7 @@ public class AvatarService extends LifecycleService {
             int type=demo?(Build.VERSION.SDK_INT>=34?ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE:0):ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
             startForeground(11,notification(notificationBody()),type);
         }catch(Exception e){status="เริ่มบริการกล้องไม่ได้";stopSelf();return START_NOT_STICKY;}
+        String requestedToken=intent.getStringExtra("overlay_voice_token");overlayVoiceToken=demo?"":(requestedToken!=null&&requestedToken.matches("[0-9a-f-]{36}")?requestedToken:java.util.UUID.randomUUID().toString());
         running=true;diagSample=0;DiagnosticLog.get(this).event(DiagnosticLog.Event.OVERLAY_START,DiagnosticLog.Outcome.START);rendererRetries=0;activeModel=getSharedPreferences("avatar",MODE_PRIVATE).getString("model",ModelLibrary.MESH);latestPose=null;
         main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();lastFrame=0;lastRenderCap=-1;lastRenderCount=-1;lastRenderSample=0;renderFps=-1;metricsBusy=false;actualFps=0;inferenceMs=0;heatLimited=false;readAdaptiveSettings();
         percent=intent.getIntExtra("size",30);corner=intent.getIntExtra("corner",0);locked=intent.getBooleanExtra("locked",false);
@@ -184,7 +187,7 @@ public class AvatarService extends LifecycleService {
             Intent permission=Build.VERSION.SDK_INT>=33?intent.getParcelableExtra("projectionData",Intent.class):intent.getParcelableExtra("projectionData");
             if(permission==null)throw new IllegalStateException("ไม่มีสิทธิ์จับภาพ");
             interval=StreamGeometry.clamp(intent.getIntExtra("interval",45),33,67);lipGain=LipTracking.clamp(intent.getFloatExtra("lipGain",2f),.5f,4f);headGain=getSharedPreferences("avatar",MODE_PRIVATE).getInt("head",100)/100f;eyeGain=getSharedPreferences("avatar",MODE_PRIVATE).getInt("eye",100)/100f;calibrationEpoch++;calibrationRequest=0;calibrationStatus="";readAdaptiveSettings();latestPose=null;
-            stream=new StreamOutput(this,cfg,sc.x,sc.y,getResources().getDisplayMetrics().densityDpi,intent.getIntExtra("streamCorner",0),intent.getIntExtra("streamSize",20),frame,key,intent.getIntExtra("streamX",-1),intent.getIntExtra("streamY",-1),streamMic,intent.getIntExtra("streamMicGain",100),intent.getBooleanExtra("streamNoise",true),voicePack,intent.getIntExtra("streamVoicePitch",12),out,new StreamOutput.Listener(){
+            stream=new StreamOutput(this,cfg,sc.x,sc.y,getResources().getDisplayMetrics().densityDpi,intent.getIntExtra("streamCorner",0),intent.getIntExtra("streamSize",20),frame,key,intent.getIntExtra("streamX",-1),intent.getIntExtra("streamY",-1),streamMic,intent.getIntExtra("streamMicGain",100),intent.getBooleanExtra("streamNoise",true),voicePack,intent.getIntExtra("streamVoicePitch",0),out,new StreamOutput.Listener(){
                 @Override public void prepared(Presentation display){
                     if(dead||!running)return;
                     try{
@@ -314,7 +317,7 @@ public class AvatarService extends LifecycleService {
         refreshBounds(false);
     }
     private void pose(float[] p){
-        if(dead)return;latestPose=p.clone();pendingPose=latestPose;flushPose();
+        if(dead)return;latestPose=p.clone();if(!streamMode&&BackgroundVoiceService.linkedTo(overlayVoiceToken)){latestPose[5]=BackgroundVoiceService.playedMouth();if(latestPose.length>12){latestPose[11]=0;latestPose[12]=0;}mouthOutput=latestPose[5];}pendingPose=latestPose;flushPose();
     }
     private void flushPose(){
         if(dead||hidden||!ready||web==null||jsBusy||pendingPose==null)return;
@@ -383,7 +386,7 @@ public class AvatarService extends LifecycleService {
         main.removeCallbacks(watchdog);main.removeCallbacks(demoLoop);main.removeCallbacks(monitor);stopCamera();removeOverlay();updateNotification();
         if(stream!=null)stream.close();else{streamFinalizing=false;stopSelf();}
     }
-    private void fail(int token,String message){if(dead||token!=generation)return;DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_ERROR,DiagnosticLog.Outcome.ERROR);if(streamMode)streamStatus="ผิดพลาด: "+message;Toast.makeText(this,message,Toast.LENGTH_LONG).show();status=message;if(streamMode&&stream!=null){finishStream();return;}main.removeCallbacks(watchdog);main.removeCallbacks(demoLoop);main.removeCallbacks(monitor);stopCamera();removeOverlay();stopSelf();}
+    private void fail(int token,String message){if(dead||token!=generation)return;overlayVoiceToken="";DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_ERROR,DiagnosticLog.Outcome.ERROR);if(streamMode)streamStatus="ผิดพลาด: "+message;Toast.makeText(this,message,Toast.LENGTH_LONG).show();status=message;if(streamMode&&stream!=null){finishStream();return;}main.removeCallbacks(watchdog);main.removeCallbacks(demoLoop);main.removeCallbacks(monitor);stopCamera();removeOverlay();stopSelf();}
     private void stopCamera(){
         generation++;cameraBound=false;trackingHeld=false;main.removeCallbacks(deliver);synchronized(deliveryLock){deliveryPose=null;deliveryPosted=false;}
         if(analysis!=null){analysis.clearAnalyzer();analysis=null;}if(provider!=null){provider.unbindAll();provider=null;}
@@ -391,5 +394,5 @@ public class AvatarService extends LifecycleService {
         if(old!=null||oldUpper!=null)executor.execute(()->{try{if(old!=null)old.close();}finally{if(oldUpper!=null)oldUpper.close();}});
     }
     private void removeOverlay(){geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}RendererHost.release(old);}}
-    @Override public void onDestroy(){telemetryWeb=null;DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_STOP,DiagnosticLog.Outcome.OK);dead=true;running=false;if(streamMode){streamActive=false;if(stream!=null){streamFinalizing=true;stream.close();stream=null;}}faceSession=false;overlayHidden=false;overlayLocked=false;calibrationStatus="";latestPose=null;activeModel="";if(status.startsWith("กำลังจับใบหน้า")||status.equals("กำลังเปิดกล้อง")||status.startsWith("ไม่พบ")||status.equals("โหมดจำลอง"))status="หยุดแล้ว";main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();executor.shutdown();if(power!=null&&thermalListener!=null)try{power.removeThermalStatusListener(thermalListener);}catch(Exception ignored){}actualFps=0;mouthOutput=0;inferenceMs=0;renderFps=-1;renderCap=0;heatLimited=false;removeOverlay();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+    @Override public void onDestroy(){telemetryWeb=null;DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_STOP,DiagnosticLog.Outcome.OK);dead=true;overlayVoiceToken="";running=false;if(streamMode){streamActive=false;if(stream!=null){streamFinalizing=true;stream.close();stream=null;}}faceSession=false;overlayHidden=false;overlayLocked=false;calibrationStatus="";latestPose=null;activeModel="";if(status.startsWith("กำลังจับใบหน้า")||status.equals("กำลังเปิดกล้อง")||status.startsWith("ไม่พบ")||status.equals("โหมดจำลอง"))status="หยุดแล้ว";main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();executor.shutdown();if(power!=null&&thermalListener!=null)try{power.removeThermalStatusListener(thermalListener);}catch(Exception ignored){}actualFps=0;mouthOutput=0;inferenceMs=0;renderFps=-1;renderCap=0;heatLimited=false;removeOverlay();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private StudioInspector inspector;private ModelLibraryView catalog;private String libraryQuery="";private int libraryFilter,librarySort;private LinearLayout root, content, nav, shell;private ScrollView railScroll,pageScroll;private FrameLayout pageHost;private LinearLayout previewTools;private boolean fixedStudio;private TextView hubBadge,studioTask;private boolean wideRail,railCollapsed;private Button railToggle;
     private TextView state, modelTitle, permissions, streamInfo;private Button streamToggle;private static final int CAPTURE_REQUEST=61, EXPORT_STREAM=62;
-    private Button start, stop, test, calibration, lockControl, hideControl, discordOpen, voiceStart, voiceStop, startBoth, stopBoth;
+    private Button start, stop, test, calibration, lockControl, hideControl, discordOpen, voiceStart, voiceStop, startBoth;
     private TextView gamingVoiceStatus;
     private Spinner gamingVoicePack;
     private WebView preview;private boolean studioWithOverlay=false,previewReleased=false;private LinearLayout previewHost;private TextView previewStatus;private long previewStarted;
@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
         setContentView(root);root.requestApplyInsets();showTab(tab);
     }
     private void showTab(int index){
-        closeExpressionGallery();pendingExpression=-1;tab=Math.max(0,Math.min(index,3));if(inspector!=null){inspector.close();inspector=null;}if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();expressionButtons.clear();previewHost=null;previewTools=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;streamToggle=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;stopBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
+        closeExpressionGallery();pendingExpression=-1;tab=Math.max(0,Math.min(index,3));if(inspector!=null){inspector.close();inspector=null;}if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();expressionButtons.clear();previewHost=null;previewTools=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;streamToggle=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
         fixedStudio=wideRail&&tab==0&&!prefs.getBoolean("studioStream",false);
         if(fixedStudio&&content.getParent()!=pageHost){pageScroll.removeView(content);pageHost.removeView(pageScroll);pageHost.addView(content,new FrameLayout.LayoutParams(-1,-1));}
         else if(!fixedStudio&&content.getParent()!=pageScroll){pageHost.removeView(content);pageScroll.addView(content,new ScrollView.LayoutParams(-1,-2));pageHost.addView(pageScroll,new FrameLayout.LayoutParams(-1,-1));}
@@ -176,18 +176,18 @@ public class MainActivity extends Activity {
         action(detail,"ติดขอบล่างจอ",false,()->sendControl("DOCK_BOTTOM"));
         action(detail,"คืนตำแหน่งตัวละคร",false,()->sendControl("RESET_POSITION"));
         action(detail,"ทดลองหน้าต่างลอย (ไม่เปิดกล้อง)",false,()->startAvatar(true));
-        gamingVoiceCard(advanced(controls,"เสียง AI และการใช้งานร่วมกัน"));
+        gamingVoiceCard(controls);
         LinearLayout setup=advanced(controls,"สิทธิ์และความเป็นส่วนตัว");permissions=text("",13,MUTED,false);add(setup,permissions,8);
         action(setup,"อนุญาตหน้าต่างลอย",false,this::overlayPermission);action(setup,"อนุญาตกล้อง",false,()->requestPermissions(new String[]{Manifest.permission.CAMERA},11));
         if(Build.VERSION.SDK_INT>=33)action(setup,"อนุญาตการแจ้งเตือน",false,()->requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},12));
-        add(setup,text("ภาพจากกล้องประมวลผลบนเครื่อง ไม่บันทึกวิดีโอและไม่ใช้ไมโครโฟน",13,MUTED,false),0);
+        add(setup,text("กล้องประมวลผลบนเครื่อง · เปิดไมค์เฉพาะเมื่อเริ่มเสียง AI หรือบันทึกเสียงโดยผู้ใช้",13,MUTED,false),0);
         LinearLayout guide=advanced(controls,"คู่มือ Discord · แชร์หน้าจอ");
         add(guide,text("1. เริ่มตัวละครและกล้องใน Studio\n2. จัดตำแหน่งแล้วล็อกตัวละครเพื่อให้สัมผัสเกมได้\n3. เปิด Discord ปิดกล้องของ Discord แล้วเลือกแชร์ทั้งหน้าจอ\n4. เปิดเกม และให้ผู้รับยืนยันว่าเห็นตัวละคร",14,MUTED,false),10);
         discordOpen=button("เปิด Discord",true,this::openDiscord);add(guide,discordOpen,8);
         add(guide,text("เสียงปกติใช้ไมค์ Discord · เมื่อทดลองเสียง AI ให้ปิดไมค์ Discord และให้ผู้รับยืนยันเสียงจากการแชร์หน้าจอ · ยังไม่ใช่ไมโครโฟนเสมือน",13,MUTED,false),0);
     }
     private void gamingVoiceCard(LinearLayout host){
-        LinearLayout panel=card(host);add(panel,text("เสียง AI · ทดลอง",17,INK,true),6);
+        LinearLayout panel=card(host);add(panel,text("เสียง AI ของตัวละคร",17,INK,true),6);
         gamingVoiceStatus=text(BackgroundVoiceService.status,13,MUTED,false);add(panel,gamingVoiceStatus,8);
         java.io.File[] packs=StreamVoice.list(getFilesDir());
         String[] names=new String[packs.length+1];names[0]="ไม่เลือกโมเดลเสียง";
@@ -205,15 +205,15 @@ public class MainActivity extends Activity {
         });
         add(panel,gamingVoicePack,8);
         LinearLayout voiceOptions=advanced(panel,"ปรับเสียงและประสิทธิภาพ");
-        slider(voiceOptions,"Pitch สำหรับครั้งถัดไป","streamVoicePitch",-12,12,12,-12," semitones");
+        slider(voiceOptions,"Pitch สำหรับครั้งถัดไป","streamVoicePitch",-12,12,0,-12," semitones");
         selector(voiceOptions,"โปรไฟล์ AI สำหรับครั้งถัดไป","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · 3 threads","เร็ว · 4 threads"},1,false);
-        add(panel,text("ทดลอง 60 วินาทีหลังเปิดไมค์ · ต้องใช้หูฟังสาย/USB · ขณะเปิดเสียง AI เบื้องหลัง จำกัด Render 30 FPS, จับหน้าไม่เกินประมาณ 15 FPS และพักไหล่/มือชั่วคราว · ไม่เปลี่ยนค่าที่บันทึกไว้",13,MUTED,false),8);
-        voiceStart=button("เริ่มเสียง AI",true,()->startGamingVoice(false));add(panel,voiceStart,8);
-        voiceStop=button("หยุดเสียง AI",false,this::stopGamingVoice);add(panel,voiceStop,8);
+        add(panel,text("พูดผ่านไมค์และฟังเสียง AI ทางหูฟังสาย/USB · ทดลอง 60 วินาทีหลังเปิดไมค์ · ปากอิงระดับเสียงที่เล่น ไม่ใช่การซิงก์หน่วยเสียง",13,MUTED,false),8);
         startBoth=button("เริ่มตัวละคร + เสียง AI",true,()->startGamingVoice(true));add(panel,startBoth,8);
-        stopBoth=button("หยุดตัวละครและเสียง AI",false,()->{stopGamingVoice();if(AvatarService.running&&!AvatarService.streamActive&&!AvatarService.streamFinalizing)stopService(new Intent(this,AvatarService.class));updateStatus();});add(panel,stopBoth,8);
+        voiceStop=button("หยุดเฉพาะเสียง AI",false,this::stopGamingVoice);add(panel,voiceStop,8);
         action(panel,"จัดการโมเดลเสียง / Benchmark",false,this::openVoiceStudio);
-        add(panel,text("การแชร์เสียงต้องยืนยันกับผู้รับ Discord เอง ไม่มีการเปิดแชร์หน้าจออัตโนมัติ",13,MUTED,false),0);
+        LinearLayout standalone=advanced(panel,"ทดลองเฉพาะเสียง");
+        voiceStart=button("เริ่มเสียง AI อย่างเดียว",false,()->startGamingVoice(false));add(standalone,voiceStart,8);
+        add(panel,text("ใช้เสียงในหูฟังเป็นค่าเริ่มต้น · แชร์เสียงเป็นตัวเลือกที่ต้องยืนยัน · ยังไม่ใช่ไมโครโฟนเสมือน Discord",13,MUTED,false),0);
     }
     private boolean voicePackSelected(){
         try{StreamVoice.resolve(getFilesDir(),prefs.getString("streamVoicePack",""));return true;}catch(Exception e){return false;}
@@ -226,6 +226,7 @@ public class MainActivity extends Activity {
         android.app.NotificationManager nm=getSystemService(android.app.NotificationManager.class);
         if(nm==null||!nm.areNotificationsEnabled()){toast("เปิดการแจ้งเตือนเพื่อหยุดเสียงได้");return false;}
         if(LiveVoiceEngine.wiredHeadset(this)==null){toast("ต่อหูฟังสายหรือ USB ก่อน");return false;}
+        if(withAvatar&&AvatarService.running&&(!AvatarService.faceSession||AvatarService.overlayHidden||AvatarService.overlayVoiceToken.isEmpty())){toast("เปิดตัวละครและกล้องก่อนใช้เสียงร่วมกัน");return false;}
         if(withAvatar&&!AvatarService.running){
             if(!previewReady){toast("รอโมเดลตัวละครพร้อม");return false;}
             if(!Settings.canDrawOverlays(this)){overlayPermission();return false;}
@@ -235,21 +236,27 @@ public class MainActivity extends Activity {
     }
     private void startGamingVoice(boolean withAvatar){
         if(!gamingVoiceReady(withAvatar))return;
-        new AlertDialog.Builder(this).setTitle("ทดลองเสียง AI เบื้องหลัง")
-            .setMessage("จะเปิดไมโครโฟนและอนุญาตให้แอปที่ได้รับสิทธิ์จับเสียง AI ได้ แม้สลับไปเล่นเกม · จำกัด 60 วินาทีหลังเปิดไมค์ · หยุดได้จากการแจ้งเตือน · ยังไม่รับประกันว่า Discord จะรับเสียง")
-            .setNegativeButton("ยกเลิก",null).setPositiveButton("เริ่ม",(d,w)->{
-                if(!gamingVoiceReady(withAvatar))return;
-                Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START")
-                    .putExtra("pack",prefs.getString("streamVoicePack",""))
-                    .putExtra("pitch",Math.max(-12,Math.min(12,prefs.getInt("streamVoicePitch",12))))
-                    .putExtra("profile",VoiceMath.profile(prefs.getInt("voiceComputeProfile",1)));
-                BackgroundVoiceService.busy=true;
-                BackgroundVoiceService.status="กำลังขอเริ่มเสียง AI";
-                try{startForegroundService(i);}
-                catch(Exception e){BackgroundVoiceService.busy=false;BackgroundVoiceService.status="เริ่มไม่ได้: "+e.getMessage();toast("เริ่มเสียง AI ไม่ได้");updateStatus();return;}
-                if(withAvatar&&!AvatarService.running)startAvatar(false);
-                updateStatus();
-            }).show();
+        new AlertDialog.Builder(this).setTitle(withAvatar?"ตัวละคร + เสียง AI (ทดลอง)":"ทดลองเสียง AI เบื้องหลัง")
+            .setMessage("เปิดไมค์เพื่อแปลงเสียงในเครื่องและฟังทางหูฟัง · จำกัด 60 วินาทีหลังเปิดไมค์ · หยุดได้จาก Studio หรือแถบแจ้งเตือน"+(withAvatar?" · เสียงจะหยุดเมื่อปิดตัวละคร":"")+"\n\nเลือกอนุญาตแชร์เสียงเฉพาะเมื่อจะทดสอบ Screen Share · ไม่ใช่ไมโครโฟนเสมือน")
+            .setNegativeButton("ยกเลิก",null)
+            .setNeutralButton("เริ่มและอนุญาตแชร์เสียง",(d,w)->launchGamingVoice(withAvatar,true))
+            .setPositiveButton("เริ่มฟังในหูฟัง",(d,w)->launchGamingVoice(withAvatar,false)).show();
+    }
+    private void launchGamingVoice(boolean withAvatar,boolean share){
+        if(!gamingVoiceReady(withAvatar))return;
+        boolean newAvatar=withAvatar&&!AvatarService.running;
+        String token=withAvatar?(newAvatar?java.util.UUID.randomUUID().toString():AvatarService.overlayVoiceToken):"";
+        if(newAvatar&&!startAvatar(false,token))return;
+        Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START")
+            .putExtra("pack",prefs.getString("streamVoicePack",""))
+            .putExtra("pitch",Math.max(-12,Math.min(12,prefs.getInt("streamVoicePitch",0))))
+            .putExtra("profile",VoiceMath.profile(prefs.getInt("voiceComputeProfile",1)))
+            .putExtra("avatar_token",token).putExtra("share_capture",share);
+        BackgroundVoiceService.busy=true;
+        BackgroundVoiceService.status="กำลังเตรียมเสียง AI";
+        try{startForegroundService(i);}
+        catch(Exception e){BackgroundVoiceService.busy=false;BackgroundVoiceService.status="เริ่มไม่ได้: "+e.getMessage();if(newAvatar)stopService(new Intent(this,AvatarService.class));toast("เริ่มเสียง AI ไม่ได้");}
+        updateStatus();
     }
     private void stopGamingVoice(){
         if(!BackgroundVoiceService.busy)return;
@@ -486,7 +493,7 @@ public class MainActivity extends Activity {
         selector(sound,"การประมวลผล AI","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · สูงสุด 3 threads","เร็ว · สูงสุด 4 threads"},1,false);
         selector(sound,"ระยะเวลาสูงสุดเมื่อใช้เสียง AI","streamVoiceDuration",new String[]{"30 วินาที · แนะนำ","1 นาที · ทดลอง","2 นาที · ทดลอง"},0,false);
         add(sound,text("คลิปยาวขึ้นใช้เวลาแปลงเสียงและพื้นที่เพิ่ม · ยังไม่ใช่การแปลงเสียงสด",13,MUTED,false),8);
-        slider(sound,"Pitch เสียง AI","streamVoicePitch",-12,12,12,-12," semitones");
+        slider(sound,"Pitch เสียง AI","streamVoicePitch",-12,12,0,-12," semitones");
         action(sound,"จัดการและทดสอบโมเดลเสียง",false,this::openVoiceStudio);
         slider(sound,"ระดับเสียงไมค์ (เมื่อเปิดไมค์)","streamMicGain",0,200,100,0,"%");toggle(sound,"ลดเสียงรบกวน (หากเครื่องรองรับ)","streamNoise",true);
         add(sound,text("เสียง AI จะแปลงหลังหยุดบันทึกเท่านั้น · หากแปลงล้มเหลวจะเก็บวิดีโอไม่มีเสียง ไม่ใช้เสียงจริงแทน · ไม่บันทึกเสียงภายในเกม",13,MUTED,false),8);
@@ -587,13 +594,14 @@ public class MainActivity extends Activity {
     private void cameraPermission(){if(Build.VERSION.SDK_INT>=33)requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.POST_NOTIFICATIONS},10);else requestPermissions(new String[]{Manifest.permission.CAMERA},10);}
     private boolean cameraAllowed(){return checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED;}
     private boolean notificationsAllowed(){return Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED;}
-    private void startAvatar(boolean demo){
-        if(AvatarService.streamActive||AvatarService.streamFinalizing){toast("หยุด Stream ก่อน");return;}
-        if(!AvatarService.running&&!previewReady){toast("โมเดลยังไม่พร้อม · ตรวจสอบตัวอย่างก่อน");return;}
-        if(!Settings.canDrawOverlays(this)){toast("อนุญาตหน้าต่างลอยก่อน");overlayPermission();return;}
-        if(!demo&&!cameraAllowed()){cameraPermission();toast("อนุญาตแล้วกดเริ่มอีกครั้ง");return;}
-        String model=selectedModel();prefs.edit().putString("model",model).apply();Intent i=new Intent(this,AvatarService.class);i.putExtra("demo",demo);i.putExtra("lipGain",prefs.getInt("lipSensitivity",200)/100f);i.putExtra("interval",new int[]{100,67,45,33,22,16}[Math.max(0,Math.min(5,prefs.getInt("trackingQualityRC9",3)))]);i.putExtra("size",prefs.getInt("size",30));i.putExtra("corner",prefs.getInt("corner",0));i.putExtra("locked",prefs.getBoolean("locked",false));
-        try{startForegroundService(i);toast("ส่งคำสั่งเริ่มตัวละครแล้ว");}catch(Exception e){toast("เริ่มไม่ได้ · ตรวจสอบสิทธิ์");}updateStatus();
+    private void startAvatar(boolean demo){if(BackgroundVoiceService.linked()){toast("หยุดเสียง AI ที่ผูกกับตัวละครก่อนเริ่มใหม่");return;}startAvatar(demo,java.util.UUID.randomUUID().toString());}
+    private boolean startAvatar(boolean demo,String voiceToken){
+        if(AvatarService.streamActive||AvatarService.streamFinalizing){toast("หยุด Stream ก่อน");return false;}
+        if(!AvatarService.running&&!previewReady){toast("โมเดลยังไม่พร้อม · ตรวจสอบตัวอย่างก่อน");return false;}
+        if(!Settings.canDrawOverlays(this)){toast("อนุญาตหน้าต่างลอยก่อน");overlayPermission();return false;}
+        if(!demo&&!cameraAllowed()){cameraPermission();toast("อนุญาตแล้วกดเริ่มอีกครั้ง");return false;}
+        String model=selectedModel();prefs.edit().putString("model",model).apply();Intent i=new Intent(this,AvatarService.class);i.putExtra("demo",demo);i.putExtra("overlay_voice_token",voiceToken);i.putExtra("lipGain",prefs.getInt("lipSensitivity",200)/100f);i.putExtra("interval",new int[]{100,67,45,33,22,16}[Math.max(0,Math.min(5,prefs.getInt("trackingQualityRC9",3)))]);i.putExtra("size",prefs.getInt("size",30));i.putExtra("corner",prefs.getInt("corner",0));i.putExtra("locked",prefs.getBoolean("locked",false));
+        try{startForegroundService(i);toast("ส่งคำสั่งเริ่มตัวละครแล้ว");updateStatus();return true;}catch(Exception e){toast("เริ่มไม่ได้ · ตรวจสอบสิทธิ์");updateStatus();return false;}
     }
     private static void updateText(TextView view,String value){if(!value.contentEquals(view.getText()))view.setText(value);}
     private void updateStatus(){
@@ -606,7 +614,7 @@ public class MainActivity extends Activity {
         if(tab==0&&previewHost!=null&&expressionGallery==null&&studioWithOverlay!=AvatarService.running){refreshPreview();}
         if(state!=null){String statusValue=AvatarService.status+(AvatarService.calibrationStatus.isEmpty()?"":"\n"+AvatarService.calibrationStatus)+(AvatarService.overlayHidden?(AvatarService.faceSession?"\nซ่อนตัวละคร · กล้องยังเปิด แต่พักการวิเคราะห์":"\nซ่อนตัวละคร · โหมดไม่ใช้กล้อง"):"")+(AvatarService.running&&AvatarService.actualFps>0?String.format(Locale.US,"\nTracking %.1f FPS · %.0f ms/เฟรม%s",AvatarService.actualFps,AvatarService.inferenceMs,AvatarService.heatLimited?" · จำกัดความร้อน":""):"")+(AvatarService.running&&!selectedModel().equals(AvatarService.activeModel)?"\nโมเดลที่เลือกเปลี่ยนแล้ว · กดเริ่มใหม่":"");if(AvatarService.running)statusValue+=("\n"+(AvatarService.renderFps<0?"Render: ยังไม่มีค่าที่วัดได้":String.format(Locale.US,"Render: %.1f updates/s",AvatarService.renderFps))+" · เพดาน "+AvatarService.renderCap+" FPS\nRAM กระบวนการหลัก "+AvatarService.appPssMb+" MB · Thermal "+AvatarService.thermalState+"\n"+(AvatarService.overlayHidden?"ซ่อน · พักการวิเคราะห์":"Renderer หลัก 1 ชุด"));updateText(state,statusValue);state.setTextColor(AvatarService.running?PURPLE:MUTED);}
         if(permissions!=null)updateText(permissions,"หน้าต่างลอย: "+(Settings.canDrawOverlays(this)?"อนุญาต":"ยังไม่อนุญาต")+"  ·  กล้อง: "+(cameraAllowed()?"อนุญาต":"ยังไม่อนุญาต")+"\nแจ้งเตือน: "+(notificationsAllowed()?"อนุญาต":"ยังไม่อนุญาต"));
-        if(start!=null){start.setEnabled(expressionGallery==null&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(AvatarService.running||previewReady));updateText(start,AvatarService.running?"หยุดตัวละคร / ปิดกล้อง":"เริ่มตัวละครลอย + กล้อง");}
+        if(start!=null){start.setEnabled(expressionGallery==null&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(AvatarService.running||previewReady));updateText(start,AvatarService.running?(BackgroundVoiceService.linked()?"หยุดตัวละคร + เสียง AI":"หยุดตัวละคร / ปิดกล้อง"):"เริ่มตัวละครลอย + กล้อง");}
         if(stop!=null)stop.setEnabled(AvatarService.running&&!AvatarService.streamActive&&!AvatarService.streamFinalizing);
         if(discordOpen!=null)discordOpen.setEnabled(discordReady());
         boolean voiceBusy=BackgroundVoiceService.busy, recording=AvatarService.streamActive||AvatarService.streamFinalizing;
@@ -614,8 +622,7 @@ public class MainActivity extends Activity {
         if(gamingVoicePack!=null)gamingVoicePack.setEnabled(!voiceBusy&&!recording);
         if(voiceStart!=null)voiceStart.setEnabled(!voiceBusy&&!recording&&!fileBusy&&voicePackSelected());
         if(voiceStop!=null)voiceStop.setEnabled(voiceBusy);
-        if(startBoth!=null)startBoth.setEnabled(!voiceBusy&&!recording&&!fileBusy&&voicePackSelected()&&(previewReady||AvatarService.running));
-        if(stopBoth!=null)stopBoth.setEnabled(!recording&&(voiceBusy||AvatarService.running));
+        if(startBoth!=null){startBoth.setEnabled(!voiceBusy&&!recording&&!fileBusy&&voicePackSelected()&&(AvatarService.running?AvatarService.faceSession&&!AvatarService.overlayHidden:previewReady));updateText(startBoth,AvatarService.running?"เปิดเสียง AI ให้ตัวละคร":"เริ่มตัวละคร + เสียง AI");}
         if(test!=null)test.setEnabled(!AvatarService.running&&previewReady);for(Button b:expressionButtons)b.setEnabled(!AvatarService.running&&previewReady);
         if(calibration!=null)calibration.setEnabled(AvatarService.running&&AvatarService.faceSession);
         if(lockControl!=null){lockControl.setEnabled(AvatarService.running);updateText(lockControl,AvatarService.overlayLocked?"ปลดล็อกตัวละคร":"ล็อกตัวละคร");}
@@ -630,7 +637,7 @@ public class MainActivity extends Activity {
         if(req==66){showTab(1);return;}if(req==67){return;}
         if(req==63||req==65){if(tab==0)showTab(0);return;}
         if(req==64){boolean published=false;if(result==RESULT_OK&&data!=null){String id=data.getStringExtra("model");if(id!=null&&ModelLibrary.ids(this).contains(id)){prefs.edit().putString("model",id).apply();published=true;}}showTab(published?1:tab);return;}
-        if(req==CAPTURE_REQUEST){if(BackgroundVoiceService.busy){toast("หยุดเสียง AI เบื้องหลังก่อนบันทึก");return;}if(result==RESULT_OK&&data!=null&&!AvatarService.running&&!AvatarService.streamFinalizing){Intent i=new Intent(this,AvatarService.class).setAction("START_STREAM").putExtra("projectionData",data).putExtra("projectionResult",result).putExtra("model",selectedModel()).putExtra("demo",prefs.getBoolean("streamDemo",false)).putExtra("streamCorner",prefs.getInt("streamCorner",0)).putExtra("streamSize",prefs.getInt("streamSize",20)).putExtra("streamQuality",prefs.getInt("streamQuality",0)).putExtra("streamAspect",prefs.getInt("streamAspect",0)).putExtra("streamFrame",prefs.getInt("streamFrame",1)).putExtra("streamKey",prefs.getInt("streamKey",0)).putExtra("streamX",prefs.getInt("streamX",-1)).putExtra("streamY",prefs.getInt("streamY",-1)).putExtra("streamAudioMode",prefs.getInt("streamAudioMode",0)).putExtra("streamVoicePack",prefs.getInt("streamAudioMode",0)==2?prefs.getString("streamVoicePack",""):"").putExtra("streamVoicePitch",prefs.getInt("streamVoicePitch",12)).putExtra("streamMicGain",prefs.getInt("streamMicGain",100)).putExtra("streamNoise",prefs.getBoolean("streamNoise",true)).putExtra("lipGain",prefs.getInt("lipSensitivity",200)/100f).putExtra("interval",new int[]{67,45,33}[StreamGeometry.clamp(prefs.getInt("streamTracking",1),0,2)]);try{startForegroundService(i);}catch(Exception e){toast("เริ่ม Stream ไม่ได้: "+e.getMessage());}}return;}
+        if(req==CAPTURE_REQUEST){if(BackgroundVoiceService.busy){toast("หยุดเสียง AI เบื้องหลังก่อนบันทึก");return;}if(result==RESULT_OK&&data!=null&&!AvatarService.running&&!AvatarService.streamFinalizing){Intent i=new Intent(this,AvatarService.class).setAction("START_STREAM").putExtra("projectionData",data).putExtra("projectionResult",result).putExtra("model",selectedModel()).putExtra("demo",prefs.getBoolean("streamDemo",false)).putExtra("streamCorner",prefs.getInt("streamCorner",0)).putExtra("streamSize",prefs.getInt("streamSize",20)).putExtra("streamQuality",prefs.getInt("streamQuality",0)).putExtra("streamAspect",prefs.getInt("streamAspect",0)).putExtra("streamFrame",prefs.getInt("streamFrame",1)).putExtra("streamKey",prefs.getInt("streamKey",0)).putExtra("streamX",prefs.getInt("streamX",-1)).putExtra("streamY",prefs.getInt("streamY",-1)).putExtra("streamAudioMode",prefs.getInt("streamAudioMode",0)).putExtra("streamVoicePack",prefs.getInt("streamAudioMode",0)==2?prefs.getString("streamVoicePack",""):"").putExtra("streamVoicePitch",prefs.getInt("streamVoicePitch",0)).putExtra("streamMicGain",prefs.getInt("streamMicGain",100)).putExtra("streamNoise",prefs.getBoolean("streamNoise",true)).putExtra("lipGain",prefs.getInt("lipSensitivity",200)/100f).putExtra("interval",new int[]{67,45,33}[StreamGeometry.clamp(prefs.getInt("streamTracking",1),0,2)]);try{startForegroundService(i);}catch(Exception e){toast("เริ่ม Stream ไม่ได้: "+e.getMessage());}}return;}
         if(req==EXPORT_STREAM){if(result==RESULT_OK&&data!=null&&data.getData()!=null){java.io.File src=lastStream();Uri dest=data.getData();if(src!=null)files.execute(()->{String message="ส่งออก MP4 สำเร็จ";try(java.io.InputStream in=new java.io.FileInputStream(src);java.io.OutputStream out=getContentResolver().openOutputStream(dest,"w")){if(out==null)throw new java.io.IOException();byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}catch(Exception e){message="ส่งออกไม่สำเร็จ";}final String resultText=message;runOnUiThread(()->{if(!closed)toast(resultText);});});}return;}
         if(result!=RESULT_OK||data==null||data.getData()==null||(req!=41&&req!=42&&req!=43&&req!=44&&req!=47)||fileBusy)return;Uri uri=data.getData();String exporting=selectedModel();fileBusy=true;toast("กำลังอ่านไฟล์");
         final String declaration=pendingRights;pendingRights="";

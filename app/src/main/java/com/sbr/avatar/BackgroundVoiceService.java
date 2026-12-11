@@ -10,6 +10,14 @@ import java.io.File;
 /** Explicit user-started short microphone experiment; never restarts automatically. */
 public final class BackgroundVoiceService extends Service{
  static volatile boolean busy=false;
+ private static volatile String linkedToken="";
+ private static volatile float mouth=0;
+ private static volatile long mouthAt=0;
+ static boolean linked(){return busy&&!linkedToken.isEmpty();}
+ static boolean linkedTo(String token){return linked()&&linkedToken.equals(token);}
+ static float playedMouth(){return SystemClock.elapsedRealtime()-mouthAt<=200?mouth:0;}
+ private static void clearLink(){linkedToken="";mouth=0;mouthAt=0;}
+ private static void meter(float value){mouth=value;mouthAt=SystemClock.elapsedRealtime();}
  static volatile String status="ยังไม่ได้เริ่มเสียงเบื้องหลัง";
  private static final String CHANNEL="sbr_background_voice";
  private static final int NOTIFICATION=23;
@@ -22,7 +30,7 @@ public final class BackgroundVoiceService extends Service{
  private Notification notification(String text){
   PendingIntent stop=PendingIntent.getService(this,23,new Intent(this,BackgroundVoiceService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
   PendingIntent open=PendingIntent.getActivity(this,24,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
-  return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("SBR · ทดลองเสียง AI เบื้องหลัง").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุดเสียง AI",stop).build()).build();
+  return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("SBR · เสียง AI (ทดลอง)").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุดเสียง AI",stop).build()).build();
  }
  private void report(String text){
   status=text;
@@ -30,7 +38,7 @@ public final class BackgroundVoiceService extends Service{
  }
  private void stopSession(){
   if(session!=null){session.cancelled=true;report("กำลังหยุด · รอ AI คืนทรัพยากร");}
-  else{busy=false;stopSelf();}
+  else{clearLink();busy=false;stopSelf();}
  }
  @Override public int onStartCommand(Intent intent,int flags,int startId){
   if(intent==null||"STOP".equals(intent.getAction())){stopSession();return START_NOT_STICKY;}
@@ -49,17 +57,36 @@ public final class BackgroundVoiceService extends Service{
    File pack=StreamVoice.resolve(getFilesDir(),intent.getStringExtra("pack"));
    AudioDeviceInfo route=LiveVoiceEngine.wiredHeadset(this);
    if(route==null)throw new IllegalStateException("ต่อหูฟังสายหรือ USB ก่อน");
-   LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing,this::report,()->main.post(this::complete));
-   session=engine.new LiveSession(pack,Math.max(-12,Math.min(12,intent.getIntExtra("pitch",0))),VoiceMath.profile(intent.getIntExtra("profile",0)),route,true);
-   worker=new Thread(session::run,"SBR-BackgroundVoice");worker.start();
-   report("กำลังโหลดโมเดลเสียง · ทดลอง 60 วินาทีหลังเปิดไมค์");
-  }catch(Exception|LinkageError e){status="เริ่มเสียงเบื้องหลังไม่ได้: "+e.getMessage();session=null;busy=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
+   String token=intent.getStringExtra("avatar_token");final String link=token==null?"":token;
+   if(!link.isEmpty()&&!link.matches("[0-9a-f-]{36}"))throw new IllegalArgumentException("เซสชันตัวละครไม่ถูกต้อง");
+   clearLink();linkedToken=link;
+   boolean share=intent.getBooleanExtra("share_capture",false);
+   LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(link.isEmpty()||StudioVoiceLink.matches(link,AvatarService.overlayVoiceToken,AvatarService.running,AvatarService.faceSession)),this::report,()->main.post(this::complete),link.isEmpty()?value->{}:BackgroundVoiceService::meter);
+   session=engine.new LiveSession(pack,Math.max(-12,Math.min(12,intent.getIntExtra("pitch",0))),VoiceMath.profile(intent.getIntExtra("profile",0)),route,share);
+   LiveVoiceEngine.LiveSession local=session;
+   worker=new Thread(()->{
+    boolean ran=false;
+    try{
+     if(!link.isEmpty()){
+      report("รอกล้องและตัวละครพร้อม · ยังไม่เปิดไมค์");
+      long deadline=SystemClock.elapsedRealtime()+30000;
+      while(!destroyed&&!local.cancelled&&!AvatarService.linkedVoiceReady(link)&&SystemClock.elapsedRealtime()<deadline)Thread.sleep(100);
+      if(destroyed||local.cancelled)return;
+      if(!AvatarService.linkedVoiceReady(link)){report("ตัวละครหรือกล้องไม่พร้อม · ยังไม่ได้เปิดไมค์");return;}
+     }
+     report("กำลังโหลดโมเดลเสียง · ทดลอง 60 วินาทีหลังเปิดไมค์");
+     ran=true;local.run();
+    }catch(InterruptedException e){Thread.currentThread().interrupt();report("หยุดการเตรียมเสียง AI");}
+    finally{if(!ran)main.post(this::complete);}
+   },"SBR-BackgroundVoice");
+   worker.start();
+  }catch(Exception|LinkageError e){status="เริ่มเสียงเบื้องหลังไม่ได้: "+e.getMessage();session=null;clearLink();busy=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
   return START_NOT_STICKY;
  }
  private void complete(){
-  session=null;worker=null;busy=false;
+  session=null;worker=null;clearLink();busy=false;
   if(!destroyed){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
  }
  @Override public void onTaskRemoved(Intent rootIntent){stopSession();super.onTaskRemoved(rootIntent);}
- @Override public void onDestroy(){destroyed=true;if(session!=null)session.cancelled=true;else busy=false;stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){destroyed=true;clearLink();if(session!=null)session.cancelled=true;else busy=false;stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

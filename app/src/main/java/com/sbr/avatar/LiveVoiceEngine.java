@@ -14,7 +14,9 @@ final class LiveVoiceEngine {
  private final BooleanSupplier allowed;
  private final Consumer<String> status;
  private final Runnable finished;
- LiveVoiceEngine(Context context,BooleanSupplier allowed,Consumer<String> status,Runnable finished){this.context=context.getApplicationContext();this.allowed=allowed;this.status=status;this.finished=finished;}
+ private final Consumer<Float> mouth;
+ LiveVoiceEngine(Context context,BooleanSupplier allowed,Consumer<String> status,Runnable finished){this(context,allowed,status,finished,value->{});}
+ LiveVoiceEngine(Context context,BooleanSupplier allowed,Consumer<String> status,Runnable finished,Consumer<Float> mouth){this.context=context.getApplicationContext();this.allowed=allowed;this.status=status;this.finished=finished;this.mouth=mouth;}
  private void msg(String value){status.accept(value);}
  static boolean headset(AudioDeviceInfo d){
   if(d==null)return false;
@@ -44,6 +46,8 @@ final class LiveVoiceEngine {
   volatile boolean cancelled=false,routeReady=false;
   volatile String captureError="",playbackError="";
   volatile int played=0;
+  final LiveVoiceMeter meter=new LiveVoiceMeter();
+  void sampleMouth(AudioTrack track){mouth.accept(meter.level(Integer.toUnsignedLong(track.getPlaybackHeadPosition()),SystemClock.elapsedRealtime()));}
   LiveSession(File p,int s,int profile,AudioDeviceInfo d,boolean share){pack=p;semitones=s;this.profile=profile;device=d;shareCapture=share;}
   boolean active(){return !cancelled&&allowed.getAsBoolean();}
   void capture(){
@@ -86,7 +90,7 @@ final class LiveVoiceEngine {
     if(SystemClock.elapsedRealtime()>deadline)throw new IOException("เสียงออกติดขัด · หยุดเพื่อไม่ให้เสียงค้าง");
     int k=track.write(pcm,n,Math.min(960,length-n),AudioTrack.WRITE_NON_BLOCKING);
     if(k<0)throw new IOException("ส่งเสียงไม่ได้: "+k);
-    if(k==0){Thread.sleep(5);continue;}n+=k;
+    if(k==0){sampleMouth(track);Thread.sleep(5);continue;}meter.append(pcm,n,k);n+=k;sampleMouth(track);
    }return n==length;
   }
   void playback(){
@@ -98,7 +102,7 @@ final class LiveVoiceEngine {
     track=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).setAllowedCapturePolicy(shareCapture?AudioAttributes.ALLOW_CAPTURE_BY_ALL:AudioAttributes.ALLOW_CAPTURE_BY_NONE).build()).setAudioFormat(new AudioFormat.Builder().setSampleRate(OUT).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(min,OUT/5*2)).build();
     if(track.getState()!=AudioTrack.STATE_INITIALIZED||!track.setPreferredDevice(device))throw new IOException("เปิดเสียงออกหูฟังไม่ได้");
     track.setVolume(.35f);track.play();
-    track.write(new short[960],0,960,AudioTrack.WRITE_NON_BLOCKING);
+    short[] prime=new short[960];int primed=track.write(prime,0,prime.length,AudioTrack.WRITE_NON_BLOCKING);if(primed<0)throw new IOException("เปิดเสียงออกไม่ได้");meter.append(prime,0,primed);
     long routeDeadline=SystemClock.elapsedRealtime()+1000;
     while(active()&&!routed(track)&&SystemClock.elapsedRealtime()<routeDeadline)Thread.sleep(20);
     if(!active())return;
@@ -106,7 +110,7 @@ final class LiveVoiceEngine {
     while(active()){
      checkRoute(track);
      RenderedChunk chunk=rendered.poll(50,TimeUnit.MILLISECONDS);
-     if(chunk==null)continue;
+     if(chunk==null){sampleMouth(track);continue;}
      long age=SystemClock.elapsedRealtime()-chunk.at;
      if(age>2500){outputDropped.incrementAndGet();continue;}
      RvcPreview.Audio output=chunk.audio;
@@ -129,7 +133,7 @@ final class LiveVoiceEngine {
    }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
    catch(Exception|LinkageError e){playbackError="เสียงออก: "+e.getMessage();}
    finally{
-    cancelled=true;playbackReady.countDown();
+    cancelled=true;mouth.accept(0f);playbackReady.countDown();
     if(track!=null){try{track.pause();track.flush();track.stop();}catch(Exception ignored){}track.release();}
    }
   }
