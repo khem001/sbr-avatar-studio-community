@@ -298,21 +298,21 @@ public final class MeshEditorActivity extends Activity {
   busy=true;status.setText("กำลังวิเคราะห์ตำแหน่งและกลุ่ม Rig");
   worker.execute(()->{
    SmartRigPlanner.Plan plan=null;String error=null;
-   try{plan=SmartRigPlanner.plan(raw,locked,()->closed);}
+   try{plan=SmartRigPlanner.planAuthored(raw,locked,()->closed);}
    catch(OutOfMemoryError e){error="RAM ไม่พอ · ยังไม่เปลี่ยน Draft";}
    catch(Exception e){error=e.getMessage()==null?"สร้าง Rig ไม่สำเร็จ":e.getMessage();}
    final SmartRigPlanner.Plan result=plan;final String err=error;
    runOnUiThread(()->{
     if(closed||isFinishing())return;
     if(err!=null){busy=false;updateDraftStatus();msg(err);return;}
-    String report=String.format(Locale.US,"จุดอ้างอิงศีรษะ: %.1f, %.1f\\nชดเชยการเอียง: X %.2f / Y %.2f (ไม่หมุนซ้ำ)\\nชิ้นส่วนศีรษะ: %d\\nผม: %d ชิ้น / %d Physics Groups\\nเครื่องประดับที่ตามศีรษะ: %d\\nตา ปาก และการขยับเดิมยังทำงาน · ไม่สร้าง Keyform ใหม่\\nเป็นค่าเริ่มต้นจากกรอบเลเยอร์ ไม่ใช่การตรวจจุดใบหน้าด้วย AI\\nตรวจ Pose หลังใช้ก่อนบันทึกเวอร์ชันใหม่",result.pivotX,result.pivotY,result.tx,result.ty,result.headParts,result.hairParts,result.physicsGroups,result.accessories);
-    AlertDialog review=new AlertDialog.Builder(this).setTitle("ตรวจแผน Smart Auto Rig").setMessage(report).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้กับ Draft",(d,v)->{
+    String report=String.format(Locale.US,"Lite Rig · Mesh V15\nจุดหมุนศีรษะ: %.1f, %.1f\nระยะหัน/ก้มเงยเริ่มต้น: %.2f / %.2f\nชิ้นส่วนศีรษะ: %d\nผม: %d ชิ้น · ปิด Physics สำหรับทดสอบ\nเครื่องประดับที่ตามศีรษะ: %d\nแยก Head / Body, Keyform ตา ปาก คิ้ว และ Face XY\nเป็น Starter Rig ตามกรอบภาพ ไม่ใช่ Rig ที่ปรับด้วยมือเสร็จสมบูรณ์\nต้องตรวจ Pose จริงก่อนบันทึกเวอร์ชันใหม่",result.pivotX,result.pivotY,result.tx,result.ty,result.headParts,result.hairParts,result.accessories);
+    AlertDialog review=new AlertDialog.Builder(this).setTitle("ตรวจแผน Lite Rig · Authored V15").setMessage(report).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้กับ Draft",(d,v)->{
      if(closed||isFinishing())return;
      try{
       JSONArray list=result.model.getJSONArray("layers");ArrayList<JSONObject> next=new ArrayList<>();
       if(list.length()!=layers.size())throw new IOException("จำนวนเลเยอร์เปลี่ยน");
       for(int i=0;i<list.length();i++){JSONObject l=list.getJSONObject(i);if(!l.getString("id").equals(layers.get(i).getString("id")))throw new IOException("ลำดับเลเยอร์เปลี่ยน");next.add(l);}
-      JSONArray graph=result.model.getJSONArray("deformers");layers.clear();layers.addAll(next);deformers=graph;changed();
+      JSONArray graph=result.model.getJSONArray("deformers"),params=result.model.getJSONArray("parameters");layers.clear();layers.addAll(next);deformers=graph;customParameters=params;meshVersion=result.model.getInt("version");changed();
      }catch(Exception e){problem(e);}
     }).create();
     review.setOnDismissListener(d->{busy=false;if(!closed&&!isFinishing())rebuild();});review.show();
