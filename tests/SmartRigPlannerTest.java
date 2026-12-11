@@ -49,6 +49,23 @@ public final class SmartRigPlannerTest {
   reject(()->SmartRigPlanner.plan(incomplete.toString(),Collections.emptySet(),()->false));
   JSONObject physics=fixture();physics.getJSONArray("layers").getJSONObject(0).put("physics",new JSONObject().put("weight",1).put("stiffness",85).put("damping",9));
   reject(()->SmartRigPlanner.plan(physics.toString(),Collections.emptySet(),()->false));
+  SmartRigPlanner.Plan lite=SmartRigPlanner.planAuthored(before,Collections.emptySet(),()->false);
+  ok(lite.model.getInt("version")==15&&lite.model.getJSONArray("deformers").length()==4);
+  ok(lite.model.getJSONArray("parameters").length()==4&&lite.physicsGroups==0);
+  ok(lite.pivotX==130&&lite.pivotY==150);
+  JSONArray ll=lite.model.getJSONArray("layers");
+  for(int i=0;i<ll.length();i++){JSONObject l=ll.getJSONObject(i);ok(l.getBoolean("authoredMotion")&&!l.has("physics"));ok(l.getString("png").equals(old.getJSONObject(i).getString("png")));}
+  ok(ll.getJSONObject(3).getJSONObject("pairKeyform").getJSONArray("corners").length()==4);
+  ok(ll.getJSONObject(5).getString("mask").equals("eyeL"));
+  ok(ll.getJSONObject(5).getJSONArray("keyforms").length()==3);
+  ok(ll.getJSONObject(7).getJSONArray("keyforms").length()==2);
+  JSONObject round=new JSONObject(MeshPack.validate(lite.model.toString()));
+  ok(round.getJSONArray("layers").getJSONObject(0).getBoolean("authoredMotion"));
+  reject(()->SmartRigPlanner.planAuthored(before,Collections.singleton("face"),()->false));
+  reject(()->SmartRigPlanner.planAuthored(lite.model.toString(),Collections.emptySet(),()->false));
+  JSONObject noMask=fixture();noMask.getJSONArray("layers").getJSONObject(5).remove("mask");
+  reject(()->SmartRigPlanner.planAuthored(noMask.toString(),Collections.emptySet(),()->false));
+  System.out.println("Lite Rig: model-relative hierarchy, authored channels, pair corners, masks, preservation and safety checks passed");
   System.out.println("Smart Rig: anchors, grouping, neutral correction, source preservation and safety checks passed");
  }
 }
