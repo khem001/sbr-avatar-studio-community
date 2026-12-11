@@ -1,0 +1,120 @@
+"""Local-only See-through -> Iki service. No external upload, no secrets, no idle polling."""
+import argparse, base64, io, json, os, re, subprocess, sys, tempfile, threading
+from pathlib import Path
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from PIL import Image
+from psd_tools import PSDImage
+
+MAX_INPUT=24*1024*1024
+MAX_OUTPUT=64*1024*1024
+MAX_SIDE=2048
+MAX_PIXELS=32_000_000
+PIN="fc4440db7c076518e313f378e28b1504e9886a95"
+Image.MAX_IMAGE_PIXELS=16_000_000
+LOCK=threading.Lock()
+DIRECT={"face":"face","nose":"nose","mouth":"mouth","front hair":"hair_front","back hair":"hair_back","hairf":"hair_front","hairb":"hair_back","eyer":"eye_R","eyel":"eye_L","browr":"brow_R","browl":"brow_L"}
+SIDES={"eyewhite":"eye","irides":"iris","eyelash":"lash","eyebrow":"brow"}
+BODY={"body","skin","topwear","bottomwear","legwear","footwear","neckwear","handwear","handwear-l","handwear-r","arm","arms","leg","legs"}
+FACE={"neck","ears","earl","earr","ears-l","ears-r","beard"}
+HAIR={"headwear","earwear","earwear-l","earwear-r"}
+def role(name):
+    n=name.lower().strip().replace("_","-")
+    if n in DIRECT:return DIRECT[n]
+    if n in BODY:return "body"
+    if n in FACE:return "face"
+    if n in HAIR:return "hair_front"
+    if n=="eyewear":raise ValueError("Glasses/eyewear need custom rigging; cannot safely flatten over eyes")
+    m=re.fullmatch(r"(eyewhite|irides|eyelash|eyebrow)-([lr])",n)
+    if m:return SIDES[m[1]]+"_"+m[2].upper()
+    if n in SIDES or n=="eyes":raise ValueError("Unsplit eye layer: "+name)
+    raise ValueError("Unsupported semantic layer (not discarded): "+name)
+
+def prepare_layers(psd_path):
+    if psd_path.stat().st_size>MAX_OUTPUT:raise ValueError("PSD exceeds budget")
+    psd=PSDImage.open(psd_path)
+    w,h=psd.size
+    if not(0<w<=MAX_SIDE and 0<h<=MAX_SIDE):raise ValueError("PSD dimensions exceed budget")
+    layers=list(psd)
+    if not layers or len(layers)>32 or len(layers)*w*h>MAX_PIXELS:raise ValueError("PSD pixel budget exceeded")
+    grouped={}
+    warnings=[]
+    # psd-tools iterates bottom-to-top. Preserve ordering inside each grouped role.
+    for layer in layers:
+        if not layer.visible:continue
+        if layer.is_group():raise ValueError("Unexpected PSD group")
+        name=layer.name
+        if name.lower().strip() in {"background","bg"}:
+            warnings.append("Background excluded from avatar.");continue
+        r=role(name)
+        image=layer.topil()
+        if image is None:raise ValueError("Missing PSD pixels: "+name)
+        image=image.convert("RGBA")
+        if image.width*image.height>MAX_PIXELS or layer.opacity!=255:raise ValueError("Unsupported layer size/opacity")
+        if image.getchannel("A").getbbox() is None:continue
+        canvas=grouped.setdefault(r,Image.new("RGBA",(w,h)))
+        canvas.alpha_composite(image,(layer.left,layer.top))
+        if name.lower().strip() in BODY|FACE|HAIR and name.lower().strip()!=r:
+            warnings.append(name+" grouped into "+r+" (not independently rigged)")
+    missing={"face","eye_L","eye_R","mouth"}-grouped.keys()
+    if missing:raise ValueError("Missing required roles: "+", ".join(sorted(missing)))
+    # Verify actual screen-side geometry, not suffix guesses.
+    left=grouped["eye_L"].getchannel("A").getbbox()
+    right=grouped["eye_R"].getchannel("A").getbbox()
+    if not left or not right or left[0]+left[2]<=right[0]+right[2]:raise ValueError("Eye positions are reversed or ambiguous")
+    result=[]; total=0
+    for name,img in grouped.items():
+        buf=io.BytesIO();img.save(buf,format="PNG");payload=buf.getvalue();total+=len(payload)
+        if len(payload)>MAX_INPUT or total>MAX_OUTPUT:raise ValueError("Layer output exceeds budget")
+        result.append({"name":name+".png","png":base64.b64encode(payload).decode("ascii")})
+    return {"layers":result,"warnings":warnings+["Portrait starter rig: grouped clothing/accessories are not individually articulated."]}
+
+def decompose(data,repo,python):
+    with tempfile.TemporaryDirectory(prefix="sbr-avatar-") as folder:
+        root=Path(folder); src=root/"input.png";out=root/"output"
+        with Image.open(io.BytesIO(data)) as im:
+            if im.format not in {"PNG","JPEG"} or not(0<im.width<=4096 and 0<im.height<=4096):raise ValueError("Unsupported image dimensions or format")
+            if getattr(im,"is_animated",False):raise ValueError("Animated image not supported")
+            im.convert("RGBA").save(src)
+        cmd=[python,str(repo/"inference/scripts/inference_psd.py"),"--srcp",str(src),"--save_dir",str(out),"--save_to_psd","--tblr_split","--resolution","1024","--group_offload"]
+        with (root/"inference.log").open("wb") as log:
+            proc=subprocess.run(cmd,cwd=repo,stdout=log,stderr=subprocess.STDOUT,timeout=900,check=False)
+        if proc.returncode:raise RuntimeError("See-through inference failed: check GPU, dependencies and model installation")
+        files=[p for p in out.rglob("*.psd") if not p.name.endswith("_depth.psd")]
+        if len(files)!=1:raise ValueError("Expected one decomposed PSD")
+        return prepare_layers(files[0])
+
+def serve(args):
+    repo=Path(args.seethrough).resolve()
+    actual=subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip()
+    if actual!=PIN:raise SystemExit("See-through revision mismatch; checkout "+PIN)
+    dist=Path(__file__).resolve().parent/"dist"
+    if not (dist/"index.html").is_file():raise SystemExit("Run npm install and npm run build first")
+    origin="http://127.0.0.1:"+str(args.port)
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self,*a,**kw):super().__init__(*a,directory=str(dist),**kw)
+        def list_directory(self,path):self.send_error(404);return None
+        def reply(self,status,body):
+            raw=json.dumps(body).encode()
+            self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(raw)));self.send_header("Cache-Control","no-store");self.end_headers();self.wfile.write(raw)
+        def do_POST(self):
+            if self.path!="/api/decompose" or self.headers.get("Host")!="127.0.0.1:"+str(args.port) or self.headers.get("Origin")!=origin:
+                self.reply(403,{"error":"Only same-origin local requests are allowed"});return
+            if self.headers.get("Content-Type") not in {"image/png","image/jpeg"} or self.headers.get("Transfer-Encoding"):
+                self.reply(415,{"error":"PNG/JPEG only"});return
+            try:n=int(self.headers.get("Content-Length","0"))
+            except ValueError:n=0
+            if not 0<n<=MAX_INPUT:self.reply(413,{"error":"Image exceeds input budget"});return
+            if not LOCK.acquire(blocking=False):self.reply(409,{"error":"GPU already processing an image"});return
+            try:
+                self.connection.settimeout(60)
+                data=self.rfile.read(n)
+                if len(data)!=n:raise ValueError("Incomplete image")
+                self.reply(200,decompose(data,repo,args.python))
+            except (ValueError,RuntimeError,subprocess.TimeoutExpired,OSError) as e:
+                self.reply(422,{"error":str(e)[:300] if isinstance(e,(ValueError,RuntimeError)) else "Local inference or transfer failed"})
+            finally:LOCK.release()
+    print("Local Creator: "+origin,flush=True)
+    ThreadingHTTPServer(("127.0.0.1",args.port),Handler).serve_forever()
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser();p.add_argument("--seethrough",required=True);p.add_argument("--python",default=sys.executable);p.add_argument("--port",type=int,default=8765);serve(p.parse_args())

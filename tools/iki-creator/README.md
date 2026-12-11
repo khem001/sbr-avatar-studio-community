@@ -1,18 +1,28 @@
-# SBR Iki Creator proof (not an Android release)
+# SBR Image-to-VTuber — local GPU Creator
 
-Isolated browser integration from RC4 community commit 2608cf00. No change to native APK, Hub, FCM, production transfers, model library, or original artwork. No sample artwork is redistributed. No API calls or automatic uploads.
+This branch adds an actual single-image path to the isolated Iki Creator. It is not an Android APK or a verified production release.
 
-## Run
-Node 22: `npm install`, `npm test`, `npm run dev`, then open localhost. Dependencies are exact direct versions from upstream source 8c27475ce235d71b89983daaef537e9bbd74ac64; npm availability and transitive lockfile have not yet been verified. Do not ship this proof as an Android asset until a reproducible lockfile, license review and WebView test exist.
+## Install on a compatible NVIDIA GPU computer
+Use Node 22 and a Python environment compatible with See-through. Follow upstream setup and model/license requirements:
+https://github.com/shitagaki-lab/see-through/tree/fc4440db7c076518e313f378e28b1504e9886a95
+Check out that exact revision. Download/install weights yourself after reviewing their terms. No weights are bundled; no cloud provider or API subscription is configured. See-through requires significant GPU memory and disk space.
 
-1. Import a trusted local .iki model with embedded PNG textures (e.g. Bob, obtained separately from upstream).
-2. Move the pose sliders. Check texture upload, eyes, mouth, turns, and reload.
-3. Import aligned named transparent PNGs (face.png, eye_L.png, eye_R.png, mouth.png etc.) and click create rig. Role validation and alpha measurement use upstream Iki. Export and reopen the generated .iki.
-4. Single flat image decomposition is intentionally NOT faked. The next stage is a verified provider that returns aligned semantically separated and inpainted layers; a flat image is not accepted as a rig-ready layer set.
-5. Next gate: verify on desktop; then package locally for an isolated Android WebView, map actual SBR tracking signals, validate fold/pose metrics and model persistence. No APK build or release is authorized by this change.
+From tools/iki-creator:
+```sh
+npm install
+npm test
+npm run build
+python -m pip install Pillow psd-tools
+python -m unittest server_test
+python server.py --seethrough /absolute/path/to/see-through --python /absolute/path/to/its/python
+```
+Open http://127.0.0.1:8765. Choose a plain-background, front-facing bust PNG/JPEG, click Create, and wait for semantic separation, inpainting, PSD-to-aligned-layer normalization, Iki mesh/rig/physics generation, sampled fold inspection and WebGL texture validation. Export the .iki only after inspection. Original image is never overwritten. The server accepts only same-origin loopback POST requests, one active inference at a time, and uses temporary files. No idle polling.
+
+## Limits
+- Actual GPU inference, npm package resolution, browser render and Android WebView remain unverified in this environment. Exact direct package versions are declared; lockfile not yet verified. Do not distribute APK or claim full E2E success.
+- The adapter targets frontal busts and upstream V3 PSD labels. It rejects unsplit eyes, missing roles, glasses and unknown semantic parts. Clothing/accessories may be grouped (reported explicitly). A sampled structural check is not a visual quality guarantee. No auto-repair or full-body articulation promised.
+- This local GPU host is a separate process; it is not installed on the tablet. Android/Hub tracking and model library integration remain gated by real rendering and device tests. No existing app or Site/FCM code is changed.
+- Manual .iki preview and aligned PNG import remain available.
 
 ## Rights
-The two DOM helper modules under upstream/ are copied verbatim from Iki at 8c27475ce235d71b89983daaef537e9bbd74ac64 (MIT, license included). Package versions: editor 0.41.0, engine 0.15.0, format 0.15.0. Inspect resolved third-party notices before distribution. No model weights or upstream character images bundled.
-
-## Current scope
-Manual slider preview, real layer-to-Iki API call and export path, pre-decode PNG limits. Not full-image reconstruction, automated quality repair, tracking, native integration, or release. The browser renderer still needs verification with trusted fixtures.
+Iki copied DOM helpers: upstream MIT license under upstream/LICENSE (commit 8c27475ce235d71b89983daaef537e9bbd74ac64). See-through is invoked externally at pinned source revision; verify model weights and dependency terms separately. No character art included.
