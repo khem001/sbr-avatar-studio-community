@@ -40,7 +40,20 @@ jobs:
           test "$(git -C upstream rev-parse HEAD)" = 7e2ce5c4800010bbc7604968bd29b802534fac05
           curl --fail --location --retry 2 --max-time 240 --max-filesize 250000000 -o source.zip 'https://huggingface.co/ayurukaaa/RVC_MODEL/resolve/4f0597391c2af5c4e2ae7f2952f9a812e9ae9dcc/20230525_v2%E7%89%88_CommonVoice%E3%83%99%E3%83%BC%E3%82%B9RVC%E3%83%A2%E3%83%87%E3%83%AB_%E3%82%AF%E3%83%BC%E3%83%AB%E7%B3%BB_.zip'
           echo '74ef99fae18caaa4e42b9f727b97266ad62ee7da9d438d141ca65dcdfbb8d276  source.zip' | sha256sum -c -
-          python "$GITHUB_WORKSPACE/tools/voice-pack/prepare.py" extract source.zip '20230525_v2版_CommonVoiceベースRVCモデル「クール系」/CommonVoice02a8V2.pth' source.pth --sha256 58358e9d0c2b6201e154313f2b4ce9f23b026db152b2c705c6e1d871678e4014
+          # ZIP legacy filename encoding can vary; select the unique ASCII checkpoint basename.
+          # The exact archive SHA and extracted checkpoint SHA remain mandatory.
+          PYTHONPATH="$GITHUB_WORKSPACE/tools/voice-pack" python - <<'PY'
+          from pathlib import Path
+          import zipfile
+          from prepare import extract
+          archive = Path("source.zip")
+          with zipfile.ZipFile(archive) as z:
+              matches = [i.filename for i in z.infolist()
+                         if not i.is_dir() and i.filename.rsplit("/", 1)[-1] == "CommonVoice02a8V2.pth"]
+          if len(matches) != 1:
+              raise ValueError("Expected exactly one CommonVoice02a8V2.pth member")
+          extract(archive, matches[0], Path("source.pth"), "58358e9d0c2b6201e154313f2b4ce9f23b026db152b2c705c6e1d871678e4014")
+          PY
       - name: Export actual RVC checkpoint and test dynamic CPU inference
         run: |
           cd "$RUNNER_TEMP"
