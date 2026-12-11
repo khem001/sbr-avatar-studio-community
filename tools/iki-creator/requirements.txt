@@ -1,0 +1,4 @@
+# Match pinned See-through upstream requirements (fc4440db).
+Pillow==12.1.1
+psd-tools[composite]==1.14.2
+numpy==2.2.6

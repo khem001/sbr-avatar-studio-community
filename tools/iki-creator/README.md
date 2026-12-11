@@ -12,7 +12,7 @@ From tools/iki-creator:
 npm install
 npm test
 npm run build
-python -m pip install Pillow psd-tools
+python -m pip install -r requirements.txt
 python -m unittest server_test
 python server.py --seethrough /absolute/path/to/see-through --python /absolute/path/to/its/python
 ```
