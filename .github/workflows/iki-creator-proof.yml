@@ -1,0 +1,40 @@
+name: Iki Creator proof checks
+on:
+  push:
+    branches: [feature/iki-creator-proof]
+    paths:
+      - 'tools/iki-creator/**'
+      - '.github/workflows/iki-creator-proof.yml'
+permissions:
+  contents: read
+concurrency:
+  group: iki-creator-proof-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    if: github.repository_id == '1485858317' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tools/iki-creator
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify PNG memory limits
+        run: npm test
+      - name: Resolve and build Iki browser integration
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Verify PSD role mapping and aligned PNG conversion
+        run: |
+          python -m pip install 'Pillow==11.3.0' 'psd-tools==1.10.9'
+          python -m unittest -v server_test
