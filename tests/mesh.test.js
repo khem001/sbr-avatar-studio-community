@@ -325,3 +325,27 @@ assert.throws(()=>m.textureLayout([hdLayer],true,2048,true));
 assert.throws(()=>m.textureLayout([hdLayer,hdLayer],true,4096,true));
 assert.throws(()=>m.textureLayout([{png:tinyPng}],true,4096,true));
 console.log("Creator preview profile bounds passed");
+
+ 
+// Authored Motion is explicit and does not double-apply legacy procedural motion.
+{
+ const geo=m.grid(4),pose=m.pose([23,-17,20,1,1,.85,.7,.8,.4,.7,-.4,.2,.3]);
+ for(const kind of ["face","body","neck","mouth","eyeL","irisL","hairBack","hairFront","accessory"]){
+  const l={id:"test",kind,x:30,y:40,w:40,h:60,grid:4,authoredMotion:true};
+  const rest=m.deform(l,geo.uv,m.pose([]),0,new Float32Array(geo.uv.length));
+  assert.deepEqual(m.deform(l,geo.uv,pose,14,new Float32Array(geo.uv.length)),rest);
+  assert.equal(m.geometryInputs(l).indices.length,0);
+ }
+ const l={id:"test",kind:"face",x:30,y:40,w:40,h:60,grid:4,authoredMotion:true};
+ assert.notDeepEqual(m.deform({...l,authoredMotion:undefined},geo.uv,pose,0,new Float32Array(geo.uv.length)),m.deform(l,geo.uv,pose,0,new Float32Array(geo.uv.length)));
+ const zero=Array(geo.uv.length).fill(0),shift=zero.map((_,i)=>i%2?0:4);
+ const keyed={...l,keyforms:[{param:"yaw",keys:[{at:0,offsets:zero},{at:1,offsets:shift}]}]};
+ assert.equal(m.deform(keyed,geo.uv,m.pose([15]),0,new Float32Array(geo.uv.length))[0],32);
+ assert.equal(m.physicsJobs([{kind:"hairFront",authoredMotion:true}]).members,0);
+ assert.equal(m.physicsJobs([{kind:"hairFront"}]).members,1);
+ assert.equal(m.physicsJobs([{kind:"hairFront",authoredMotion:true,physics:{weight:1,stiffness:85,damping:9}}]).members,1);
+ assert.equal(m.geometryBudget({version:15,layers:[l]},true).layers,1);
+ assert.throws(()=>m.geometryBudget({version:14,layers:[l]},true),/authored motion/);
+ assert.throws(()=>m.geometryBudget({version:15,layers:[{...l,authoredMotion:"true"}]},true),/authored motion/);
+ console.log("V15 authored motion isolation, neutral pose, legacy parity and explicit physics passed");
+}
