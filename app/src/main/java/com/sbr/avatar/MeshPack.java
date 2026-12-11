@@ -38,6 +38,7 @@ final class MeshPack {
     String hash=a.getString("texture_sha256");if(!MeshRevision.validHash(hash))throw new IOException("Invalid texture reference");
     references.accept(hash);clean.put("texture_sha256",hash);
    }
+   if(a.has("authoredMotion")){if(version<15||!Boolean.TRUE.equals(a.get("authoredMotion")))throw new IOException("Authored motion requires V15 and true");clean.put("authoredMotion",true);}
    if(a.has("reverseMask")||a.has("blend")){if(version<9)throw new IOException("Advanced mask/blend requires V9");if(a.has("reverseMask")){Object v=a.get("reverseMask");if(!(v instanceof Boolean)||!a.has("mask"))throw new IOException("Reverse mask requires a mask source");if((Boolean)v)clean.put("reverseMask",true);}if(a.has("blend")){Object v=a.get("blend");if("multiply".equals(v)){if(version<11||++multiplyCount>4)throw new IOException("Multiply requires V11 and max 4 layers");clean.put("blend","multiply");}else if("add".equals(v))clean.put("blend","add");else if(!"normal".equals(v))throw new IOException("Unsupported blend mode");}}
    if(version>=2){
     String id=a.getString("id");if(!id.matches("[A-Za-z][A-Za-z0-9_-]{0,39}")||ids.contains(id))throw new IOException("ID ชิ้นส่วนซ้ำหรือไม่ถูกต้อง");clean.put("id",id);
