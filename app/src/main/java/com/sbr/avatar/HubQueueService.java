@@ -73,6 +73,7 @@ public final class HubQueueService extends Service {
   connectivity=null;
  }
  private volatile boolean stopped=false;
+ private boolean timedOut=false;
  private HubCredentials credentials;
  private final HubPreviewContract.Cache previewCache=new HubPreviewContract.Cache();
  private HubReplayCache replay;
@@ -92,13 +93,13 @@ public final class HubQueueService extends Service {
   return new Notification.Builder(this,"avatar-connect").setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("SBR Connect").setContentText(status).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุด Connect",stop).build()).build();
  }
  @Override public int onStartCommand(Intent intent,int flags,int id){
-  if(intent==null||"STOP".equals(intent.getAction())){end("Connect ปิดอยู่");return START_NOT_STICKY;}
+  if(intent==null||"STOP".equals(intent.getAction())){new HubCredentials(this).setTimedOut(false);HubReconnectNotice.clear(this);end("Connect ปิดอยู่");return START_NOT_STICKY;}
   if(!HubBootstrap.enabled()){end("Connect ยังไม่ได้ตั้งค่า");return START_NOT_STICKY;}
   if(running||stopped)return START_NOT_STICKY;
   credentials=new HubCredentials(this);replay=new HubReplayCache(new File(getNoBackupFilesDir(),"hub-mutation-receipts-v1"));status="กำลังตรวจสิทธิ์และ Hub";delivery=HubWakePolicy.Delivery.CHECKING;receivedFcm=false;
   try{startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}catch(Exception e){end("เริ่ม Connect ไม่สำเร็จ");return START_NOT_STICKY;}
   if(!credentials.readGranted()){end("ยังไม่ได้อนุญาตสิทธิ์อ่าน");return START_NOT_STICKY;}
-  visibleJournal=journal;clearRevision();running=true;active=this;diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.START);observeNetwork();wake();return START_NOT_STICKY;
+  credentials.setTimedOut(false);HubReconnectNotice.clear(this);visibleJournal=journal;clearRevision();running=true;active=this;diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.START);observeNetwork();wake();return START_NOT_STICKY;
  }
  private void diag(DiagnosticLog.Event event,DiagnosticLog.Outcome outcome){DiagnosticLog.get(this).event(event,outcome);}
  private boolean permitted(){return !stopped&&credentials!=null&&credentials.readGranted();}
@@ -297,6 +298,7 @@ public final class HubQueueService extends Service {
   }
  }
  private void end(String message){stopped=true;delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
- @Override public void onTimeout(int startId,int fgsType){diag(DiagnosticLog.Event.HUB_FGS_TIMEOUT,DiagnosticLog.Outcome.ERROR);end("Connect ถึงขีดจำกัดเวลาของ Android");}
- @Override public void onDestroy(){diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.CANCELLED);stopped=true;stopObservingNetwork();delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onTimeout(int startId,int fgsType){timedOut=true;new HubCredentials(this).setTimedOut(true);diag(DiagnosticLog.Event.HUB_FGS_TIMEOUT,DiagnosticLog.Outcome.ERROR);end("Connect ถูกพักโดย Android · เปิดใหม่ด้วยสิทธิ์เดิม");HubReconnectNotice.show(this);}
+
+ @Override public void onDestroy(){if(!timedOut){new HubCredentials(this).setTimedOut(false);HubReconnectNotice.clear(this);}diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.CANCELLED);stopped=true;stopObservingNetwork();delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

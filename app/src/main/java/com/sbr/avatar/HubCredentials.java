@@ -17,6 +17,8 @@ final class HubCredentials {
  HubCredentials(Context c){prefs=c.getSharedPreferences("avatar_hub_v1",Context.MODE_PRIVATE);if(prefs.contains("fallback_polling"))prefs.edit().remove("fallback_polling").apply();}
  boolean exists(){return prefs.contains("sealed");}
  boolean readGranted(){return exists()&&prefs.getBoolean("local_read_granted",false);}
+ boolean timedOut(){return readGranted()&&prefs.getBoolean("connect_fgs_timeout",false);}
+ void setTimedOut(boolean value){prefs.edit().putBoolean("connect_fgs_timeout",value).apply();}
  boolean creatorGranted(){return readGranted()&&prefs.getBoolean("creator_granted",false);}
  synchronized void grantCreator(boolean value)throws IOException{if(value&&!readGranted())throw new IOException("Read permission required");SharedPreferences.Editor edit=prefs.edit().putBoolean("creator_granted",value);if(!value)edit.remove("publish_rights");if(!edit.commit())throw new IOException("Creator grant failed");}
  String diagnosticsGrant(){return readGranted()?prefs.getString("diagnostics_grant",""):"";}
@@ -28,7 +30,7 @@ final class HubCredentials {
  boolean publishGranted(){return creatorGranted()&&!prefs.getString("publish_rights","").isEmpty();}
  String publishRights()throws IOException{if(!publishGranted())throw new IOException("Publication permission required");return HubPublishPolicy.rights(prefs.getString("publish_rights",""));}
  synchronized void grantPublish(String declaration)throws IOException{SharedPreferences.Editor edit=prefs.edit();if(declaration==null)edit.remove("publish_rights");else{if(!creatorGranted())throw new IOException("Creator permission required");edit.putString("publish_rights",HubPublishPolicy.rights(declaration));}if(!edit.commit())throw new IOException("Publication grant failed");}
- synchronized void grantRead(boolean value)throws IOException{if(value&&!exists())throw new IOException("Pair first");SharedPreferences.Editor edit=prefs.edit().putBoolean("local_read_granted",value);if(!value)edit.remove("creator_granted").remove("publish_rights").remove("diagnostics_grant");if(!edit.commit())throw new IOException("Grant save failed");}
+ synchronized void grantRead(boolean value)throws IOException{if(value&&!exists())throw new IOException("Pair first");SharedPreferences.Editor edit=prefs.edit().putBoolean("local_read_granted",value);if(!value)edit.remove("creator_granted").remove("publish_rights").remove("diagnostics_grant").remove("connect_fgs_timeout");if(!edit.commit())throw new IOException("Grant save failed");}
  private static KeyStore store()throws Exception{KeyStore s=KeyStore.getInstance("AndroidKeyStore");s.load(null);return s;}
  private static SecretKey key(boolean create)throws Exception{
   KeyStore s=store();if(!s.containsAlias(ALIAS)){
@@ -46,7 +48,7 @@ final class HubCredentials {
  synchronized void save(JSONObject c)throws Exception{
   validate(c);Cipher enc=Cipher.getInstance("AES/GCM/NoPadding");enc.init(Cipher.ENCRYPT_MODE,key(true));enc.updateAAD(aad());
   String sealed=HubBootstrap.encode(enc.getIV())+"."+HubBootstrap.encode(enc.doFinal(c.toString().getBytes(StandardCharsets.UTF_8)));
-  if(!prefs.edit().putString("sealed",sealed).remove("local_read_granted").remove("creator_granted").remove("publish_rights").remove("diagnostics_grant").commit())throw new IOException("Credential save failed");
+  if(!prefs.edit().putString("sealed",sealed).remove("connect_fgs_timeout").remove("local_read_granted").remove("creator_granted").remove("publish_rights").remove("diagnostics_grant").commit())throw new IOException("Credential save failed");
  }
  synchronized JSONObject read()throws Exception{
   String raw=prefs.getString("sealed","");String[] parts=raw.split("\\.",-1);if(parts.length!=2)throw new IOException("No valid saved pairing");
@@ -55,7 +57,7 @@ final class HubCredentials {
   JSONObject c=new JSONObject(new String(dec.doFinal(HubBootstrap.decode(parts[1],8192)),StandardCharsets.UTF_8));validate(c);return c;
  }
  synchronized void forget()throws Exception{
-  if(!prefs.edit().remove("sealed").remove("local_read_granted").remove("creator_granted").remove("publish_rights").remove("diagnostics_grant").commit())throw new IOException("Could not clear local pairing");
+  if(!prefs.edit().remove("sealed").remove("connect_fgs_timeout").remove("local_read_granted").remove("creator_granted").remove("publish_rights").remove("diagnostics_grant").commit())throw new IOException("Could not clear local pairing");
   KeyStore s=store();if(s.containsAlias(ALIAS))s.deleteEntry(ALIAS);
  }
 }
