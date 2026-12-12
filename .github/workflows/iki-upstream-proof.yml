@@ -4,6 +4,8 @@ on:
     branches: [feature/iki-creator-proof]
     paths:
       - 'tools/iki-upstream/**'
+      - 'tools/iki-creator/**'
+      - 'tools/public_source.py'
       - '.github/workflows/iki-upstream-proof.yml'
   workflow_dispatch:
 permissions:
