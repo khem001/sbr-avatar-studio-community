@@ -17,3 +17,8 @@ local.properties
 *.pem
 *.key
 secrets/
+
+# Disposable upstream checkout and generated Iki bundles
+/upstream-iki/
+/tools/iki-upstream/dist-android/
+/tools/iki-creator/dist-runtime/
