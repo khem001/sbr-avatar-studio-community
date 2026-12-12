@@ -162,7 +162,7 @@ export class RefineMeshTriangle implements EditCommand{
 // authored offset, still interpolate exactly. Never delete arbitrary vertices.
 export class CoarsenMeshPoint implements EditCommand{
  readonly label="Remove redundant interior mesh point";
- private before?:MeshState;private after?:MeshState;private baseBefore?:number[];private baseAfter?:number[];
+ private before?:MeshState;private baseBefore?:number[];
  constructor(private partId:string,private point:number){}
  apply(doc:EditorDocument){
   const p=doc.findPart(this.partId),m=doc.getModel(),mesh=p.mesh,n=this.point;
@@ -188,7 +188,7 @@ export class CoarsenMeshPoint implements EditCommand{
   const base=doc.captureBaseMeshUvs(p.id);doc.restoreBaseMeshUvs(p.id,base);if(!base)throw Error("Base UV history unavailable");
   const baseAfter=remove(base);
   proveSubdivision(m,p,after,before,[a,b,c],n);
-  this.before=before;this.after=after;this.baseBefore=base.slice();this.baseAfter=baseAfter;
+  this.before=before;this.baseBefore=base.slice();
   installMesh(p,structuredClone(after));doc.restoreBaseMeshUvs(p.id,baseAfter.slice());
  }
  invert(doc:EditorDocument){
