@@ -62,7 +62,7 @@ function addSupplementalSway(model:IkiModel,part:IkiPart){
   const parameter="SbrSway_"+part.id;
   const extent=Math.min(.08,part.height*.07/part.width);
   const mesh=part.mesh;
-  part.warps=[{parameter,keyforms:[-1,0,1].map(value=>({value,offsets:mesh.vertices.map((v,i)=>i%2===0?value*extent*Math.pow(.5-mesh.vertices[i+1],2):0)}))}];
+  part.warps=[{parameter,keyforms:[-1,0,1].map(value=>({value,offsets:mesh.vertices.map((_,i)=>i%2===0?value*extent*Math.pow(.5-mesh.vertices[i+1],2):0)}))}];
   model.parameters.push({id:parameter,name:"Sway "+part.id,min:-1,max:1,default:0});
   const body=kind[1]==="body",driver=body?P.BodyAngleZ:P.AngleZ;
   if(!model.parameters.some(p=>p.id===driver))throw Error("Supplemental sway driver missing");
