@@ -138,7 +138,16 @@ try{
  // Use a free affine test part to prove reversible local refinement with authored keyforms.
  const fixture=structuredClone(actualDescriptor);
  const testPart={id:"refine_fixture",width:32,height:32,color:[1,1,1,1],order:100,transform:{x:0,y:0},mesh:{vertices:[-.5,-.5,.5,-.5,0,.5],uvs:[0,1,1,1,.5,0],indices:[0,1,2]},warps:[{parameter:fixture.model.parameters[0].id,keyforms:[{value:fixture.model.parameters[0].min,offsets:[0,0,.01,0,0,.01]},{value:fixture.model.parameters[0].max,offsets:[0,0,-.01,0,0,-.01]}]}]};
- fixture.model.parts.push(testPart);saved=Buffer.from(JSON.stringify(fixture));
+ fixture.model.parts.push(testPart);
+ const param=fixture.model.parameters[0];
+ const affineGrid={id:"refine_affine_grid",kind:"warp",grid:{cols:1,rows:1,points:[-32,32,32,32,-32,-32,32,-32]},warps:[{parameter:param.id,keyforms:[{value:param.min,offsets:[0,0,0,0,0,0,0,0]},{value:param.max,offsets:[2,1,2,1,2,1,2,1]}]}]};
+ const nonlinearGrid=structuredClone(affineGrid);nonlinearGrid.id="refine_nonlinear_grid";nonlinearGrid.warps[0].keyforms[1].offsets=[0,0,16,0,0,0,0,0];
+ fixture.model.deformers.push(affineGrid,nonlinearGrid);
+ const mask={...structuredClone(testPart),id:"refine_mask",order:101,deformer:affineGrid.id};
+ const masked={...structuredClone(testPart),id:"refine_masked",order:102,clip:{masks:[mask.id]}};
+ const nonlinear={...structuredClone(testPart),id:"refine_nonlinear",order:103,deformer:nonlinearGrid.id};
+ fixture.model.parts.push(mask,masked,nonlinear);
+ saved=Buffer.from(JSON.stringify(fixture));
  await page.goto(origin+"/index.html?host=android&storage=split");
  await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
  assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
@@ -159,7 +168,7 @@ try{
  assert.equal(rp.mesh.vertices.length,8);
  assert.equal(rp.warps[0].keyforms[0].offsets.length,8);
  assert.ok(Math.abs(rp.warps[0].keyforms[0].offsets[6]-.01/3)<1e-12);
- assert.deepEqual(refinedModel.parts.filter(p=>p.id!=="refine_fixture"),actualDescriptor.model.parts);
+ assert.deepEqual(refinedModel.parts.filter(p=>!p.id.startsWith("refine_")),actualDescriptor.model.parts);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
  const collapseState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
  const collapse=point=>page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:collapseState.session,revision:collapseState.revision,edit:{type:"mesh.coarsen",id:"refine_fixture",point}});
@@ -172,6 +181,26 @@ try{
  assert.equal(collapsed.state,"ready");
  const cp=JSON.parse((await readSplit(-1,collapsed.descriptorBytes,collapsed)).toString("utf8")).model.parts.find(p=>p.id==="refine_fixture");
  assert.deepEqual(cp.mesh,testPart.mesh);assert.deepEqual(cp.warps,testPart.warps);
+ await page.evaluate(()=>window.sbrIkiSplitEnd());
+ const topo=async edit=>{
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  return page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:state.session,revision:state.revision,edit});
+ };
+ const refused=await topo({type:"mesh.refine",id:nonlinear.id,triangle:0});
+ assert.equal(refused.ok,false);assert.match(refused.error,/Subdivision changes rendered/);
+ const safe=await topo({type:"mesh.refine",id:mask.id,triangle:0});assert.ok(safe.ok,JSON.stringify(safe));
+ const safeMasked=await topo({type:"mesh.refine",id:masked.id,triangle:0});assert.ok(safeMasked.ok,JSON.stringify(safeMasked));
+ const remove=await topo({type:"mesh.coarsen",id:mask.id,point:3});assert.ok(remove.ok,JSON.stringify(remove));
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+ await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+ const topoInfo=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(topoInfo.state,"ready");
+ const topoModel=JSON.parse((await readSplit(-1,topoInfo.descriptorBytes,topoInfo)).toString("utf8")).model;
+ assert.deepEqual(topoModel.parts.find(p=>p.id===mask.id).mesh,mask.mesh);
+ assert.deepEqual(topoModel.parts.find(p=>p.id===masked.id).clip,masked.clip);
+ assert.deepEqual(topoModel.parts.find(p=>p.id===nonlinear.id).mesh,nonlinear.mesh);
+ assert.deepEqual(topoModel.deformers,fixture.model.deformers);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
  // Actual local Android creation path: atlas starts as a document-owned PNG blob.
  await page.goto(origin+"/index.html?host=android&storage=split");

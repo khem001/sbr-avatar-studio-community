@@ -1318,7 +1318,7 @@ function MeshField({ part }: { part: IkiPart }) {
   const removePartMesh = useEditorStore((s) => s.removePartMesh);
   const [cols, setCols] = useState(4);
   const [rows, setRows] = useState(4);
-  if(androidHost&&part.mesh)return <div style={{display:"flex",flexDirection:"column",gap:6}}><span style={labelStyle}>mesh</span><small>{part.mesh.vertices.length/2} vertices · {part.mesh.indices.length/3} triangles</small><small>Use Mesh canvas mode to move or add points. Existing rig topology is protected.</small></div>;
+  if(androidHost&&part.mesh)return <div style={{display:"flex",flexDirection:"column",gap:6}}><span style={labelStyle}>mesh</span><small>{part.mesh.vertices.length/2} vertices · {part.mesh.indices.length/3} triangles</small><small>Use Mesh canvas mode to move, add or remove redundant points. Warp and mask edits require a pose-equivalence check.</small></div>;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

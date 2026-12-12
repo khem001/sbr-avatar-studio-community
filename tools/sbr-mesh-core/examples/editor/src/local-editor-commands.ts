@@ -2,7 +2,7 @@
 import {EditorDocument,createGridMesh,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart} from "@ikijs/format";
 import {pngSize,LIMITS} from "./sbr-limits.mjs";
-import {checkFolds,landParts} from "@ikijs/engine";
+import {checkFolds,foldPoses,landParts} from "@ikijs/engine";
 import {useEditorStore} from "./store";
 import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
@@ -75,11 +75,53 @@ export function meshPointPoses(model:IkiModel,partId:string){
  return [...poses.values()];
 }
 // Add an interior vertex to one triangle, retaining every original vertex,
-// UV, boundary edge, parameter and authored offset. A directly warped grid
-// is not affine within triangles: defer that topology case until proven.
+// UV, boundary edge, parameter and authored offset. Nonlinear warp children
+// additionally need a landing equivalence proof before the edit is committed.
 type MeshState=Pick<IkiPart,"mesh"|"warps"|"warp2d">;
 function meshState(p:IkiPart):MeshState{return {mesh:p.mesh,warps:p.warps,warp2d:p.warp2d};}
 function installMesh(p:IkiPart,s:MeshState){p.mesh=s.mesh;if(s.warps===undefined)delete p.warps;else p.warps=s.warps;if(s.warp2d===undefined)delete p.warp2d;else p.warp2d=s.warp2d;}
+/** A centroid subdivision has identical affine interpolation by construction.
+ * For directly warped geometry, the bilinear grid may move the centroid away
+ * from the original rendered triangle. Compare the real engine landing before
+ * mutation, across authored stops and the pinned engine's combined poses.
+ * This is a bounded sampled proof, not continuous-parameter equivalence. */
+function proveSubdivision(model:IkiModel,part:IkiPart,coarse:MeshState,fine:MeshState,ids:number[],centroid:number){
+ const direct=model.deformers?.find(d=>d.id===part.deformer)?.kind==="warp";
+ const protectedMask=!!part.clip||!!part.occlusion||model.parts.some(p=>p.clip?.masks.includes(part.id)||p.occlusion?.by.includes(part.id));
+ if(!direct&&!protectedMask)return;
+ const a=coarse.mesh,b=fine.mesh;
+ if(!a||!b||b.vertices.length!==a.vertices.length+2)throw Error("Subdivision proof topology");
+ // Bound enumeration BEFORE foldPoses builds its lattice cross product.
+ let authored=0;
+ for(const node of [...model.parts,...(model.deformers??[]).filter(d=>d.kind==="warp")]){
+  if("warps" in node)for(const warp of node.warps??[])authored+=warp.keyforms.length;
+  if("warp2d" in node&&node.warp2d)authored+=node.warp2d.keyforms2d.length;
+  if(authored>8192)throw Error("Subdivision proof exceeds authored pose budget");
+ }
+ const poses=new Map<string,Record<string,number>>();
+ const add=(values:Record<string,number>)=>{
+  const key=JSON.stringify(Object.entries(values).sort(([x],[y])=>x.localeCompare(y)));
+  if(!poses.has(key)){if(poses.size>=2048)throw Error("Subdivision pose budget exceeded");poses.set(key,values);}
+ };
+ for(const pose of foldPoses(model))add(pose.values);
+ for(const values of meshPointPoses(model,part.id))add(values);
+ // Include midpoints of each declared parameter in addition to key stops.
+ for(const p of model.parameters)if(p.min!==p.max)add({[p.id]:(p.min+p.max)/2});
+ const candidate=(state:MeshState):IkiModel=>({...model,parts:model.parts.map(p=>p===part?{...p,...state}:p)});
+ const coarseModel=candidate(coarse),fineModel=candidate(fine);
+ const oldIndex=(i:number)=>i>centroid?i-1:i;
+ const tol=protectedMask?.002:.01;
+ for(const values of poses.values()){
+  const before=landParts(coarseModel,values,[part.id]).get(part.id),after=landParts(fineModel,values,[part.id]).get(part.id);
+  if(!before||!after||before.length!==a.vertices.length||after.length!==b.vertices.length)throw Error("Subdivision landing unavailable");
+  for(let i=0;i<b.vertices.length/2;i++){
+   const x=i===centroid?ids.reduce((s,j)=>s+before[oldIndex(j)*2],0)/3:before[oldIndex(i)*2];
+   const y=i===centroid?ids.reduce((s,j)=>s+before[oldIndex(j)*2+1],0)/3:before[oldIndex(i)*2+1];
+   const error=Math.hypot(after[i*2]-x,after[i*2+1]-y);
+   if(!Number.isFinite(error)||error>tol)throw Error("Subdivision changes rendered warp/mask geometry; choose a smaller triangle or keep existing topology");
+  }
+ }
+}
 export class RefineMeshTriangle implements EditCommand{
  readonly label="Refine one mesh triangle";
  private before?:MeshState;private after?:MeshState;private baseBefore?:number[];private baseAfter?:number[];
@@ -87,9 +129,11 @@ export class RefineMeshTriangle implements EditCommand{
  apply(doc:EditorDocument){
   const p=doc.findPart(this.partId),m=doc.getModel(),mesh=p.mesh;
   if(!mesh||mesh.vertices.length>=8192||mesh.indices.length>24570||!Number.isSafeInteger(this.triangle)||this.triangle<0||this.triangle*3+2>=mesh.indices.length)throw Error("Triangle or mesh budget");
-  if(m.deformers?.find(d=>d.id===p.deformer)?.kind==="warp")throw Error("Direct warp-grid topology refinement requires a dedicated proof");
-  if(p.clip||p.occlusion||m.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id)))throw Error("Mask/occlusion topology must remain unchanged");
-  if(this.after){installMesh(p,structuredClone(this.after));doc.restoreBaseMeshUvs(p.id,this.baseAfter?.slice());return;}
+  if(this.after){
+   const at=this.triangle*3,ids=mesh.indices.slice(at,at+3);
+   proveSubdivision(m,p,meshState(p),this.after,ids,mesh.vertices.length/2);
+   installMesh(p,structuredClone(this.after));doc.restoreBaseMeshUvs(p.id,this.baseAfter?.slice());return;
+  }
   const at=this.triangle*3,ids=mesh.indices.slice(at,at+3),[a,b,c]=ids;
   if(new Set(ids).size!==3)throw Error("Degenerate triangle");
   const x=(i:number)=>mesh.vertices[i*2],y=(i:number)=>mesh.vertices[i*2+1];
@@ -105,6 +149,7 @@ export class RefineMeshTriangle implements EditCommand{
   const base=doc.captureBaseMeshUvs(p.id);doc.restoreBaseMeshUvs(p.id,base);
   if(!base)throw Error("Base UV history unavailable");
   const baseAfter=add(base);
+  proveSubdivision(m,p,before,after,ids,n);
   this.before=before;this.after=after;this.baseBefore=base.slice();this.baseAfter=baseAfter;
   installMesh(p,structuredClone(after));doc.restoreBaseMeshUvs(p.id,baseAfter.slice());
  }
@@ -122,8 +167,7 @@ export class CoarsenMeshPoint implements EditCommand{
  apply(doc:EditorDocument){
   const p=doc.findPart(this.partId),m=doc.getModel(),mesh=p.mesh,n=this.point;
   if(!mesh||mesh.vertices.length>8192||mesh.indices.length>24576||!Number.isSafeInteger(n)||n<0||n*2+1>=mesh.vertices.length)throw Error("Mesh point unavailable");
-  if(m.deformers?.find(d=>d.id===p.deformer)?.kind==="warp"||p.clip||p.occlusion||m.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id)))throw Error("Protected warp/mask topology");
-  if(this.after){installMesh(p,structuredClone(this.after));doc.restoreBaseMeshUvs(p.id,this.baseAfter?.slice());return;}
+
   const hits:number[]=[];
   for(let j=0;j<mesh.indices.length;j+=3)if(mesh.indices.slice(j,j+3).includes(n))hits.push(j);
   if(hits.length!==3||hits[1]!==hits[0]+3||hits[2]!==hits[0]+6)throw Error("Only redundant interior subdivision points can be removed");
@@ -143,6 +187,7 @@ export class CoarsenMeshPoint implements EditCommand{
   if(after.warp2d)for(const frame of after.warp2d.keyforms2d)frame.offsets=remove(frame.offsets);
   const base=doc.captureBaseMeshUvs(p.id);doc.restoreBaseMeshUvs(p.id,base);if(!base)throw Error("Base UV history unavailable");
   const baseAfter=remove(base);
+  proveSubdivision(m,p,after,before,[a,b,c],n);
   this.before=before;this.after=after;this.baseBefore=base.slice();this.baseAfter=baseAfter;
   installMesh(p,structuredClone(after));doc.restoreBaseMeshUvs(p.id,baseAfter.slice());
  }
