@@ -58,7 +58,7 @@ final class IkiPsdImport {
       long size=png.length(),encodedLength=4*((size+2)/3);
       if(size<1||size>24L*1024*1024||(encoded+=encodedLength)>MAX_BUNDLE-65536)throw new IOException("Bundle budget");
       if(!first)writer.write(',');first=false;
-      writer.write("{\\\"name\\\":"+JSONObject.quote(entry.getKey()+".png")+",\\\"png\\\":\\\"");writer.flush();
+      writer.write("{\"name\":"+JSONObject.quote(entry.getKey()+".png")+",\"png\":\"");writer.flush();
       // Close only the encoder (to emit its final padding), not the bundle.
       try(InputStream source=new BufferedInputStream(new FileInputStream(png));
           OutputStream base64=Base64.getEncoder().wrap(new FilterOutputStream(stream){
@@ -68,7 +68,7 @@ final class IkiPsdImport {
        byte[] buf=new byte[32768];int n;
        while((n=source.read(buf))!=-1){if(cancelled.getAsBoolean())throw new InterruptedIOException("Cancelled");base64.write(buf,0,n);}
       }
-      writer.write("\\\"}");
+      writer.write("\"}");
      }finally{png.delete();}
     }finally{canvas.recycle();}
    }

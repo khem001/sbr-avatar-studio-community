@@ -13,7 +13,7 @@ final class CreatorMemoryBudget {
  }
  // A slow high-quality import may pause at a safe boundary rather than
  // lowering resolution. Memory pressure is a hard stop; thermal pressure
- // uses hysteresis (moderate to pause, light to resume).
+ // uses hysteresis (severe to pause, light to resume).
  static int importDecision(long available,long threshold,boolean lowMemory,int thermal,boolean paused){
   if(lowMemory||threshold<0||available<threshold||available-threshold<512*MIB)return -1;
   return thermal>=(paused?2:3)?0:1;

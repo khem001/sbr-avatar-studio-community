@@ -135,7 +135,16 @@ public final class IkiCreatorActivity extends Activity {
   setSaving(true);status.setText("กำลังอ่าน PSD ทีละเลเยอร์ · ไม่ใช้ GPU");
   new Thread(()->{File tmp=null;String error=null;try{
    if(!awaitPsdResources())throw new IOException("หยุดนำเข้า: ยกเลิก หน่วยความจำไม่พอ หรือเครื่องร้อนนานเกินไป");
-   tmp=File.createTempFile("iki-psd-",".tmp",getCacheDir());IkiPsdImport.convert(getContentResolver().openInputStream(uri),tmp,()->!awaitPsdResources(),home.contains("ramTier=high")&&highResources());
+   tmp=File.createTempFile("iki-psd-",".tmp",getCacheDir());
+   final long[] nextCheck={0};
+   IkiPsdImport.convert(getContentResolver().openInputStream(uri),tmp,()->{
+    if(cancelled||Thread.currentThread().isInterrupted())return true;
+    long now=android.os.SystemClock.elapsedRealtime();
+    if(now<nextCheck[0])return false;
+    boolean ready=awaitPsdResources();
+    nextCheck[0]=android.os.SystemClock.elapsedRealtime()+500;
+    return !ready;
+   },home.contains("ramTier=high")&&highResources());
   }catch(Exception|OutOfMemoryError e){error=e.getMessage()==null?"PSD ไม่รองรับหรือหน่วยความจำไม่พอ":e.getMessage();}
   final File file=tmp;final String failure=error;runOnUiThread(()->{
    if(closed||failure!=null){if(file!=null)file.delete();if(!closed){status.setText(failure);setSaving(false);}return;}
