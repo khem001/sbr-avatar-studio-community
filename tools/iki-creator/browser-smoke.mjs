@@ -82,6 +82,20 @@ try{
  });
  saved=Buffer.concat(bytes.chunks.map(x=>Buffer.from(x,"base64")));assert.equal(saved.length,bytes.total);
  const model=JSON.parse(saved);assert.ok(model.parts.length>=4);assert.ok(model.textures.length>=1);assert.equal(model.parts.find(p=>p.id==="face").transform.opacity,.95);assert.ok(Math.abs(model.parts.find(p=>p.id==="face").transform.x-movedX)<1e-6);
+ // Edit an existing authored 2D grid stop, preserving mesh/UV topology.
+ const grid=model.deformers.find(d=>d.kind==="warp"&&d.warp2d);assert.ok(grid,"generated model needs a 2D grid");
+ const target="key:"+JSON.stringify({kind:"grid",id:grid.id,axis:-1});
+ await page.locator("#editTarget").selectOption(target);await page.locator("#keyFrame").selectOption("0");await page.locator("#keyPoint").selectOption("0");await page.locator("#editField").selectOption("dx");
+ const oldOffset=Number(await page.locator("#editValue").inputValue()),newOffset=oldOffset+.001;
+ await page.locator("#editValue").fill(String(newOffset));await page.locator("#editApply").click();
+ await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent)&&!document.querySelector("#editApply").disabled,{},{timeout:60000});
+ assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
+ const keyExport=async()=>JSON.parse(Buffer.concat((await page.evaluate(()=>{const n=window.sbrIkiExportBegin(),a=[];for(let i=0;i<n;i+=24576)a.push(window.sbrIkiExportChunk(i,Math.min(n-i,24576)));window.sbrIkiExportEnd();return a;})).map(x=>Buffer.from(x,"base64"))).toString("utf8"));
+ const edited=await keyExport(),editedGrid=edited.deformers.find(d=>d.id===grid.id);
+ assert.ok(Math.abs(editedGrid.warp2d.keyforms2d[0].offsets[0]-newOffset)<1e-8);assert.deepEqual(edited.parts,model.parts);assert.deepEqual(edited.textures,model.textures);assert.deepEqual(editedGrid.grid,grid.grid);
+ await page.locator("#editUndo").click();await page.waitForFunction(x=>Math.abs(Number(document.querySelector("#editValue").value)-x)<1e-8,oldOffset,{timeout:60000});
+ assert.deepEqual((await keyExport()).deformers.find(d=>d.id===grid.id).warp2d,grid.warp2d);
+ await page.locator("#editRedo").click();await page.waitForFunction(x=>Math.abs(Number(document.querySelector("#editValue").value)-x)<1e-8,newOffset,{timeout:60000});
  // Separate synthetic chain fixture on the actual generated model. No claim
  // that the current auto-rigger creates a chain from a flat image.
  const chainModel=structuredClone(model),anchor=chainModel.deformers.find(d=>d.kind!=="warp");

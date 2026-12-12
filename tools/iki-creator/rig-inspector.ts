@@ -6,11 +6,12 @@ import {RigHandles,dragCommand} from "./rig-handles";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain,eligiblePart} from "./chain-author";
 import {measurePosedFraming} from "./posed-framing.mjs";
+import {keyTargets,keyInfo,SetKeyPoint,type KeyTarget} from "./keyform-edit";
 type Field={key:string,label:string,value:number,min:number,max:number};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const option=(value:string,label:string)=>new Option(label,value);
 const finite=(n:number,min:number,max:number)=>{if(!Number.isFinite(n)||n<min||n>max)throw Error("ค่าที่กรอกเกินช่วงที่รองรับ");return n;};
-export function qualityReport(model:IkiModel,combined=false){
+export function qualityReport(model:IkiModel,combined=false,extra:Record<string,number>[]=[]){
  const poses:{name:string,values:Record<string,number>}[]=[{name:"rest",values:{}}];
  const byId=new Map(model.parameters.map(p=>[p.id,p]));
  for(const p of model.parameters)if(p.min!==p.max){poses.push({name:p.id+":min",values:{[p.id]:p.min}},{name:p.id+":max",values:{[p.id]:p.max}});}
@@ -24,6 +25,7 @@ export function qualityReport(model:IkiModel,combined=false){
    }
   }
  }
+ for(const [n,values] of extra.entries())poses.push({name:"authored-keyform:"+n,values});
  if(poses.length>640)throw Error("Pose review exceeds budget");
  return checkFolds(model,{poses,expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=0.001});
 }
@@ -39,6 +41,9 @@ export class RigInspector {
  private note=el("editNote");
  private panel=el<HTMLDetailsElement>("rigInspector");
  private chainAuthor=el("chainAuthor");private chainSecond=el<HTMLSelectElement>("chainSecond");private chainThird=el<HTMLSelectElement>("chainThird");private chainCreate=el<HTMLButtonElement>("chainCreate");
+ private keyTools=el("keyTools");private keyFrame=el<HTMLSelectElement>("keyFrame");private keyPoint=el<HTMLSelectElement>("keyPoint");private keyPreview=el<HTMLInputElement>("keyPreview");
+ private keyTarget():KeyTarget|undefined{return this.target.value.startsWith("key:")?JSON.parse(this.target.value.slice(4)):undefined;}
+ previewPose(){const t=this.keyTarget(),m=this.doc?.getModel();return t&&m&&this.keyPreview.checked?keyInfo(m,t)?.poses[Number(this.keyFrame.value)]:undefined;}
  private count=0;
  private redoBlocked=false;
  private busy=false;
@@ -50,6 +55,7 @@ export class RigInspector {
   this.target.onchange=()=>this.refreshFields();this.field.onchange=()=>this.refreshValue();this.graphical.onchange=()=>this.syncHandles();
   this.apply.onclick=()=>void this.change("apply");this.undo.onclick=()=>void this.change("undo");this.redo.onclick=()=>void this.change("redo");
   this.review.onclick=()=>void this.change("review");
+  this.keyFrame.onchange=()=>this.refreshFields();this.keyPoint.onchange=()=>this.refreshFields();
   this.chainCreate.onclick=()=>{const ids=[this.target.value.slice(5),this.chainSecond.value,this.chainThird.value].filter(Boolean);void this.change("apply",new AddHangingChain(ids));};
  }
  open(model?:IkiModel){
@@ -62,6 +68,7 @@ export class RigInspector {
   const model=this.doc?.getModel(),prev=this.target.value;this.target.replaceChildren();
   if(model){
    for(const p of model.parts)this.target.add(option("part:"+p.id,"Layer · "+p.id));
+   for(const t of keyTargets(model)){const info=keyInfo(model,t);if(info)this.target.add(option("key:"+JSON.stringify(t),"Keyform · "+t.id+" · "+info.label));}
    for(const d of model.deformers??[])if(d.kind!=="warp")this.target.add(option("pivot:"+d.id,"Pivot · "+d.id));
    for(const p of model.physics??[])this.target.add(option("spring:"+p.id,"Physics · "+p.id));
    for(const c of model.physicsChains??[])for(let j=0;j<c.segments.length;j++)this.target.add(option("chain:"+JSON.stringify([c.id,j]),"Chain · "+c.id+" · "+(j+1)));
@@ -74,7 +81,7 @@ export class RigInspector {
   for(const select of [this.chainSecond,this.chainThird]){const prev=select.value;select.replaceChildren(option("","ไม่เพิ่ม"));if(allowed)for(const q of m!.parts)if(q!==p&&q.deformer===p!.deformer&&eligiblePart(m!,q))select.add(option(q.id,q.id));if(Array.from(select.options).some(o=>o.value===prev))select.value=prev;}
  }
  private refreshFields(){
-  const doc=this.doc;this.fields=[];
+  const doc=this.doc;this.fields=[];this.keyTools.hidden=true;
   if(doc&&this.target.value){
    const [kind,...rest]=this.target.value.split(":"),id=rest.join(":"),m=doc.getModel(),span=Math.max(m.canvas.width,m.canvas.height);
    const field=(key:string,label:string,value:number,min:number,max:number)=>({key,label,value,min,max});
@@ -89,6 +96,16 @@ export class RigInspector {
    }else if(kind==="spring"){
     const p=doc.findPhysicsRig(id);
     this.fields=[field("mass","มวล",p.mass,.1,10),field("stiffness","ความแข็ง",p.stiffness,.1,200),field("damping","แรงหน่วง",p.damping,0,40),field("scale","ขนาดการแกว่ง",p.output.scale,-60,60)];
+   }else if(kind==="key"){
+    const t=this.keyTarget()!,info=keyInfo(m,t);
+    if(info){this.keyTools.hidden=false;this.graphical.checked=false;
+     const choose=(s:HTMLSelectElement,labels:string[])=>{const prev=s.value;s.replaceChildren(...labels.map((v,j)=>option(String(j),v)));if(Array.from(s.options).some(o=>o.value===prev))s.value=prev;};
+     choose(this.keyFrame,info.poses.map(p=>Object.entries(p).map(([id,v])=>id+"="+v).join(" / ")));
+     choose(this.keyPoint,Array.from({length:info.points.length/2},(_,j)=>"จุด "+(j+1)+" · "+info.points[j*2].toFixed(2)+", "+info.points[j*2+1].toFixed(2)));
+     const offsets=info.frames[Number(this.keyFrame.value)].offsets,k=Number(this.keyPoint.value)*2,limit=t.kind==="grid"?span*.05:.05;
+     this.fields=[field("dx","Offset X",offsets[k],offsets[k]-limit,offsets[k]+limit),field("dy","Offset Y",offsets[k+1],offsets[k+1]-limit,offsets[k+1]+limit)];
+     el("keyUnits").textContent=t.kind==="grid"?"หน่วยพิกัดโมเดล (Y ขึ้นเป็นบวก)":"หน่วยพิกัด Mesh เฉพาะชิ้น (ไม่ใช่พิกเซล)";
+    }
    }else if(kind==="chain"){
     const [cid,j]=JSON.parse(id),p=m.physicsChains?.find(c=>c.id===cid)?.segments[j];
     if(p)this.fields=[field("mass","มวลช่วงผม",p.mass,.1,10),field("stiffness","ความแข็ง",p.stiffness,0,200),field("damping","แรงหน่วง",p.damping,0,40),field("scale","ตัวคูณองศาการแกว่ง",p.output.scale,-4,4),field("restAngle","องศาพัก",p.restAngle??0,-180,180)];
@@ -105,7 +122,8 @@ export class RigInspector {
  private buttons(){
   const no=this.busy||!this.doc;
   this.target.disabled=this.field.disabled=this.value.disabled=this.apply.disabled=no||!this.fields.length;
-  this.chainSecond.disabled=this.chainThird.disabled=this.chainCreate.disabled=no;this.graphical.disabled=no;this.review.disabled=no;this.undo.disabled=no||!this.doc?.canUndo();this.redo.disabled=no||this.redoBlocked||!this.doc?.canRedo();
+  this.keyFrame.disabled=this.keyPoint.disabled=this.keyPreview.disabled=no;
+  this.chainSecond.disabled=this.chainThird.disabled=this.chainCreate.disabled=no;this.graphical.disabled=no||!!this.keyTarget();this.review.disabled=no;this.undo.disabled=no||!this.doc?.canUndo();this.redo.disabled=no||this.redoBlocked||!this.doc?.canRedo();
  }
  private command():EditCommand{
   const doc=this.doc!,f=this.fields.find(f=>f.key===this.field.value);if(!f||!this.value.value.trim())throw Error("เลือกค่าและกรอกตัวเลข");
@@ -122,6 +140,7 @@ export class RigInspector {
    if(f.key==="scale")rig.output.scale=n;else if(f.key==="mass"||f.key==="stiffness"||f.key==="damping")rig[f.key]=n;else throw Error("Unknown spring field");
    return new SetPhysicsRig(id,rig);
   }
+  if(kind==="key")return new SetKeyPoint(this.keyTarget()!,Number(this.keyFrame.value),Number(this.keyPoint.value)*2+(f.key==="dy"?1:0),n);
   if(kind==="chain"){const [cid,j]=JSON.parse(id);return new SetChainSegment(cid,j,f.key,n);}
   throw Error("Unknown field");
  }
@@ -142,7 +161,8 @@ export class RigInspector {
    if(!changed)return;
    const candidate=doc.toIkiModel();
    if(new TextEncoder().encode(JSON.stringify(candidate)).length>LIMITS.model)throw Error("Model size budget");
-   const report=qualityReport(candidate);
+   const t=this.keyTarget(),info=t?keyInfo(candidate,t):undefined;
+   const report=qualityReport(candidate,false,info?.poses??[]);
    if(report.offenders.length)throw Error("Mesh quality gate: "+report.offenders.length+" abnormal targets");
    await this.render(candidate);
    if(action==="apply")this.count++;
