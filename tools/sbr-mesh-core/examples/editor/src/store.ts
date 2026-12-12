@@ -657,7 +657,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
           const current=get();
           if(current.importSeq!==seq||current.doc!==before.doc||current.revision!==before.revision||current.capture)throw Error("Document changed during import");
           set({importProgress:message});
-        });
+        },new URLSearchParams(location.search).get("storage")==="split");
         const current=get();
         if(current.importSeq!==seq||current.doc!==before.doc||current.revision!==before.revision||current.capture)
           throw Error("Document changed during import");

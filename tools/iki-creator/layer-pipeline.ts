@@ -1,7 +1,7 @@
-import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LayerSetMeasurement} from "@ikijs/editor";
+import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LocalTextureAsset,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
-import {LIMITS} from "./limits.mjs";
+import {LIMITS,pngSize} from "./limits.mjs";
 const options:ImageBitmapOptions={premultiplyAlpha:"none",imageOrientation:"none"};
 type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number};
 export type SbrLayerMeasurement=LayerSetMeasurement&{extras:ExtraLayer[]};
@@ -23,13 +23,14 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
  }
  return {...measurer.finish(),extras};
 }
-export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasurement,status:(s:string)=>void){
+export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasurement,status:(s:string)=>void,blobBacked=false){
  const layers=[...measurement.layers,...measurement.extras];
  const {sources,owners}=atlasPlan(layers,(role:string)=>role.startsWith("extra_")?[role]:partIdsOfRole(role));
  const {pages,pixels}=planPages(sources,packAtlas,ATLAS_PADDING,LIMITS.atlas,LIMITS.pixels);
  const byRole=new Map(layers.map(l=>[l.role,l])),byFile=new Map(files.map(f=>[f.name,f]));
  const output:{textures:{source:string}[];partTextureAssignments:{partId:string;uv:ReturnType<typeof uvRectFor>}[]}[]=[];
- let encoded=0;
+ const assets:LocalTextureAsset[]=[];
+ let encoded=0,compressed=0;
  for(const [pageIndex,layout] of pages.entries()){
   const canvas=document.createElement("canvas");canvas.width=layout.pageWidth;canvas.height=layout.pageHeight;
   try{
@@ -47,15 +48,28 @@ export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasure
      uvByRole.set(p.id,uvRectFor(p,{width:layout.pageWidth,height:layout.pageHeight}));
     }finally{bitmap.close();}
    }
-   const source=canvas.toDataURL("image/png");
-   if(!source.startsWith("data:image/png;base64,")||(encoded+=source.length)>LIMITS.model)throw Error("Atlas PNG exceeds model budget");
+   let source:string;
+   if(blobBacked){
+    // Encode exactly once per page; never expand the complete atlas to Base64.
+    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error("Atlas PNG encode failed")),"image/png"));
+    if(blob.type!=="image/png"||blob.size<45||blob.size>68*1024*1024||(compressed+=blob.size)>256*1024*1024)throw Error("Atlas PNG exceeds archive budget");
+    const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
+    if(width!==layout.pageWidth||height!==layout.pageHeight)throw Error("Atlas PNG dimensions changed");
+    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
+    source="sbr-texture:"+sha256;assets.push({sha256,width,height,blob});
+   }else{
+    // Desktop .iki interchange and the negotiated legacy Connect protocol.
+    source=canvas.toDataURL("image/png");
+    if(!source.startsWith("data:image/png;base64,")||(encoded+=source.length)>LIMITS.model)throw Error("Atlas PNG exceeds model budget");
+   }
    output.push({textures:[{source}],partTextureAssignments:[...owners].filter(([,role])=>uvByRole.has(role)).map(([partId,role])=>({partId,uv:uvByRole.get(role)!}))});
   }finally{canvas.width=canvas.height=0;}
  }
- return {pages:output,stats:{sources:sources.length,parts:owners.size,pixels,width:Math.max(...pages.map(p=>p.pageWidth)),height:Math.max(...pages.map(p=>p.pageHeight)),pages:pages.length}};
+ return {pages:output,assets,stats:{sources:sources.length,parts:owners.size,pixels,width:Math.max(...pages.map(p=>p.pageWidth)),height:Math.max(...pages.map(p=>p.pageHeight)),pages:pages.length}};
 }
 /** Only used on a newly generated document. Let upstream compute each page's UVs. */
 export function applySharedAtlas(doc:EditorDocument,atlas:Awaited<ReturnType<typeof createSharedAtlas>>){
+ for(const asset of atlas.assets)doc.retainLocalTexture(asset);
  if(atlas.pages.length===1){doc.applyAtlas(atlas.pages[0]);return;}
  const model=doc.getModel();
  if(model.parts.some(p=>p.texture))throw Error("Multi-page assembly requires a new untextured rig");

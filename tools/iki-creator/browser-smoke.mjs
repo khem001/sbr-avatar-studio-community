@@ -134,6 +134,36 @@ try{
  assert.equal(editedDescriptor.model.parts.find(p=>p.id==="face").transform.opacity,.9);
  assert.deepEqual(editedDescriptor.textures,actualDescriptor.textures);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ // Actual local Android creation path: atlas starts as a document-owned PNG blob.
+ await page.goto(origin+"/index.html?host=android&storage=split");
+ await page.waitForFunction(()=>typeof window.sbrIkiImportNativePsd==="function");
+ assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+ await page.waitForFunction(()=>{const x=window.sbrIkiLocalCommand({op:"inspect",offset:0});return x.ok&&x.ready&&x.parts.length>0;},{},{timeout:60000});
+ assert.equal(await page.evaluate(()=>window.sbrIkiExportBegin()),0,"Local generation must be blob-backed");
+ const fresh=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ assert.ok((await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:fresh.session,revision:fresh.revision,edit:{type:"part.transform",id:"face",field:"opacity",value:.95}})).ok);
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+ await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+ const generated=await page.evaluate(()=>window.sbrIkiSplitStatus());
+ assert.equal(generated.state,"ready",JSON.stringify(generated));assert.equal(generated.parent,false);
+ const generatedDescriptor=JSON.parse((await readSplit(-1,generated.descriptorBytes,generated)).toString("utf8"));
+ assert.deepEqual({...generatedDescriptor.model,textures:[]},{...actualDescriptor.model,textures:[]});
+ assert.equal(generated.pages.length,splitInfo.pages.length);
+ for(const [i,entry] of generated.pages.entries()){
+  const bytes=await readSplit(i,entry.bytes,generated);
+  assert.equal(createHash("sha256").update(bytes).digest("hex"),entry.sha256);
+  assert.equal(entry.width,splitInfo.pages[i].width);assert.equal(entry.height,splitInfo.pages[i].height);
+  // The encoders may use different PNG container metadata; decoded pixels must match.
+  const equal=await page.evaluate(async ([a,b])=>{
+    const read=async(src)=>{const blob=await (await fetch("data:image/png;base64,"+src)).blob(),bitmap=await createImageBitmap(blob,{premultiplyAlpha:"none"});
+     const c=document.createElement("canvas");c.width=bitmap.width;c.height=bitmap.height;
+     const ctx=c.getContext("2d");ctx.drawImage(bitmap,0,0);bitmap.close();const rgba=ctx.getImageData(0,0,c.width,c.height).data;c.width=c.height=0;return rgba;};
+    const x=await read(a),y=await read(b);return x.length===y.length&&x.every((v,i)=>v===y[i]);
+  },[bytes.toString("base64"),savedModel.textures[i].source.split(",")[1]]);
+  assert.equal(equal,true,"Blob atlas must preserve every decoded pixel");
+ }
+ await page.evaluate(()=>window.sbrIkiSplitEnd());
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");

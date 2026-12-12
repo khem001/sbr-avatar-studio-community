@@ -11,7 +11,7 @@ import java.util.*;
 
 /** Offline, opt-in Iki creator; isolated from SBR mesh playback and remote commands. */
 public final class IkiCreatorActivity extends Activity {
- private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android";
+ private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android&storage=split";
  private static final int PICK=301,PSD=303;
  private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
  private boolean saving;private volatile boolean closed;private volatile IkiSplitModel openArchive;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private final Map<String,File> consumedBundles=new LinkedHashMap<>();

@@ -4,7 +4,7 @@ import type { IkiModel } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { validateSbrModel } from "./sbr-model-import";
+import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 
 // Use the upstream pose sweep (including angle combinations) and add all
 // authored one- and two-dimensional stops, including warp deformers.
@@ -49,7 +49,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   return {poses:poses.length,issues:[...failures.values()]};
 }
 
-export async function createBoundedDocument(files:File[], status:(s:string)=>void) {
+export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false) {
   await preflightNativePng(files);
   const [w,h]=pngSize(await files[0].slice(0,33).arrayBuffer());
   const measured=await measureFiles(files,w,h,status);
@@ -95,9 +95,9 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   model.parts.forEach((p,i)=>p.order=i);
   model.generator={tool:"SBR Iki Editor",rigger:"@ikijs/editor@"+EDITOR_VERSION};
   const doc=new EditorDocument(model);
-  const atlas=await createSharedAtlas(files,measured,status);
+  const atlas=await createSharedAtlas(files,measured,status,blobBacked);
   applySharedAtlas(doc,atlas);
-  const candidate=validateSbrModel(doc.serialize(),true);
+  const candidate=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
   const review=await reviewRigQuality(candidate,status);
   if(review.issues.length)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. "+review.issues.slice(0,4).join("; "));
   return doc;

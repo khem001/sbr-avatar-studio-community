@@ -61,6 +61,13 @@ export function bindSbrPlayer(value: IkiPlayer | null, canvas: HTMLCanvasElement
 export function markSbrPreview(revision: number) { readyRevision = revision; }
 export function sbrIsPaused() { return paused; }
 if (androidHost) {
+  useEditorStore.subscribe((next,previous)=>{
+    if(next.doc===previous.doc)return;
+    if(parentDoc!==next.doc)parentDoc=undefined;
+    if(sourceDoc!==next.doc){sourceDoc=undefined;sourceToken=null;}
+    if(snapshotDoc&&snapshotDoc!==next.doc){snapshot=undefined;snapshotDoc=undefined;snapshotHasParent=false;snapshotSourceToken=null;}
+    if(splitBusy())clearSplit();
+  });
   installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot&&!splitBusy(),rev=>rev===readyRevision);
   Object.assign(window, {
     sbrIkiPreviewBegin: (input:unknown) => {
