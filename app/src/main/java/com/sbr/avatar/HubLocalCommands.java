@@ -38,7 +38,7 @@ final class HubLocalCommands {
   Set<String> actual=new HashSet<>();Iterator<String> it=j.keys();while(it.hasNext())actual.add(it.next());
   if(!actual.equals(new HashSet<>(Arrays.asList(expected))))throw new IOException("Unexpected fields");
  }
- static boolean ikiOperation(String op){return "iki.list".equals(op)||"iki.inspect".equals(op)||"iki.prepare_layers".equals(op)||ikiWritesModel(op);}
+ static boolean ikiOperation(String op){return "iki.list".equals(op)||"iki.inspect".equals(op)||"iki.prepare_layers".equals(op)||ikiWritesModel(op)||"iki.preview".equals(op)||"iki.preview_read".equals(op);}
  static boolean ikiWritesModel(String op){return "iki.create".equals(op)||"iki.edit".equals(op);}
  private static void ikiIdentity(JSONObject args)throws Exception{
   String name=string(args,"model_id",100);
@@ -51,6 +51,8 @@ final class HubLocalCommands {
   switch(op){
    case "iki.list":keys(args,"offset");offset(args);break;
    case "iki.inspect":keys(args,"model_id","sha256","offset");offset(args);String name=string(args,"model_id",100);if(!name.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.iki")||name.startsWith(".")||!MeshRevision.validHash(string(args,"sha256",64)))throw new IOException("Iki identity");break;
+   case "iki.preview":keys(args,"model_id","sha256","pose");ikiIdentity(args);JSONObject pose=args.getJSONObject("pose");if(pose.length()>32)throw new IOException("Pose count");Iterator<String> namesPose=pose.keys();while(namesPose.hasNext()){String id=namesPose.next();if(!id.matches("[A-Za-z0-9_.:-]{1,128}"))throw new IOException("Parameter ID");Object value=pose.get(id);if(!(value instanceof Number)||!Double.isFinite(((Number)value).doubleValue())||Math.abs(((Number)value).doubleValue())>100000)throw new IOException("Pose value");}break;
+   case "iki.preview_read":keys(args,"model_id","sha256","preview_sha256","offset");ikiIdentity(args);if(!MeshRevision.validHash(string(args,"preview_sha256",64)))throw new IOException("Preview hash");Object pos=args.get("offset");if(!(pos instanceof Integer)||((Integer)pos)<0||((Integer)pos)>2*1024*1024)throw new IOException("Preview offset");break;
    case "iki.create":keys(args,"source_sha256");if(!MeshRevision.validHash(string(args,"source_sha256",64)))throw new IOException("Source hash");break;
    case "iki.edit":keys(args,"model_id","sha256","edits");ikiIdentity(args);
     JSONArray edits=args.getJSONArray("edits");if(edits.length()<1||edits.length()>16)throw new IOException("Edit count");
@@ -72,7 +74,7 @@ final class HubLocalCommands {
   switch(op){
    case "project.list":case "model.list":keys(args);break;
    case HubRemoteDiagnostics.OP:HubRemoteDiagnostics.validate(args);break;
-   case "iki.list":case "iki.inspect":case "iki.prepare_layers":case "iki.create":case "iki.edit":validateIki(op,args);break;
+   case "iki.list":case "iki.inspect":case "iki.prepare_layers":case "iki.create":case "iki.edit":case "iki.preview":case "iki.preview_read":validateIki(op,args);break;
    case "project.revisions":keys(args,"kind","project_id");kind=string(args,"kind",20);
     if(!kind.equals("image")&&!kind.equals("rig"))throw new IOException("Project kind");
     target=string(args,"project_id",36);if(!target.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))throw new IOException("Project ID");break;
@@ -107,7 +109,7 @@ final class HubLocalCommands {
     if(!models.ids().contains(r.target))throw new IOException("Model not found");
     MeshImportReview m=models.inspect(r.target);
     body.put("model_id",r.target).put("mesh_version",m.version).put("layers",m.layers).put("vertices",m.vertices).put("triangles",m.triangles).put("masked",m.masked).put("parameters",m.parameters).put("texels",m.texels).put("png_bytes",m.pngBytes).put("normalized_bytes",m.fileBytes).put("normalized_sha256",m.sha256);break;
-   case "iki.list":case "iki.inspect":case "iki.prepare_layers":case "iki.create":case "iki.edit":
+   case "iki.list":case "iki.inspect":case "iki.prepare_layers":case "iki.create":case "iki.edit":case "iki.preview":case "iki.preview_read":
     if(!creator||!permitted.getAsBoolean())throw new IOException("Creator scope required");body=models.iki(r.op,r.args,permitted);if(!permitted.getAsBoolean())throw new IOException("Creator permission revoked");break;
    default:if(!creator||!permitted.getAsBoolean())throw new IOException("Creator scope required");body=HubDraftCommands.execute(r,rigs,models,installation,permitted);break;
   }

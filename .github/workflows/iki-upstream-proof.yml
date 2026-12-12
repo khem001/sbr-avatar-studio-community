@@ -206,6 +206,14 @@ jobs:
               return JSON.parse(Buffer.concat(chunks.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
             };
             await native.getByText("Advanced rig tools",{exact:true}).click();
+            const shot=await native.evaluate(()=>{
+              const n=window.sbrIkiPreviewBegin({});const chunks=[];
+              for(let i=0;i<n;i+=24576)chunks.push(window.sbrIkiPreviewChunk(i,Math.min(24576,n-i)));
+              window.sbrIkiPreviewEnd();return {n,chunks,invalid:window.sbrIkiPreviewBegin({unknown_parameter:1})};
+            });
+            assert.ok(shot.n>0&&shot.n<=2*1024*1024);assert.equal(shot.invalid,0);
+            const png=Buffer.concat(shot.chunks.map(c=>Buffer.from(c,"base64")));
+            assert.equal(png.length,shot.n);assert.equal(png.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
             const replaceProof=await native.evaluate(async model=>{
               const inspect=window.sbrIkiLocalCommand({op:"inspect",offset:0});
               const part=model.parts.find(p=>p.id==="face");

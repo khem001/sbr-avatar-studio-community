@@ -40,6 +40,9 @@ public class HubLocalCommandsTest {
    JSONObject create=new JSONObject().put("source_sha256","a".repeat(64));
    check(HubLocalCommands.parse(req("iki.create",create,1100),1000).op.equals("iki.create"));
    reject(req("iki.create",new JSONObject().put("source_sha256","bad"),1100));
+   JSONObject preview=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","a".repeat(64)).put("pose",new JSONObject());
+   check(HubLocalCommands.parse(req("iki.preview",preview,1100),1000).op.equals("iki.preview"));
+   preview.getJSONObject("pose").put("AngleX","bad");reject(req("iki.preview",preview,1100));
    JSONObject edit=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","b".repeat(64)).put("edits",new JSONArray().put(new JSONObject().put("type","part.order").put("id","face").put("value",2)));
    check(HubLocalCommands.parse(req("iki.edit",edit,1100),1000).op.equals("iki.edit"));
    edit.put("edits",new JSONArray().put(new JSONObject().put("type","eval")));reject(req("iki.edit",edit,1100));

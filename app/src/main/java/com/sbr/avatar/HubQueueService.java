@@ -89,7 +89,7 @@ public final class HubQueueService extends ContextWrapper {
    }while(delay>=0&&permitted());
   }finally{
    jobAllowed=()->false;
-   if(stopped){remoteDiagnostics.clear();previewCache.clear();if(!credentials.readGranted())journal.clear();}
+   if(stopped){remoteDiagnostics.clear();previewCache.clear();ikiPreviewCache.clear();if(!credentials.readGranted())journal.clear();}
   }
  }
  private final java.util.concurrent.atomic.AtomicBoolean refreshHealth=new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -117,6 +117,7 @@ public final class HubQueueService extends ContextWrapper {
  static volatile String status="Connect ปิดอยู่";
  private HubCredentials credentials;
  private final HubPreviewContract.Cache previewCache=new HubPreviewContract.Cache();
+ private final HubPreviewContract.Cache ikiPreviewCache=new HubPreviewContract.Cache();
  private HubReplayCache replay;
  private boolean negotiated=false,pushSupported=false,creatorSupported=false;
  private String registeredScope="";
@@ -143,7 +144,7 @@ public final class HubQueueService extends ContextWrapper {
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
-    if(!id.equals(installation)){registeredToken="";previewCache.clear();journal.clear();clearRevision();directRecovery.clear();remoteDiagnostics.clear();}
+    if(!id.equals(installation)){registeredToken="";previewCache.clear();ikiPreviewCache.clear();journal.clear();clearRevision();directRecovery.clear();remoteDiagnostics.clear();}
     directHealth=health;
     DiagnosticLog.get(this).directCapability(true,HubDirectSession.enabled(health,id),HubQueueContract.CREATOR.equals(scope),HubDirectSession.directAllowed(health,id,scope));
     installation=id;pushSupported=HubWakePolicy.supported(health);creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
@@ -275,6 +276,16 @@ public final class HubQueueService extends ContextWrapper {
         if(!allow.getAsBoolean())throw new IOException("Permission");
         return new JSONObject().put("source_sha256",hash).put("layers",manifest.size()).put("bytes",temp.length()).put("rig_created",false);
        }finally{temp.delete();}
+      }
+      if("iki.preview".equals(op)||"iki.preview_read".equals(op)){
+       if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");
+       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);
+       if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiModel(new FileInputStream(file)))||!allow.getAsBoolean())throw new IOException("Iki revision conflict");
+       String key=MeshRevision.hash(model+"\\n"+hash);long now=System.currentTimeMillis()/1000;
+       if("iki.preview_read".equals(op))return ikiPreviewCache.read(key,1,args.getString("preview_sha256"),args.getInt("offset"),now).put("model_id",model).put("model_sha256",hash);
+       byte[] png=IkiRemoteEditor.preview(HubQueueService.this,file,args.getJSONObject("pose"),allow);
+       if(!allow.getAsBoolean())throw new IOException("Preview permission");
+       return ikiPreviewCache.put(key,1,png,System.currentTimeMillis()/1000).put("model_id",model).put("model_sha256",hash).put("pose",args.getJSONObject("pose")).put("physics_simulated",false);
       }
       if(HubLocalCommands.ikiWritesModel(op)){
        if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");

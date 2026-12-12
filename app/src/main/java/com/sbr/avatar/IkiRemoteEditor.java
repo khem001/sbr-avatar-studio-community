@@ -88,13 +88,16 @@ final class IkiRemoteEditor {
    Thread.sleep(250);
   }
  }
- private void run(File dest,JSONArray edits)throws Exception{
+ private void open()throws Exception{
   MAIN.post(this::start);await(loaded);
   Object initial=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
   if(!(initial instanceof JSONObject))throw new IOException("Iki command adapter missing");
   long base=((JSONObject)initial).getLong("revision");
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
-  JSONObject current=ready(base);
+  ready(base);
+ }
+ private void run(File dest,JSONArray edits)throws Exception{
+  open();JSONObject current=ready(-1);
   for(int i=0;i<edits.length();i++){
    JSONObject q=new JSONObject().put("op","apply").put("session",current.getString("session")).put("revision",current.getLong("revision")).put("edit",edits.getJSONObject(i));
    // Remote data is JSON quoted, never executable source.
@@ -111,10 +114,26 @@ final class IkiRemoteEditor {
   }
   eval("window.sbrIkiExportEnd();true");check();IkiBackupGuard.validate(dest);
  }
+ private byte[] capture(JSONObject pose)throws Exception{
+  open();
+  Object size=eval("window.sbrIkiPreviewBegin(JSON.parse("+JSONObject.quote(pose.toString())+"))");
+  if(!(size instanceof Number))throw new IOException("Iki preview unavailable");
+  int n=((Number)size).intValue();if(n<1||n>2*1024*1024)throw new IOException("Iki preview budget");
+  ByteArrayOutputStream out=new ByteArrayOutputStream(n);
+  try{for(int offset=0;offset<n;){check();int count=Math.min(24576,n-offset);Object raw=eval("window.sbrIkiPreviewChunk("+offset+","+count+")");if(!(raw instanceof String))throw new IOException("Iki preview interrupted");byte[] bytes=Base64.getDecoder().decode((String)raw);if(bytes.length!=count)throw new IOException("Iki preview chunk length");out.write(bytes);offset+=count;}}
+  finally{eval("window.sbrIkiPreviewEnd();true");}
+  byte[] bytes=out.toByteArray();PngLayer.inspect(bytes);check();return bytes;
+ }
+ static byte[] preview(Context c,File input,JSONObject pose,BooleanSupplier permit)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,permit);
+  try{return job.capture(pose);}finally{job.dispose();}
+ }
+ private void dispose(){CompletableFuture<Void> done=new CompletableFuture<>();MAIN.post(()->{try{close();}finally{done.complete(null);}});try{done.get(3,TimeUnit.SECONDS);}catch(Exception ignored){}}
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,permit);
   try{job.run(dest,edits);}
-  finally{CompletableFuture<Void> done=new CompletableFuture<>();MAIN.post(()->{try{job.close();}finally{done.complete(null);}});try{done.get(3,TimeUnit.SECONDS);}catch(Exception ignored){}}
+  finally{job.dispose();}
  }
 }

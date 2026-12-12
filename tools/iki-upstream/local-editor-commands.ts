@@ -32,13 +32,13 @@ function build(a:Record<string,unknown>):EditCommand{
  case "physics.chain": exact(a,["type","ids"]);if(!Array.isArray(a.ids)||a.ids.length<1||a.ids.length>3)throw Error("Invalid chain parts");return new AddHangingChain(a.ids.map(id));
  }
 }
-class Reviewed implements EditCommand{
+export class Reviewed implements EditCommand{
  readonly label:string;
- constructor(private inner:EditCommand,private extra:Record<string,number>[]){this.label=inner.label;}
+ constructor(private inner:EditCommand,private extra:Record<string,number>[]=[],private native=true){this.label=inner.label;}
  apply(doc:EditorDocument){
   this.inner.apply(doc);
   try{
-   const m=validateSbrModel(doc.serialize(),true);
+   const m=validateSbrModel(doc.serialize(),this.native);
    const poses:{name:string;values:Record<string,number>}[]=[{name:"rest",values:{}}];
    for(const p of m.parameters)if(p.min!==p.max)poses.push({name:p.id+":min",values:{[p.id]:p.min}},{name:p.id+":max",values:{[p.id]:p.max}});
    for(const [i,values] of this.extra.entries())poses.push({name:"edited:"+i,values});
