@@ -29,6 +29,7 @@ The server runs one actual local job at a time, returns aligned layers, and the 
 the bounded auto-rig path. You can also convert a decomposed PSD without configuring a GPU,
 import an existing .sbrlayers bundle and save the bundle even if rigging fails.
 No inference provider or model weights are bundled. Native Android does not invoke this server.
+Transfer the saved .sbrlayers bundle to Android and select PSD / Layer in SBR Creator. The existing native import bridge validates aligned PNGs and runs the same bounded rig path; original bundle bytes are retained on successful model save. No automatic upload or remote service is required.
 Actual CUDA inference and physical Android camera/renderer tests remain unverified.
 
 ## Verification and compatibility

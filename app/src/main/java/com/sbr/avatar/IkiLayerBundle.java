@@ -40,6 +40,36 @@ final class IkiLayerBundle {
    Files.move(temp.toPath(),destination.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
   }finally{temp.delete();}
  }
+ /** Identify by bytes, never the provider's display name or MIME type. */
+ static boolean isPsd(BufferedInputStream in)throws IOException{
+  in.mark(4);byte[] magic=in.readNBytes(4);in.reset();
+  return Arrays.equals(magic,new byte[]{'8','B','P','S'});
+ }
+ /** Stage a user-selected prepared layer bundle without a whole-file heap copy.
+  * The shared Creator parser remains authoritative for JSON, PNG, roles and rig quality.
+  * Destination must be a private temporary file owned by the caller. */
+ static void stagePrepared(BufferedInputStream in,File dest,BooleanSupplier allowed)throws IOException{
+  boolean success=false;
+  try{
+   if(!allowed.getAsBoolean())throw new InterruptedIOException("Cancelled");
+   in.mark(4096);int first=-1;
+   for(int i=0;i<4096;i++){first=in.read();if(first!=' '&&first!='\t'&&first!='\r'&&first!='\n')break;}
+   in.reset();
+   if(first!='{')throw new IOException("Expected PSD or .sbrlayers JSON");
+   long total=0;
+   try(FileOutputStream out=new FileOutputStream(dest)){
+    byte[] buf=new byte[65536];int n;
+    while((n=in.read(buf))!=-1){
+     if(!allowed.getAsBoolean())throw new InterruptedIOException("Cancelled");
+     if((total+=n)>MAX)throw new IOException("Layer bundle exceeds budget");
+     out.write(buf,0,n);
+    }
+    if(total<2||!allowed.getAsBoolean())throw new IOException("Empty bundle or cancelled");
+    out.getFD().sync();
+   }
+   success=true;
+  }finally{if(!success)dest.delete();}
+ }
  /** Store original converted layer bytes by content hash; deduplicate revisions. */
  static synchronized String retain(File root,File source)throws Exception{
   if(!source.isFile()||source.length()<1||source.length()>MAX)throw new IOException("Source bundle size");

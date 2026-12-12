@@ -57,7 +57,8 @@ try{
   }
   return {format:"sbrlayers/1",layers,warnings:[]};
  });
- await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(bundle)}));
+ const sourceToken="a1234567-1234-4234-8234-123456789abc";
+ await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(bundle)}));
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
  await page.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:60000});
  const readExport=async()=>{
@@ -79,6 +80,7 @@ try{
  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
  const splitInfo=await page.evaluate(()=>window.sbrIkiSplitStatus());
  assert.equal(splitInfo.state,"ready",JSON.stringify(splitInfo));
+ assert.equal(splitInfo.source,sourceToken,"Native prepared layers must retain source provenance");
  assert.equal(await page.evaluate(()=>window.sbrIkiExportBegin()),0);
  const readSplit=async(index,size,info=splitInfo)=>{
   const chunks=[];
