@@ -47,10 +47,20 @@ export function dragCommand(model:IkiModel,target:string,delta:Point):EditComman
 export class RigHandles{
  private layer=document.getElementById("rigOverlay") as unknown as SVGSVGElement;
  private active=false;
+ private stage=document.getElementById("previewStage")!;
+ private drawnWidth=-1;private drawnHeight=-1;
  private model:IkiModel|undefined;private target="";
  private drag:{id:number,x:number,y:number,k:number}|undefined;
  constructor(private commit:(delta:Point)=>void){
-  new ResizeObserver(()=>this.draw()).observe(this.layer);
+  // Observe the stable host, not the SVG whose display toggles inside draw().
+  // Ignore initial/duplicate notifications so a live pointer target is not detached.
+  new ResizeObserver(()=>{
+   if(!this.active||!this.model)return;
+   const rect=this.stage.getBoundingClientRect();
+   if(rect.width===this.drawnWidth&&rect.height===this.drawnHeight)return;
+   if(this.drag){const id=this.drag.id;this.drag=undefined;if(this.layer.hasPointerCapture(id))this.layer.releasePointerCapture(id);}
+   this.draw();
+  }).observe(this.stage);
   this.layer.addEventListener("pointermove",e=>{
    if(!this.drag||e.pointerId!==this.drag.id)return;
    const dot=this.layer.querySelector("#rigGhost");if(dot){dot.setAttribute("cx",String(e.clientX-this.layer.getBoundingClientRect().left));dot.setAttribute("cy",String(e.clientY-this.layer.getBoundingClientRect().top));}
@@ -63,12 +73,14 @@ export class RigHandles{
   this.layer.addEventListener("lostpointercapture",()=>{if(this.drag){this.drag=undefined;this.draw();}});
  }
  update(model:IkiModel|undefined,target:string,active:boolean){
-  this.model=model;this.target=target;this.active=active;this.drag=undefined;this.draw();
+  if(this.drag){const id=this.drag.id;this.drag=undefined;if(this.layer.hasPointerCapture(id))this.layer.releasePointerCapture(id);}
+  this.model=model;this.target=target;this.active=active;this.draw();
  }
  private draw(){
   if(this.drag)return;this.layer.replaceChildren();this.layer.style.display=this.active&&this.model?"block":"none";
   if(!this.active||!this.model)return;
-  const rect=this.layer.getBoundingClientRect(),k=Math.min(rect.width/this.model.canvas.width,rect.height/this.model.canvas.height);
+  const rect=this.stage.getBoundingClientRect();this.drawnWidth=rect.width;this.drawnHeight=rect.height;
+  const k=Math.min(rect.width/this.model.canvas.width,rect.height/this.model.canvas.height);
   if(!(k>0))return;
   let result:ReturnType<typeof probe>;try{result=probe(this.model,this.target);}catch{return;}if(!result)return;
   const px=(x:number)=>rect.width/2+x*k,py=(y:number)=>rect.height/2-y*k;

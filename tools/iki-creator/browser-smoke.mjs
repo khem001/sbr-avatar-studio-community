@@ -57,10 +57,23 @@ try{
  await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent),{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
  await page.locator("#editUndo").click();await page.waitForFunction(()=>!document.querySelector("#editRedo").disabled,{},{timeout:60000});
  await page.locator("#editRedo").click();await page.waitForFunction(()=>!document.querySelector("#editUndo").disabled,{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
- await page.locator("#graphicalEdit").check();await page.locator("#rigHandle").waitFor({state:"visible"});await page.locator("#rigHandle").scrollIntoViewIfNeeded();
+ await page.locator("#editField").selectOption("x");
+ const originalX=Number(await page.locator("#editValue").inputValue());
+ await page.locator("#graphicalEdit").check();
+ await page.locator("#previewStage").scrollIntoViewIfNeeded();
+ await page.locator("#rigHandle").waitFor({state:"visible"});
+ // Verify the same handle survives initial ResizeObserver delivery and scrolling.
+ assert.ok(await page.locator("#rigHandle").evaluate(async node=>{
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  return node.isConnected&&node===document.querySelector("#rigHandle");
+ }));
+ await page.locator("#rigHandle").scrollIntoViewIfNeeded();
  const handle=await page.locator("#rigHandle").boundingBox();assert.ok(handle);
  await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);await page.mouse.down();await page.mouse.move(handle.x+handle.width/2+4,handle.y+handle.height/2,{steps:3});await page.mouse.up();
  await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent)&&!document.querySelector("#graphicalEdit").disabled,{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
+ const movedX=Number(await page.locator("#editValue").inputValue());assert.ok(movedX>originalX+0.01,"Dragging must change model X, not only status text");
+ await page.locator("#editUndo").click();await page.waitForFunction(x=>Math.abs(Number(document.querySelector("#editValue").value)-x)<1e-6,originalX,{timeout:60000});
+ await page.locator("#editRedo").click();await page.waitForFunction(x=>Math.abs(Number(document.querySelector("#editValue").value)-x)<1e-6,movedX,{timeout:60000});
  await page.locator("#graphicalEdit").uncheck();await page.locator("#editReview").click();await page.waitForFunction(()=>/ท่าที่ตรวจ/.test(document.querySelector("#editNote").textContent),{},{timeout:60000});
  const bytes=await page.evaluate(()=>{
   const total=window.sbrIkiExportBegin();if(!total)throw Error("No native export");
@@ -68,7 +81,7 @@ try{
   window.sbrIkiExportEnd();return {total,chunks};
  });
  saved=Buffer.concat(bytes.chunks.map(x=>Buffer.from(x,"base64")));assert.equal(saved.length,bytes.total);
- const model=JSON.parse(saved);assert.ok(model.parts.length>=4);assert.ok(model.textures.length>=1);assert.equal(model.parts.find(p=>p.id==="face").transform.opacity,.95);
+ const model=JSON.parse(saved);assert.ok(model.parts.length>=4);assert.ok(model.textures.length>=1);assert.equal(model.parts.find(p=>p.id==="face").transform.opacity,.95);assert.ok(Math.abs(model.parts.find(p=>p.id==="face").transform.x-movedX)<1e-6);
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
