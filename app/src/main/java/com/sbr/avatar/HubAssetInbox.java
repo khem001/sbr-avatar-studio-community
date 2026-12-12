@@ -94,6 +94,10 @@ final class HubAssetInbox {
  String png(String hash,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
   check(permitted);byte[] b=read(file(hash,".png"));if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(b))))throw new IOException("Asset integrity");PngLayer.inspect(b);return PngLayer.PREFIX+Base64.getEncoder().encodeToString(b);
  }}
+ /** Local candidate only: assemble immutable ready assets without new network commands. */
+ void writeIkiBundle(File destination,Map<String,String> manifest,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
+  check(permitted);IkiLayerBundle.write(destination,manifest,hash->{check(permitted);return read(file(hash,".png"));},permitted);
+ }}
  /** Revalidate a ready asset (including decode) before skipping network; never trust status alone. */
  JSONObject directStatus(String hash,int total,BooleanSupplier permitted,PngDecoder decoder)throws Exception{synchronized(LOCK){
   check(permitted);if(decoder==null||total<1||total>MAX_BYTES)throw new IOException("Direct status bounds");

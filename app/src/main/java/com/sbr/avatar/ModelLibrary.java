@@ -47,16 +47,19 @@ final class ModelLibrary {
         File f=modelFile(c,id);if(f.length()<1||f.length()>32L*1024*1024)throw new IOException("Iki size limit");return f;
     }
     static synchronized String storeIki(Context c,File source,String declaration)throws Exception{return storeIki(c,source,declaration,null,null);}
-    static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash)throws Exception{
+    static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash)throws Exception{return storeIki(c,source,declaration,parent,parentHash,null);}
+    static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash,String sourceHash)throws Exception{
         if(!BuildConfig.IKI_CREATOR_ENABLED||source.length()<1||source.length()>32L*1024*1024)throw new IOException("Iki size limit");
         LibraryStorage.require(dir(c),0);
         if(declaration==null||declaration.trim().length()<5||declaration.length()>2000)throw new IOException("Rights declaration required");
         if(parent!=null&&(!MeshRevision.validHash(parentHash)||!parentHash.equals(runtimeRightsHash(c,parent))||!parentHash.equals(MeshRevision.hash(new FileInputStream(ikiFile(c,parent))))))throw new IOException("Iki parent changed");
+        if(sourceHash!=null)IkiLayerBundle.verified(new File(c.getFilesDir(),"iki-source-v1"),sourceHash);
         String id="Iki Avatar.iki";int i=2;while(modelFile(c,id).exists())id="Iki Avatar ("+(i++)+").iki";
         File dest=modelFile(c,id);boolean ok=false;
-        try{java.nio.file.Files.move(source.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);recordRights(c,id,declaration,dest);String info="Iki · immutable saved copy\nSHA-256: "+runtimeRightsHash(c,id);if(parent!=null)info+="\nParent: "+parent+"\nParent SHA-256: "+parentHash;if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,info).commit())throw new IOException("Revision metadata");ok=true;return id;}
+        try{java.nio.file.Files.move(source.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);recordRights(c,id,declaration,dest);String info="Iki · immutable saved copy\nSHA-256: "+runtimeRightsHash(c,id);if(parent!=null)info+="\nParent: "+parent+"\nParent SHA-256: "+parentHash;if(sourceHash!=null)info+="\nSource bundle SHA-256: "+sourceHash;if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,info).commit())throw new IOException("Revision metadata");ok=true;return id;}
         finally{if(!ok){dest.delete();c.getSharedPreferences("assetRights",0).edit().remove(id).commit();c.getSharedPreferences("meshRevisions",0).edit().remove(id).commit();}}
     }
+    static String ikiSourceHash(Context c,String id)throws IOException{String marker="\nSource bundle SHA-256: ",info=revisionInfo(c,id);int p=info.indexOf(marker);if(p<0)return null;String hash=info.substring(p+marker.length());if(!MeshRevision.validHash(hash))throw new IOException("Invalid source metadata");return hash;}
     static boolean mesh(String id){return MESH.equals(id)||(id!=null&&id.endsWith(".sbrmesh"));}
     static boolean largeMesh(String id){return id!=null&&id.endsWith(".sbrv2");}
     static String runtimeRightsHash(Context c,String id)throws IOException{

@@ -107,6 +107,9 @@ let snapshot: Uint8Array | undefined;
 let snapshotDoc: ReturnType<typeof useEditorStore.getState>["doc"] | undefined;
 let parentDoc: typeof snapshotDoc;
 let snapshotHasParent=false;
+let sourceDoc:typeof snapshotDoc;
+let sourceToken:string|null=null;
+let snapshotSourceToken:string|null=null;
 let player: IkiPlayer | null = null;
 let paused = false;
 let readyRevision = -1;
@@ -122,13 +125,13 @@ if (androidHost) {
   installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot,rev=>rev===readyRevision);
   Object.assign(window, {
     sbrIkiExportBegin: () => {
-      snapshot = undefined; snapshotDoc=undefined; snapshotHasParent=false;
+      snapshot = undefined; snapshotDoc=undefined; snapshotHasParent=false;snapshotSourceToken=null;
       const state = useEditorStore.getState();
       if (paused || nativeImportBusy || state.importing || state.revision !== readyRevision || state.capture) return 0;
       try {
         const raw = state.doc.serialize();
         validateSbrModel(raw, true);
-        snapshot = new TextEncoder().encode(raw);snapshotDoc=state.doc;snapshotHasParent=parentDoc===state.doc;
+        snapshot = new TextEncoder().encode(raw);snapshotDoc=state.doc;snapshotHasParent=parentDoc===state.doc;snapshotSourceToken=sourceDoc===state.doc?sourceToken:null;
         return snapshot.length;
       } catch (error) {
         state.setExportError(String(error));
@@ -141,8 +144,9 @@ if (androidHost) {
       return btoa(String.fromCharCode(...snapshot.subarray(offset, offset + length)));
     },
     sbrIkiExportHasParent:()=>!!snapshot&&snapshotHasParent,
+    sbrIkiExportSourceToken:()=>snapshot?snapshotSourceToken:null,
     sbrIkiMarkSaved:()=>{if(snapshot&&snapshotDoc)parentDoc=snapshotDoc;},
-    sbrIkiExportEnd: () => { snapshot = undefined;snapshotDoc=undefined;snapshotHasParent=false; },
+    sbrIkiExportEnd: () => { snapshot = undefined;snapshotDoc=undefined;snapshotHasParent=false;snapshotSourceToken=null; },
     sbrIkiOpenNativeModel:()=>{
       if(nativeImportBusy||snapshot||useEditorStore.getState().importing)return false;
       nativeImportBusy=true;
@@ -170,10 +174,12 @@ if (androidHost) {
       const before=useEditorStore.getState();
       void (async()=>{
         try {
-          const files=await readNativeLayers(await fetch("./local-layers",{cache:"no-store"}));
+          const response=await fetch("./local-layers",{cache:"no-store"}),token=response.headers.get("X-SBR-Source");
+          const files=await readNativeLayers(response);
           const current=useEditorStore.getState();
           if (current.doc!==before.doc || current.revision!==before.revision || current.importSeq!==before.importSeq || current.importing) throw Error("Document changed during import");
           await current.importLayerSet(files);
+          const after=useEditorStore.getState();if(after.doc!==before.doc&&!after.generatorError&&token&&/^[a-f0-9-]{36}$/.test(token)){sourceDoc=after.doc;sourceToken=token;}
         } catch(error) { useEditorStore.getState().setGeneratorError(String(error)); }
         finally { nativeImportBusy=false; }
       })();

@@ -4,6 +4,13 @@ import java.nio.file.*;
 import java.util.*;
 public final class HubAssetInboxTest{
  static void check(boolean v){if(!v)throw new AssertionError();}
+ static final class JSONObjectProof{
+  static void check(File file,String hash,byte[] png)throws Exception{
+   org.json.JSONObject j=new org.json.JSONObject(Files.readString(file.toPath()));
+   HubAssetInboxTest.check("sbrlayers/1".equals(j.getString("format"))&&j.getJSONArray("layers").length()==2);
+   for(int i=0;i<2;i++){byte[] got=Base64.getDecoder().decode(j.getJSONArray("layers").getJSONObject(i).getString("png"));HubAssetInboxTest.check(Arrays.equals(got,png)&&hash.equals(MeshRevision.hash(new ByteArrayInputStream(got))));}
+  }
+ }
  public static void main(String[] args)throws Exception{
   File root=Files.createTempDirectory("asset-inbox").toFile();HubAssetInbox box=new HubAssetInbox(root,"qa-device");
   byte[] png=BenchmarkFixture.png(1);String hash=MeshRevision.hash(new ByteArrayInputStream(png));int offset=0;
@@ -38,6 +45,15 @@ public final class HubAssetInboxTest{
   check(rejected&&box.status(hash,png.length).getInt("next_offset")==0);
   check(box.receiveDirectResponse(hash,full,200,"image/png",null,length,null,tag,tag,new ByteArrayInputStream(png),()->true,decoder).getBoolean("ready"));
   check(box.png(hash,()->true).equals(PngLayer.PREFIX+Base64.getEncoder().encodeToString(png)));
+  File bundle=new File(root,"layers.json");Map<String,String> manifest=new LinkedHashMap<>();manifest.put("face.png",hash);manifest.put("eye_L.png",hash);
+  box.writeIkiBundle(bundle,manifest,()->true);
+  JSONObjectProof.check(bundle,hash,png);
+  String sourceHash=IkiLayerBundle.retain(new File(root,"retained"),bundle);
+  check(sourceHash.equals(IkiLayerBundle.retain(new File(root,"retained"),bundle)));
+  byte[] original=Files.readAllBytes(bundle.toPath());
+  rejected=false;try{box.writeIkiBundle(bundle,manifest,()->false);}catch(Exception e){rejected=true;}check(rejected&&Arrays.equals(original,Files.readAllBytes(bundle.toPath())));
+  rejected=false;try{other.writeIkiBundle(bundle,manifest,()->true);}catch(Exception e){rejected=true;}check(rejected&&Arrays.equals(original,Files.readAllBytes(bundle.toPath())));
+  check(Arrays.equals(original,Files.readAllBytes(IkiLayerBundle.verified(new File(root,"retained"),sourceHash).toPath())));
   HubAssetInbox.clearAll(root);
   try(java.util.stream.Stream<Path> paths=Files.walk(root.toPath())){for(Path p:paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(p);}
   System.out.println("Bounded asset inbox: PNG integrity, chunk retry, installation isolation, permissions");

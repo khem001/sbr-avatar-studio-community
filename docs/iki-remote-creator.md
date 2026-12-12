@@ -13,3 +13,7 @@ Saved .iki copies can now be opened from the selected model's library actions th
 ## Exact-footprint texture edit (local proof only)
 
 The local async command replaces a known SBR atlas source crop only with exact shared owners, unchanged dimensions and alpha footprint, no overlapping regions, and in-rect UVs. It commits through the editor undo stack. No geometry or bindings change. Arbitrary shape changes, source PNG archives, partial re-rig and native/Hub dispatch remain unimplemented. Tests compare the texture and full rig before/after, reject unsafe inputs, and undo the edit. No remote capability advertised.
+
+## Source asset retention and staging (local)
+
+The existing installation-scoped inbox can assemble a bounded aligned PNG bundle with exact hashes, names and dimensions. It is not registered as a remote operation yet. Native PSD/aligned handoff keeps up to four consumed bundles per editor session, associating a source token only with a successful import; saving retains that original converted bundle in a deduplicated private archive with its SHA in model revision metadata. Reopening a saved copy and saving a derived version carries its source reference forward. Source archives are capped at 256 MiB and are not automatically purged; direct browser PNG selection, original PSD bytes, source archive export/restore, and full remote lifecycle are still missing. Existing legacy operations remain unchanged.

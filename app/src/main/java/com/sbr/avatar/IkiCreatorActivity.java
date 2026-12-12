@@ -15,7 +15,7 @@ public final class IkiCreatorActivity extends Activity {
  private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android";
  private static final int PICK=301,PSD=303,MAX=32*1024*1024,CHUNK=24576;
  private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
- private File temporary;private OutputStream out;private boolean saving,closed;private int expected,offset;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private boolean snapshotHasParent;
+ private File temporary;private OutputStream out;private boolean saving,closed;private int expected,offset;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private boolean snapshotHasParent;private String snapshotSourceToken;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
  private File directory(){File d=new File(getFilesDir(),"models");d.mkdirs();return d;}
  private Button button(LinearLayout row,String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->{if(!saving)action.run();});row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
  @Override public void onCreate(Bundle state){super.onCreate(state);
@@ -38,7 +38,7 @@ public final class IkiCreatorActivity extends Activity {
     if(!"https".equals(u.getScheme())||!"iki.sbr.invalid".equals(u.getHost())||u.getPort()!=-1||!"GET".equals(r.getMethod())||p==null)return blocked();
     try{
      if(p.equals("/iki/local-model")&&!r.isForMainFrame()){String id=openModel,hash=openHash;if(id==null||hash==null)return blocked();File f=ModelLibrary.ikiFile(IkiCreatorActivity.this,id);if(!hash.equals(MeshRevision.hash(new FileInputStream(f))))return blocked();InputStream stream=new FileInputStream(f);openModel=null;return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),stream);}
-     if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return blocked();InputStream stream=new FileInputStream(f);stagedBundle=null;f.delete();return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),stream);}
+     if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return blocked();synchronized(consumedBundles){if(consumedBundles.size()>=4)return blocked();String token=UUID.randomUUID().toString();InputStream stream=new FileInputStream(f);consumedBundles.put(token,f);stagedBundle=null;Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-SBR-Source",token);return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,stream);}}
      if(!p.equals("/iki/index.html")&&!p.matches("/iki/assets/[a-zA-Z0-9_.-]+\\.(js|css)"))return blocked();
      String mime=p.endsWith(".js")?"application/javascript":p.endsWith(".css")?"text/css":"text/html";
      return new WebResourceResponse(mime,"UTF-8",getAssets().open(p.substring(1)));
@@ -64,7 +64,7 @@ public final class IkiCreatorActivity extends Activity {
  private void beginSave(String note){
   if(saving||closed)return;setSaving(true);status.setText("กำลังอ่านโมเดลที่ตรวจแล้ว");
   web.evaluateJavascript("window.sbrIkiExportBegin?window.sbrIkiExportBegin():0",value->{
-   if(closed)return;try{expected=Integer.parseInt(value);if(expected<1||expected>MAX||!LibraryStorage.enough(directory().getUsableSpace(),expected))throw new IOException("ไม่มีโมเดลพร้อมบันทึก หรือพื้นที่ไม่พอ");offset=0;temporary=File.createTempFile("iki-",".tmp",directory());out=new FileOutputStream(temporary);web.evaluateJavascript("window.sbrIkiExportHasParent?window.sbrIkiExportHasParent():false",parent->{if(closed||!saving)return;snapshotHasParent="true".equals(parent)&&parentModel!=null;pull(note);});}catch(Exception e){abort(e.getMessage());}
+   if(closed)return;try{expected=Integer.parseInt(value);if(expected<1||expected>MAX||!LibraryStorage.enough(directory().getUsableSpace(),expected))throw new IOException("ไม่มีโมเดลพร้อมบันทึก หรือพื้นที่ไม่พอ");offset=0;temporary=File.createTempFile("iki-",".tmp",directory());out=new FileOutputStream(temporary);web.evaluateJavascript("window.sbrIkiExportHasParent?window.sbrIkiExportHasParent():false",parent->{if(closed||!saving)return;snapshotHasParent="true".equals(parent)&&parentModel!=null;web.evaluateJavascript("window.sbrIkiExportSourceToken?window.sbrIkiExportSourceToken():null",token->{if(closed||!saving)return;try{Object parsed=new JSONTokener(token).nextValue();snapshotSourceToken=parsed instanceof String?(String)parsed:null;pull(note);}catch(Exception e){abort("Source token invalid");}});});}catch(Exception e){abort(e.getMessage());}
   });
  }
  private void pull(String note){
@@ -79,7 +79,8 @@ public final class IkiCreatorActivity extends Activity {
  private void finishSave(String note){
   try{
    out.close();out=null;if(temporary.length()!=expected)throw new IOException("Export length mismatch");
-   String id=ModelLibrary.storeIki(this,temporary,note,snapshotHasParent?parentModel:null,snapshotHasParent?parentHash:null);temporary=null;
+   String sourceHash=null;if(snapshotSourceToken!=null){synchronized(consumedBundles){File source=consumedBundles.get(snapshotSourceToken);if(source==null)throw new IOException("Source bundle lost");sourceHash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),source);}}else if(snapshotHasParent)sourceHash=ModelLibrary.ikiSourceHash(this,parentModel);
+   String id=ModelLibrary.storeIki(this,temporary,note,snapshotHasParent?parentModel:null,snapshotHasParent?parentHash:null,sourceHash);temporary=null;
    parentModel=id;parentHash=ModelLibrary.runtimeRightsHash(this,id);
    getSharedPreferences("avatar",MODE_PRIVATE).edit().putString("model",id).apply();
    setResult(RESULT_OK,new Intent().putExtra("model",id));status.setText("บันทึกเข้าคลังโมเดลหลักแล้ว · "+id);setSaving(false);web.evaluateJavascript("window.sbrIkiMarkSaved&&window.sbrIkiMarkSaved();window.sbrIkiExportEnd()",null);
@@ -123,5 +124,5 @@ public final class IkiCreatorActivity extends Activity {
  }
  @Override protected void onPause(){super.onPause();if(web!=null){web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(true)",null);web.onPause();}}
  @Override protected void onResume(){super.onResume();if(web!=null){web.onResume();web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(false)",null);}}
- @Override protected void onDestroy(){closed=true;cancelled=true;if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}abort("");RendererHost.release(web);web=null;super.onDestroy();}
+ @Override protected void onDestroy(){closed=true;cancelled=true;synchronized(consumedBundles){for(File f:consumedBundles.values())f.delete();consumedBundles.clear();}if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}abort("");RendererHost.release(web);web=null;super.onDestroy();}
 }
