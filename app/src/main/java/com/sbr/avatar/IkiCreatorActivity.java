@@ -13,9 +13,9 @@ import org.json.JSONTokener;
 /** Offline, opt-in Iki creator; isolated from SBR mesh playback and remote commands. */
 public final class IkiCreatorActivity extends Activity {
  private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android";
- private static final int PICK=301,PSD=303,MAX=32*1024*1024,CHUNK=24576;
+ private static final int PICK=301,PSD=303,SPLIT_EXPORT=304,MAX=32*1024*1024,CHUNK=24576;
  private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
- private File temporary;private OutputStream out;private boolean saving,closed;private int expected,offset;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private boolean snapshotHasParent;private String snapshotSourceToken;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
+ private File temporary;private OutputStream out;private boolean saving;private volatile boolean closed;private volatile File splitExport;private int expected,offset;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private boolean snapshotHasParent;private String snapshotSourceToken;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
  private boolean highResources(){
   android.app.ActivityManager manager=getSystemService(android.app.ActivityManager.class);
   if(manager==null)return false;
@@ -74,7 +74,41 @@ public final class IkiCreatorActivity extends Activity {
  private void confirmSave(){
   if(!LibraryStorage.enough(directory().getUsableSpace(),1)){status.setText("พื้นที่ว่างไม่พอ");return;}
   EditText declaration=new EditText(this);declaration.setHint("ระบุที่มาและสิทธิ์ที่คุณมี");
-  new AlertDialog.Builder(this).setTitle("บันทึกโมเดล SBR Mesh V3 ใหม่").setMessage("ยืนยันว่าคุณมีสิทธิ์ใช้และดัดแปลงภาพต้นฉบับ · บันทึกเป็นไฟล์ใหม่ ไม่เขียนทับงานเดิม").setView(declaration).setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก",(d,n)->{String note=declaration.getText().toString().trim();if(note.length()<5||note.length()>2000){status.setText("ระบุสิทธิ์ 5–2000 ตัวอักษร");return;}beginSave(note);}).show();
+  new AlertDialog.Builder(this).setTitle("บันทึกโมเดล SBR Mesh V3 ใหม่").setMessage("ยืนยันว่าคุณมีสิทธิ์ใช้และดัดแปลงภาพต้นฉบับ · บันทึกเป็นไฟล์ใหม่ ไม่เขียนทับงานเดิม").setView(declaration).setNegativeButton("ยกเลิก",null).setNeutralButton("ส่งออกแพ็ก",(d,n)->{String note=declaration.getText().toString().trim();if(note.length()<5||note.length()>2000){status.setText("ระบุสิทธิ์ 5–2000 ตัวอักษร");return;}beginSplitExport();}).setPositiveButton("บันทึก",(d,n)->{String note=declaration.getText().toString().trim();if(note.length()<5||note.length()>2000){status.setText("ระบุสิทธิ์ 5–2000 ตัวอักษร");return;}beginSave(note);}).show();
+ }
+ // Explicit portable export only; the current library still stores legacy JSON.
+ private void beginSplitExport(){
+  if(saving||closed)return;setSaving(true);status.setText("กำลังจัดแพ็ก Mesh และ Texture · ไม่ลดคุณภาพ");
+  final WebView source=web;
+  new Thread(()->{File dest=null;String failure=null;
+   try{
+    File dir=new File(getCacheDir(),"iki-exports");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("สร้างพื้นที่ส่งออกไม่ได้");
+    dest=new File(dir,"split-"+UUID.randomUUID()+".zip");
+    IkiSplitExport.receive(source,dest,()->!closed&&!cancelled);
+   }catch(Exception|OutOfMemoryError e){failure=e.getMessage()==null?"ส่งออกแพ็กไม่สำเร็จ":e.getMessage();}
+   final File staged=dest;final String error=failure;
+   runOnUiThread(()->{
+    if(closed||error!=null){if(staged!=null)staged.delete();if(!closed){setSaving(false);status.setText(error);}return;}
+    splitExport=staged;
+    try{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"SBR Avatar - split.zip");startActivityForResult(i,SPLIT_EXPORT);}
+    catch(Exception e){staged.delete();splitExport=null;setSaving(false);status.setText("เปิดหน้าบันทึกแพ็กไม่ได้");}
+   });
+  },"IkiSplitExport").start();
+ }
+ private void copySplitExport(Uri uri){
+  final File file=splitExport;splitExport=null;
+  if(file==null){setSaving(false);status.setText("ไม่พบแพ็กส่งออก");return;}
+  status.setText("กำลังเขียนแพ็กลงไฟล์ที่เลือก");
+  new Thread(()->{String failure=null;
+   try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+    if(out==null)throw new IOException("เปิดไฟล์ปลายทางไม่ได้");
+    byte[] buffer=new byte[65536];long total=0;int n;
+    while((n=in.read(buffer))!=-1){if(closed||cancelled)throw new InterruptedIOException("ยกเลิก");out.write(buffer,0,n);total+=n;}
+    if(total!=file.length())throw new IOException("ขนาดส่งออกไม่ตรงกัน");out.flush();
+   }catch(Exception e){failure=e.getMessage()==null?"ส่งออกไม่สำเร็จ":e.getMessage();}
+   finally{file.delete();}
+   final String error=failure;runOnUiThread(()->{if(!closed){setSaving(false);status.setText(error==null?"ส่งออกแพ็กสำเร็จ · ยังไม่ใช่โมเดลในคลังหลัก":error+" · ไฟล์ปลายทางอาจไม่สมบูรณ์");}});
+  },"IkiSplitCopy").start();
  }
  private void beginSave(String note){
   if(saving||closed)return;setSaving(true);status.setText("กำลังอ่านโมเดลที่ตรวจแล้ว");
@@ -135,12 +169,17 @@ public final class IkiCreatorActivity extends Activity {
   });}).start();
  }
  @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);
+  if(req==SPLIT_EXPORT){
+   if(result==RESULT_OK&&data!=null&&data.getData()!=null){copySplitExport(data.getData());}
+   else{if(splitExport!=null)splitExport.delete();splitExport=null;setSaving(false);status.setText("ยกเลิกส่งออกแพ็ก");}
+   return;
+  }
   if(req==PSD&&result==RESULT_OK&&data!=null&&data.getData()!=null){convertPsd(data.getData());return;}
   if(req==PICK&&chooser!=null){
    ValueCallback<Uri[]> cb=chooser;chooser=null;Uri[] uris=null;
    if(result==RESULT_OK&&data!=null){
     android.content.ClipData clip=data.getClipData();
-    if(clip!=null&&clip.getItemCount()>0&&clip.getItemCount()<=32){uris=new Uri[clip.getItemCount()];for(int n=0;n<uris.length;n++)uris[n]=clip.getItemAt(n).getUri();}
+    if(clip!=null&&clip.getItemCount()>0&&clip.getItemCount()<=256){uris=new Uri[clip.getItemCount()];for(int n=0;n<uris.length;n++)uris[n]=clip.getItemAt(n).getUri();}
     else if(clip==null&&data.getData()!=null)uris=new Uri[]{data.getData()};
     if(uris!=null)for(Uri uri:uris)if(uri==null||!"content".equals(uri.getScheme())){uris=null;break;}
    }
@@ -149,5 +188,5 @@ public final class IkiCreatorActivity extends Activity {
  }
  @Override protected void onPause(){super.onPause();if(web!=null){web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(true)",null);web.onPause();}}
  @Override protected void onResume(){super.onResume();if(web!=null){web.onResume();web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(false)",null);}}
- @Override protected void onDestroy(){closed=true;cancelled=true;synchronized(consumedBundles){for(File f:consumedBundles.values())f.delete();consumedBundles.clear();}if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}abort("");RendererHost.release(web);web=null;super.onDestroy();}
+ @Override protected void onDestroy(){closed=true;cancelled=true;if(splitExport!=null){splitExport.delete();splitExport=null;}synchronized(consumedBundles){for(File f:consumedBundles.values())f.delete();consumedBundles.clear();}if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}abort("");RendererHost.release(web);web=null;super.onDestroy();}
 }
