@@ -1,0 +1,86 @@
+import {landParts,HairChainMotion,ParameterStore} from "@ikijs/engine";
+import {StandardParameter as P,type IkiModel,type IkiPart,type IkiMatrixDeformer,type IkiPhysicsChain} from "@ikijs/format";
+import type {EditorDocument,EditCommand} from "@ikijs/editor";
+
+const MAX_SEGMENTS=3,MAX_CHAINS=8,MAX_OUTPUTS=24;
+export function eligiblePart(model:IkiModel,p:IkiPart){
+ // Do not silently detach warp-driven hair, face masks, or animated parts.
+ if(!p.deformer||p.bindings?.length||p.warps?.length||p.warp2d||p.clip||p.occlusion)return false;
+ if(/^(face|eye_|iris_|pupil_|highlight_|lash_|brow_|mouth|lip_|nose|body|arm_|elbow_|forearm_|blush_)/i.test(p.id))return false;
+ const d=model.deformers?.find(d=>d.id===p.deformer);
+ if(!d||d.kind==="warp"||d.id.startsWith("sbr_chain_"))return false;
+ if(model.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id)))return false;
+ const t=p.transform;
+ return Math.abs(t.rotation??0)<1e-6&&Math.abs((t.scaleX??1)-1)<1e-6&&Math.abs((t.scaleY??1)-1)<1e-6&&p.width>0&&p.height>0;
+}
+function bounds(p:IkiPart){
+ const v=p.mesh?.vertices??[-.5,-.5,.5,-.5,.5,.5,-.5,.5];let left=Infinity,right=-Infinity,top=-Infinity,bottom=Infinity;
+ for(let j=0;j<v.length;j+=2){const x=p.transform.x+v[j]*p.width,y=p.transform.y+v[j+1]*p.height;left=Math.min(left,x);right=Math.max(right,x);top=Math.max(top,y);bottom=Math.min(bottom,y);}
+ if(![left,right,top,bottom].every(Number.isFinite)||right<=left||top<=bottom)throw Error("Invalid segment geometry");
+ return {x:(left+right)/2,top,bottom,width:right-left,height:top-bottom};
+}
+function snapshot(m:IkiModel){return {parts:m.parts,deformers:m.deformers,parameters:m.parameters,physicsChains:m.physicsChains};}
+type Graph=ReturnType<typeof snapshot>;
+function install(m:IkiModel,g:Graph){m.parts=g.parts;m.deformers=g.deformers;m.parameters=g.parameters;m.physicsChains=g.physicsChains;}
+function movement(a:Float32Array,b:Float32Array){let max=0;if(a.length!==b.length)throw Error("Mesh length changed");for(let j=0;j<a.length;j+=2)max=Math.max(max,Math.hypot(a[j]-b[j],a[j+1]-b[j+1]));return max;}
+export class AddHangingChain implements EditCommand{
+ readonly label="Create hanging chain";private previous?:Graph;private next?:Graph;
+ constructor(private ids:string[]){this.ids=[...ids];}
+ apply(doc:EditorDocument){
+  const m=doc.getModel();
+  if(this.next){install(m,this.next);return;}
+  if(this.ids.length<1||this.ids.length>MAX_SEGMENTS||new Set(this.ids).size!==this.ids.length)throw Error("เลือก 1–3 ชิ้นเรียงจากโคนถึงปลาย");
+  const selected=this.ids.map(id=>m.parts.find(p=>p.id===id));
+  if(selected.some(p=>!p||!eligiblePart(m,p)))throw Error("รองรับเฉพาะชิ้นแยกที่ยึด Matrix และยังไม่มี Rig เคลื่อนไหวเฉพาะชิ้น");
+  const parts=selected as IkiPart[],anchor=parts[0].deformer!;
+  if(parts.some(p=>p.deformer!==anchor))throw Error("ชิ้นส่วนต้องมีจุดยึด Matrix เดียวกัน");
+  const chainCount=m.physicsChains?.length??0,outputs=(m.physicsChains??[]).reduce((n,c)=>n+c.segments.length,0);
+  if(chainCount>=MAX_CHAINS||outputs+parts.length>MAX_OUTPUTS||m.parameters.length+parts.length>256||(m.deformers?.length??0)+parts.length>128)throw Error("Chain budget exceeded");
+  const boxes=parts.map(bounds);
+  for(let j=1;j<boxes.length;j++){
+   const a=boxes[j-1],b=boxes[j];
+   // Only downward, adjacent, separated pieces. No automatic cutting or
+   // reparenting of a whole warped hair sheet.
+   if(b.top>=a.top||Math.abs(b.top-a.bottom)>Math.max(a.height,b.height)*.35||Math.abs(b.x-a.x)>Math.max(a.width,b.width)*.65)throw Error("ชิ้นส่วนไม่ต่อกันจากโคนถึงปลาย");
+  }
+  const used=new Set([...m.parts.map(p=>p.id),...(m.deformers??[]).map(d=>d.id),...m.parameters.map(p=>p.id),...(m.physics??[]).map(r=>r.id),...(m.physicsChains??[]).map(c=>c.id)]);
+  const unique=(prefix:string)=>{let n=1,id=prefix+n;while(used.has(id))id=prefix+(++n);used.add(id);return id;};
+  const chain:IkiPhysicsChain={id:unique("sbr_hang_"),anchorDeformer:anchor,gravity:{angle:-90,strength:5},segments:[]};
+  const deformers:IkiMatrixDeformer[]=[],parameters=[...m.parameters],reparent=new Map<string,string>();
+  let parent=anchor;
+  for(let j=0;j<parts.length;j++){
+   const id=unique("sbr_chain_"),param=unique("SBR_ChainAngle_"),b=boxes[j],max=parts.length===1?18:12;
+   parameters.push({id:param,name:"Hanging "+parts[j].id,min:-max,max,default:0});
+   deformers.push({id,parent,pivot:{x:b.x,y:b.top},bindings:[{parameter:param,channel:"rotate",from:-max,to:max}]});
+   chain.segments.push({output:{parameter:param,scale:1},restAngle:j===0?-90:0,mass:1,stiffness:14-j*2,damping:5-j*.5});
+   reparent.set(parts[j].id,id);parent=id;
+  }
+  const previous=snapshot(m),next:Graph={parts:m.parts.map(p=>reparent.has(p.id)?{...p,deformer:reparent.get(p.id)}:p),deformers:[...(m.deformers??[]),...deformers],parameters,physicsChains:[...(m.physicsChains??[]),chain]};
+  // New matrix nodes have identity at default; verify every selected vertex.
+  const before=landParts(m,{},this.ids);install(m,next);
+  try{
+   const checked=doc.toIkiModel(),after=landParts(checked,{},this.ids);
+   for(const id of this.ids)if(!before.get(id)||!after.get(id)||movement(before.get(id)!,after.get(id)!)>.01)throw Error("ท่าพื้นฐานเปลี่ยน · ยกเลิก Chain");
+   // Run actual upstream chain integrator on a short head-roll excursion.
+   // Reject a fixed/nonresponsive anchor, not merely a structurally valid rig.
+   const store=new ParameterStore(checked.parameters),roll=checked.parameters.find(p=>p.id===P.AngleZ);
+   if(!roll||roll.max===roll.min)throw Error("จุดยึดต้องตอบสนองต่อการเอียงหัว");
+   const driver=new HairChainMotion([chain],checked.parameters,checked.deformers??[],id=>store.get(id),(id,v)=>store.set(id,v));
+   let peak=0,visible=0;
+   for(let step=0;step<=120;step++){
+    store.set(roll.id,step<10?roll.default:step<70?roll.max:roll.default);
+    driver.update(step*1000/60);
+    const values=Object.fromEntries(chain.segments.map(s=>[s.output.parameter,store.get(s.output.parameter)]));
+    for(const v of Object.values(values))peak=Math.max(peak,Math.abs(v));
+    if(step%10===0){
+     // Evaluate the isolated physics output at the neutral head pose.
+     const moved=landParts(checked,values,this.ids);
+     for(const id of this.ids)visible=Math.max(visible,movement(after.get(id)!,moved.get(id)!));
+    }
+   }
+   if(driver.resets.some(n=>n>0)||!Number.isFinite(peak)||visible<.1||peak<.1)throw Error("Chain ไม่ตอบสนองหรือไม่เสถียรในการทดสอบเบื้องต้น");
+   this.previous=previous;this.next=next;
+  }catch(e){install(m,previous);throw e;}
+ }
+ invert(doc:EditorDocument){if(!this.previous)throw Error("Chain history missing");install(doc.getModel(),this.previous);}
+}

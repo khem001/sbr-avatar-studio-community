@@ -4,6 +4,7 @@ import {StandardParameter as P,type IkiModel} from "@ikijs/format";
 import {LIMITS} from "./limits.mjs";
 import {RigHandles,dragCommand} from "./rig-handles";
 import {SetChainSegment} from "./chain-edit";
+import {AddHangingChain,eligiblePart} from "./chain-author";
 import {measurePosedFraming} from "./posed-framing.mjs";
 type Field={key:string,label:string,value:number,min:number,max:number};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -37,6 +38,7 @@ export class RigInspector {
  private review=el<HTMLButtonElement>("editReview");
  private note=el("editNote");
  private panel=el<HTMLDetailsElement>("rigInspector");
+ private chainAuthor=el("chainAuthor");private chainSecond=el<HTMLSelectElement>("chainSecond");private chainThird=el<HTMLSelectElement>("chainThird");private chainCreate=el<HTMLButtonElement>("chainCreate");
  private count=0;
  private redoBlocked=false;
  private busy=false;
@@ -48,18 +50,28 @@ export class RigInspector {
   this.target.onchange=()=>this.refreshFields();this.field.onchange=()=>this.refreshValue();this.graphical.onchange=()=>this.syncHandles();
   this.apply.onclick=()=>void this.change("apply");this.undo.onclick=()=>void this.change("undo");this.redo.onclick=()=>void this.change("redo");
   this.review.onclick=()=>void this.change("review");
+  this.chainCreate.onclick=()=>{const ids=[this.target.value.slice(5),this.chainSecond.value,this.chainThird.value].filter(Boolean);void this.change("apply",new AddHangingChain(ids));};
  }
  open(model?:IkiModel){
   this.graphical.checked=false;el("graphicalTools").hidden=!model;
   this.doc=model?new EditorDocument(model):undefined;this.count=0;this.redoBlocked=false;this.panel.hidden=!model;
-  this.target.replaceChildren();this.note.textContent=model?"แก้ทีละค่า แล้วตรวจผลใน Preview · บันทึกเป็นโมเดลใหม่":"";
+  this.note.textContent=model?"แก้ทีละค่า แล้วตรวจผลใน Preview · บันทึกเป็นโมเดลใหม่":"";
+  this.refreshTargets();this.refreshFields();
+ }
+ private refreshTargets(){
+  const model=this.doc?.getModel(),prev=this.target.value;this.target.replaceChildren();
   if(model){
    for(const p of model.parts)this.target.add(option("part:"+p.id,"Layer · "+p.id));
    for(const d of model.deformers??[])if(d.kind!=="warp")this.target.add(option("pivot:"+d.id,"Pivot · "+d.id));
    for(const p of model.physics??[])this.target.add(option("spring:"+p.id,"Physics · "+p.id));
    for(const c of model.physicsChains??[])for(let j=0;j<c.segments.length;j++)this.target.add(option("chain:"+JSON.stringify([c.id,j]),"Chain · "+c.id+" · "+(j+1)));
   }
-  this.refreshFields();
+  if(Array.from(this.target.options).some(o=>o.value===prev))this.target.value=prev;
+ }
+ private refreshChainAuthor(){
+  const m=this.doc?.getModel(),p=this.target.value.startsWith("part:")?m?.parts.find(p=>p.id===this.target.value.slice(5)):undefined;
+  const allowed=!!(m&&p&&eligiblePart(m,p));this.chainAuthor.hidden=!allowed;
+  for(const select of [this.chainSecond,this.chainThird]){const prev=select.value;select.replaceChildren(option("","ไม่เพิ่ม"));if(allowed)for(const q of m!.parts)if(q!==p&&q.deformer===p!.deformer&&eligiblePart(m!,q))select.add(option(q.id,q.id));if(Array.from(select.options).some(o=>o.value===prev))select.value=prev;}
  }
  private refreshFields(){
   const doc=this.doc;this.fields=[];
@@ -83,7 +95,7 @@ export class RigInspector {
    }
   }
   const prev=this.field.value;this.field.replaceChildren(...this.fields.map(f=>option(f.key,f.label)));
-  if(this.fields.some(f=>f.key===prev))this.field.value=prev;this.refreshValue();this.syncHandles();
+  if(this.fields.some(f=>f.key===prev))this.field.value=prev;this.refreshValue();this.syncHandles();this.refreshChainAuthor();
  }
  private refreshValue(){
   const f=this.fields.find(f=>f.key===this.field.value);
@@ -93,7 +105,7 @@ export class RigInspector {
  private buttons(){
   const no=this.busy||!this.doc;
   this.target.disabled=this.field.disabled=this.value.disabled=this.apply.disabled=no||!this.fields.length;
-  this.graphical.disabled=no;this.review.disabled=no;this.undo.disabled=no||!this.doc?.canUndo();this.redo.disabled=no||this.redoBlocked||!this.doc?.canRedo();
+  this.chainSecond.disabled=this.chainThird.disabled=this.chainCreate.disabled=no;this.graphical.disabled=no;this.review.disabled=no;this.undo.disabled=no||!this.doc?.canUndo();this.redo.disabled=no||this.redoBlocked||!this.doc?.canRedo();
  }
  private command():EditCommand{
   const doc=this.doc!,f=this.fields.find(f=>f.key===this.field.value);if(!f||!this.value.value.trim())throw Error("เลือกค่าและกรอกตัวเลข");
@@ -138,6 +150,6 @@ export class RigInspector {
   }catch(e){
    if(changed){if(action==="undo")doc.redo();else{doc.undo();this.redoBlocked=true;}}
    this.note.textContent="ไม่บันทึกการแก้ไข: "+(e instanceof Error?e.message:String(e));
-  }finally{this.busy=false;this.refreshFields();this.unlock();}
+  }finally{this.busy=false;this.refreshTargets();this.refreshFields();this.unlock();}
  }
 }

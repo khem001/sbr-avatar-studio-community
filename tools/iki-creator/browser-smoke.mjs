@@ -100,6 +100,27 @@ try{
  assert.equal(decode(await readExport()).physicsChains[0].segments[0].damping,3);
  await page.locator("#editRedo").click();await page.waitForFunction(()=>Number(document.querySelector("#editValue").value)===4,{},{timeout:60000});
  saved=Buffer.from(JSON.stringify(decode(await readExport())));
+ // Original synthetic two-piece pendant fixture, attached to the same
+ // head matrix as the generated portrait. Exercises new authoring, not
+ // just editing an unused chain definition.
+ const authorModel=JSON.parse(saved);
+ const head=authorModel.deformers.find(d=>d.kind!=="warp"&&d.bindings?.some(b=>b.parameter==="ParamAngleZ"&&b.channel==="rotate"));
+ assert.ok(head,"fixture needs a rotating head anchor");
+ for(const [id,y] of [["pendant_root",0],["pendant_tip",-28]])authorModel.parts.push({id,width:12,height:28,color:[.8,.6,.2,1],order:100,transform:{x:78,y},deformer:head.id});
+ await page.locator("#model").setInputFiles({name:"pendant.iki",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(authorModel))});
+ await page.waitForFunction(()=>Array.from(document.querySelector("#editTarget").options).some(o=>o.value==="part:pendant_root"),{},{timeout:60000});
+ await page.locator("#editTarget").selectOption("part:pendant_root");await page.locator("#chainSecond").selectOption("pendant_tip");await page.locator("#chainCreate").click();
+ await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent)&&!document.querySelector("#editApply").disabled,{},{timeout:60000});
+ assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
+ const authored=decode(await readExport()),newChain=authored.physicsChains.find(c=>c.id.startsWith("sbr_hang_"));
+ assert.ok(newChain&&newChain.segments.length===2);
+ const rootPart=authored.parts.find(p=>p.id==="pendant_root"),tipPart=authored.parts.find(p=>p.id==="pendant_tip");
+ assert.equal(authored.deformers.find(d=>d.id===tipPart.deformer).parent,rootPart.deformer);
+ assert.equal(authored.deformers.find(d=>d.id===rootPart.deformer).parent,head.id);
+ await page.locator("#editUndo").click();await page.waitForFunction(()=>!Array.from(document.querySelector("#editTarget").options).some(o=>o.value.includes("sbr_hang_")),{},{timeout:60000});
+ assert.equal(decode(await readExport()).parts.find(p=>p.id==="pendant_root").deformer,head.id);
+ await page.locator("#editRedo").click();await page.waitForFunction(()=>Array.from(document.querySelector("#editTarget").options).some(o=>o.value.includes("sbr_hang_")),{},{timeout:60000});
+ saved=Buffer.from(JSON.stringify(decode(await readExport())));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
