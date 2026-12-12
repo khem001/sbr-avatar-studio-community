@@ -21,7 +21,7 @@ final class IkiBackupGuard {
   JSONObject m=(JSONObject)value;JSONObject canvas=m.getJSONObject("canvas");double w=canvas.getDouble("width"),h=canvas.getDouble("height");
   if(!Double.isFinite(w)||!Double.isFinite(h)||w<=0||h<=0||w>4096||h>4096)throw new IOException("Iki canvas");
   JSONArray parts=m.getJSONArray("parts"),params=m.getJSONArray("parameters"),textures=m.getJSONArray("textures");
-  if(parts.length()<1||parts.length()>128||params.length()>256||textures.length()<1||textures.length()>8)throw new IOException("Iki complexity");
+  if(parts.length()<1||parts.length()>320||params.length()>256||textures.length()<1||textures.length()>8)throw new IOException("Iki complexity");
   long pixels=0;String prefix="data:image/png;base64,";
   for(int i=0;i<textures.length();i++){
    String src=textures.getJSONObject(i).getString("source");

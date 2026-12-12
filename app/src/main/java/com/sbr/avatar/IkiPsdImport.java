@@ -29,7 +29,7 @@ final class IkiPsdImport {
    grouped.computeIfAbsent(role,k->new ArrayList<>()).add(layer);
    if(!role.equals(layer.name))warnings.put(layer.name+" mapped to "+role);
   }
-  IkiPsdRoles.require(grouped.keySet());if(grouped.size()>32||(long)doc.width*doc.height*grouped.size()>(high?PsdRigSource.HIGH_PIXELS:MAX_PIXELS))throw new IOException("Aligned canvas pixel budget; use smaller PSD");
+  IkiPsdRoles.require(grouped.keySet());if(grouped.size()>PsdRigSource.MAX_SEMANTIC_LAYERS||(long)doc.width*doc.height*grouped.size()>(high?PsdRigSource.HIGH_PIXELS:MAX_PIXELS))throw new IOException("Aligned canvas pixel budget; use smaller PSD");
   int left=-1,right=-1;long encoded=0;boolean first=true;
   try(FileOutputStream stream=new FileOutputStream(dest);BufferedWriter writer=new BufferedWriter(new OutputStreamWriter(stream,StandardCharsets.UTF_8))){
    writer.write("{\"format\":\"sbrlayers/1\",\"layers\":[");

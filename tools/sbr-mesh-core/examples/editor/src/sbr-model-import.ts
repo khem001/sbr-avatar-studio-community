@@ -1,8 +1,9 @@
 import { EditorDocument } from "@ikijs/editor";
+import { LIMITS } from "./sbr-limits.mjs";
 import { loadIkiModel } from "@ikijs/format";
 import { useEditorStore } from "./store";
 
-const MAX = 32 * 1024 * 1024;
+const MAX = LIMITS.model;
 // The native SBR library uses embedded PNG textures. Do not fetch remote files
 // or relax the existing Creator's model, texture and pixel budgets.
 export async function openSbrModel(file: File): Promise<void> {
@@ -17,7 +18,7 @@ export function validateSbrModel(raw: string, native = false) {
   if (new TextEncoder().encode(raw).length > MAX) throw Error("Model exceeds 32 MiB");
   const model = loadIkiModel(raw);
   if (model.canvas.width > 4096 || model.canvas.height > 4096 || model.parameters.length > 256 || !model.parts.length || (native && !(model.textures?.length))) throw Error("Invalid model envelope");
-  if (model.parts.length > 128 || (model.textures?.length ?? 0) > 8)
+  if (model.parts.length > LIMITS.parts || (model.textures?.length ?? 0) > 8)
     throw Error("Model complexity exceeds SBR limits");
   let pixels = 0;
   for (const texture of model.textures ?? []) {

@@ -356,8 +356,25 @@ jobs:
             assert.ok(!(await readNative()).physicsChains?.some(c=>c.id===chain.id));
             await native.getByRole("button",{name:"Redo",exact:true}).click();
             assert.ok((await readNative()).physicsChains?.some(c=>c.id===chain.id));
+            // Exercise the actual 256-layer native import/export path with
+            // small independent source crops, not 256 large decoded textures.
+            const many=structuredClone(bundle);
+            const hat=many.layers.find(l=>l.name==="extra_head_hat.png");
+            while(many.layers.length<256)many.layers.push({name:"extra_head_bulk_"+many.layers.length+".png",png:hat.png});
+            payload=many;
+            assert.equal(await native.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+            await native.getByRole("button",{name:"extra_head_bulk_255",exact:true}).waitFor({timeout:180000});
+            await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:180000});
+            const big=await readNative();
+            assert.ok(big.parts.length>=256&&big.parts.length<=320);
+            assert.equal(new Set(big.parts.map(p=>p.id)).size,big.parts.length);
+            assert.ok(many.layers.filter(l=>l.name.startsWith("extra_")).every(l=>big.parts.some(p=>p.id===l.name.slice(0,-4)&&p.texture&&p.mesh)));
+            const tail=await native.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:240}));
+            assert.ok(tail.ok&&tail.parts.length>0);
+            const past=await native.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:321}));
+            assert.equal(past.ok,false);
             assert.deepEqual(errors,[]);
-            console.log("Existing keyform, actual chain authoring and tuning, native editor shared undo/redo passed");
+            console.log("256 separate source layers, export and high-offset inspection passed");
 
 
           } finally {await browser.close();}

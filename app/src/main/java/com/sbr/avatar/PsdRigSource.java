@@ -8,6 +8,7 @@ import java.util.zip.DataFormatException;
 final class PsdRigSource {
  static final int MAX_FILE=24*1024*1024, HIGH_FILE=48*1024*1024;
  static final long HIGH_PIXELS=256_000_000L;
+ static final int MAX_SEMANTIC_LAYERS=256;
  static IOException bad(String message){return new IOException("PSD: "+message);}
  static final class Cursor {
   final byte[] data;int pos;final int limit;
@@ -93,7 +94,7 @@ final class PsdRigSource {
   if(channels<3||channels>4||w<1||h<1||w>sideLimit||h>sideLimit||depth!=8||color!=3)throw bad("ต้องเป็น RGB 8-bit ขนาดไม่เกิน "+sideLimit+"×"+sideLimit);
   c.skip(c.length());c.skip(c.length());
   Cursor section=c.part(c.length());Cursor info=section.part(section.length());int count=Math.abs(info.i16());
-  if(count<(semantic?4:5)||count>(semantic?(high?128:32):AlignedRigSource.ORDER.length))throw bad("จำนวนเลเยอร์ไม่รองรับ");
+  if(count<(semantic?4:5)||count>(semantic?MAX_SEMANTIC_LAYERS:AlignedRigSource.ORDER.length))throw bad("จำนวนเลเยอร์ไม่รองรับ");
   List<Layer> records=new ArrayList<>();Map<String,Layer> byName=new LinkedHashMap<>();long pixels=0;
   for(int i=0;i<count;i++){
    Layer l=new Layer();l.top=info.i32();l.left=info.i32();l.bottom=info.i32();l.right=info.i32();

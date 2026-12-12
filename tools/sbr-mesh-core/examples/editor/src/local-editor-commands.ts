@@ -206,7 +206,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    const q=obj(input);if(JSON.stringify(q).length>8192)throw Error("Request exceeds budget");
    const s=useEditorStore.getState(),m=s.doc.getModel();
    if(q.op==="inspect"){
-    exact(q,["op","offset"]);const offset=int(q.offset,0,128);
+    exact(q,["op","offset"]);const offset=int(q.offset,0,LIMITS.parts);
     return {ok:true,session,revision:s.revision,ready:ready(s),operations:ops,parts:m.parts.slice(offset,offset+16).map(p=>({id:p.id,width:p.width,height:p.height,order:p.order,transform:p.transform,deformer:p.deformer})),next:offset+16<m.parts.length?offset+16:null};
    }
    if(q.op==="read"){

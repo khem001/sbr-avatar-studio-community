@@ -2,7 +2,7 @@ import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION
 import { checkFolds, foldPoses, type FoldPose } from "@ikijs/engine";
 import type { IkiModel } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
-import { pngSize } from "./sbr-limits.mjs";
+import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
 import { validateSbrModel } from "./sbr-model-import";
 
@@ -79,7 +79,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       // pivot instead of extrapolating a deformation or flattening the art.
       if(x-b.w/2>=minX&&x+b.w/2<=maxX&&y-b.h/2>=minY&&y+b.h/2<=maxY)deformer=body.id;
       else{
-        deformer=layer.role+"_anchor";
+        deformer="sbrAnchor_"+layer.role;
         (model.deformers??=[]).push({id:deformer,parent:body.id,pivot:{x:Math.max(minX,Math.min(maxX,x)),y:Math.max(minY,Math.min(maxY,y))}});
       }
       anchor="after:body";
@@ -91,7 +91,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   model.parts=original.flatMap(p=>[...(groups.get("before:"+p.id)??[]),p,...(groups.get("after:"+p.id)??[])]);
   model.parts.push(...(groups.get("top")??[]));
   if(model.parts.length!==original.length+measured.extras.length)throw Error("Supplemental draw order anchor missing");
-  if(model.parts.length>128)throw Error("Model part budget");
+  if(model.parts.length>LIMITS.parts)throw Error("Model part budget");
   model.parts.forEach((p,i)=>p.order=i);
   model.generator={tool:"SBR Iki Editor",rigger:"@ikijs/editor@"+EDITOR_VERSION};
   const doc=new EditorDocument(model);

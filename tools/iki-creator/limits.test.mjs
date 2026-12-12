@@ -11,3 +11,5 @@ test("high memory input profile does not raise GPU budget",()=>{
  assert.equal(inputBudget(true).pixels,256_000_000);
  assert.equal(LIMITS.pixels,32_000_000);
 });
+
+test("256 named source layers fit without relaxing byte and pixel caps",()=>{const files=Array.from({length:256},(_,i)=>({name:"extra_head_"+i+".png",size:100}));assert.equal(LIMITS.layers,256);assert.equal(LIMITS.parts,320);assert.doesNotThrow(()=>checkSelection(files));assert.throws(()=>checkSelection([...files,{name:"overflow.png",size:100}]));assert.equal(checkPixels(255*256*256,256,256),256*256*256);});

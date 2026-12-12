@@ -10,6 +10,7 @@ MAX_OUTPUT=64*1024*1024
 MAX_BUNDLE=44*1024*1024
 MAX_SIDE=2048
 MAX_PIXELS=32_000_000
+MAX_LAYERS=256
 PIN="fc4440db7c076518e313f378e28b1504e9886a95"
 Image.MAX_IMAGE_PIXELS=16_000_000
 LOCK=threading.Lock()
@@ -41,7 +42,7 @@ def prepare_layers(psd_path):
     w,h=psd.size
     if not(0<w<=MAX_SIDE and 0<h<=MAX_SIDE):raise ValueError("PSD dimensions exceed budget")
     layers=list(psd)
-    if not layers or len(layers)>32 or len(layers)*w*h>MAX_PIXELS:raise ValueError("PSD pixel budget exceeded")
+    if not layers or len(layers)>MAX_LAYERS or len(layers)*w*h>MAX_PIXELS:raise ValueError("PSD pixel budget exceeded")
     grouped={}
     warnings=[]
     # psd-tools iterates bottom-to-top. Retain separate supplemental roles.
