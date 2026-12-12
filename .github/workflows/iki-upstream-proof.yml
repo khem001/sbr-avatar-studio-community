@@ -100,5 +100,53 @@ jobs:
             assert.ok(await input.isVisible());
             assert.deepEqual(errors,[]);
             console.log("Original editor import, real AddPart, export and retained document smoke passed");
+            const native=await browser.newPage({viewport:{width:1100,height:800}});
+            native.on("pageerror",e=>errors.push(String(e)));
+            await native.route("**/*",route=>route.request().url().startsWith("http://127.0.0.1:8768/")||route.request().url().startsWith("data:")||route.request().url().startsWith("blob:")?route.continue():route.abort());
+            await native.goto("http://127.0.0.1:8768/index.html?host=android");
+            await native.waitForFunction(()=>typeof window.sbrIkiImportNativePsd==="function");
+            assert.equal(await native.evaluate(()=>window.sbrIkiExportBegin()),0,"Default demo must not enter native library");
+            const bundle=await native.evaluate(()=>{
+              const layers=[];
+              for(const [name,x,y,rx,ry,color] of [
+                ["body",128,218,74,60,"#7565a0"],["face",128,108,68,79,"#edc9ac"],
+                ["eye_R",98,103,19,11,"#fff"],["eye_L",158,103,19,11,"#fff"],
+                ["iris_R",98,103,7,8,"#6446ab"],["iris_L",158,103,7,8,"#6446ab"],
+                ["brow_R",98,83,20,3,"#4b3750"],["brow_L",158,83,20,3,"#4b3750"],
+                ["mouth",128,147,14,5,"#a65c66"],["hair_front",128,42,65,23,"#4b3750"]
+              ]){
+                const c=document.createElement("canvas");c.width=c.height=256;
+                const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
+                layers.push({name:name+".png",png:c.toDataURL("image/png").split(",")[1]});
+              }
+              return {format:"sbrlayers/1",layers};
+            });
+            let payload=bundle;
+            await native.route("**/local-layers",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(payload)}));
+            assert.equal(await native.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+            await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:60000});
+            const exported=await native.evaluate(()=>{
+              const total=window.sbrIkiExportBegin(),chunks=[];
+              for(let off=0;off<total;off+=24576)chunks.push(window.sbrIkiExportChunk(off,Math.min(24576,total-off)));
+              const invalid=window.sbrIkiExportChunk(total,1);
+              window.sbrIkiExportEnd();
+              return {total,chunks,invalid,cleared:window.sbrIkiExportChunk(0,1)};
+            });
+            const bytes=Buffer.concat(exported.chunks.map(c=>Buffer.from(c,"base64")));
+            assert.equal(bytes.length,exported.total);
+            assert.equal(exported.invalid,null);assert.equal(exported.cleared,null);
+            const rig=JSON.parse(bytes.toString("utf8"));
+            assert.ok(rig.parts.some(p=>p.id==="face"));
+            assert.ok(rig.textures.length>0 && rig.textures.every(t=>t.source.startsWith("data:image/png;base64,")));
+            await native.evaluate(()=>window.sbrIkiPause(true));
+            assert.equal(await native.evaluate(()=>window.sbrIkiExportBegin()),0);
+            await native.evaluate(()=>window.sbrIkiPause(false));
+            payload={format:"invalid",layers:[]};
+            assert.equal(await native.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+            await native.getByText("Error: Invalid layer bundle",{exact:false}).first().waitFor();
+            assert.ok(await native.evaluate(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;}),"Rejected input must retain current model");
+            assert.deepEqual(errors,[]);
+            console.log("Native host layer-to-rig, chunk export, pause and rejected-input retention passed");
+
           } finally {await browser.close();}
           JS
