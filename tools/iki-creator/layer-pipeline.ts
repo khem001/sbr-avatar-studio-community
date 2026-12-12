@@ -1,9 +1,11 @@
 import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LocalTextureAsset,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
+import {accessoryMesh,isFlexibleAccessory} from "./rig-quality.mjs";
+import type {IkiMesh} from "@ikijs/format";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
 import {LIMITS,pngSize,splitTextureBudget} from "./limits.mjs";
 const options:ImageBitmapOptions={premultiplyAlpha:"none",imageOrientation:"none"};
-type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number};
+type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number;mesh?:IkiMesh};
 export type SbrLayerMeasurement=LayerSetMeasurement&{extras:ExtraLayer[]};
 export async function measureFiles(files:File[],w:number,h:number,status:(s:string)=>void):Promise<SbrLayerMeasurement>{
  const roles=parseLayerRoles(files.map(f=>f.name)),byName=new Map(roles.map(r=>[r.fileName,r.role]));
@@ -17,7 +19,7 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
    const role=byName.get(file.name)!,rgba=bitmapRgba(bitmap);
    if(role.startsWith("extra_")){
     const bbox=detectAlphaBbox(rgba,w,h);if(!bbox)throw Error("Empty layer: "+file.name);
-    extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h});
+    extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h,...(isFlexibleAccessory(role)?{mesh:accessoryMesh(rgba,w,h,bbox)}:{})});
    }else if(!measurer.add({fileName:file.name,role,rgba}))throw Error("Empty layer: "+file.name);
   }finally{bitmap.close();}
  }

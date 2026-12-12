@@ -17,7 +17,7 @@ for(const [name,version] of Object.entries({editor:"0.41.0",engine:"0.15.0",form
 const base=resolve(root,"examples/editor");
 copyFileSync(fileURLToPath(new URL("../iki-creator/limits.mjs",import.meta.url)),resolve(base,"src/sbr-limits.mjs"));
 // Reuse SBR layer and rig utilities from their single maintained source.
-for (const name of ["layer-pipeline.ts","atlas-plan.mjs","keyform-edit.ts","chain-edit.ts","chain-author.ts"]) {
+for (const name of ["layer-pipeline.ts","atlas-plan.mjs","keyform-edit.ts","chain-edit.ts","chain-author.ts","rig-quality.mjs"]) {
  const destination=resolve(base,"src",name);
  copyFileSync(fileURLToPath(new URL("../iki-creator/"+name,import.meta.url)),destination);
 }

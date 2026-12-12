@@ -4,6 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
+import { headIntermediatePoses,isFlexibleAccessory } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 
 // Bounded independent-phase stress sweep, not a Cartesian product of every
@@ -58,6 +59,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
     if(w.warp2d)for(const x of w.warp2d.valuesX)for(const y of w.warp2d.valuesY)add({[w.warp2d.parameter]:x,[w.warp2d.parameterY]:y});
   }
   for(const values of secondaryMotionPoses(model))add(values);
+  for(const values of headIntermediatePoses(model,[P.AngleX,P.AngleY]))add(values);
   const poses=[...all.values()];
   const failures=new Map<string,string>();
   for(let i=0;i<poses.length;i+=8){
@@ -106,15 +108,14 @@ export function supplementalSwayHasRoom(model:IkiModel,part:IkiPart,frames:Retur
   }));
 }
 function addSupplementalSway(model:IkiModel,part:IkiPart){
-  const kind=/^extra_(head|ear|body)_(earring|earrings|earwear|ribbon|hair_ribbon|hair_tassel|tassel|scarf|necktie|tie)(?:_[LR])?$/.exec(part.id);
-  if(!kind||!part.mesh)return;
+  if(!isFlexibleAccessory(part.id)||!part.mesh)return;
   const frames=supplementalSwayFrames(part);
   if(!supplementalSwayHasRoom(model,part,frames))return;
   if(model.parameters.length>=LIMITS.parameters)throw Error("Supplemental motion parameter budget");
   const parameter="SbrSway_"+part.id;
   part.warps=[{parameter,keyforms:frames}];
   model.parameters.push({id:parameter,name:"Sway "+part.id,min:-1,max:1,default:0});
-  const body=kind[1]==="body",driver=body?P.BodyAngleZ:P.AngleZ;
+  const body=part.id.startsWith("extra_body_"),driver=body?P.BodyAngleZ:P.AngleZ;
   if(!model.parameters.some(p=>p.id===driver))throw Error("Supplemental sway driver missing");
   (model.physics??=[]).push({id:"sbrSpring_"+part.id,input:{parameter:driver,weight:1,mode:"lag"},output:{parameter,scale:.75},mass:1,stiffness:body?32:60,damping:body?5:7});
 }
@@ -180,7 +181,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       anchor="after:body";
     }
     const part:typeof original[number]={id:layer.role,width:b.w,height:b.h,color:[1,1,1,1],transform:{x,y},order:0,deformer,
-      mesh:createGridMesh(Math.max(1,Math.min(24,Math.ceil(b.w/24))),Math.max(1,Math.min(24,Math.ceil(b.h/24))) )};
+      mesh:layer.mesh??createGridMesh(Math.max(1,Math.min(24,Math.ceil(b.w/24))),Math.max(1,Math.min(24,Math.ceil(b.h/24))) )};
     addSupplementalSway(model,part);
     const group=groups.get(anchor)??[];group.push(part);groups.set(anchor,group);
   }
