@@ -37,7 +37,7 @@ final class IkiBackupGuard {
    if(!canvas||!parts||!params||!textures||r.peek()!=JsonToken.END_DOCUMENT)throw new IOException("Iki JSON envelope");
   }catch(IllegalStateException|IllegalArgumentException e){throw new IOException("Iki JSON envelope",e);}
  }
- private static void canvas(JsonReader r)throws IOException{
+ static void canvas(JsonReader r)throws IOException{
   r.beginObject();double w=0,h=0;boolean seenW=false,seenH=false;
   while(r.hasNext()){
    switch(r.nextName()){
@@ -49,7 +49,7 @@ final class IkiBackupGuard {
   r.endObject();
   if(!seenW||!seenH||!Double.isFinite(w)||!Double.isFinite(h)||w<=0||h<=0||w>4096||h>4096)throw new IOException("Iki canvas");
  }
- private static void array(JsonReader r,int max,boolean required)throws IOException{
+ static void array(JsonReader r,int max,boolean required)throws IOException{
   r.beginArray();int n=0;
   while(r.hasNext()){if(++n>max||r.peek()!=JsonToken.BEGIN_OBJECT)throw new IOException("Iki complexity");skip(r,2);}
   r.endArray();if(required&&n==0)throw new IOException("Iki complexity");
@@ -81,7 +81,7 @@ final class IkiBackupGuard {
   return (long)w*h;
  }
  /** Bound nesting before traversing unknown content; never build its tree. */
- private static void skip(JsonReader r,int depth)throws IOException{
+ static void skip(JsonReader r,int depth)throws IOException{
   JsonToken token=r.peek();
   if(token==JsonToken.BEGIN_OBJECT||token==JsonToken.BEGIN_ARRAY){
    if(depth>=64)throw new IOException("Iki JSON depth");

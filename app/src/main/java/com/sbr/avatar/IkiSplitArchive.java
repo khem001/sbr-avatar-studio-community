@@ -80,8 +80,12 @@ final class IkiSplitArchive {
   * The expected descriptor is supplied by a separately validated manifest. */
  static void verify(File file,byte[] descriptor,List<Page> pages,BooleanSupplier stop)throws Exception{
   check(stop);if(descriptor==null||!file.isFile()||file.length()<1||file.length()>MAX_ARCHIVE)throw new IOException("Split archive size");
+  try(ZipFile zip=new ZipFile(file)){verify(zip,descriptor,pages,stop);}
+ }
+ /** Verify the same open ZIP handle used for later local reads. */
+ static void verify(ZipFile zip,byte[] descriptor,List<Page> pages,BooleanSupplier stop)throws Exception{
+  check(stop);if(descriptor==null)throw new IOException("Missing split descriptor");
   Map<String,Page> expected=plan(pages,descriptor.length);Set<String> seen=new HashSet<>();
-  try(ZipFile zip=new ZipFile(file)){
    if(zip.size()!=expected.size()+1)throw new IOException("Split archive entries");
    Enumeration<? extends ZipEntry> rows=zip.entries();
    while(rows.hasMoreElements()){
@@ -96,7 +100,6 @@ final class IkiSplitArchive {
      if(crc.getValue()!=e.getCrc())throw new IOException("ZIP texture CRC");
     }
    }
-  }
   if(!seen.contains(DESCRIPTOR)||!seen.containsAll(expected.keySet()))throw new IOException("Missing split archive entry");
  }
  /** New immutable staged archive. No overwrite and no publication on cancellation. */
