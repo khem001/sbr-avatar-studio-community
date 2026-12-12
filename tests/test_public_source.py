@@ -33,6 +33,12 @@ class PublicSourceTest(unittest.TestCase):
     def test_clean(self):
         self.assertEqual(self.inspect(), [])
 
+    def test_exact_iki_adapter_path(self):
+        path = "tools/iki-upstream/local-editor-commands.ts"
+        self.assertEqual(self.inspect({path: "export const reviewed = true;"}), [])
+        self.assertTrue(self.inspect({"tools/iki-upstream/unreviewed.ts": "export {}"}))
+        self.assertTrue(self.inspect({path: "https://owner." + "chatgpt.site"}))
+
     def test_credentials_and_origin(self):
         for name, value in [
             ("app/google-services.json", "{}"),

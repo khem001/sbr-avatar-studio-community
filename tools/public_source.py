@@ -41,7 +41,7 @@ def forbidden_path(name):
         or (base not in {"license", ".gitignore", ".env.example"}
             and path.suffix.lower() not in TEXT_SUFFIXES
             and not (parts[:2] == ["tools", "iki-creator"] and path.suffix.lower() in {".ts", ".mjs"})
-            and name not in {"tools/iki-upstream/prepare.mjs", "tools/iki-upstream/package-android.mjs"})
+            and name not in {"tools/iki-upstream/prepare.mjs", "tools/iki-upstream/package-android.mjs", "tools/iki-upstream/local-editor-commands.ts"})
     )
 
 

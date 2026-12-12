@@ -155,9 +155,17 @@ jobs:
             const local=await native.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
             assert.ok(local.ok&&local.ready);
             const part=local.parts.find(p=>p.id==="face");assert.ok(part);
+            const read=(section,id=null,axis=null,frame=null,offset=0)=>native.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"read",session:local.session,revision:local.revision,section,id,axis,frame,offset});
+            const params=await read("parameters");assert.ok(params.ok&&params.data.total>0);
+            const mesh=await read("mesh.vertices","face");assert.ok(mesh.ok&&mesh.data.total>0&&mesh.data.items.length<=128);
+            const targets=await read("keytargets");assert.ok(targets.ok&&targets.data.total>0);
+            const target=targets.data.items[0];
+            const key=await read("keyform."+target.kind,target.id,target.axis,0);assert.ok(key.ok&&key.data.total>0);
+            assert.equal((await read("invalid")).ok,false);
             const req={op:"apply",session:local.session,revision:local.revision,edit:{type:"part.order",id:part.id,value:part.order+1}};
             const edited=await native.evaluate(q=>window.sbrIkiLocalCommand(q),req);assert.ok(edited.ok,JSON.stringify(edited));
             assert.equal((await native.evaluate(q=>window.sbrIkiLocalCommand(q),req)).ok,false,"stale edits rejected");
+            assert.equal((await read("parameters")).ok,false,"stale read rejected");
             await native.getByRole("button",{name:"Undo",exact:true}).click();
             const restored=await native.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));assert.equal(restored.parts.find(p=>p.id==="face").order,part.order);
             await native.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);

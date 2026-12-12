@@ -1,12 +1,12 @@
 // Local editor proof only. Never advertise as a remotely callable Hub operation.
-import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
+import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import {checkFolds} from "@ikijs/engine";
 import {useEditorStore} from "./store";
 import {validateSbrModel} from "./sbr-model-import";
-import {SetKeyPoint,keyInfo,type KeyTarget} from "./keyform-edit";
+import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-const ops=["part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","keyform.point","physics.segment","physics.chain"] as const;
+const ops=["part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -23,6 +23,8 @@ function build(a:Record<string,unknown>):EditCommand{
  case "part.order": exact(a,["type","id","value"]);return new SetPartOrder(id(a.id),int(a.value,-32768,32767));
  case "deformer.transform": {exact(a,["type","id","field","value"]);const f=one<DeformerTransformChannel>(a.field,["x","y","rotation","scaleX","scaleY"]);return new SetDeformerTransform(id(a.id),f,channelValue(f,a.value));}
  case "deformer.pivot": exact(a,["type","id","x","y"]);return new SetDeformerPivot(id(a.id),{x:num(a.x,-16384,16384),y:num(a.y,-16384,16384)});
+ case "part.attach": exact(a,["type","id","deformer"]);return new SetPartDeformer(id(a.id),a.deformer===null?undefined:id(a.deformer));
+ case "deformer.parent": exact(a,["type","id","parent"]);return new SetDeformerParent(id(a.id),a.parent===null?undefined:id(a.parent));
  case "keyform.point": {exact(a,["type","target","frame","component","value"]);const t=obj(a.target);exact(t,["kind","id","axis"]);const target:KeyTarget={kind:one(t.kind,["part","grid"]),id:id(t.id),axis:int(t.axis,-1,255)};return new SetKeyPoint(target,int(a.frame,0,127),int(a.component,0,8191),num(a.value,-16384,16384));}
  case "physics.segment": exact(a,["type","id","segment","field","value"]);return new SetChainSegment(id(a.id),int(a.segment,0,127),one(a.field,["mass","stiffness","damping","scale","restAngle"]),num(a.value,-360,360));
  case "physics.chain": exact(a,["type","ids"]);if(!Array.isArray(a.ids)||a.ids.length<1||a.ids.length>3)throw Error("Invalid chain parts");return new AddHangingChain(a.ids.map(id));
@@ -53,6 +55,32 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    if(q.op==="inspect"){
     exact(q,["op","offset"]);const offset=int(q.offset,0,128);
     return {ok:true,session,revision:s.revision,ready:available()&&!s.importing&&!s.capture&&previewReady(s.revision),operations:ops,parts:m.parts.slice(offset,offset+16).map(p=>({id:p.id,width:p.width,height:p.height,order:p.order,transform:p.transform,deformer:p.deformer})),next:offset+16<m.parts.length?offset+16:null};
+   }
+   if(q.op==="read"){
+    exact(q,["op","session","revision","section","id","offset","axis","frame"]);
+    if(q.session!==session||q.revision!==s.revision)throw Error("Stale editor session/revision");
+    if(!available()||s.importing||s.capture)throw Error("Editor busy");
+    const offset=int(q.offset,0,1000000);
+    const section=one(q.section,["parameters","deformers","chains","keytargets","part","mesh.vertices","mesh.uvs","mesh.indices","keyform.part","keyform.grid"]);
+    const page=(values:readonly unknown[],size=16)=>({total:values.length,items:values.slice(offset,offset+size),next:offset+size<values.length?offset+size:null});
+    let data:unknown;
+    if(section==="parameters")data=page(m.parameters);
+    else if(section==="deformers")data=page((m.deformers??[]).map(d=>d.kind==="warp"?{id:d.id,kind:d.kind,parent:d.parent,pointCount:d.grid.points.length/2}:{id:d.id,kind:"matrix",parent:d.parent,pivot:d.pivot,transform:d.transform,bindings:d.bindings}));
+    else if(section==="chains")data=page(m.physicsChains??[],2);
+    else if(section==="keytargets")data=page(keyTargets(m));
+    else if(section==="keyform.part"||section==="keyform.grid"){
+     const target:KeyTarget={kind:section==="keyform.part"?"part":"grid",id:id(q.id),axis:int(q.axis,-1,255)};
+     const info=keyInfo(m,target);if(!info)throw Error("Keyform not found");
+     const frame=int(q.frame,0,info.frames.length-1);
+     data={label:info.label,frameCount:info.frames.length,pose:info.poses[frame],...page(info.frames[frame].offsets,128)};
+    }else{
+     const part=m.parts.find(p=>p.id===id(q.id));if(!part)throw Error("Part not found");
+     if(section==="part")data={id:part.id,width:part.width,height:part.height,order:part.order,transform:part.transform,deformer:part.deformer,color:part.color,texture:part.texture,clip:part.clip,occlusion:part.occlusion,bindings:part.bindings,mesh:part.mesh?{vertices:part.mesh.vertices.length/2,triangles:part.mesh.indices.length/3}:null};
+     else{if(!part.mesh)throw Error("No explicit mesh");data=page(section==="mesh.vertices"?part.mesh.vertices:section==="mesh.uvs"?part.mesh.uvs:part.mesh.indices,128);}
+    }
+    const result={ok:true,session,revision:s.revision,section,data,localOnly:true};
+    if(new TextEncoder().encode(JSON.stringify(result)).length>32768)throw Error("Read result exceeds budget");
+    return result;
    }
    exact(q,["op","session","revision","edit"]);
    if(q.op!=="apply"||q.session!==session||q.revision!==s.revision)throw Error("Stale editor session/revision");
