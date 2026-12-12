@@ -204,12 +204,42 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.StreamVoiceMathTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StreamCompletion.java tests/StreamCompletionTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.StreamCompletionTest
+      - name: Cache pinned JVM JSON test dependency
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sbr-ci/json-20240303.jar
+          key: sbr-json-20240303-sha256-3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed
+      - name: Resolve and verify pinned JVM JSON dependency
+        shell: bash
+        run: |
+          # SHA256 independently recorded in Android platform/tools/idea lib/MODULE.bazel:
+          # https://android.googlesource.com/platform/tools/idea/+/7af791590659831aec3ced10c6a7369317f391dd/lib/MODULE.bazel
+          EXPECTED=3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed
+          JSON_JAR="$HOME/.cache/sbr-ci/json-20240303.jar"
+          mkdir -p "$(dirname "$JSON_JAR")"
+          verify() { printf '%s  %s\n' "$EXPECTED" "$1" | sha256sum --check --status; }
+          if ! verify "$JSON_JAR"; then
+            rm -f "$JSON_JAR"
+            TEMP="$(mktemp "$(dirname "$JSON_JAR")/json.XXXXXX")"
+            trap 'rm -f "$TEMP"' EXIT
+            for BASE in \
+              https://repo.maven.apache.org/maven2 \
+              https://repo1.maven.org/maven2 \
+              https://cache-redirector.jetbrains.com/repo1.maven.org/maven2; do
+              if curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 45 --retry 1 --retry-max-time 60 --max-filesize 1048576 "$BASE/org/json/json/20240303/json-20240303.jar" -o "$TEMP" && verify "$TEMP"; then
+                mv "$TEMP" "$JSON_JAR"
+                break
+              fi
+            done
+          fi
+          verify "$JSON_JAR" || { echo "::error::Unable to obtain verified pinned JSON JAR"; exit 1; }
+          echo "JSON_JAR=$JSON_JAR" >> "$GITHUB_ENV"
+          echo "Pinned JSON dependency SHA256 verified"
       - name: Verify MeshPack import and export round trip
         shell: bash
         run: |
-          # Pinned JVM JSON implementation; Android platform JSON is exercised separately by device QA.
-          JSON_JAR=/tmp/sbr-json-20240303.jar
-          curl --fail --silent --show-error --location --retry 2 --max-time 60 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$JSON_JAR"
+          # Same JVM implementation and full round-trip suite; no dependency bypass.
+          test -s "$JSON_JAR"
           mkdir -p /tmp/sbr-contract
           javac -cp "/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/MeshPack.java app/src/main/java/com/sbr/avatar/PairKeyform.java app/src/main/java/com/sbr/avatar/MeshImportReview.java tests/MeshRoundTripTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.MeshRoundTripTest /tmp/sbr-contract
