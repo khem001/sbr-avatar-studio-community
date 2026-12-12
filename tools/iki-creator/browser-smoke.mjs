@@ -146,6 +146,9 @@ try{
  const mask={...structuredClone(testPart),id:"refine_mask",order:101,deformer:affineGrid.id};
  const masked={...structuredClone(testPart),id:"refine_masked",order:102,clip:{masks:[mask.id]}};
  const nonlinear={...structuredClone(testPart),id:"refine_nonlinear",order:103,deformer:nonlinearGrid.id};
+ // Break the symmetric triangle: a bilinear warp can preserve its centroid
+ // despite being nonlinear. This fixture must exceed the 0.01 model-space tolerance.
+ nonlinear.mesh.vertices[4]=.25;
  fixture.model.parts.push(mask,masked,nonlinear);
  saved=Buffer.from(JSON.stringify(fixture));
  await page.goto(origin+"/index.html?host=android&storage=split");
@@ -188,7 +191,7 @@ try{
   return page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:state.session,revision:state.revision,edit});
  };
  const refused=await topo({type:"mesh.refine",id:nonlinear.id,triangle:0});
- assert.equal(refused.ok,false);assert.match(refused.error,/Subdivision changes rendered/);
+ assert.equal(refused.ok,false,"Asymmetric triangle must reject a non-equivalent warp subdivision");assert.match(refused.error,/Subdivision changes rendered/);
  const safe=await topo({type:"mesh.refine",id:mask.id,triangle:0});assert.ok(safe.ok,JSON.stringify(safe));
  const safeMasked=await topo({type:"mesh.refine",id:masked.id,triangle:0});assert.ok(safeMasked.ok,JSON.stringify(safeMasked));
  const remove=await topo({type:"mesh.coarsen",id:mask.id,point:3});assert.ok(remove.ok,JSON.stringify(remove));
