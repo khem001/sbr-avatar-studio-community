@@ -55,14 +55,14 @@ public final class IkiCreatorActivity extends Activity {
  private static WebResourceResponse blocked(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
  private void setSaving(boolean value){saving=value;save.setEnabled(!value);psdButton.setEnabled(!value);}
  private void confirmSave(){
-  if(ModelLibrary.ids(this).stream().filter(ModelLibrary::custom).count()>=20){status.setText("คลัง Iki เต็ม (20 โมเดล) · ส่งออกและจัดการก่อน");return;}
+  if(!LibraryStorage.enough(directory().getUsableSpace(),1)){status.setText("พื้นที่ว่างไม่พอ");return;}
   EditText declaration=new EditText(this);declaration.setHint("ระบุที่มาและสิทธิ์ที่คุณมี");
   new AlertDialog.Builder(this).setTitle("บันทึกโมเดล Iki ใหม่").setMessage("ยืนยันว่าคุณมีสิทธิ์ใช้และดัดแปลงภาพต้นฉบับ · บันทึกเป็นไฟล์ใหม่ ไม่เขียนทับงานเดิม").setView(declaration).setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก",(d,n)->{String note=declaration.getText().toString().trim();if(note.length()<5||note.length()>2000){status.setText("ระบุสิทธิ์ 5–2000 ตัวอักษร");return;}beginSave(note);}).show();
  }
  private void beginSave(String note){
   if(saving||closed)return;setSaving(true);status.setText("กำลังอ่านโมเดลที่ตรวจแล้ว");
   web.evaluateJavascript("window.sbrIkiExportBegin?window.sbrIkiExportBegin():0",value->{
-   if(closed)return;try{expected=Integer.parseInt(value);if(expected<1||expected>MAX||directory().getUsableSpace()<MAX*2L)throw new IOException("ไม่มีโมเดลพร้อมบันทึก หรือพื้นที่ไม่พอ");offset=0;temporary=File.createTempFile("iki-",".tmp",directory());out=new FileOutputStream(temporary);pull(note);}catch(Exception e){abort(e.getMessage());}
+   if(closed)return;try{expected=Integer.parseInt(value);if(expected<1||expected>MAX||!LibraryStorage.enough(directory().getUsableSpace(),expected))throw new IOException("ไม่มีโมเดลพร้อมบันทึก หรือพื้นที่ไม่พอ");offset=0;temporary=File.createTempFile("iki-",".tmp",directory());out=new FileOutputStream(temporary);pull(note);}catch(Exception e){abort(e.getMessage());}
   });
  }
  private void pull(String note){

@@ -14,7 +14,7 @@ final class WorkspaceBackup {
  static final String MANIFEST="SBR-BACKUP-SHA256.txt", HEADER="SBR-WORKSPACE-BACKUP/1\n", HEADER_V2="SBR-WORKSPACE-BACKUP/2\n", HEADER_V3="SBR-WORKSPACE-BACKUP/3\n";
  static boolean iki(String n){return n!=null&&n.startsWith("models/")&&n.endsWith(".iki");}
  static String header(Collection<String> names){return names.stream().anyMatch(WorkspaceBackup::iki)?HEADER_V3:names.stream().anyMatch(WorkspaceBackup::v2)?HEADER_V2:HEADER;}
- static long fileLimit(String name){return iki(name)?32*MIB:MAX_FILE;}
+ static long fileLimit(String name){return "model-metadata.json".equals(name)?MAX_MANIFEST:iki(name)?32*MIB:MAX_FILE;}
  static boolean v2(String n){return n!=null&&(n.startsWith("rig-texture-projects-v2/")||n.startsWith("models/")&&n.endsWith(".sbrv2"));}
  static boolean allowed(String n){
   return n!=null&&(n.equals("workspace-settings.json")||n.equals("model-metadata.json")||
@@ -89,7 +89,7 @@ final class WorkspaceBackup {
      File dest=target==null?null:new File(target,name);if(dest!=null){if(!dest.getCanonicalFile().equals(dest.getAbsoluteFile())||(!dest.getParentFile().isDirectory()&&!dest.getParentFile().mkdirs()))throw new IOException("Unsafe staging path");}
      try(OutputStream out=dest==null?null:Files.newOutputStream(dest.toPath(),java.nio.file.StandardOpenOption.CREATE_NEW,java.nio.file.StandardOpenOption.WRITE)){
       while((count=zip.read(buf))!=-1){check(stop);if(count>fileLimit(name)-n||count>MAX_TOTAL-total)throw new IOException("Backup size limit");
-       if(out!=null){if(target.getUsableSpace()<128*MIB+count)throw new IOException("Insufficient staging space");out.write(buf,0,count);}
+       if(out!=null){if(!LibraryStorage.enough(target.getUsableSpace(),count))throw new IOException("Insufficient staging space");out.write(buf,0,count);}
        sha.update(buf,0,count);n+=count;total+=count;}
      }if(n==0)throw new IOException("Empty file");actual.append(record(name,n,hex(sha.digest())));}
     zip.closeEntry();

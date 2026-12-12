@@ -47,7 +47,8 @@ final class ModelLibrary {
         File f=modelFile(c,id);if(f.length()<1||f.length()>32L*1024*1024)throw new IOException("Iki size limit");return f;
     }
     static synchronized String storeIki(Context c,File source,String declaration)throws Exception{
-        if(!BuildConfig.IKI_CREATOR_ENABLED||ids(c).stream().filter(ModelLibrary::custom).count()>=20||source.length()<1||source.length()>32L*1024*1024)throw new IOException("Model library or Iki size limit");
+        if(!BuildConfig.IKI_CREATOR_ENABLED||source.length()<1||source.length()>32L*1024*1024)throw new IOException("Iki size limit");
+        LibraryStorage.require(dir(c),0);
         if(declaration==null||declaration.trim().length()<5||declaration.length()>2000)throw new IOException("Rights declaration required");
         String id="Iki Avatar.iki";int i=2;while(modelFile(c,id).exists())id="Iki Avatar ("+(i++)+").iki";
         File dest=modelFile(c,id);boolean ok=false;
@@ -62,7 +63,6 @@ final class ModelLibrary {
         String hash=note.substring(i+marker.length(),i+marker.length()+64);if(!MeshRevision.validHash(hash)||note.charAt(i+marker.length()+64)!='\n')throw new IOException("Invalid model rights");return hash;
     }
     static synchronized String storeLargeMesh(Context c,String name,File source,String geometry,String declaration,java.util.function.BooleanSupplier permitted)throws Exception{
-        if(ids(c).stream().filter(ModelLibrary::custom).count()>=20)throw new IOException("เก็บโมเดลนำเข้าได้สูงสุด 20 ตัว");
         if(declaration==null||declaration.trim().length()<5||declaration.length()>2000||!permitted.getAsBoolean())throw new IOException("Publication permission");
         if(dir(c).getUsableSpace()<RendererTextureSource.RESERVE+LargeTextureBudget.MAX_ARCHIVE)throw new IOException("Storage reserve");
         String base=name.replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(base.isEmpty())base="Avatar";base=base.substring(0,Math.min(65,base.length()));String id=base+".sbrv2";int n=2;
@@ -91,16 +91,16 @@ final class ModelLibrary {
         try(Cursor q=c.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(q!=null&&q.moveToFirst()&&q.getString(0)!=null)name=q.getString(0);}catch(Exception ignored){}
         name=name.replaceFirst("(?i)\\.(svg|zip|pngt|sbrmesh)$","").replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(name.isEmpty())name="Avatar";return name.substring(0,Math.min(65,name.length()));
     }
-    static String importModel(Context c,Uri uri,String declaration)throws Exception{
-        if(ids(c).stream().filter(ModelLibrary::custom).count()>=20)throw new IOException("เก็บโมเดลนำเข้าได้สูงสุด 20 ตัว");
+    static synchronized String importModel(Context c,Uri uri,String declaration)throws Exception{
+        LibraryStorage.require(dir(c),MAX);
         String safe=validate(read(c.getContentResolver().openInputStream(uri),MAX));String base=fileName(c,uri),id=base+".svg";int n=2;
         while(modelFile(c,id).exists())id=base+" ("+(n++)+").svg";
         File dest=modelFile(c,id),tmp=File.createTempFile("import-",".tmp",dir(c));
         try{try(OutputStream out=new FileOutputStream(tmp)){out.write(safe.getBytes(StandardCharsets.UTF_8));}if(!tmp.renameTo(dest))throw new IOException("บันทึกโมเดลไม่ได้");}finally{tmp.delete();}
         recordRights(c,id,declaration,dest);return id;
     }
-    static String importPngTuber(Context c,Uri uri,String declaration)throws Exception{
-        if(ids(c).stream().filter(ModelLibrary::custom).count()>=20)throw new IOException("เก็บโมเดลนำเข้าได้สูงสุด 20 ตัว");
+    static synchronized String importPngTuber(Context c,Uri uri,String declaration)throws Exception{
+        LibraryStorage.require(dir(c),PngTuberPack.MAX_ARCHIVE);
         byte[][] images=PngTuberPack.read(c.getContentResolver().openInputStream(uri));String base=fileName(c,uri),id=base+".pngt";int n=2;
         while(modelFile(c,id).exists())id=base+" ("+(n++)+").pngt";
         File dest=modelFile(c,id),tmp=File.createTempFile("import-",".tmp",dir(c));
@@ -146,8 +146,7 @@ final class ModelLibrary {
     }
     static synchronized String storeMesh(Context c,String name,String data,String declaration)throws Exception{return storeMesh(c,name,data,declaration,()->true);}
     private static synchronized String storeMesh(Context c,String name,String data,String declaration,java.util.function.BooleanSupplier permitted)throws Exception{
-        if(ids(c).stream().filter(ModelLibrary::custom).count()>=20)throw new IOException("เก็บโมเดลนำเข้าได้สูงสุด 20 ตัว");
-        String safe=MeshPack.validate(data);String base=name.replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(base.isEmpty())base="Avatar";base=base.substring(0,Math.min(65,base.length()));String id=base+".sbrmesh";int n=2;
+        String safe=MeshPack.validate(data);LibraryStorage.require(dir(c),safe.getBytes(StandardCharsets.UTF_8).length);String base=name.replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(base.isEmpty())base="Avatar";base=base.substring(0,Math.min(65,base.length()));String id=base+".sbrmesh";int n=2;
         while(modelFile(c,id).exists())id=base+" ("+(n++)+").sbrmesh";
         File dest=modelFile(c,id),tmp=File.createTempFile("import-",".tmp",dir(c));
         try{try(FileOutputStream out=new FileOutputStream(tmp)){out.write(safe.getBytes(StandardCharsets.UTF_8));out.getFD().sync();}if(!permitted.getAsBoolean())throw new IOException("Publication permission");if(!tmp.renameTo(dest))throw new IOException("บันทึกโมเดลไม่ได้");}finally{tmp.delete();}

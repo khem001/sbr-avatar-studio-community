@@ -33,12 +33,12 @@ final class WorkspaceRestore {
    JSONObject meta=new JSONObject(text(new File(stage,"model-metadata.json"),WorkspaceBackup.MAX_MANIFEST));
    JSONObject r=meta.getJSONObject("rights"),v=meta.getJSONObject("revisions");
    File models=new File(root,"models");File[] incoming=files(new File(stage,"models"));
-   int current=files(models).length;
+   LibraryStorage.require(root,0);
    for(File model:incoming){
     check(stop);String id=model.getName();File dest=new File(models,id);
     if(!WorkspaceBackup.allowed("models/"+id))throw new IOException("Invalid model path");
     if(dest.exists()||rights.contains(id)||revisions.contains(id)){result.skipped++;continue;}
-    if(++current>20)throw new IOException("Model library capacity");
+
     String original=r.getString(id),revision=v.optString(id,"");
     if(original.length()>4096||revision.length()>4096||!original.startsWith("ผู้ใช้ยืนยันเอง: ")||!original.contains("\nSHA-256 ของไฟล์ที่บันทึก: "+hash(model)+"\n"))throw new IOException("Model rights/hash mismatch");
     if(id.endsWith(".sbrv2")){LargeRigTexturePack.Info info=LargeRigTexturePack.inspect(model,stop);LargeRigTexturePack.runtimeGeometry(info,info.geometry);}

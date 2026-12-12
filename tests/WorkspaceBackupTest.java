@@ -39,6 +39,11 @@ public final class WorkspaceBackupTest {
   ByteArrayOutputStream ikiOut=new ByteArrayOutputStream();WorkspaceBackup.write(ikiOut,Arrays.asList(new WorkspaceBackup.Item("models/avatar.iki",payload),items.get(0)),()->false);
   ok(WorkspaceBackup.verify(new ByteArrayInputStream(ikiOut.toByteArray()),()->false)==2);
   try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(ikiOut.toByteArray()))){ZipEntry e;boolean found=false;while((e=zip.getNextEntry())!=null){if(e.getName().equals(WorkspaceBackup.MANIFEST))found=new String(zip.readAllBytes(),StandardCharsets.UTF_8).startsWith(WorkspaceBackup.HEADER_V3);}ok(found);}
+  List<WorkspaceBackup.Item> many=new ArrayList<>();for(int n=0;n<64;n++)many.add(new WorkspaceBackup.Item("models/model-"+n+".iki",payload));
+  ByteArrayOutputStream manyOut=new ByteArrayOutputStream();WorkspaceBackup.write(manyOut,many,()->false);ok(WorkspaceBackup.verify(new ByteArrayInputStream(manyOut.toByteArray()),()->false)==64);
+  reject(()->WorkspaceBackup.estimate(Collections.singletonList(new WorkspaceBackup.Item("model-metadata.json",new byte[WorkspaceBackup.MAX_MANIFEST+1]))));
+  ok(LibraryStorage.enough(LibraryStorage.RESERVE+100,100)&&!LibraryStorage.enough(LibraryStorage.RESERVE+99,100)&&!LibraryStorage.enough(Long.MAX_VALUE,Long.MAX_VALUE));
+  ok(LibraryQuery.pageCount(0)==1&&LibraryQuery.pageCount(25)==2&&LibraryQuery.pageCount(64)==3&&LibraryQuery.page(9,64)==2&&LibraryQuery.page(-1,64)==0);
   System.out.println("Workspace backup allowlist, integrity, duplicate, cancellation and incomplete archive passed");
  }
 }
