@@ -41,5 +41,58 @@ export function headIntermediatePoses(model,axes) {
   const [ax,ay]=axes.map(id=>model.parameters.find(p=>p.id===id));
   if(!ax||!ay)return [];
   function samples(p){const rest=Math.max(p.min,Math.min(p.max,p.default));return [...new Set([p.min,(p.min+rest)/2,rest,(rest+p.max)/2,p.max])];}
-  return samples(ax).flatMap(x=>samples(ay).map(y=>({[ax.id]:x,[ay.id]:y})));
+  const xs=samples(ax),dense=[...new Set(xs.flatMap((v,i)=>i?[ (xs[i-1]+v)/2,v ]:[v]))];
+  return dense.flatMap(x=>samples(ay).map(y=>({[ax.id]:x,[ay.id]:y})));
+}
+
+// Sample the already-authored parent mesh, using its triangle or closest edge.
+function anchorWeights(source,x,y){
+  const m=source.mesh;
+  if(!m||source.deformer!=="headDeformer"||source.width<=0||source.height<=0)return null;
+  const {transform:t}=source;
+  if((t.rotation??0)!==0||(t.scaleX??1)!==1||(t.scaleY??1)!==1)return null;
+  const u=(x-t.x)/source.width,v=(y-t.y)/source.height;
+  let best=null,dist=Infinity;
+  const xy=i=>[m.vertices[2*i],m.vertices[2*i+1]];
+  function consider(ids,weights){
+    const px=ids.reduce((sum,i,k)=>sum+xy(i)[0]*weights[k],0);
+    const py=ids.reduce((sum,i,k)=>sum+xy(i)[1]*weights[k],0);
+    const d=((px-u)*source.width)**2+((py-v)*source.height)**2;
+    if(d<dist){best={ids,weights};dist=d;}
+  }
+  for(let k=0;k<m.indices.length;k+=3){
+    const ids=m.indices.slice(k,k+3),[a,b,c]=ids.map(xy);
+    const det=(b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]);
+    if(Math.abs(det)<1e-12)continue;
+    const q=((u-a[0])*(c[1]-a[1])-(v-a[1])*(c[0]-a[0]))/det;
+    const r=((b[0]-a[0])*(v-a[1])-(b[1]-a[1])*(u-a[0]))/det;
+    if(q>=0&&r>=0&&q+r<=1)return {ids,weights:[1-q-r,q,r]};
+    for(let j=0;j<3;j++){
+      const ia=ids[j],ib=ids[(j+1)%3],p=xy(ia),n=xy(ib);
+      const dx=(n[0]-p[0])*source.width,dy=(n[1]-p[1])*source.height;
+      const len=dx*dx+dy*dy;if(!len)continue;
+      const f=Math.max(0,Math.min(1,((u-p[0])*source.width*dx+(v-p[1])*source.height*dy)/len));
+      consider([ia,ib],[1-f,f]);
+    }
+  }
+  return dist<=Math.max(source.width,source.height)**2/16?best:null;
+}
+
+export function attachmentWarps(source,part,axes){
+  if(!part.mesh||part.width<=0||part.height<=0)return [];
+  // Flexible pieces attach at the upper root, not their swinging tip.
+  const anchor=anchorWeights(source,part.transform.x,part.transform.y+part.height/2);
+  if(!anchor)return [];
+  const result=[];
+  for(const parameter of axes){
+    const warp=source.warps?.find(w=>w.parameter===parameter);
+    if(!warp||!warp.keyforms.some(f=>f.value===0&&f.offsets.every(v=>v===0)))continue;
+    const keyforms=warp.keyforms.map(f=>{
+      const dx=anchor.ids.reduce((n,i,k)=>n+f.offsets[2*i]*anchor.weights[k],0)*source.width/part.width;
+      const dy=anchor.ids.reduce((n,i,k)=>n+f.offsets[2*i+1]*anchor.weights[k],0)*source.height/part.height;
+      return {value:f.value,offsets:part.mesh.vertices.map((_,i)=>i%2?dy:dx)};
+    });
+    if(keyforms.every(f=>f.offsets.every(Number.isFinite)))result.push({parameter,keyforms});
+  }
+  return result;
 }

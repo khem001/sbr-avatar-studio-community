@@ -4,7 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 
 // Bounded independent-phase stress sweep, not a Cartesian product of every
@@ -183,6 +183,17 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     const part:typeof original[number]={id:layer.role,width:b.w,height:b.h,color:[1,1,1,1],transform:{x,y},order:0,deformer,
       mesh:layer.mesh??createGridMesh(Math.max(1,Math.min(24,Math.ceil(b.w/24))),Math.max(1,Math.min(24,Math.ceil(b.h/24))) )};
     addSupplementalSway(model,part);
+    // Only explicit flexible head/ear roles. Preserve rest art and independent
+    // spring; follow the actual authored mesh at the attachment root.
+    if(kind!=="body"&&isFlexibleAccessory(part.id)){
+      const roles=kind==="ear"?["face"]:["hair_front","hair_back","face"];
+      for(const role of roles){
+        const source=original.find(p=>p.id===role);
+        if(!source)continue;
+        const follow=attachmentWarps(source,part,[P.AngleX,P.AngleY]);
+        if(follow.length){part.warps=[...(part.warps??[]),...follow];break;}
+      }
+    }
     const group=groups.get(anchor)??[];group.push(part);groups.set(anchor,group);
   }
   model.parts=original.flatMap(p=>[...(groups.get("before:"+p.id)??[]),p,...(groups.get("after:"+p.id)??[])]);

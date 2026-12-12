@@ -93,7 +93,16 @@ try{
   assert.deepEqual(model.parameters.find(p=>p.id===parameter),{id:parameter,name:"Sway "+id,min:-1,max:1,default:0});
   const spring=model.physics.find(r=>r.output.parameter===parameter);
   assert.equal(spring.input.parameter,"ParamAngleZ");assert.equal(spring.input.mode,"lag");
-  assert.equal(p.warps.length,1);assert.equal(p.warps[0].parameter,parameter);
+  assert.equal(p.warps[0].parameter,parameter);
+   const follow=p.warps.filter(w=>w.parameter==="ParamAngleX"||w.parameter==="ParamAngleY");
+   if(id==="extra_head_ribbon"){
+    assert.equal(follow.length,2);
+    assert.ok(follow.some(w=>w.keyforms.some(f=>f.offsets.some(v=>Math.abs(v)>1e-6))));
+   }
+   for(const w of follow){
+    assert.ok(w.keyforms.find(f=>f.value===0).offsets.every(v=>v===0));
+    for(const f of w.keyforms)assert.ok(f.offsets.every((v,i)=>Math.abs(v-f.offsets[i%2])<1e-10));
+   }
   const [minus,rest,plus]=p.warps[0].keyforms;
   assert.deepEqual([minus.value,rest.value,plus.value],[-1,0,1]);
   for(let i=0;i<p.mesh.vertices.length;i+=2){

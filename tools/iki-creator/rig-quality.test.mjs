@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -20,5 +20,15 @@ test("sparse art retains every visible pixel and reduces empty geometry",()=>{
 });
 test("midpoint review uses actual ranges and does not modify authored keyforms",()=>{
  const model={parameters:[{id:"x",min:-30,max:30,default:0},{id:"y",min:-20,max:40,default:10}]};
- const poses=headIntermediatePoses(model,["x","y"]);assert.equal(poses.length,25);assert.ok(poses.some(p=>p.x===15&&p.y===25));assert.deepEqual(headIntermediatePoses(model,["x","z"]),[]);
+ const poses=headIntermediatePoses(model,["x","y"]);assert.equal(poses.length,45);assert.ok(poses.some(p=>p.x===7.5&&p.y===25));assert.ok(poses.some(p=>p.x===15&&p.y===25));assert.deepEqual(headIntermediatePoses(model,["x","z"]),[]);
+});
+
+test("accessory follows the authored anchor without deforming or moving at rest",()=>{
+ const source={"id":"hair_front","deformer":"headDeformer","width":100,"height":100,"transform":{"x":0,"y":0},"mesh":{"vertices":[-0.5,0.5,0.5,0.5,-0.5,-0.5,0.5,-0.5],"indices":[2,3,0,0,3,1]},"warps":[{"parameter":"x","keyforms":[{"value":-30,"offsets":[-0.1,0,-0.2,0,-0.1,0,-0.2,0]},{"value":0,"offsets":[0,0,0,0,0,0,0,0]},{"value":30,"offsets":[0.1,0,0.2,0,0.1,0,0.2,0]}]}]};
+ const part={"width":10,"height":20,"transform":{"x":0,"y":10},"mesh":{"vertices":[-0.5,0.5,0.5,0.5,-0.5,-0.5,0.5,-0.5]}};
+ const frames=attachmentWarps(source,part,["x","y"]);assert.equal(frames.length,1);
+ assert.deepEqual(frames[0].keyforms.map(f=>f.value),[-30,0,30]);
+ assert.ok(frames[0].keyforms[1].offsets.every(v=>v===0));
+ assert.ok(frames[0].keyforms[2].offsets.every((v,i)=>Math.abs(v-(i%2?0:1.5))<1e-9));
+ assert.deepEqual(attachmentWarps(source,{...part,transform:{x:1000,y:0}},["x"]),[]);
 });
