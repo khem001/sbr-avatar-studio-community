@@ -4,6 +4,7 @@ on:
     branches: [feature/iki-creator-proof]
     paths:
       - 'tools/iki-creator/**'
+      - 'tools/iki-upstream/**'
       - 'tools/voice-pack/**'
       - 'app/**'
       - 'tools/public_source.py'
@@ -55,6 +56,20 @@ jobs:
         run: |
           python3 tests/test_public_source.py
           python3 tools/public_source.py --ref HEAD
+      - uses: actions/checkout@v4
+        with:
+          repository: zeikar/iki
+          ref: 8c27475ce235d71b89983daaef537e9bbd74ac64
+          path: upstream-iki
+          persist-credentials: false
+      - name: Build unified Android Iki assets
+        working-directory: .
+        run: |
+          node tools/iki-upstream/prepare.mjs upstream-iki
+          npm install -g pnpm@11.25.0
+          (cd upstream-iki && pnpm --filter @ikijs/editor-app... install --frozen-lockfile --ignore-scripts && pnpm --filter @ikijs/editor-app typecheck && pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android)
+          (cd tools/iki-creator && npx --no-install vite build --mode sbr-runtime)
+          node tools/iki-upstream/package-android.mjs upstream-iki
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
