@@ -8,7 +8,10 @@ import org.json.*;
 final class IkiPsdImport {
  static final long MAX_BUNDLE=44L*1024*1024,MAX_PIXELS=32_000_000;
  static void convert(InputStream in,File dest,java.util.function.BooleanSupplier cancelled)throws Exception{
-  PsdRigSource.Document doc=PsdRigSource.readSemantic(in);
+  convert(in,dest,cancelled,false);
+ }
+ static void convert(InputStream in,File dest,java.util.function.BooleanSupplier cancelled,boolean high)throws Exception{
+  PsdRigSource.Document doc=PsdRigSource.readSemantic(in,high);
   Map<String,List<PsdRigSource.Layer>> grouped=new LinkedHashMap<>();JSONArray warnings=new JSONArray();
   List<PsdRigSource.Layer> order=new ArrayList<>(doc.layers.values());Collections.reverse(order); // PSD records front-to-back.
   for(PsdRigSource.Layer layer:order){
@@ -17,7 +20,7 @@ final class IkiPsdImport {
    grouped.computeIfAbsent(role,k->new ArrayList<>()).add(layer);
    if(!role.equals(layer.name))warnings.put(layer.name+" mapped to "+role);
   }
-  IkiPsdRoles.require(grouped.keySet());if((long)doc.width*doc.height*grouped.size()>MAX_PIXELS)throw new IOException("Aligned canvas pixel budget; use smaller PSD");
+  IkiPsdRoles.require(grouped.keySet());if(grouped.size()>32||(long)doc.width*doc.height*grouped.size()>(high?PsdRigSource.HIGH_PIXELS:MAX_PIXELS))throw new IOException("Aligned canvas pixel budget; use smaller PSD");
   int left=-1,right=-1;long encoded=0;boolean first=true;
   try(FileOutputStream stream=new FileOutputStream(dest);BufferedWriter writer=new BufferedWriter(new OutputStreamWriter(stream,StandardCharsets.UTF_8))){
    writer.write("{\"format\":\"sbrlayers/1\",\"layers\":[");

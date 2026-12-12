@@ -34,6 +34,12 @@ public final class PsdRigSourceTest {
   try{PsdRigSource.Document d=PsdRigSource.read(new ByteArrayInputStream(fixture(true,true)));d.pixels(d.layers.get("body"));throw new AssertionError("bad RLE accepted");}catch(IOException expected){}
   byte[] broken=fixture(false,false);try{PsdRigSource.read(new ByteArrayInputStream(Arrays.copyOf(broken,broken.length-3)));throw new AssertionError("truncation accepted");}catch(IOException expected){}
   PsdRigSource.Document semantic=PsdRigSource.readSemantic(new ByteArrayInputStream(fixture(false,false,new String[]{"face","eyewhite-l","eyewhite-r","mouth"})));ok(semantic.layers.size()==4);
+  byte[] largeCanvas=fixture(false,false,new String[]{"face","eyewhite-l","eyewhite-r","mouth"});
+  java.nio.ByteBuffer.wrap(largeCanvas).putInt(14,4096).putInt(18,4096);
+  ok(PsdRigSource.readSemantic(new ByteArrayInputStream(largeCanvas),true).width==4096);
+  try{PsdRigSource.readSemantic(new ByteArrayInputStream(largeCanvas));throw new AssertionError("default profile accepted 4096");}catch(IOException expected){}
+  java.nio.ByteBuffer.wrap(largeCanvas).putInt(18,4097);
+  try{PsdRigSource.readSemantic(new ByteArrayInputStream(largeCanvas),true);throw new AssertionError("oversize canvas accepted");}catch(IOException expected){}
   try{PsdRigSource.read(new ByteArrayInputStream(fixture(false,false,new String[]{"face","eyewhite-l","eyewhite-r","mouth"})));throw new AssertionError("legacy parser changed");}catch(IOException expected){}
   ok(IkiPsdRoles.role("eyewhite-l").equals("eye_L")&&IkiPsdRoles.role("neck").equals("body")&&IkiPsdRoles.role("iris_R").equals("iris_R"));
   try{IkiPsdRoles.role("eyewear");throw new AssertionError("unsupported layer accepted");}catch(IOException expected){}

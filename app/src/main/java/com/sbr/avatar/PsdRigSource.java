@@ -6,7 +6,8 @@ import java.util.zip.Inflater;
 import java.util.zip.DataFormatException;
 /** Restricted original PSD v1 reader: named, normal raster layers; no effects or external references. */
 final class PsdRigSource {
- static final int MAX_FILE=24*1024*1024;
+ static final int MAX_FILE=24*1024*1024, HIGH_FILE=48*1024*1024;
+ static final long HIGH_PIXELS=96_000_000L;
  static IOException bad(String message){return new IOException("PSD: "+message);}
  static final class Cursor {
   final byte[] data;int pos;final int limit;
@@ -76,26 +77,28 @@ final class PsdRigSource {
   }
   if(x!=row.length)throw bad("RLE ไม่ครบแถว");
  }
- static Document read(InputStream raw)throws IOException{return read(raw,false);}
- static Document readSemantic(InputStream raw)throws IOException{return read(raw,true);}
- private static Document read(InputStream raw,boolean semantic)throws IOException{
+ static Document read(InputStream raw)throws IOException{return read(raw,false,false);}
+ static Document readSemantic(InputStream raw)throws IOException{return read(raw,true,false);}
+ static Document readSemantic(InputStream raw,boolean high)throws IOException{return read(raw,true,high);}
+ private static Document read(InputStream raw,boolean semantic,boolean high)throws IOException{
+  int fileLimit=high?HIGH_FILE:MAX_FILE,sideLimit=high?4096:PngLayer.MAX_DIM;
   if(raw==null)throw bad("เปิดไฟล์ไม่ได้");
   byte[] bytes;
   try(InputStream in=raw;ByteArrayOutputStream out=new ByteArrayOutputStream()){
-   byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(n>MAX_FILE-out.size())throw bad("ไฟล์เกิน 24 MiB");out.write(buf,0,n);}bytes=out.toByteArray();
+   byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(n>fileLimit-out.size())throw bad("ไฟล์เกิน "+(fileLimit/1048576)+" MiB");out.write(buf,0,n);}bytes=out.toByteArray();
   }
   Cursor c=new Cursor(bytes,0,bytes.length);
   if(!c.ascii(4).equals("8BPS")||c.u16()!=1)throw bad("รองรับ PSD v1 เท่านั้น");
   c.skip(6);int channels=c.u16(),h=c.length(),w=c.length(),depth=c.u16(),color=c.u16();
-  if(channels<3||channels>4||w<1||h<1||w>PngLayer.MAX_DIM||h>PngLayer.MAX_DIM||depth!=8||color!=3)throw bad("ต้องเป็น RGB 8-bit ขนาดไม่เกิน 2048×2048");
+  if(channels<3||channels>4||w<1||h<1||w>sideLimit||h>sideLimit||depth!=8||color!=3)throw bad("ต้องเป็น RGB 8-bit ขนาดไม่เกิน "+sideLimit+"×"+sideLimit);
   c.skip(c.length());c.skip(c.length());
   Cursor section=c.part(c.length());Cursor info=section.part(section.length());int count=Math.abs(info.i16());
-  if(count<(semantic?4:5)||count>(semantic?32:AlignedRigSource.ORDER.length))throw bad("จำนวนเลเยอร์ไม่รองรับ");
+  if(count<(semantic?4:5)||count>(semantic?(high?64:32):AlignedRigSource.ORDER.length))throw bad("จำนวนเลเยอร์ไม่รองรับ");
   List<Layer> records=new ArrayList<>();Map<String,Layer> byName=new LinkedHashMap<>();long pixels=0;
   for(int i=0;i<count;i++){
    Layer l=new Layer();l.top=info.i32();l.left=info.i32();l.bottom=info.i32();l.right=info.i32();
    if(l.top<0||l.left<0||l.right>w||l.bottom>h||l.right<=l.left||l.bottom<=l.top)throw bad("เลเยอร์ต้องอยู่ภายในผืนภาพ");
-   pixels+=(long)l.width()*l.height();if(pixels>(semantic?32_000_000L:PngLayer.MAX_PIXELS))throw bad("เลเยอร์เกินงบพิกเซล");
+   long crop=(long)l.width()*l.height();if(high&&crop>8_000_000L)throw bad("Single crop memory budget");pixels+=crop;if(pixels>(semantic?(high?HIGH_PIXELS:32_000_000L):PngLayer.MAX_PIXELS))throw bad("เลเยอร์เกินงบพิกเซล");
    int n=info.u16();if(n<3||n>(semantic?5:4))throw bad("รองรับ RGB/RGBA และ simple alpha mask เท่านั้น");
    Set<Integer> seen=new HashSet<>();
    for(int j=0;j<n;j++){int id=info.i16(),size=info.length();if(id<(semantic?-2:-1)||id>2||!seen.add(id)||size<2)throw bad("channel ไม่รองรับ");l.channels.add(new Channel(id,size));}

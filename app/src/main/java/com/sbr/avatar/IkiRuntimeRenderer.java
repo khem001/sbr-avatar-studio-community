@@ -15,7 +15,7 @@ final class IkiRuntimeRenderer {
  static void verify(Context c,String id,File f)throws Exception{
   if(!f.isFile()||f.length()<1||f.length()>32L*1024*1024)throw new IOException("Iki file size");
   String hash=ModelLibrary.runtimeRightsHash(c,id);
-  try(InputStream in=new FileInputStream(f)){if(!hash.equals(MeshRevision.hash(in)))throw new IOException("Iki rights hash mismatch");}
+  try(InputStream in=new FileInputStream(f)){if(!hash.equals(MeshRevision.hashIkiModel(in)))throw new IOException("Iki rights hash mismatch");}
  }
  static void load(Context c,WebView v,String id,File f,String options)throws Exception{
   release(v);if(!BuildConfig.IKI_CREATOR_ENABLED)throw new IOException("Iki disabled");
