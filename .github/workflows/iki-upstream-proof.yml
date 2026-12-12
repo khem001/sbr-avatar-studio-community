@@ -138,6 +138,17 @@ jobs:
             const rig=JSON.parse(bytes.toString("utf8"));
             assert.ok(rig.parts.some(p=>p.id==="face"));
             assert.ok(rig.textures.length>0 && rig.textures.every(t=>t.source.startsWith("data:image/png;base64,")));
+            assert.equal(rig.textures.length,1,"Shared source atlas must remain single page");
+            assert.equal(rig.generator.tool,"SBR Iki Editor","Native path must use bounded shared pipeline");
+            assert.ok(rig.parts.every(p=>!p.texture||p.texture.index===0));
+            const swapped=structuredClone(bundle);
+            const left=swapped.layers.find(l=>l.name==="eye_L.png"),right=swapped.layers.find(l=>l.name==="eye_R.png");
+            [left.png,right.png]=[right.png,left.png];
+            payload=swapped;
+            assert.equal(await native.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+            await native.getByText("Error: Eye sides reversed",{exact:false}).first().waitFor();
+            const retainedRig=await native.evaluate(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n;});
+            assert.equal(retainedRig,exported.total,"Failed rig must retain the previously validated document");
             await native.evaluate(()=>window.sbrIkiPause(true));
             assert.equal(await native.evaluate(()=>window.sbrIkiExportBegin()),0);
             await native.evaluate(()=>window.sbrIkiPause(false));
