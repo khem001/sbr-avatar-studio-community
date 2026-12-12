@@ -6,7 +6,7 @@ import {measurePosedFraming} from "./posed-framing.mjs";
 import {RenderClock,frameCap,bindDraw} from "./render-clock.mjs";
 const canvas=document.querySelector<HTMLCanvasElement>("#avatar")!;
 const w=window as any,q=new URLSearchParams(location.search);
-const MAX=32*1024*1024;
+import {readBoundedUtf8,validateModelEnvelope} from "./limits.mjs";
 let player:IkiPlayer|undefined,physics:PhysicsMotion|undefined,chains:HairChainMotion|undefined,model:IkiModel|undefined,raf=0,paused=false,dead=false;
 w.sbrState="loading";w.sbrFrames=0;
 const renderClock=new RenderClock(frameCap(q.get("fps")??60));
@@ -49,11 +49,9 @@ w.sbrIkiMotionState=()=>({current:pose.current.slice(),held:pose.held,activeMs:p
 function shutdown(){dead=true;cancelAnimationFrame(raf);draw=undefined;player?.destroy();player=undefined;}
 canvas.addEventListener("webglcontextlost",e=>{e.preventDefault();w.sbrState="contextlost";shutdown();});
 window.addEventListener("pagehide",shutdown);
-function validate(model:IkiModel){if(model.parts.length>320||(model.textures??[]).length>8)throw Error("Model complexity");let pixels=0;for(const t of model.textures??[]){const src=t.source;if(!src.startsWith("data:image/png;base64,")||src.length>MAX)throw Error("Embedded PNG required");const b=Uint8Array.from(atob(src.slice(22,70)),x=>x.charCodeAt(0));const d=new DataView(b.buffer);if(b.length<24||[137,80,78,71,13,10,26,10].some((n,i)=>b[i]!==n)||d.getUint32(8)!==13||d.getUint32(12)!==0x49484452)throw Error("PNG header");const width=d.getUint32(16),height=d.getUint32(20);if(!width||!height||width>4096||height>4096||(pixels+=width*height)>32000000)throw Error("Texture budget");}}
 (async()=>{try{
  const response=await fetch("./local-model",{cache:"no-store"});if(!response.ok)throw Error("Local model unavailable");
- const bytes=await response.arrayBuffer();if(!bytes.byteLength||bytes.byteLength>MAX)throw Error("Model size");
- model=loadIkiModel(new TextDecoder("utf-8",{fatal:true}).decode(bytes));validate(model);framing=measurePosedFraming(model);
+ model=loadIkiModel(await readBoundedUtf8(response));validateModelEnvelope(model,true);framing=measurePosedFraming(model);
  if(dead)return;player=new IkiPlayer(canvas);const result=await player.load(model);if(dead)return;if(result.superseded||result.failedTextures.length)throw Error("Texture failure");
  if(q.get("physics")!=="0"){
   // Only breath and subtle ambient drift: never override tracked head, eyes or mouth.

@@ -2,6 +2,7 @@ import { useEditorStore } from "./store";
 import { installLocalEditorCommands } from "./local-editor-commands";
 import { validateSbrModel, adoptSbrModel } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
+import { readBoundedUtf8 } from "./sbr-limits.mjs";
 import type { IkiPlayer } from "@ikijs/engine";
 
 export const androidHost = import.meta.env.MODE === "sbr-android" || new URLSearchParams(location.search).get("host") === "android";
@@ -98,13 +99,7 @@ if (androidHost) {
       void(async()=>{
         try{
           const response=await fetch("./local-model",{cache:"no-store"});
-          if(!response.ok||!response.body)throw Error("Saved model unavailable");
-          const reader=response.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
-          let raw="",bytes=0;
-          try{
-            while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>32*1024*1024)throw Error("Saved model exceeds budget");raw+=decoder.decode(value,{stream:true});}
-            raw+=decoder.decode();
-          }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+          const raw=await readBoundedUtf8(response);
           const model=validateSbrModel(raw,true);adoptSbrModel(model,before);
           parentDoc=useEditorStore.getState().doc;
         }catch(e){useEditorStore.getState().setExportError(String(e));}

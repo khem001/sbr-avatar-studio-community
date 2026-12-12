@@ -1,6 +1,53 @@
-export const LIMITS=Object.freeze({layers:256,parts:320,side:4096,pixels:32_000_000,file:24*1024*1024,total:64*1024*1024,model:32*1024*1024,atlas:4096});
+export const LIMITS=Object.freeze({layers:256,parts:320,parameters:256,texturePages:8,side:4096,pixels:32_000_000,file:24*1024*1024,total:64*1024*1024,model:32*1024*1024,atlas:4096});
 // Input work is separate from the decoded GPU texture envelope.
 export function inputBudget(high=false){return Object.freeze(high?{side:4096,pixels:256_000_000}:{side:2048,pixels:32_000_000});}
 export function checkSelection(files){if(!files.length||files.length>LIMITS.layers)throw Error("Select 1–"+LIMITS.layers+" named PNG layers");let total=0;for(const f of files){if(!/\.png$/i.test(f.name)||f.size<=0||f.size>LIMITS.file)throw Error("Invalid PNG file: "+f.name);total+=f.size;}if(total>LIMITS.total)throw Error("Input size budget exceeded");}
 export function pngSize(bytes){const a=new Uint8Array(bytes);const sig=[137,80,78,71,13,10,26,10];if(a.length<33||sig.some((v,i)=>a[i]!==v)||new DataView(a.buffer,a.byteOffset,a.byteLength).getUint32(8)!==13||String.fromCharCode(...a.subarray(12,16))!=="IHDR")throw Error("Invalid PNG header");const d=new DataView(a.buffer,a.byteOffset,a.byteLength),w=d.getUint32(16),h=d.getUint32(20);if(!w||!h||w>LIMITS.side||h>LIMITS.side)throw Error("PNG dimensions exceed budget");return [w,h];}
 export function checkPixels(total,w,h,budget=inputBudget()){if(!Number.isSafeInteger(total)||!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||total<0||w<1||h<1||w>budget.side||h>budget.side||total+w*h>budget.pixels)throw Error("Decoded pixel budget exceeded");return total+w*h;}
+
+/** Count UTF-8 bytes without allocating a second model-sized byte array.
+ * Match TextEncoder's replacement of unpaired UTF-16 surrogate code units. */
+export function utf8Length(raw){
+ let bytes=0;
+ for(let i=0;i<raw.length;i++){
+  const c=raw.charCodeAt(i);
+  if(c<128)bytes++;
+  else if(c<2048)bytes+=2;
+  else if(c>=0xd800&&c<=0xdbff&&i+1<raw.length&&raw.charCodeAt(i+1)>=0xdc00&&raw.charCodeAt(i+1)<=0xdfff){bytes+=4;i++;}
+  else bytes+=3;
+ }
+ return bytes;
+}
+/** Reject before accumulating more than the declared byte budget. */
+export async function readBoundedUtf8(response,cap=LIMITS.model){
+ if(!response.ok||!response.body)throw Error("Local model unavailable");
+ const reader=response.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+ let raw="",bytes=0;
+ try{
+  while(true){const {done,value}=await reader.read();if(done)break;
+   bytes+=value.byteLength;if(bytes>cap)throw Error("Model exceeds byte budget");
+   raw+=decoder.decode(value,{stream:true});
+  }
+  raw+=decoder.decode();if(!bytes)throw Error("Empty model");
+  return raw;
+ }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+}
+/** Shared policy after upstream format validation. No image decoding here. */
+export function validateModelEnvelope(model,native=false){
+ const textures=model.textures??[];
+ if(model.canvas.width>LIMITS.side||model.canvas.height>LIMITS.side||
+    model.parameters.length>LIMITS.parameters||!model.parts.length||
+    model.parts.length>LIMITS.parts||textures.length>LIMITS.texturePages||
+    (native&&!textures.length))throw Error("Model complexity exceeds SBR limits");
+ let pixels=0;
+ const prefix="data:image/png;base64,";
+ for(const texture of textures){
+  const src=texture.source;
+  if(!src.startsWith(prefix)||src.length>LIMITS.model)throw Error("Only embedded PNG textures are supported");
+  const a=Uint8Array.from(atob(src.slice(prefix.length,prefix.length+32)),c=>c.charCodeAt(0));
+  const d=new DataView(a.buffer);
+  if(a.length<24||d.getUint32(0)!==0x89504e47||d.getUint32(4)!==0x0d0a1a0a||d.getUint32(8)!==13||d.getUint32(12)!==0x49484452)throw Error("Invalid PNG header");
+  const width=d.getUint32(16),height=d.getUint32(20);
+  if(!width||!height||width>LIMITS.atlas||height>LIMITS.atlas||(pixels+=width*height)>LIMITS.pixels)throw Error("Embedded PNG pixel budget exceeded");
+ }
+}
