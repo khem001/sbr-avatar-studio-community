@@ -21,6 +21,7 @@ public final class HubConnectActivity extends Activity {
  private Button request,accept,health,forget,receive,recoverReceipt,monitorButton;private Switch grant,connect,creatorGrant,publishGrant,diagnosticsGrant;
  private LinearLayout pairingPanel,permissionsCard,permissionPanel,advancedPanel;
  private TextView permissionState,deliveryState,pairingHint;
+ private LinearLayout connectColumns,primaryColumn,secondaryColumn;private TextView connectionTitle;
  private TextView permissionHint;
  private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;private LiveCreatorShell monitorShell;
  private String selectedProject;private File selectedRoot;private LiveRevisionRef selectedRef;private boolean observingProject;private long selectionEpoch;
@@ -50,28 +51,40 @@ public final class HubConnectActivity extends Activity {
 
  private String notice="";
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
- private TextView label(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xff292638);v.setPadding(0,dp(5),0,dp(8));page.addView(v);return v;}
+ private TextView label(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(StudioLayout.INK);v.setPadding(0,dp(5),0,dp(8));page.addView(v);return v;}
  private Button btn(String s,Runnable run){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->{if(!busy)run.run();});LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);page.addView(b,p);StudioStyle.button(b,false);return b;}
  private Switch setting(String title,Runnable action){Switch v=new Switch(this);v.setText(title);v.setTextSize(15);v.setTextColor(StudioLayout.INK);v.setMinimumHeight(dp(56));v.setPadding(dp(4),dp(8),dp(4),dp(8));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(8);page.addView(v,p);v.setOnClickListener(b->{if(!busy)action.run();refresh();});return v;}
  private static void checked(Switch v,boolean value){if(v.isChecked()!=value)v.setChecked(value);}
- private void section(String title){page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(14),dp(10),dp(14),dp(12));StudioStyle.panel(page);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);sections.addView(page,p);label(title,19).setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);}
+ private void section(String title){page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(14),dp(10),dp(14),dp(12));StudioStyle.panel(page);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);sections.addView(page,p);label(title,18).setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);}
  private void browser(String path){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(HubBootstrap.ORIGIN+path)));}catch(Exception e){show("ไม่พบเบราว์เซอร์");}}
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
  @Override public void onCreate(Bundle saved){super.onCreate(saved);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   if(!HubBootstrap.enabled()){finish();return;}
   credentials=new HubCredentials(this);if(!idle()){finish();return;}
   String chosen=getIntent().getStringExtra("live_project_id");if(chosen!=null){if(!ProjectSelection.valid(chosen)||!HubQueueService.running||!credentials.creatorGranted()){finish();return;}selectedProject=chosen;selectedRoot=new File(getFilesDir(),"rig-drafts-v1");}
-  ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(14),dp(18),dp(16));page.setBackgroundColor(0xfff6f5f9);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);previewHost=new FrameLayout(this);previewHost.setVisibility(android.view.View.GONE);LinearLayout.LayoutParams previewSize=new LinearLayout.LayoutParams(dp(280),dp(355));previewSize.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,previewSize);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
-  section("ChatGPT Connect");label("SBR Connect Hub · Avatar Studio",14);label("APK "+BuildConfig.VERSION_NAME+" · "+HubQueueContract.CAPABILITY,13);status=label("",16);
+  ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(14),dp(18),dp(16));page.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);previewHost=new FrameLayout(this);previewHost.setVisibility(android.view.View.GONE);LinearLayout.LayoutParams previewSize=new LinearLayout.LayoutParams(dp(280),dp(355));previewSize.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,previewSize);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+  // Keep the permission and transport logic intact; only group the existing controls.
+  LinearLayout header=page;
+  LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+  Button back=new Button(this);back.setText("‹ กลับ");StudioStyle.button(back,false);back.setOnClickListener(v->onBackPressed());titleRow.addView(back,new LinearLayout.LayoutParams(-2,-2));
+  TextView title=new TextView(this);title.setText("Connect Hub");title.setTextColor(StudioLayout.INK);title.setTextSize(23);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(titleRow);
+  label("อุปกรณ์ · สิทธิ์ · งานจาก ChatGPT",13).setTextColor(StudioLayout.MUTED);
+  connectColumns=new LinearLayout(this);header.addView(connectColumns,new LinearLayout.LayoutParams(-1,-2));
+  primaryColumn=new LinearLayout(this);primaryColumn.setOrientation(LinearLayout.VERTICAL);connectColumns.addView(primaryColumn);
+  secondaryColumn=new LinearLayout(this);secondaryColumn.setOrientation(LinearLayout.VERTICAL);connectColumns.addView(secondaryColumn);layoutConnect(getResources().getConfiguration());
+  sections=primaryColumn;
+  section("การเชื่อมต่อ");connectionTitle=label("ChatGPT Connect",14);connectionTitle.setTextColor(StudioLayout.PURPLE);
+  status=label("",17);status.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
   permissionState=label("",14);deliveryState=label("",14);queueState=label("",15);
   connect=setting("เชื่อมต่อ ChatGPT",this::toggleSession);
-  label("เปิดไว้เพื่อรอรับคำสั่งจาก ChatGPT · FCM ทำงานอัตโนมัติเมื่อ Hub พร้อม",13);
-  monitorButton=btn("เปิด Live Creator",()->showMonitor(true));
+  label("รับคำสั่งเมื่อมีงานใหม่ · ไม่ตรวจคิวตามเวลาเมื่อคิวว่าง",13).setTextColor(StudioLayout.MUTED);
+  monitorButton=btn("เปิด Live Monitor",()->showMonitor(true));StudioStyle.button(monitorButton,true);
   btn("จัดการอุปกรณ์บน Hub",()->browser("/devices"));
   section("จับคู่อุปกรณ์");pairingPanel=page;
   pairingHint=label("",14);
   request=btn("สร้างไฟล์คำขอจับคู่",this::makeRequest);
   accept=btn("นำเข้าไฟล์ตอบกลับ (.json)",this::pickResponse);
+  sections=secondaryColumn;
   section("สิทธิ์ในแอป");
   permissionsCard=page;permissionPanel=new LinearLayout(this);permissionPanel.setOrientation(LinearLayout.VERTICAL);permissionsCard.addView(permissionPanel,new LinearLayout.LayoutParams(-1,-2));page=permissionPanel;
   label("ตั้งสิทธิ์ครั้งเดียว · มีผลจนกว่าจะปิดสิทธิ์หรือจับคู่ใหม่",13);
@@ -83,7 +96,7 @@ public final class HubConnectActivity extends Activity {
   permissionHint=label("",13);
   label("การเพิ่มโมเดลต้องมีสิทธิ์ใช้ภาพ · ไม่เปลี่ยนตัวละครที่กำลังใช้งาน · Hub รุ่นปัจจุบันยังอาจต้องยืนยันเผยแพร่แยก",13);
   page=permissionsCard;
-  section("การตั้งค่าเพิ่มเติม");
+  section("การเชื่อมต่อขั้นสูง");
   LinearLayout advancedCard=page;
   Button advancedToggle=btn("การเชื่อมต่อและวินิจฉัย +",()->{});
   advancedPanel=new LinearLayout(this);advancedPanel.setOrientation(LinearLayout.VERTICAL);advancedPanel.setVisibility(android.view.View.GONE);advancedCard.addView(advancedPanel,new LinearLayout.LayoutParams(-1,-2));page=advancedPanel;
@@ -93,21 +106,31 @@ public final class HubConnectActivity extends Activity {
   health=btn("ตรวจสอบ Hub / FCM ใหม่",this::checkHealth);
   btn("ตรวจประสิทธิภาพและปัญหา",()->startActivity(new Intent(this,DiagnosticsActivity.class)));
   label("รับส่งภาพโดยอัตโนมัติเมื่อ Hub รองรับ Direct Transfer · คิวเดิมยังใช้ได้ · กู้ Receipt เฉพาะเมื่อมีปัญหา",13);
-  label("หน้าจอ Connect ป้องกันการบันทึกภาพเพื่อรักษาข้อมูลจับคู่ · วิดีโอบันทึกหน้าจออาจแสดงเป็นสีดำ",13);
+  label("หน้าจอ Connect ป้องกันการบันทึกภาพเพื่อรักษาข้อมูลจับคู่ · วิดีโออาจแสดงเป็นสีดำ",13);
+  label("APK "+BuildConfig.VERSION_NAME+" · "+HubQueueContract.CAPABILITY,12).setTextColor(StudioLayout.MUTED);
   label("ไม่ตรวจคิวตามเวลาเมื่อคิวว่าง · FCM ต้องตั้งค่าฝั่ง Hub และเปิดใน APK · หากยังไม่พร้อม ใช้ปุ่มรับคำสั่งเอง",13);
-  forget=btn("ลืมการจับคู่ในแอป",this::forgetDialog);
+  forget=btn("ลืมการจับคู่ในแอป",this::forgetDialog);forget.setTextColor(0xff8e304b);
   page=advancedCard;
-  btn("กลับ",this::onBackPressed);refresh();if(selectedProject!=null||getIntent().getBooleanExtra("live_monitor",false))showMonitor(true);
+  refresh();if(selectedProject!=null||getIntent().getBooleanExtra("live_monitor",false))showMonitor(true);
+ }
+ private void layoutConnect(android.content.res.Configuration c){
+  if(connectColumns==null)return;
+  boolean wide=c.screenWidthDp>=840&&c.screenHeightDp>=360&&c.screenWidthDp>c.screenHeightDp;
+  connectColumns.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+  connectColumns.setGravity(android.view.Gravity.TOP);
+  LinearLayout.LayoutParams a=wide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2);
+  a.rightMargin=wide?dp(16):0;primaryColumn.setLayoutParams(a);
+  secondaryColumn.setLayoutParams(wide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
  }
  private void showMonitor(boolean show){
   if(monitorMode==show)return;monitorMode=show;monitorShell=null;if(revisionWorkspace!=null){revisionWorkspace.close();revisionWorkspace=null;}
   android.view.ViewGroup parent=(android.view.ViewGroup)previewHost.getParent();if(parent!=null)parent.removeView(previewHost);root.removeAllViews();
-  root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(show?0xff13111e:0xfff6f5f9);
+  root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(show?StudioLayout.DARK_BG:StudioLayout.BG);
   if(!show){monitorPanel=null;LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(280),dp(355));size.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,size);root.addView(settingsScroll,new LinearLayout.LayoutParams(-1,0,1));refresh();return;}
   monitorShell=new LiveCreatorShell(this,previewHost,()->showMonitor(false),()->{stopService(new Intent(this,HubQueueService.class));show("ปิด Connect แล้ว");},()->{if(HubQueueService.running||!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();return;}startActivity(new Intent(this,ReplayActivity.class));});
   revisionWorkspace=monitorShell.revision;if(selectedProject!=null){revisionWorkspace.selectProject(selectedProject);monitorShell.selectedProject();}monitorPanel=monitorShell.panel;root.addView(monitorShell,new LinearLayout.LayoutParams(-1,0,1));refresh();
  }
- @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);if(monitorShell!=null)monitorShell.layout(c);}
+ @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);layoutConnect(c);if(monitorShell!=null)monitorShell.layout(c);}
  private void show(String s){notice=s;refresh();}
  private static void changed(TextView view,String value){if(!value.contentEquals(view.getText()))view.setText(value);}
  private static void visible(android.view.View view,boolean value){int next=value?android.view.View.VISIBLE:android.view.View.GONE;if(view.getVisibility()!=next)view.setVisibility(next);}
@@ -123,7 +146,7 @@ public final class HubConnectActivity extends Activity {
   boolean fresh=pending!=null&&pending.fresh(System.currentTimeMillis());
   String state=paired?"มีข้อมูลจับคู่ในเครื่อง":"ยังไม่ได้จับคู่";
   if(!paired&&fresh)state="รอนำเข้าไฟล์ตอบกลับจาก Hub";
-  if(!notice.isEmpty())state+="\n"+notice;changed(status,state);
+  if(!notice.isEmpty())state+="\n"+notice;changed(status,state);status.setTextColor(running?StudioLayout.PURPLE:StudioLayout.INK);
   changed(permissionState,paired?(creator?"สิทธิ์ในแอป: สร้างและแก้ไข Draft"+(credentials.publishGranted()?" · เพิ่มโมเดลเข้าคลังได้":""):allowed?"สิทธิ์ในแอป: อ่านข้อมูล":"สิทธิ์ในแอป: ยังไม่ได้อนุญาต"):"ต้องจับคู่ก่อนอนุญาตสิทธิ์");
   changed(deliveryState,HubWakePolicy.deliveryLabel(BuildConfig.FIREBASE_ENABLED,running,HubQueueService.delivery,HubQueueService.receivedFcm));
   changed(queueState,HubQueueService.status);
