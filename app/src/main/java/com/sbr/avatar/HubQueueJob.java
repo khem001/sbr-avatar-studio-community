@@ -11,7 +11,7 @@ public final class HubQueueJob extends JobService {
   if(HubQueueService.execute(task))return true;current=null;return false;
  }
  @Override public boolean onStopJob(JobParameters p){
-  Task task=current;if(task!=null&&task.params==p){current=null;task.cancel();}
+  Task task=current;if(task!=null&&task.params.getJobId()==p.getJobId()){current=null;task.cancel();}
   // System interruption can requeue uncompleted hints, never cached commands.
   // Existing mutation and direct-transfer ledgers reject uncertain re-execution.
   return HubQueueService.enabled()&&!(Build.VERSION.SDK_INT>=31&&p.getStopReason()==JobParameters.STOP_REASON_USER);

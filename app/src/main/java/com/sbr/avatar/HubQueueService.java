@@ -123,11 +123,11 @@ public final class HubQueueService extends ContextWrapper {
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
  private void update(String message){if(!stopped&&active==this)status=message;}
  private long cycle(){
-  if(!permitted()){end("Connect ปิด · สิทธิ์ถูกยกเลิก");return HubWakePolicy.WAIT;}
+  if(!permitted())return HubWakePolicy.WAIT; // OS cancellation is not owner revocation.
   // Local timer only; no network while Studio is busy.
   if(!idle()){if(!"พักรับคำสั่งระหว่างใช้ Studio".equals(status))diag(DiagnosticLog.Event.HUB_QUEUE_BUSY,DiagnosticLog.Outcome.SAMPLE);update("พักรับคำสั่งระหว่างใช้ Studio");return 15;}
   JSONObject credential;
-  try{credential=credentials.read();}catch(Exception e){end("ข้อมูลจับคู่หมดอายุหรือไม่ถูกต้อง");return HubWakePolicy.WAIT;}
+  try{credential=credentials.read();}catch(Exception e){if(permitted())end("ข้อมูลจับคู่หมดอายุหรือไม่ถูกต้อง");return HubWakePolicy.WAIT;}
   DiagnosticLog.Event stage=DiagnosticLog.Event.HUB_HEALTH;
   try{
    String id=credential.getString("installation_id");String scope=credentials.creatorGranted()?HubQueueContract.CREATOR:HubQueueContract.SCOPE;
@@ -158,7 +158,7 @@ public final class HubQueueService extends ContextWrapper {
       registeredToken=token;registeredScope=scope;diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.OK);
      }
      pushReady=true;delivery=HubWakePolicy.Delivery.REGISTERED;
-    }catch(Exception e){DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_FCM_REGISTER,e);delivery=HubWakePolicy.Delivery.ERROR;registeredToken="";String error=e.getMessage();
+    }catch(Exception e){if(!permitted())return HubWakePolicy.WAIT;DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_FCM_REGISTER,e);delivery=HubWakePolicy.Delivery.ERROR;registeredToken="";String error=e.getMessage();
      // A push failure must not block an explicit queue wake. Authentication failures remain terminal.
      if("Hub HTTP 401".equals(error)||"Hub HTTP 403".equals(error))throw e;
     }
@@ -288,7 +288,7 @@ public final class HubQueueService extends ContextWrapper {
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Continue an active drain only until the queue is empty.
   }catch(Exception e){
-   if(stopped)return HubWakePolicy.WAIT;
+   if(!permitted())return HubWakePolicy.WAIT;
    DiagnosticLog.get(this).hubError(stage,e);
    diag(DiagnosticLog.Event.HUB_QUEUE_ERROR,DiagnosticLog.Outcome.ERROR);
    String message=e.getMessage();
@@ -299,6 +299,6 @@ public final class HubQueueService extends ContextWrapper {
    return retry;
   }
  }
- private void end(String message){synchronized(HubQueueService.class){if(active!=this)return;try{stop(this);}finally{status=message;}}}
+ private void end(String message){synchronized(HubQueueService.class){if(active!=this||!permitted())return;try{stop(this);}finally{status=message;}}}
 
 }
