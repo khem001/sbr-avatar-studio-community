@@ -391,7 +391,7 @@ try{
     const blob=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
     return window.sbrIkiLocalReplaceTexture({session:state.session,revision:state.revision,id:"extra_head_pin",owners:region.owners,allowShape:true,resizeShape:true},new File([blob],"wide.png",{type:"image/png"}));
    },{state:resizeState,region:region.data});
-   assert.ok(resized.ok,JSON.stringify(resized));assert.equal(resized.resized,true);
+   assert.ok(resized.ok,JSON.stringify(resized));assert.equal(resized.resized,true);assert.equal(resized.pageAction,"append");
    await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
    assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
    await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
@@ -412,7 +412,54 @@ try{
     const expected=i%2===0?b.x+(part.mesh.uvs[i]-a.x)/a.width*b.width:b.y+(part.mesh.uvs[i]-a.y)/a.height*b.height;
     assert.ok(Math.abs(wp.mesh.uvs[i]-expected)<1e-10);
    }
+   // Keep the exact new PNG for a separate orphan-page fixture.
+   const added=wide.textures[wp.texture.index];
+   separateTextures.set(added.sha256,await readSplit(wp.texture.index,added.bytes,resizeInfo));
    await page.evaluate(()=>window.sbrIkiSplitEnd());
+   const resizeAgain=async (color)=>{
+    const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+    const current=await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"read",session:state.session,revision:state.revision,section:"texture.region",id:part.id,offset:0,axis:0,frame:0});
+    assert.ok(current.ok,JSON.stringify(current));
+    return page.evaluate(async ({state,region,color})=>{
+     const c=document.createElement("canvas");c.width=region.rect.w;c.height=region.rect.h*2;
+     const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.fillRect(0,0,c.width,c.height);
+     const blob=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
+     return window.sbrIkiLocalReplaceTexture({session:state.session,revision:state.revision,id:"extra_head_pin",owners:region.owners,allowShape:true,resizeShape:true},new File([blob],"tall.png",{type:"image/png"}));
+    },{state,region:current.data,color});
+   };
+   const captureResize=async ()=>{
+    await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+    assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+    await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+    const info=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(info.state,"ready");
+    const result=JSON.parse((await readSplit(-1,info.descriptorBytes,info)).toString("utf8"));
+    await page.evaluate(()=>window.sbrIkiSplitEnd());return result;
+   };
+   // Repeat resize on the dedicated page without appending a new page.
+   const repeated=await resizeAgain("#77aa22");
+   assert.ok(repeated.ok,JSON.stringify(repeated));assert.equal(repeated.pageAction,"replace");assert.equal(repeated.textureIndex,wp.texture.index);
+   const tall=await captureResize(),tp=tall.model.parts.find(p=>p.id===part.id);
+   assert.equal(tall.textures.length,wide.textures.length);
+   assert.deepEqual(tall.textures.slice(0,fixture.textures.length),fixture.textures);
+   assert.equal(tp.width,wp.width);assert.equal(tp.height,wp.height*2);assert.deepEqual(tp.warps,part.warps);
+   assert.deepEqual(tall.model.parts.filter(p=>p.id!==part.id),fixture.model.parts.filter(p=>p.id!==part.id));
+   // Import a valid texture table with one orphan page. Reuse its index,
+   // without moving any referenced page or changing the other parts.
+   const orphan=structuredClone(fixture);
+   orphan.textures.push(added);orphan.model.textures.push({source:"sbr-texture:"+added.sha256});
+   saved=Buffer.from(JSON.stringify(orphan));
+   await page.goto(origin+"/index.html?host=android&storage=split");
+   await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
+   assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+   await page.waitForFunction(()=>{const x=window.sbrIkiLocalCommand({op:"inspect",offset:0});return x.ok&&x.ready&&x.parts.length>0;});
+   const reused=await resizeAgain("#ee5533");
+   assert.ok(reused.ok,JSON.stringify(reused));assert.equal(reused.pageAction,"reuse");assert.equal(reused.textureIndex,fixture.textures.length);
+   const reclaimed=await captureResize(),rp=reclaimed.model.parts.find(p=>p.id===part.id);
+   assert.equal(reclaimed.textures.length,orphan.textures.length);
+   assert.deepEqual(reclaimed.textures.slice(0,fixture.textures.length),fixture.textures);
+   assert.notEqual(reclaimed.textures[reused.textureIndex].sha256,added.sha256);
+   assert.equal(rp.width,part.width);assert.equal(rp.height,part.height*2);assert.deepEqual(rp.warps,part.warps);
+   assert.deepEqual(reclaimed.model.parts.filter(p=>p.id!==part.id),fixture.model.parts.filter(p=>p.id!==part.id));
   }
  }
  saved=Buffer.from(JSON.stringify(savedModel));

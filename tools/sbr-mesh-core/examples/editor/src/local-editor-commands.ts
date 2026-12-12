@@ -330,8 +330,8 @@ export async function replaceCompatibleTexture(partId:string,revision:number,own
  const result=await bridge({session,revision,id:partId,owners,allowShape,refineShape,trimShape,resizeShape},file);
  if(!result.ok)throw Error(result.error??"Texture replacement rejected");
 }
-// Replace the existing page if exclusively owned; otherwise append a new one.
-// Preserve all other texture indices and bytes, including the old shared page.
+// Prefer the existing exclusive page, then an unreferenced page, then append.
+// Preserve all peer texture indices and bytes, including the old shared page.
 async function prepareResize(doc:EditorDocument,plan:ReturnType<typeof texturePlan>,file:File){
  if(!resizeAllowed(doc,plan))throw Error("Resize requires an independent affine full-grid accessory in split storage");
  if(file.type!=="image/png"||file.size<1||file.size>LIMITS.file)throw Error("PNG input required");
@@ -342,15 +342,18 @@ async function prepareResize(doc:EditorDocument,plan:ReturnType<typeof texturePl
  if(sx===1&&sy===1)throw Error("Use the existing shape replacement for matching dimensions");
  const model=doc.getModel(),textures=model.textures??[];
  const exclusive=model.parts.every(p=>p.texture?.index!==plan.index||p.id===plan.owners[0]);
- const index=exclusive?plan.index:textures.length;
+ const used=new Set(model.parts.flatMap(p=>p.texture?[p.texture.index]:[]));
+ const unused=textures.findIndex((_,i)=>!used.has(i));
+ const index=exclusive?plan.index:unused>=0?unused:textures.length;
+ const previousSource=textures[index]?.source;
  const budget=splitTextureBudget(new URLSearchParams(location.search).get("ramTier")==="high");
  let total=(w+2)*(h+2);
- for(let i=0;i<textures.length;i++)if(!exclusive||i!==index){
+ for(let i=0;i<textures.length;i++)if(i!==index){
   const asset=doc.localTexture(textures[i].source);
   if(!asset)throw Error("Split texture missing");
   total+=asset.width*asset.height;
  }
- if(total>budget.pixels||textures.length+(exclusive?0:1)>budget.texturePages)throw Error("New page exceeds texture budget");
+ if(total>budget.pixels||textures.length+(previousSource===undefined?1:0)>budget.texturePages)throw Error("New page exceeds texture budget");
  const canvas=document.createElement("canvas");let bitmap:ImageBitmap|undefined;
  try{
   bitmap=await createImageBitmap(file,{premultiplyAlpha:"none"});
@@ -368,8 +371,8 @@ async function prepareResize(doc:EditorDocument,plan:ReturnType<typeof texturePl
   const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("PNG encode")),"image/png"));
   const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
   const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
-  if(textures.some((t,i)=>t.source==="sbr-texture:"+sha256&&(!exclusive||i!==index)))throw Error("Duplicate texture page; use compatible replacement");
-  return {index,exclusive,sx,sy,source:doc.retainLocalTexture({sha256,width,height,blob}),uv:{x:.5/width,y:.5/height,width:(w-1)/width,height:(h-1)/height}};
+  if(textures.some((t,i)=>t.source==="sbr-texture:"+sha256&&i!==index))throw Error("Duplicate texture page; use compatible replacement");
+  return {index,previousSource,sx,sy,source:doc.retainLocalTexture({sha256,width,height,blob}),uv:{x:.5/width,y:.5/height,width:(w-1)/width,height:(h-1)/height}};
  }finally{bitmap?.close();canvas.width=canvas.height=0;}
 }
 class ResizeAccessory implements EditCommand{
@@ -379,7 +382,8 @@ class ResizeAccessory implements EditCommand{
  apply(doc:EditorDocument){
   const p=doc.findPart(this.partId),table=doc.getModel().textures;
   if(!p.mesh||!p.texture||!table||p.texture.index!==this.oldIndex||table[this.oldIndex]?.source!==this.oldSource)throw Error("Resize source changed");
-  if(this.next.exclusive?table[this.next.index]?.source!==this.oldSource:table.length!==this.next.index)throw Error("Texture table changed");
+  if(this.next.previousSource===undefined?table.length!==this.next.index:table[this.next.index]?.source!==this.next.previousSource)throw Error("Texture table changed");
+  if(doc.getModel().parts.some(peer=>peer.id!==p.id&&peer.texture?.index===this.next.index))throw Error("Destination texture page is in use");
   const base=doc.captureBaseMeshUvs(p.id);doc.restoreBaseMeshUvs(p.id,base);
   if(!base||base.length!==p.mesh.uvs.length)throw Error("Base UV history unavailable");
   const uv=p.texture.uv,n=this.next.uv;
@@ -390,7 +394,7 @@ class ResizeAccessory implements EditCommand{
   if(!sameUv&&!normalized)throw Error("Unsupported base UV mapping");
   const uvs=remap(p.mesh.uvs),baseAfter=sameUv?remap(base):base.slice();
   this.before={width:p.width,height:p.height,texture:structuredClone(p.texture),uvs:p.mesh.uvs.slice(),base:base.slice()};
-  if(this.next.exclusive)table[this.next.index]={source:this.next.source};else table.push({source:this.next.source});
+  if(this.next.previousSource!==undefined)table[this.next.index]={source:this.next.source};else table.push({source:this.next.source});
   p.width*=this.next.sx;p.height*=this.next.sy;
   p.texture={...p.texture,index:this.next.index,uv:structuredClone(n)};
   p.mesh.uvs=uvs;doc.restoreBaseMeshUvs(p.id,baseAfter);
@@ -398,7 +402,7 @@ class ResizeAccessory implements EditCommand{
  invert(doc:EditorDocument){
   const p=doc.findPart(this.partId),table=doc.getModel().textures,b=this.before;
   if(!b||!p.mesh||!table||table[this.next.index]?.source!==this.next.source)throw Error("Resize history unavailable");
-  if(this.next.exclusive)table[this.next.index]={source:this.oldSource};else{
+  if(this.next.previousSource!==undefined)table[this.next.index]={source:this.next.previousSource};else{
    if(table.length!==this.next.index+1)throw Error("Texture history changed");
    table.pop();
   }
@@ -581,7 +585,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
      const next=await prepareResize(s.doc,plan,file),current=useEditorStore.getState();
      if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
      if(!current.runCommand(new Reviewed(new ResizeAccessory(part.id,plan.index,plan.source,next),poses)))throw Error(useEditorStore.getState().editError??"Resize rejected");
-     return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,resized:true,textureIndex:next.index,localOnly:true};
+     return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,resized:true,textureIndex:next.index,pageAction:next.previousSource===undefined?"append":next.index===plan.index?"replace":"reuse",localOnly:true};
     }
     const after=await replacePixels(plan,file,s.doc,q.allowShape,q.refineShape,q.trimShape),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
