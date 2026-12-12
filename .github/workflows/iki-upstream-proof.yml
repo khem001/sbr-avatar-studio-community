@@ -43,16 +43,22 @@ jobs:
           pnpm --filter @ikijs/editor-app typecheck
           pnpm --filter @ikijs/editor-app build --base=./
           cp LICENSE examples/editor/dist/SBR-IKI-LICENSE.txt
+          pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android
           test -s examples/editor/dist/index.html
       - name: Browser proof of original editor and SBR roundtrip
         working-directory: tools/iki-creator
         run: |
           npm install --ignore-scripts --no-audit --no-fund
+          npx --no-install vite build --mode sbr-runtime
+          node ../iki-upstream/package-android.mjs ../../upstream-iki
           npx playwright install --with-deps chromium
           python3 -m http.server 8768 --bind 127.0.0.1 --directory ../../upstream-iki/examples/editor/dist >/tmp/iki-upstream-http.log 2>&1 &
           server=$!
-          trap 'kill "$server" || true' EXIT
+          python3 -m http.server 8769 --bind 127.0.0.1 --directory ../iki-upstream/dist-android >/tmp/iki-android-http.log 2>&1 &
+          native_server=$!
+          trap 'kill "$server" "$native_server" || true' EXIT
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8768/ >/dev/null && break; sleep 1; done
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8769/ >/dev/null && break; sleep 1; done
           node --input-type=module <<'JS'
           import {chromium} from "playwright";
           import assert from "node:assert/strict";
@@ -104,8 +110,9 @@ jobs:
             console.log("Original editor import, real AddPart, export and retained document smoke passed");
             const native=await browser.newPage({viewport:{width:1100,height:800}});
             native.on("pageerror",e=>errors.push(String(e)));
-            await native.route("**/*",route=>route.request().url().startsWith("http://127.0.0.1:8768/")||route.request().url().startsWith("data:")||route.request().url().startsWith("blob:")?route.continue():route.abort());
-            await native.goto("http://127.0.0.1:8768/index.html?host=android");
+            await native.route("**/*",route=>route.request().url().startsWith("http://127.0.0.1:8769/")||route.request().url().startsWith("data:")||route.request().url().startsWith("blob:")?route.continue():route.abort());
+            await native.goto("http://127.0.0.1:8769/index.html?host=android");
+            assert.equal(await native.getByRole("button",{name:"Try sample layers"}).count(),0);
             await native.waitForFunction(()=>typeof window.sbrIkiImportNativePsd==="function");
             assert.equal(await native.evaluate(()=>window.sbrIkiExportBegin()),0,"Default demo must not enter native library");
             const bundle=await native.evaluate(()=>{
