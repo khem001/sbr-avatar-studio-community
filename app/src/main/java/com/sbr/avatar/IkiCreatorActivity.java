@@ -14,7 +14,7 @@ public final class IkiCreatorActivity extends Activity {
  private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android&storage=split";
  private static final int PICK=301,PSD=303;
  private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
- private boolean saving;private volatile boolean closed;private volatile IkiSplitModel openArchive;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
+ private boolean saving,awaitingLayerImport,resumed;private final android.os.Handler importHandler=new android.os.Handler(android.os.Looper.getMainLooper());private volatile boolean closed;private volatile IkiSplitModel openArchive;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
  static boolean highResources(Context context){
   android.app.ActivityManager manager=context.getSystemService(android.app.ActivityManager.class);
   if(manager==null)return false;
@@ -44,7 +44,7 @@ public final class IkiCreatorActivity extends Activity {
   if(getIntent().getBooleanExtra("local_iki_handoff",false)){File handoff=new File(getCacheDir(),"iki-aligned-handoff.json");if(handoff.isFile()&&handoff.length()<=IkiPsdImport.MAX_BUNDLE)stagedBundle=handoff;}
   openModel=getIntent().getStringExtra("iki_model_id");if(openModel!=null)try{ModelLibrary.ikiFile(this,openModel);openHash=ModelLibrary.runtimeRightsHash(this,openModel);parentModel=openModel;parentHash=openHash;}catch(Exception e){openModel=null;status.setText("ไม่พบโมเดลหรือข้อมูลสิทธิ์");}
   web.setWebViewClient(new WebViewClient(){
-   @Override public void onPageFinished(WebView v,String url){if(!closed&&home.equals(url)&&openModel!=null){v.evaluateJavascript("window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false",value->{if(!"true".equals(value))status.setText("เปิดโมเดลเดิมไม่ได้");});}else if(!closed&&home.equals(url)&&stagedBundle!=null){v.evaluateJavascript("window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false",value->{if(!"true".equals(value)){status.setText("SBR Creator ยังไม่พร้อมรับชุดเลเยอร์");}});}}
+   @Override public void onPageFinished(WebView v,String url){if(!closed&&home.equals(url)&&openModel!=null){v.evaluateJavascript("window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false",value->{if(!"true".equals(value))status.setText("เปิดโมเดลเดิมไม่ได้");});}else if(!closed&&home.equals(url)&&stagedBundle!=null){startLayerImport();}}
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
     Uri u=r.getUrl();String p=u.getPath();
@@ -147,9 +147,55 @@ public final class IkiCreatorActivity extends Activity {
   }catch(Exception|OutOfMemoryError e){error=e.getMessage()==null?"ไฟล์ไม่รองรับหรือหน่วยความจำไม่พอ":e.getMessage();}
   final File file=tmp;final String failure=error;runOnUiThread(()->{
    if(closed||failure!=null){if(file!=null)file.delete();if(!closed){status.setText(failure);setSaving(false);}return;}
-   if(stagedBundle!=null)stagedBundle.delete();stagedBundle=file;status.setText("ส่งชุด Layer ให้ Creator · ตรวจผล Rig ด้านล่าง");
-   web.evaluateJavascript("window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false",value->{if(!"true".equals(value)&&stagedBundle!=null){stagedBundle.delete();stagedBundle=null;status.setText("Creator กำลังทำงานหรือยังไม่พร้อม");}if(!closed)setSaving(false);});
+   if(stagedBundle!=null)stagedBundle.delete();stagedBundle=file;startLayerImport();
   });}).start();
+ }
+ /** Keep native controls locked until the real editor transaction completes.
+  * Status checks run only during an active import and only in the foreground. */
+ private void startLayerImport(){
+  if(closed||awaitingLayerImport)return;
+  setSaving(true);awaitingLayerImport=true;
+  status.setText("กำลังตรวจ Layer และสร้าง Rig · รอผลจาก Creator");
+  web.evaluateJavascript("window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false",value->{
+   if(closed)return;
+   if(!"true".equals(value)){
+    if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}
+    awaitingLayerImport=false;setSaving(false);status.setText("Creator กำลังทำงานหรือยังไม่พร้อม");return;
+   }
+   scheduleImportStatus();
+  });
+ }
+ private void scheduleImportStatus(){
+  importHandler.removeCallbacks(importStatusCheck);
+  if(!closed&&resumed&&awaitingLayerImport)importHandler.postDelayed(importStatusCheck,300);
+ }
+ private final Runnable importStatusCheck=()->{
+  if(closed||!resumed||!awaitingLayerImport||web==null)return;
+  web.evaluateJavascript("window.sbrIkiNativeImportStatus?window.sbrIkiNativeImportStatus():null",this::handleImportStatus);
+ };
+ private void handleImportStatus(String value){
+  if(closed||!awaitingLayerImport)return;
+  try{
+   org.json.JSONObject receipt=new org.json.JSONObject(value);
+   String state=receipt.getString("state");
+   if(state.equals("pending")){scheduleImportStatus();return;}
+   if(!state.equals("committed")&&!state.equals("rejected"))throw new IOException("Import receipt unavailable");
+   String keep=receipt.isNull("source")?null:receipt.getString("source");
+   synchronized(consumedBundles){
+    if(keep!=null&&!consumedBundles.containsKey(keep))throw new IOException("Unknown source receipt");
+    Iterator<Map.Entry<String,File>> it=consumedBundles.entrySet().iterator();
+    while(it.hasNext()){
+     Map.Entry<String,File> entry=it.next();
+     if(!entry.getKey().equals(keep)){entry.getValue().delete();it.remove();}
+    }
+   }
+   if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}
+   status.setText(state.equals("committed")?"สร้าง Rig แล้ว · ตรวจภาพ Preview ก่อนบันทึก":"นำเข้าไม่สำเร็จ · "+receipt.optString("error","ตรวจชุด Layer"));
+  }catch(Exception e){
+   // Uncertain receipt: retain every source file rather than guessing ownership.
+   status.setText("ตรวจสอบผลการนำเข้าไม่ได้ · ดูสถานะใน Creator");
+  }
+  awaitingLayerImport=false;setSaving(false);
  }
  @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);
   if(req==PSD&&result==RESULT_OK&&data!=null&&data.getData()!=null){convertPsd(data.getData());return;}
@@ -164,7 +210,7 @@ public final class IkiCreatorActivity extends Activity {
    cb.onReceiveValue(uris);
   }
  }
- @Override protected void onPause(){super.onPause();if(web!=null){web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(true)",null);web.onPause();}}
- @Override protected void onResume(){super.onResume();if(web!=null){web.onResume();web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(false)",null);}}
- @Override protected void onDestroy(){closed=true;cancelled=true;synchronized(this){if(openArchive!=null){try{openArchive.close();}catch(IOException ignored){}openArchive=null;}}synchronized(consumedBundles){for(File f:consumedBundles.values())f.delete();consumedBundles.clear();}if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}RendererHost.release(web);web=null;super.onDestroy();}
+ @Override protected void onPause(){resumed=false;importHandler.removeCallbacks(importStatusCheck);super.onPause();if(web!=null){web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(true)",null);web.onPause();}}
+ @Override protected void onResume(){super.onResume();resumed=true;if(web!=null){web.onResume();web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(false)",null);}scheduleImportStatus();}
+ @Override protected void onDestroy(){closed=true;cancelled=true;importHandler.removeCallbacks(importStatusCheck);synchronized(this){if(openArchive!=null){try{openArchive.close();}catch(IOException ignored){}openArchive=null;}}synchronized(consumedBundles){for(File f:consumedBundles.values())f.delete();consumedBundles.clear();}if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}RendererHost.release(web);web=null;super.onDestroy();}
 }

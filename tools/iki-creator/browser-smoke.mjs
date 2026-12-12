@@ -69,6 +69,7 @@ try{
  };
  const decode=chunks=>JSON.parse(Buffer.concat(chunks.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
  const model=decode(await readExport());
+ assert.deepEqual(await page.evaluate(()=>window.sbrIkiNativeImportStatus()),{state:"committed",source:sourceToken});
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
  // Real generated output: two independent springs, neutral root, distinct
  // editable keyforms, original parent and no automatic motion for a pin.
@@ -103,6 +104,10 @@ try{
  await page.unroute("**/local-layers");
  await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(selectedBundle)}));
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+ await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state==="rejected",{},{timeout:60000});
+ const rejectedReceipt=await page.evaluate(()=>window.sbrIkiNativeImportStatus());
+ assert.equal(rejectedReceipt.source,sourceToken);
+ assert.match(rejectedReceipt.error,/Source alignment: iris_L does not overlap eye_L/);
  await page.waitForFunction(()=>document.body.textContent.includes("Source alignment: iris_L does not overlap eye_L"),{},{timeout:60000});
  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
  assert.equal((await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision,originalState.revision);
@@ -113,6 +118,7 @@ try{
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
  await page.waitForFunction(rev=>{const s=window.sbrIkiLocalCommand({op:"inspect",offset:0});return s.ready&&s.revision>rev;},originalState.revision,{timeout:60000});
  assert.deepEqual(decode(await readExport()),model);
+ assert.deepEqual(await page.evaluate(()=>window.sbrIkiNativeImportStatus()),{state:"committed",source:sourceToken});
  // Tune one generated sway preset through the real Advanced rig UI.
  const swayId="extra_head_ribbon";
  await page.locator("summary").filter({hasText:"Advanced rig tools"}).click();
