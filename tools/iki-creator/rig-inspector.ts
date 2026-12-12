@@ -2,6 +2,7 @@ import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,
 import {checkFolds} from "@ikijs/engine";
 import {StandardParameter as P,type IkiModel} from "@ikijs/format";
 import {LIMITS} from "./limits.mjs";
+import {RigHandles,dragCommand} from "./rig-handles";
 type Field={key:string,label:string,value:number,min:number,max:number};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const option=(value:string,label:string)=>new Option(label,value);
@@ -38,12 +39,16 @@ export class RigInspector {
  private redoBlocked=false;
  private busy=false;
  private fields:Field[]=[];
+ private graphical=el<HTMLInputElement>("graphicalEdit");
+ private handles=new RigHandles(delta=>{try{if(!this.doc||this.busy||!this.graphical.checked)return;const cmd=dragCommand(this.doc.getModel(),this.target.value,delta);void this.change("apply",cmd);}catch(e){this.note.textContent=String(e);}});
+ private syncHandles(){this.handles.update(this.doc?.getModel(),this.target.value,this.graphical.checked&&!this.busy);}
  constructor(private render:(candidate:IkiModel)=>Promise<void>,private lock:()=>boolean,private unlock:()=>void){
-  this.target.onchange=()=>this.refreshFields();this.field.onchange=()=>this.refreshValue();
+  this.target.onchange=()=>this.refreshFields();this.field.onchange=()=>this.refreshValue();this.graphical.onchange=()=>this.syncHandles();
   this.apply.onclick=()=>void this.change("apply");this.undo.onclick=()=>void this.change("undo");this.redo.onclick=()=>void this.change("redo");
   this.review.onclick=()=>void this.change("review");
  }
  open(model?:IkiModel){
+  this.graphical.checked=false;el("graphicalTools").hidden=!model;
   this.doc=model?new EditorDocument(model):undefined;this.count=0;this.redoBlocked=false;this.panel.hidden=!model;
   this.target.replaceChildren();this.note.textContent=model?"แก้ทีละค่า แล้วตรวจผลใน Preview · บันทึกเป็นโมเดลใหม่":"";
   if(model){
@@ -72,7 +77,7 @@ export class RigInspector {
    }
   }
   const prev=this.field.value;this.field.replaceChildren(...this.fields.map(f=>option(f.key,f.label)));
-  if(this.fields.some(f=>f.key===prev))this.field.value=prev;this.refreshValue();
+  if(this.fields.some(f=>f.key===prev))this.field.value=prev;this.refreshValue();this.syncHandles();
  }
  private refreshValue(){
   const f=this.fields.find(f=>f.key===this.field.value);
@@ -82,7 +87,7 @@ export class RigInspector {
  private buttons(){
   const no=this.busy||!this.doc;
   this.target.disabled=this.field.disabled=this.value.disabled=this.apply.disabled=no||!this.fields.length;
-  this.review.disabled=no;this.undo.disabled=no||!this.doc?.canUndo();this.redo.disabled=no||this.redoBlocked||!this.doc?.canRedo();
+  this.graphical.disabled=no;this.review.disabled=no;this.undo.disabled=no||!this.doc?.canUndo();this.redo.disabled=no||this.redoBlocked||!this.doc?.canRedo();
  }
  private command():EditCommand{
   const doc=this.doc!,f=this.fields.find(f=>f.key===this.field.value);if(!f||!this.value.value.trim())throw Error("เลือกค่าและกรอกตัวเลข");
@@ -101,8 +106,8 @@ export class RigInspector {
   }
   throw Error("Unknown field");
  }
- private async change(action:"apply"|"undo"|"redo"|"review"){
-  if(this.busy||!this.doc||!this.lock())return;this.busy=true;this.buttons();
+ private async change(action:"apply"|"undo"|"redo"|"review",supplied?:EditCommand){
+  if(this.busy||!this.doc||!this.lock())return;this.busy=true;this.buttons();this.syncHandles();
   let doc=this.doc,changed=false;
   try{
    // Let the status render before a bounded geometry review.
@@ -112,7 +117,7 @@ export class RigInspector {
     this.note.textContent=report.poses+" ท่าที่ตรวจ · "+report.offenders.length+" จุดผิดปกติ"+report.offenders.slice(0,8).map(o=>"\n"+o.target.id+" · "+o.kind+" · "+(o.worst?.pose.name??"")).join("")+"\nตรวจภาพและ Physics จริงเพิ่มเติม";
     return;
    }
-   if(action==="apply"){if(this.count>=32){doc=new EditorDocument(doc.toIkiModel());this.doc=doc;this.count=0;this.redoBlocked=false;}doc.execute(this.command());changed=true;this.redoBlocked=false;}
+   if(action==="apply"){if(this.count>=32){doc=new EditorDocument(doc.toIkiModel());this.doc=doc;this.count=0;this.redoBlocked=false;}doc.execute(supplied??this.command());changed=true;this.redoBlocked=false;}
    else if(action==="undo"&&doc.canUndo()){doc.undo();changed=true;}
    else if(action==="redo"&&!this.redoBlocked&&doc.canRedo()){doc.redo();changed=true;}
    if(!changed)return;

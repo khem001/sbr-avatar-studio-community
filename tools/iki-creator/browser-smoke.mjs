@@ -57,7 +57,11 @@ try{
  await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent),{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
  await page.locator("#editUndo").click();await page.waitForFunction(()=>!document.querySelector("#editRedo").disabled,{},{timeout:60000});
  await page.locator("#editRedo").click();await page.waitForFunction(()=>!document.querySelector("#editUndo").disabled,{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
- await page.locator("#editReview").click();await page.waitForFunction(()=>/ท่าที่ตรวจ/.test(document.querySelector("#editNote").textContent),{},{timeout:60000});
+ await page.locator("#graphicalEdit").check();await page.locator("#rigHandle").waitFor({state:"visible"});await page.locator("#rigHandle").scrollIntoViewIfNeeded();
+ const handle=await page.locator("#rigHandle").boundingBox();assert.ok(handle);
+ await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);await page.mouse.down();await page.mouse.move(handle.x+handle.width/2+4,handle.y+handle.height/2,{steps:3});await page.mouse.up();
+ await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent)&&!document.querySelector("#graphicalEdit").disabled,{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
+ await page.locator("#graphicalEdit").uncheck();await page.locator("#editReview").click();await page.waitForFunction(()=>/ท่าที่ตรวจ/.test(document.querySelector("#editNote").textContent),{},{timeout:60000});
  const bytes=await page.evaluate(()=>{
   const total=window.sbrIkiExportBegin();if(!total)throw Error("No native export");
   const chunks=[];for(let offset=0;offset<total;offset+=24576)chunks.push(window.sbrIkiExportChunk(offset,Math.min(24576,total-offset)));
