@@ -155,7 +155,7 @@ if (androidHost) {
         let visible=false;for(let i=3;i<rgba.length;i+=4){if(rgba[i]>0){visible=true;break;}}
         if(!visible)return 0;
         const url=copy.toDataURL("image/png"),prefix="data:image/png;base64,";
-        if(!url.startsWith(prefix)||url.length>prefix.length()+Math.ceil(2*1024*1024/3)*4)return 0;
+        if(!url.startsWith(prefix)||url.length>prefix.length+Math.ceil(2*1024*1024/3)*4)return 0;
         previewBytes=Uint8Array.from(atob(url.slice(prefix.length)),c=>c.charCodeAt(0));
         if(previewBytes.length>2*1024*1024){previewBytes=undefined;return 0;}
         return previewBytes.length;
