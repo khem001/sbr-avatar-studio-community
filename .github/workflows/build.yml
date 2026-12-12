@@ -316,13 +316,6 @@ jobs:
           "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
           "${ANDROID_HOME}/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.sbr.avatar.community'"
           sha256sum "$APK"
-      - uses: actions/checkout@v4
-        if: github.ref == 'refs/heads/feature/iki-creator-proof'
-        with:
-          repository: zeikar/iki
-          ref: 8c27475ce235d71b89983daaef537e9bbd74ac64
-          path: upstream-iki
-          persist-credentials: false
       - uses: actions/setup-node@v4
         if: github.ref == 'refs/heads/feature/iki-creator-proof'
         with:

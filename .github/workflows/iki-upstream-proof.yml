@@ -4,6 +4,7 @@ on:
     branches: [feature/iki-creator-proof]
     paths:
       - 'tools/iki-upstream/**'
+      - 'tools/sbr-mesh-core/**'
       - 'tools/iki-creator/**'
       - 'tools/public_source.py'
       - '.github/workflows/iki-upstream-proof.yml'
@@ -21,12 +22,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: zeikar/iki
-          ref: 8c27475ce235d71b89983daaef537e9bbd74ac64
-          path: upstream-iki
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:

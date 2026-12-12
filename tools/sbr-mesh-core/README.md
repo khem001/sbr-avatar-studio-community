@@ -1,0 +1,3 @@
+# SBR Mesh V3 core
+
+Imported from Iki at `8c27475ce235d71b89983daaef537e9bbd74ac64`, MIT License (Zeikar). Core implementation is preserved. Packages are private workspace packages, with original internal identifiers for compatibility; do not publish them as upstream packages. Editor overrides live under `tools/iki-upstream/editor-source`, and SBR-specific shared layer tools remain under `tools/iki-creator`. No remote Hub configuration, model weights or binary example art is included. Only production sources and build metadata are imported; original upstream test suites are not copied in this batch. SBR's existing regression tests remain enabled.

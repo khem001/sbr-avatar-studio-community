@@ -2,12 +2,11 @@
 import {readFileSync,writeFileSync,readdirSync,mkdirSync,rmSync,copyFileSync,existsSync} from "node:fs";
 import {resolve,dirname} from "node:path";
 import {fileURLToPath} from "node:url";
-import {execFileSync} from "node:child_process";
 const here=dirname(fileURLToPath(import.meta.url));
 const pin="8c27475ce235d71b89983daaef537e9bbd74ac64";
 if(!process.argv[2])throw Error("Supply pinned disposable upstream checkout");
 const upstream=resolve(process.argv[2]);
-if(execFileSync("git",["-C",upstream,"rev-parse","HEAD"],{encoding:"utf8"}).trim()!==pin)throw Error("Wrong upstream pin");
+if(readFileSync(resolve(upstream,"UPSTREAM.txt"),"utf8").trim()!==pin)throw Error("Wrong SBR core provenance");
 const editor=resolve(upstream,"examples/editor/dist-android"),runtime=resolve(here,"../iki-creator/dist-runtime");
 const out=resolve(here,"dist-android");
 rmSync(out,{recursive:true,force:true});mkdirSync(resolve(out,"assets"),{recursive:true});

@@ -5,6 +5,7 @@ on:
     paths:
       - 'tools/iki-creator/**'
       - 'tools/iki-upstream/**'
+      - 'tools/sbr-mesh-core/**'
       - 'tools/voice-pack/**'
       - 'app/**'
       - 'tools/public_source.py'
@@ -56,12 +57,6 @@ jobs:
         run: |
           python3 tests/test_public_source.py
           python3 tools/public_source.py --ref HEAD
-      - uses: actions/checkout@v4
-        with:
-          repository: zeikar/iki
-          ref: 8c27475ce235d71b89983daaef537e9bbd74ac64
-          path: upstream-iki
-          persist-credentials: false
       - name: Build unified Android Iki assets
         working-directory: .
         run: |
