@@ -1,5 +1,5 @@
-import { EditorDocument } from "@ikijs/editor";
-import { LIMITS, utf8Length, validateModelEnvelope } from "./sbr-limits.mjs";
+import { EditorDocument, type LocalTextureAsset } from "@ikijs/editor";
+import { LIMITS, utf8Length, validateModelEnvelope, validateGeometryEnvelope } from "./sbr-limits.mjs";
 import { loadIkiModel } from "@ikijs/format";
 import { useEditorStore } from "./store";
 
@@ -21,8 +21,31 @@ export function validateSbrModel(raw: string, native = false) {
   return model;
 }
 
-export function adoptSbrModel(model: ReturnType<typeof loadIkiModel>, before: ReturnType<typeof useEditorStore.getState>) {
-  const doc = new EditorDocument(model);
+export function validateSbrDocument(doc:EditorDocument,native=false){
+  const model=doc.toIkiModel();
+  validateGeometryEnvelope(model,native);
+  let pixels=0,bytes=0;
+  for(const texture of model.textures??[]){
+    const asset=doc.localTexture(texture.source);
+    if(asset){pixels+=asset.width*asset.height;bytes+=asset.blob.size;}
+    else{
+      const prefix="data:image/png;base64,";
+      if(!texture.source.startsWith(prefix))throw Error("Unsupported texture");
+      const header=Uint8Array.from(atob(texture.source.slice(prefix.length,prefix.length+32)),c=>c.charCodeAt(0)),d=new DataView(header.buffer);
+      if(header.length<24||d.getUint32(0)!==0x89504e47||d.getUint32(4)!==0x0d0a1a0a||d.getUint32(8)!==13||d.getUint32(12)!==0x49484452)throw Error("Invalid PNG header");
+      const w=d.getUint32(16),h=d.getUint32(20);
+      if(!w||!h||w>LIMITS.atlas||h>LIMITS.atlas)throw Error("PNG dimensions");
+      pixels+=w*h;bytes+=Math.floor((texture.source.length-prefix.length)*3/4);
+    }
+    if(pixels>LIMITS.pixels||bytes>256*1024*1024)throw Error("Texture budget");
+  }
+  // Geometry size measured separately: no full embedded JSON serialization.
+  const geometry={...model,textures:model.textures?.map(t=>({source:doc.localTexture(t.source)?t.source:"embedded"}))};
+  if(utf8Length(JSON.stringify(geometry))>LIMITS.model)throw Error("Geometry budget");
+  return model;
+}
+export function adoptSbrModel(model: ReturnType<typeof loadIkiModel>, before: ReturnType<typeof useEditorStore.getState>, assets:readonly LocalTextureAsset[]=[]){
+  const doc = new EditorDocument(model,assets);
   const current = useEditorStore.getState();
   if (current.doc !== before.doc || current.revision !== before.revision ||
       current.importSeq !== before.importSeq || current.importing)

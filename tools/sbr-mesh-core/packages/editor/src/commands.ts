@@ -668,7 +668,7 @@ export class AddPart implements EditCommand {
     //     IkiFormatError unchanged so the caller gets a path-qualified message.
     const candidate = structuredClone(doc.getModel());
     candidate.parts.push(structuredClone(this.part));
-    parseIkiModel(candidate);
+    doc.validateCandidate(candidate);
 
     // (c) All checks pass — mutate the real model with a fresh clone so the
     //     model never aliases the command's stored part.
@@ -735,7 +735,7 @@ export class AddDeformer implements EditCommand {
       ...(candidate.deformers ?? []),
       structuredClone(this.deformer),
     ];
-    parseIkiModel(candidate);
+    doc.validateCandidate(candidate);
 
     // (c) All checks pass — capture-once, then mutate.
     if (!this.captured) {

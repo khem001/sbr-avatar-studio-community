@@ -79,14 +79,14 @@ try{
  const splitInfo=await page.evaluate(()=>window.sbrIkiSplitStatus());
  assert.equal(splitInfo.state,"ready",JSON.stringify(splitInfo));
  assert.equal(await page.evaluate(()=>window.sbrIkiExportBegin()),0);
- const readSplit=async(index,size)=>{
+ const readSplit=async(index,size,info=splitInfo)=>{
   const chunks=[];
   for(let offset=0;offset<size;offset+=24576){
    const length=Math.min(24576,size-offset);
-   assert.equal(await page.evaluate(({token,index,offset,length})=>window.sbrIkiSplitChunk(token,index,offset,length),{token:splitInfo.token,index,offset,length}),true);
+   assert.equal(await page.evaluate(({token,index,offset,length})=>window.sbrIkiSplitChunk(token,index,offset,length),{token:info.token,index,offset,length}),true);
    await page.waitForFunction(()=>window.sbrIkiSplitChunkResult().state!=="pending");
    const result=await page.evaluate(()=>window.sbrIkiSplitChunkResult());
-   assert.equal(result.state,"ready");assert.equal(result.token,splitInfo.token);assert.equal(result.index,index);assert.equal(result.offset,offset);
+   assert.equal(result.state,"ready");assert.equal(result.token,info.token);assert.equal(result.index,index);assert.equal(result.offset,offset);
    const bytes=Buffer.from(result.data,"base64");assert.equal(bytes.length,length);chunks.push(bytes);
   }return Buffer.concat(chunks);
  };
@@ -113,11 +113,26 @@ try{
  await page.goto(origin+"/index.html?host=android");
  await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
  assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
- assert.deepEqual(decode(await readExport()),savedModel);
+ await page.waitForFunction(()=>{const x=window.sbrIkiLocalCommand({op:"inspect",offset:0});return x.ok&&x.ready&&x.parts.length>0;});
+ assert.equal(await page.evaluate(()=>window.sbrIkiExportBegin()),0,"Blob-backed models must not leak external references into legacy JSON");
  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
  const reopened=await page.evaluate(()=>window.sbrIkiSplitStatus());
  assert.equal(reopened.state,"ready");assert.equal(reopened.parent,true);
+ assert.deepEqual(JSON.parse((await readSplit(-1,reopened.descriptorBytes,reopened)).toString("utf8")),actualDescriptor);
+ for(const [i,entry] of reopened.pages.entries())assert.deepEqual(await readSplit(i,entry.bytes,reopened),separateTextures.get(entry.sha256));
+ await page.evaluate(()=>window.sbrIkiSplitEnd());
+ const local=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const modified=await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:local.session,revision:local.revision,edit:{type:"part.transform",id:"face",field:"opacity",value:.9}});
+ assert.ok(modified.ok,JSON.stringify(modified));
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+ await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+ const edited=await page.evaluate(()=>window.sbrIkiSplitStatus());
+ assert.equal(edited.state,"ready");
+ const editedDescriptor=JSON.parse((await readSplit(-1,edited.descriptorBytes,edited)).toString("utf8"));
+ assert.equal(editedDescriptor.model.parts.find(p=>p.id==="face").transform.opacity,.9);
+ assert.deepEqual(editedDescriptor.textures,actualDescriptor.textures);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.

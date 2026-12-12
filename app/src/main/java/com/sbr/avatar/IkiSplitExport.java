@@ -79,8 +79,6 @@ final class IkiSplitExport {
     if(!hashes.add(p.hash)||(total+=p.bytes)>IkiSplitArchive.MAX_ARCHIVE||(pixels+=(long)p.width*p.height)>IkiSplitArchive.MAX_PIXELS)throw new IOException("Split budget");
     pages.add(p);
    }
-   long encoded=0;for(IkiSplitArchive.Page page:pages)encoded+=((page.bytes+2)/3)*4;
-   if(encoded>IkiSplitArchive.MAX_DESCRIPTOR)throw new IOException("Split model exceeds current editor texture memory budget");
    LibraryStorage.require(parent,2*total+1024*1024);
    stage=Files.createTempDirectory(parent.toPath(),"iki-split-stage-").toFile();
    File descriptor=new File(stage,"model.json");pull(descriptor,token,-1,descriptorBytes);

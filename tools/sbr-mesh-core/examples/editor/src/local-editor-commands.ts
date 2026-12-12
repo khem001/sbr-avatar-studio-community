@@ -4,7 +4,7 @@ import type {IkiModel,IkiPart} from "@ikijs/format";
 import {pngSize,LIMITS} from "./sbr-limits.mjs";
 import {checkFolds} from "@ikijs/engine";
 import {useEditorStore} from "./store";
-import {validateSbrModel} from "./sbr-model-import";
+import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
@@ -96,7 +96,7 @@ export class Reviewed implements EditCommand{
  apply(doc:EditorDocument){
   this.inner.apply(doc);
   try{
-   const m=validateSbrModel(doc.serialize(),this.native);
+   const m=validateSbrDocument(doc,this.native);
    const poses:{name:string;values:Record<string,number>}[]=[{name:"rest",values:{}}];
    for(const p of m.parameters)if(p.min!==p.max)poses.push({name:p.id+":min",values:{[p.id]:p.min}},{name:p.id+":max",values:{[p.id]:p.max}});
    for(const [i,values] of this.extra.entries())poses.push({name:"edited:"+i,values});
@@ -120,23 +120,29 @@ function region(p:IkiPart,w:number,h:number):Rect{
 }
 function same(a:Rect,b:Rect){return a.x===b.x&&a.y===b.y&&a.w===b.w&&a.h===b.h;}
 function intersects(a:Rect,b:Rect){return a.x<b.x+b.w+2&&b.x<a.x+a.w+2&&a.y<b.y+b.h+2&&b.y<a.y+a.h+2;}
-function texturePlan(m:IkiModel,partId:string){
+function texturePlan(doc:EditorDocument,partId:string){
+ const m=doc.getModel();
  const p=m.parts.find(p=>p.id===partId);if(!p?.texture)throw Error("Textured part not found");
  const index=p.texture.index,source=m.textures?.[index]?.source,prefix="data:image/png;base64,";
- if(!source?.startsWith(prefix)||m.generator?.tool!=="SBR Iki Editor")throw Error("Unsupported atlas");
- const bytes=Uint8Array.from(atob(source.slice(prefix.length,prefix.length+32)),c=>c.charCodeAt(0));
- if(bytes.length<24||bytes[0]!==137||bytes[1]!==80||bytes[2]!==78||bytes[3]!==71)throw Error("Invalid atlas PNG");
- const d=new DataView(bytes.buffer),w=d.getUint32(16),h=d.getUint32(20);
+ if(!source||m.generator?.tool!=="SBR Iki Editor")throw Error("Unsupported atlas");
+ const asset=doc.localTexture(source);let w:number,h:number;
+ if(asset){w=asset.width;h=asset.height;}
+ else{
+  if(!source.startsWith(prefix))throw Error("Unsupported atlas");
+  const bytes=Uint8Array.from(atob(source.slice(prefix.length,prefix.length+32)),c=>c.charCodeAt(0));
+  if(bytes.length<24||bytes[0]!==137||bytes[1]!==80||bytes[2]!==78||bytes[3]!==71)throw Error("Invalid atlas PNG");
+  const d=new DataView(bytes.buffer);w=d.getUint32(16);h=d.getUint32(20);
+ }
  if(w<1||h<1||w>4096||h>4096||w*h>LIMITS.pixels)throw Error("Atlas budget");
  const rect=region(p,w,h),owners:string[]=[];
  for(const peer of m.parts){if(peer.texture?.index!==index)continue;const r=region(peer,w,h);if(same(rect,r))owners.push(peer.id);else if(intersects(rect,r))throw Error("Overlapping regions");}
- return {index,source,w,h,rect,owners:owners.sort()};
+ return {index,source,asset,w,h,rect,owners:owners.sort()};
 }
 // The UI and local command bridge use the exact same atlas plan and edit transaction.
 export function compatibleTextureInfo(partId:string,revision:number){
  const s=useEditorStore.getState();
  if(s.revision!==revision||s.importing||s.capture||Object.keys(s.partTextures).length)return null;
- try{const p=texturePlan(s.doc.getModel(),partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners};}catch{return null;}
+ try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners};}catch{return null;}
 }
 export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File){
  const bridge=(window as unknown as {sbrIkiLocalReplaceTexture?:(input:unknown,file:File)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalReplaceTexture;
@@ -150,14 +156,14 @@ class ReplaceAtlas implements EditCommand{
  apply(doc:EditorDocument){const t=doc.getModel().textures?.[this.index];if(!t||t.source!==this.before)throw Error("Atlas changed");t.source=this.after;}
  invert(doc:EditorDocument){const t=doc.getModel().textures?.[this.index];if(!t||t.source!==this.after)throw Error("Atlas changed");t.source=this.before;}
 }
-async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File){
+async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:EditorDocument){
  if(file.type!=="image/png"||file.size<1||file.size>LIMITS.file)throw Error("PNG input required");
  const [w,h]=pngSize(await file.slice(0,33).arrayBuffer()),r=plan.rect;
  if(w!==r.w||h!==r.h)throw Error("Replacement dimensions must match source crop");
  let atlas:ImageBitmap|undefined,replacement:ImageBitmap|undefined;
  const canvas=document.createElement("canvas"),patch=document.createElement("canvas");
  try{
-  atlas=await createImageBitmap(await (await fetch(plan.source)).blob(),{premultiplyAlpha:"none"});
+  atlas=await createImageBitmap(plan.asset?.blob??await (await fetch(plan.source)).blob(),{premultiplyAlpha:"none"});
   replacement=await createImageBitmap(file,{premultiplyAlpha:"none"});
   if(atlas.width!==plan.w||atlas.height!==plan.h||replacement.width!==w||replacement.height!==h)throw Error("Decoded dimensions differ");
   canvas.width=plan.w;canvas.height=plan.h;patch.width=w;patch.height=h;
@@ -175,6 +181,12 @@ async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File){
   ctx.drawImage(patch,w-1,0,1,h,r.x+w,r.y,2,h);
   ctx.drawImage(patch,0,h-1,w,1,r.x,r.y+h,w,2);
   ctx.drawImage(patch,w-1,h-1,1,1,r.x+w,r.y+h,2,2);
+  if(plan.asset){
+   const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("PNG encode")),"image/png"));
+   const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
+   const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
+   return doc.retainLocalTexture({sha256,width,height,blob});
+  }
   const source=canvas.toDataURL("image/png");
   if(!source.startsWith("data:image/png;base64,")||source.length>LIMITS.model)throw Error("Replacement exceeds budget");
   return source;
@@ -189,11 +201,11 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    const q=obj(input);exact(q,["session","revision","id","owners"]);const s=useEditorStore.getState();
    if(q.session!==session||q.revision!==s.revision||!ready(s))throw Error("Stale or busy editor");
    if(Object.keys(s.partTextures).length)throw Error("Uncommitted source texture table");
-   const plan=texturePlan(s.doc.getModel(),id(q.id));
+   const plan=texturePlan(s.doc,id(q.id));
    if(!Array.isArray(q.owners)||JSON.stringify(q.owners.map(id).sort())!==JSON.stringify(plan.owners))throw Error("Shared owners must match");
    replacing=true;
    try{
-    const after=await replacePixels(plan,file),current=useEditorStore.getState();
+    const after=await replacePixels(plan,file,s.doc),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
     if(!current.runCommand(new Reviewed(new ReplaceAtlas(plan.index,plan.source,after),[])))throw Error(useEditorStore.getState().editError??"Replacement rejected");
     return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,localOnly:true};
@@ -229,7 +241,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     }else{
      const part=m.parts.find(p=>p.id===id(q.id));if(!part)throw Error("Part not found");
      if(section==="part")data={id:part.id,width:part.width,height:part.height,order:part.order,transform:part.transform,deformer:part.deformer,color:part.color,texture:part.texture,clip:part.clip,occlusion:part.occlusion,bindings:part.bindings,mesh:part.mesh?{vertices:part.mesh.vertices.length/2,triangles:part.mesh.indices.length/3}:null};
-     else if(section==="texture.region"){const {index,w,h,rect,owners}=texturePlan(m,part.id);data={index,width:w,height:h,rect,owners};}
+     else if(section==="texture.region"){const {index,w,h,rect,owners}=texturePlan(s.doc,part.id);data={index,width:w,height:h,rect,owners};}
      else if(section==="dependencies")data={parent:part.deformer??null,maskUsers:m.parts.filter(x=>x.clip?.masks.includes(part.id)).map(x=>x.id),occlusionUsers:m.parts.filter(x=>x.occlusion?.by.includes(part.id)).map(x=>x.id),clip:part.clip??null,occlusion:part.occlusion??null,warpCount:part.warps?.length??0,warp2d:!!part.warp2d,textureIndex:part.texture?.index??null,atlasPeers:part.texture?m.parts.filter(x=>x.id!==part.id&&x.texture?.index===part.texture?.index).map(x=>x.id):[],chainAnchors:(m.physicsChains??[]).filter(x=>x.anchorDeformer===part.deformer).map(x=>x.id)};
      else{if(!part.mesh)throw Error("No explicit mesh");data=page(section==="mesh.vertices"?part.mesh.vertices:section==="mesh.uvs"?part.mesh.uvs:part.mesh.indices,128);}
     }

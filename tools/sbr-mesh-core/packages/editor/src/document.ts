@@ -1,4 +1,4 @@
-import { parseIkiModel } from "@ikijs/format";
+import { parseIkiModel, parseIkiModelWithLocalTextures } from "@ikijs/format";
 import type {
   IkiBinding,
   IkiDeformer,
@@ -41,6 +41,12 @@ export interface ApplyAtlasInput {
  * The constructor `structuredClone`s the input so the caller's model is never
  * mutated. Parts are addressed by stable `id`, never by array index.
  */
+export interface LocalTextureAsset {
+  readonly sha256: string;
+  readonly width: number;
+  readonly height: number;
+  readonly blob: Blob;
+}
 export class EditorDocument {
   private readonly model: IkiModel;
   private readonly undoStack: EditCommand[] = [];
@@ -50,8 +56,14 @@ export class EditorDocument {
    *  so atlas remaps always derive from the original (idempotent). */
   private readonly baseMeshUvs = new Map<string, number[]>();
 
-  constructor(model: IkiModel) {
+  // Immutable PNG blobs are retained for the lifetime of this document,
+  // including texture edits referenced by undo/redo. No global asset cache.
+  private readonly localTextures = new Map<string, LocalTextureAsset>();
+  private localTextureBytes = 0;
+  constructor(model: IkiModel, assets: readonly LocalTextureAsset[] = []) {
     this.model = structuredClone(model);
+    for (const asset of assets) this.retainLocalTexture(asset);
+    if (assets.length) this.validateCandidate(this.model);
     // Capture-once base UVs. Scope: assumes the loaded model's mesh parts carry
     // original LOCAL 0..1 uvs (true for the sample). Restoring base UVs after
     // reloading an already-textured exported model is out of scope (deferred —
@@ -430,8 +442,24 @@ export class EditorDocument {
    * normalized output cannot alias the working model. Propagates
    * `IkiFormatError` unchanged on failure — callers surface `.message`.
    */
+  retainLocalTexture(asset: LocalTextureAsset): string {
+    const {sha256,width,height,blob}=asset;
+    if(!/^[a-f0-9]{64}$/.test(sha256)||!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||
+       width<1||height<1||width>4096||height>4096||!(blob instanceof Blob)||blob.type!=="image/png"||
+       blob.size<45||blob.size>68*1024*1024)throw Error("Invalid local PNG asset");
+    const source="sbr-texture:"+sha256,old=this.localTextures.get(source);
+    if(old){if(old.width!==width||old.height!==height||old.blob.size!==blob.size)throw Error("Local texture identity");return source;}
+    if(this.localTextureBytes+blob.size>256*1024*1024)throw Error("Texture history budget exceeded; save and reopen the model");
+    this.localTextures.set(source,{sha256,width,height,blob});this.localTextureBytes+=blob.size;return source;
+  }
+  localTexture(source: string): LocalTextureAsset | undefined { return this.localTextures.get(source); }
+  validateCandidate(candidate: IkiModel): IkiModel {
+    const model=parseIkiModelWithLocalTextures(candidate);
+    for(const texture of model.textures??[])if(texture.source.startsWith("sbr-texture:")&&!this.localTexture(texture.source))throw Error("Missing local texture");
+    return model;
+  }
   toIkiModel(): IkiModel {
-    return parseIkiModel(structuredClone(this.model));
+    return this.validateCandidate(structuredClone(this.model));
   }
 
   /**
@@ -439,6 +467,9 @@ export class EditorDocument {
    * validates first — invalid documents never reach a file.
    */
   serialize(): string {
-    return JSON.stringify(this.toIkiModel(), null, 2);
+    const model=this.toIkiModel();
+    // Legacy synchronous interchange must never emit references it cannot carry.
+    if(model.textures?.some(t=>t.source.startsWith("sbr-texture:")))throw Error("Local PNG assets require the split model export");
+    return JSON.stringify(model, null, 2);
   }
 }

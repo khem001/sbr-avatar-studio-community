@@ -52,7 +52,9 @@ export function useReloadPreview(
 
     try {
       markSbrPreview(-1);
-      const result = await player.load(model);
+      const result = await player.load(model,async source=>{
+        const asset=store.doc.localTexture(source);if(!asset)throw Error("Missing local PNG");return asset.blob;
+      });
       if (result.superseded || result.failedTextures.length) throw Error("Preview texture load failed");
     } catch (e) {
       // load() rejects on fatal mesh-buffer allocation failure. Callers invoke

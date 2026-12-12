@@ -1,9 +1,10 @@
 import { useEditorStore } from "./store";
 import { installLocalEditorCommands } from "./local-editor-commands";
-import { validateSbrModel, adoptSbrModel } from "./sbr-model-import";
+import { validateSbrModel, adoptSbrModel, validateSbrDocument } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
-import { LIMITS, pngSize, readBoundedUtf8, validateModelEnvelope, parseSplitDescriptor, readSplitTexture } from "./sbr-limits.mjs";
+import { LIMITS, pngSize, readBoundedUtf8, parseSplitDescriptor, readSplitTexture } from "./sbr-limits.mjs";
 import { parseIkiModelWithLocalTextures } from "@ikijs/format";
+import type { LocalTextureAsset } from "@ikijs/editor";
 import type { IkiPlayer } from "@ikijs/engine";
 
 export const androidHost = import.meta.env.MODE === "sbr-android" || new URLSearchParams(location.search).get("host") === "android";
@@ -30,19 +31,18 @@ const splitBusy=()=>splitPending||!!splitSnapshot;
 function clearSplit(){splitEpoch++;splitPending=false;splitSnapshot=undefined;splitError=null;splitChunkPending=false;splitChunkResult=null;}
 function sameSplit(s:SplitSnapshot){const now=useEditorStore.getState();return !paused&&!now.importing&&!now.capture&&now.doc===s.doc&&now.revision===s.revision&&readyRevision===s.revision;}
 async function buildSplit(epoch:number,before:ReturnType<typeof useEditorStore.getState>){
- const model=before.doc.toIkiModel();
- validateModelEnvelope(model,true);
+ const model=validateSbrDocument(before.doc,true);
  const pages:Blob[]=[],entries:SplitPage[]=[];
  let total=0;const seen=new Set<string>();
  const check=()=>{const now=useEditorStore.getState();if(epoch!==splitEpoch||paused||now.doc!==before.doc||now.revision!==before.revision||now.importing||now.capture||readyRevision!==before.revision)throw Error("Split export changed or cancelled");};
  try{
   for(const texture of model.textures??[]){
    check();
-   const blob=await (await fetch(texture.source)).blob();
+   const asset=before.doc.localTexture(texture.source);
+   const blob=asset?.blob??await (await fetch(texture.source)).blob();
    if(blob.type!=="image/png"||blob.size<45||blob.size>68*1024*1024||(total+=blob.size)>256*1024*1024)throw Error("Split PNG budget");
    const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
-   const digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
-   const sha256=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+   const sha256=asset?.sha256??Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
    check();if(seen.has(sha256))throw Error("Duplicate texture page requires deduplication");
    seen.add(sha256);pages.push(blob);entries.push({sha256,bytes:blob.size,width,height});texture.source="sbr-texture:"+sha256;
   }
@@ -170,21 +170,18 @@ if (androidHost) {
           const response=await fetch("./local-model",{cache:"no-store"});
           const raw=await readBoundedUtf8(response);
           const parsed=JSON.parse(raw);
-          let model;
+          let model;const assets:LocalTextureAsset[]=[];
           if(parsed?.format==="sbr-texture-model/1"){
             const split=parseSplitDescriptor(parsed,parseIkiModelWithLocalTextures);
             const stopped=()=>{const now=useEditorStore.getState();return paused||now.doc!==before.doc||now.revision!==before.revision||now.importSeq!==before.importSeq||now.importing;};
-            let encoded=0;
-            for(const [i,entry] of split.entries.entries()){
-              if((encoded+=Math.ceil(entry.bytes/3)*4)>LIMITS.model)throw Error("Split model exceeds current editor texture memory budget");
+            for(const entry of split.entries){
               const blob=await readSplitTexture(entry,stopped);
-              const source=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>typeof reader.result==="string"?resolve(reader.result):reject(Error("PNG read"));reader.onerror=()=>reject(Error("PNG read"));reader.readAsDataURL(blob);});
               if(stopped())throw Error("Document changed during split import");
-              split.model.textures![i].source=source;
+              assets.push({sha256:entry.sha256,width:entry.width,height:entry.height,blob});
             }
-            model=split.model;validateModelEnvelope(model,true);
+            model=split.model;
           }else model=validateSbrModel(raw,true);
-          adoptSbrModel(model,before);
+          adoptSbrModel(model,before,assets);
           parentDoc=useEditorStore.getState().doc;
         }catch(e){useEditorStore.getState().setExportError(String(e));}
         finally{nativeImportBusy=false;}

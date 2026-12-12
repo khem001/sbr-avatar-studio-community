@@ -2,6 +2,7 @@ export {
   EditorDocument,
   type AtlasAssignment,
   type ApplyAtlasInput,
+  type LocalTextureAsset,
 } from "./document";
 export {
   AddDeformer,
