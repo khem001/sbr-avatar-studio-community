@@ -9,6 +9,10 @@ on:
       - 'tools/voice-pack/**'
       - 'app/**'
       - 'tools/public_source.py'
+      - 'tools/gradle_retry.py'
+      - 'tests/test_gradle_retry.py'
+      - 'settings.gradle'
+      - 'gradle.properties'
       - '.github/workflows/iki-creator-proof.yml'
 permissions:
   contents: read
@@ -49,6 +53,7 @@ jobs:
       - name: Verify public source boundary
         working-directory: .
         run: |
+          python3 tests/test_gradle_retry.py
           python3 tests/test_public_source.py
           python3 tools/public_source.py --ref HEAD
       - name: Build unified Android Iki assets
@@ -70,7 +75,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-          cache-disabled: true
+          cache-read-only: false
+          cache-cleanup: on-success
       - name: Verify native PSD parser and semantic role mapping
         working-directory: .
         run: |
@@ -89,5 +95,5 @@ jobs:
         env:
           SBR_COMMUNITY_CI: 'true'
         run: |
-          gradle --no-daemon -PsbrIkiCreator=true :app:prepareIkiCreatorAssets :app:compileDebugJavaWithJavac
+          python3 tools/gradle_retry.py --no-daemon -PsbrIkiCreator=true :app:prepareIkiCreatorAssets :app:compileDebugJavaWithJavac
           test -f app/build/generated/ikiAssets/iki/index.html

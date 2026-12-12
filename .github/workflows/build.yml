@@ -43,9 +43,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-          cache-disabled: true
+          cache-read-only: false
+          cache-cleanup: on-success
       - name: Verify public-source boundary
         run: |
+          python3 tests/test_gradle_retry.py
           python3 tests/test_public_source.py
           python3 tools/public_source.py --ref HEAD
       - name: Guard retired source paths
@@ -302,12 +304,12 @@ jobs:
           (cd app/build/generated/faceAssets && sha256sum *.task > licenses/model-sha256.txt)
       - name: Assemble requested APK
         if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
-        run: gradle --no-daemon :app:assembleDebug
+        run: python3 tools/gradle_retry.py --no-daemon :app:assembleDebug
       - name: Verify Foundation APK contents
         if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
         run: python3 tools/check_foundation_apk.py app/build/outputs/apk/debug/app-debug.apk
       - name: Android lint
-        run: gradle --no-daemon :app:lintDebug
+        run: python3 tools/gradle_retry.py --no-daemon :app:lintDebug
       - name: Verify community package and signing
         if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
         shell: bash
@@ -328,7 +330,7 @@ jobs:
           (cd upstream-iki && pnpm --filter @ikijs/editor-app... install --frozen-lockfile --ignore-scripts && pnpm --filter @ikijs/editor-app typecheck && pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android)
           (cd tools/iki-creator && npm install --ignore-scripts --no-audit --no-fund && npx --no-install vite build --mode sbr-runtime)
           node tools/iki-upstream/package-android.mjs upstream-iki
-          gradle --no-daemon -PsbrIkiCreator=true :app:prepareIkiCreatorAssets :app:lintDebug
+          python3 tools/gradle_retry.py --no-daemon -PsbrIkiCreator=true :app:prepareIkiCreatorAssets :app:lintDebug
           test -f app/build/generated/ikiAssets/iki/index.html
           test -f app/build/generated/ikiAssets/iki/runtime.html
           test -f app/build/generated/ikiAssets/licenses/Iki-MIT.txt
