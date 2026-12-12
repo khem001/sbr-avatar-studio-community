@@ -29,6 +29,8 @@ jobs:
       - name: Prepare pinned original editor
         run: |
           node --check tools/iki-upstream/prepare.mjs
+          # Prevent stale references to the removed sample loader.
+          if grep -R -nE 'sampleRequested|importSampleLayers|from ["\x27][.]\/sample-layers' tools/sbr-mesh-core/examples/editor/src; then exit 1; fi
           node tools/iki-upstream/prepare.mjs upstream-iki
       - name: Install exact upstream locked dependencies and build
         working-directory: upstream-iki

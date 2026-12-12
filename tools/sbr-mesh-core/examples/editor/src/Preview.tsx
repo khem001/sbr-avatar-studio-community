@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { GridOverlay } from "./GridOverlay";
 import { bindSbrPlayer, sbrIsPaused } from "./sbr-native";
 import { PivotOverlay } from "./PivotOverlay";
-import { sampleRequested } from "./sample-layers";
 import { useEditorStore } from "./store";
 
 interface PreviewProps {
@@ -31,8 +30,8 @@ export function Preview({ playerRef }: PreviewProps) {
   const loadGeneration = useEditorStore((s) => s.loadGeneration);
   // Idle is ephemeral PREVIEW state — never the store. It drives the player
   // directly and must leave authoring `params` untouched.
-  // It starts on for `?sample`, so the sample is seen moving, not posed.
-  const [idleOn, setIdleOn] = useState(() => import.meta.env.MODE !== "sbr-android" && sampleRequested());
+  // Motion is opt-in; the retired sample loader is no longer needed.
+  const [idleOn, setIdleOn] = useState(false);
 
   // True when idle must be blocked: grid-edit mode OR a matrix deformer is
   // selected (matrix deformer needs stable pose for the pivot gizmo; warp does
