@@ -1,0 +1,120 @@
+package com.sbr.avatar;
+
+import android.app.Presentation;
+import android.content.Context;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
+import org.json.*;
+
+/** One serial Connect-owned editor job. Only bundled Iki and the verified input
+ * are served; no arbitrary URL, Javascript from the caller, or screen capture. */
+final class IkiRemoteEditor {
+ private static final Handler MAIN=new Handler(Looper.getMainLooper());
+ private static final String HOME="https://iki.sbr.invalid/iki/index.html?host=android";
+ private final Context context;private final File input;private final boolean create;private final BooleanSupplier permit;
+ private final long deadline=SystemClock.elapsedRealtime()+180_000;
+ private final CompletableFuture<Void> loaded=new CompletableFuture<>();
+ private ImageReader reader;private VirtualDisplay display;private Presentation presentation;private WebView web;
+ private volatile boolean closed;
+ private IkiRemoteEditor(Context c,File input,boolean create,BooleanSupplier permit){context=c.getApplicationContext();this.input=input;this.create=create;this.permit=permit;}
+ private boolean allowed(){
+  PowerManager power=context.getSystemService(PowerManager.class);
+  return !closed&&permit.getAsBoolean()&&SystemClock.elapsedRealtime()<deadline&&(power==null||power.getCurrentThermalStatus()<PowerManager.THERMAL_STATUS_SEVERE);
+ }
+ private void check()throws IOException{if(!allowed()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Iki cancelled, thermal guard or timeout");}
+ private <T>T await(CompletableFuture<T> value)throws Exception{
+  while(true){check();try{return value.get(200,TimeUnit.MILLISECONDS);}catch(TimeoutException ignored){}}
+ }
+ private void start(){
+  if(!allowed()){loaded.completeExceptionally(new IOException("Iki permission"));return;}
+  try{
+   reader=ImageReader.newInstance(560,710,PixelFormat.RGBA_8888,2);
+   reader.setOnImageAvailableListener(r->{try(Image image=r.acquireLatestImage()){}catch(RuntimeException ignored){}},MAIN);
+   DisplayManager dm=context.getSystemService(DisplayManager.class);if(dm==null)throw new IOException("Private display unavailable");
+   display=dm.createVirtualDisplay("SBR Iki editor",560,710,160,reader.getSurface(),DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY|DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION,new VirtualDisplay.Callback(){@Override public void onStopped(){close();}},MAIN);
+   Display d=display==null?null:display.getDisplay();if(d==null||(d.getFlags()&Display.FLAG_PRIVATE)==0||d.getDisplayId()==Display.DEFAULT_DISPLAY)throw new IOException("Private display unavailable");
+   presentation=new Presentation(context,d);Window w=presentation.getWindow();if(w==null)throw new IOException("Private window unavailable");
+   w.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED|WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+   FrameLayout host=new FrameLayout(presentation.getContext());presentation.setContentView(host,new ViewGroup.LayoutParams(-1,-1));
+   presentation.setOnDismissListener(dialog->close());presentation.show();w.setLayout(-1,-1);
+   web=RendererHost.create(presentation.getContext());web.getSettings().setBlockNetworkLoads(false);
+   web.setWebViewClient(new WebViewClient(){
+    @Override public void onPageFinished(WebView v,String url){if(HOME.equals(url)&&allowed())loaded.complete(null);}
+    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
+    @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){close();return true;}
+    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+     Uri u=r.getUrl();String p=u.getPath();
+     if(!allowed())return deny();
+     if("data".equals(u.getScheme()))return null;
+     if(!"https".equals(u.getScheme())||!"iki.sbr.invalid".equals(u.getHost())||u.getPort()!=-1||!"GET".equals(r.getMethod())||p==null)return deny();
+     try{
+      if(!r.isForMainFrame()&&p.equals(create?"/iki/local-layers":"/iki/local-model"))return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),new FileInputStream(input));
+      if(!p.equals("/iki/index.html")&&!p.matches("/iki/assets/[A-Za-z0-9_.-]+\\.(js|css)"))return deny();
+      return new WebResourceResponse(p.endsWith(".js")?"application/javascript":p.endsWith(".css")?"text/css":"text/html","UTF-8",context.getAssets().open(p.substring(1)));
+     }catch(Exception e){return deny();}
+    }
+   });
+   host.addView(web,new FrameLayout.LayoutParams(-1,-1));web.loadUrl(HOME);
+  }catch(Exception|OutOfMemoryError e){loaded.completeExceptionally(new IOException("Iki private renderer unavailable",e));close();}
+ }
+ private static WebResourceResponse deny(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
+ private void close(){
+  if(closed)return;closed=true;loaded.completeExceptionally(new IOException("Iki renderer closed"));
+  RendererHost.release(web);web=null;
+  if(presentation!=null){try{presentation.setOnDismissListener(null);presentation.dismiss();}catch(RuntimeException ignored){}presentation=null;}
+  if(display!=null){try{display.release();}catch(RuntimeException ignored){}display=null;}
+  if(reader!=null){try{reader.setOnImageAvailableListener(null,null);reader.close();}catch(RuntimeException ignored){}reader=null;}
+ }
+ private Object eval(String fixedScript)throws Exception{
+  check();CompletableFuture<String> result=new CompletableFuture<>();
+  MAIN.post(()->{if(!allowed()||web==null){result.completeExceptionally(new IOException("Iki renderer unavailable"));return;}try{web.evaluateJavascript(fixedScript,result::complete);}catch(RuntimeException e){result.completeExceptionally(e);}});
+  String raw=await(result);if(raw==null||raw.length()>65536)throw new IOException("Iki response bounds");return new JSONTokener(raw).nextValue();
+ }
+ private JSONObject ready(long after)throws Exception{
+  while(true){check();Object value=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
+   if(value instanceof JSONObject){JSONObject s=(JSONObject)value;if(s.optBoolean("ok")&&s.optBoolean("ready")&&s.optLong("revision",-1)>after&&s.getJSONArray("parts").length()>0)return s;}
+   Thread.sleep(250);
+  }
+ }
+ private void run(File dest,JSONArray edits)throws Exception{
+  MAIN.post(this::start);await(loaded);
+  Object initial=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
+  if(!(initial instanceof JSONObject))throw new IOException("Iki command adapter missing");
+  long base=((JSONObject)initial).getLong("revision");
+  if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
+  JSONObject current=ready(base);
+  for(int i=0;i<edits.length();i++){
+   JSONObject q=new JSONObject().put("op","apply").put("session",current.getString("session")).put("revision",current.getLong("revision")).put("edit",edits.getJSONObject(i));
+   // Remote data is JSON quoted, never executable source.
+   Object raw=eval("window.sbrIkiLocalCommand(JSON.parse("+JSONObject.quote(q.toString())+"))");
+   if(!(raw instanceof JSONObject)||!((JSONObject)raw).optBoolean("ok"))throw new IOException("Iki edit rejected");
+   current=ready(current.getLong("revision"));
+  }
+  Object size=eval("window.sbrIkiExportBegin?window.sbrIkiExportBegin():0");
+  if(!(size instanceof Number))throw new IOException("Iki export size");
+  int n=((Number)size).intValue();if(n<1||n>32*1024*1024||!LibraryStorage.enough(dest.getParentFile().getUsableSpace(),n))throw new IOException("Iki export budget");
+  try(FileOutputStream out=new FileOutputStream(dest)){
+   for(int offset=0;offset<n;){check();int count=Math.min(24576,n-offset);Object raw=eval("window.sbrIkiExportChunk("+offset+","+count+")");if(!(raw instanceof String))throw new IOException("Iki export interrupted");byte[] bytes=Base64.getDecoder().decode((String)raw);if(bytes.length!=count)throw new IOException("Iki chunk length");out.write(bytes);offset+=count;}
+   out.getFD().sync();
+  }
+  eval("window.sbrIkiExportEnd();true");check();IkiBackupGuard.validate(dest);
+ }
+ static void render(Context c,File input,boolean create,JSONArray edits,File dest,BooleanSupplier permit)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,permit);
+  try{job.run(dest,edits);}
+  finally{CompletableFuture<Void> done=new CompletableFuture<>();MAIN.post(()->{try{job.close();}finally{done.complete(null);}});try{done.get(3,TimeUnit.SECONDS);}catch(Exception ignored){}}
+ }
+}

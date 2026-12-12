@@ -37,6 +37,12 @@ public class HubLocalCommandsTest {
    JSONObject input=new JSONObject().put("layers",new JSONArray().put(layer));
    check(HubLocalCommands.parse(req("iki.prepare_layers",input,1100),1000).op.equals("iki.prepare_layers"));
    reject(req("iki.prepare_layers",new JSONObject().put("layers",new JSONArray().put(layer).put(layer)),1100));
+   JSONObject create=new JSONObject().put("source_sha256","a".repeat(64));
+   check(HubLocalCommands.parse(req("iki.create",create,1100),1000).op.equals("iki.create"));
+   reject(req("iki.create",new JSONObject().put("source_sha256","bad"),1100));
+   JSONObject edit=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","b".repeat(64)).put("edits",new JSONArray().put(new JSONObject().put("type","part.order").put("id","face").put("value",2)));
+   check(HubLocalCommands.parse(req("iki.edit",edit,1100),1000).op.equals("iki.edit"));
+   edit.put("edits",new JSONArray().put(new JSONObject().put("type","eval")));reject(req("iki.edit",edit,1100));
    reject(req("project.delete",empty,1100));reject(req("project.list",new JSONObject().put("path","/"),1100));reject(req("model.inspect",new JSONObject().put("model_id","../a.sbrmesh"),1100));
    reject(req("project.list",empty,1000));reject(req("project.list",empty,1601));reject("x".repeat(8193));
    HubLocalCommands.Request expired=HubLocalCommands.parse(req("project.list",empty,1100),1000);boolean rejected=false;try{HubLocalCommands.execute(expired,1100,images,rigs,models);}catch(Exception e){rejected=true;}check(rejected);

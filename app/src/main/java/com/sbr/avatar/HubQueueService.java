@@ -276,6 +276,23 @@ public final class HubQueueService extends ContextWrapper {
         return new JSONObject().put("source_sha256",hash).put("layers",manifest.size()).put("bytes",temp.length()).put("rig_created",false);
        }finally{temp.delete();}
       }
+      if(HubLocalCommands.ikiWritesModel(op)){
+       if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");
+       java.util.function.BooleanSupplier publish=()->allow.getAsBoolean()&&credentials.publishGranted();
+       if(!publish.getAsBoolean())throw new IOException("Publication permission required");
+       boolean create="iki.create".equals(op);String parent=create?null:args.getString("model_id"),parentHash=create?null:args.getString("sha256");
+       String source=create?args.getString("source_sha256"):ModelLibrary.ikiSourceHash(HubQueueService.this,parent);
+       File input=create?IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source):ModelLibrary.ikiFile(HubQueueService.this,parent);
+       if(!create&&(!parentHash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,parent))||!parentHash.equals(MeshRevision.hashIkiModel(new FileInputStream(input)))))throw new IOException("Iki revision conflict");
+       File dir=new File(getFilesDir(),"models");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Model directory");
+       File temp=File.createTempFile("iki-remote-",".tmp",dir);
+       try{
+        IkiRemoteEditor.render(HubQueueService.this,input,create,create?new JSONArray():args.getJSONArray("edits"),temp,publish);
+        String hash=MeshRevision.hashIkiModel(new FileInputStream(temp));
+        String model=ModelLibrary.storeIki(HubQueueService.this,temp,credentials.publishRights(),parent,parentHash,source,publish);
+        return new JSONObject().put("model_id",model).put("sha256",hash).put("source_sha256",source==null?JSONObject.NULL:source).put("active_model_changed",false).put("editor","iki").put("render_ready",true);
+       }finally{temp.delete();}
+      }
       throw new IOException("Iki operation unavailable");
      }
      public MeshImportReview inspect(String id)throws Exception{return MeshImportReview.prepare(id,ModelLibrary.editableMesh(HubQueueService.this,id));}
@@ -313,7 +330,7 @@ public final class HubQueueService extends ContextWrapper {
    if(!id.equals(credentials.read().getString("installation_id"))){end("การจับคู่เปลี่ยนแล้ว");return HubWakePolicy.WAIT;}
    if(!permitted())return HubWakePolicy.WAIT;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
-   if("draft.publish".equals(lease.request.op)&&!credentials.publishGranted()&&"ok".equals(result.optString("status")))return 2;
+   if(("draft.publish".equals(lease.request.op)||HubLocalCommands.ikiWritesModel(lease.request.op))&&!credentials.publishGranted()&&"ok".equals(result.optString("status")))return 2;
    if(HubQueueContract.CREATOR.equals(scope)){trackRevision(lease.request,result);if(permitted()&&credentials.creatorGranted()&&active==this)visibleReview=LiveCreatorReview.accept(visibleReview,lease.request.op,lease.request.args,result);if(!permitted()||!credentials.creatorGranted())clearRevision();}
    stage=DiagnosticLog.Event.HUB_RECEIPT;
    diag(stage,DiagnosticLog.Outcome.START);
