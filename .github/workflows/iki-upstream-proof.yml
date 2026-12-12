@@ -64,21 +64,37 @@ jobs:
             page.on("dialog",d=>d.accept());
             await page.goto("http://127.0.0.1:8768/");
             const input=page.getByLabel("Open .iki model",{exact:true});
-            const model={version:1,name:"SBR proof",canvas:{width:200,height:200},parameters:[{id:"ParamMouthOpenY",min:0,max:1,default:0}],parts:[{id:"sbr_proof_part",color:[0.5,0.2,0.8,1],width:100,height:100,order:0}]};
-            await input.setInputFiles({name:"proof.iki",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(model))});
-            await page.getByRole("button",{name:"sbr_proof_part",exact:true}).waitFor();
-            await page.getByRole("button",{name:"+ Part",exact:true}).click();
-            const downloadPromise=page.waitForEvent("download");
+            // Use a valid file serialized by the actual upstream editor, not a guessed schema.
+            const originalDownload=page.waitForEvent("download");
             await page.getByRole("button",{name:"Export .iki",exact:true}).click();
-            const file=await (await downloadPromise).path();
-            const output=JSON.parse(await readFile(file,"utf8"));
+            const original=JSON.parse(await readFile(await (await originalDownload).path(),"utf8"));
+            const model={...original,name:"SBR imported proof"};
+            const beforeCount=model.parts.length;
+            assert.ok(beforeCount>0);
+            await input.setInputFiles({name:"proof.iki",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(model))});
+            // Observe the actual store through the serialized output, not a simulated part.
+            const exportModel=async()=>{
+              const download=page.waitForEvent("download");
+              await page.getByRole("button",{name:"Export .iki",exact:true}).click();
+              return JSON.parse(await readFile(await (await download).path(),"utf8"));
+            };
+            let imported;
+            for(let attempt=0;attempt<10;attempt++){
+              await page.waitForTimeout(300);
+              imported=await exportModel();
+              if(imported.name===model.name)break;
+            }
+            assert.equal(imported.name,model.name,await page.locator("body").innerText());
+            await page.getByRole("button",{name:"+ Part",exact:true}).click();
+            const output=await exportModel();
             assert.equal(output.name,model.name);
-            assert.ok(output.parts.some(p=>p.id==="sbr_proof_part"));
-            assert.equal(output.parts.length,2);
+            assert.ok(output.parts.some(p=>p.id===model.parts[0].id));
+            assert.equal(output.parts.length,beforeCount+1);
             await input.setInputFiles({name:"broken.iki",mimeType:"application/json",buffer:Buffer.from("not a model")});
-            await page.getByRole("button",{name:"sbr_proof_part",exact:true}).waitFor();
             await page.waitForTimeout(500);
-            assert.equal(await page.getByRole("button",{name:"sbr_proof_part",exact:true}).count(),1);
+            const retained=await exportModel();
+            assert.equal(retained.name,output.name);
+            assert.equal(retained.parts.length,output.parts.length);
             assert.ok(await page.locator("canvas").first().isVisible());
             await page.setViewportSize({width:600,height:900});
             assert.ok(await input.isVisible());
