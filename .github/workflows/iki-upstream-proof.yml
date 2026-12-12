@@ -43,6 +43,8 @@ jobs:
           pnpm --filter @ikijs/editor-app typecheck
           pnpm --filter @ikijs/editor-app build --base=./
           cp LICENSE examples/editor/dist/SBR-IKI-LICENSE.txt
+          # Browser proof keeps its fixtures; Android build has no eager sample PNG dependency.
+          printf '%s\n' 'export const SAMPLE_LAYER_NAMES: readonly string[] = [];' 'export async function fetchSampleLayers(): Promise<File[]> { throw Error("Sample layers are not included in Android"); }' 'export function sampleRequested(): boolean { return false; }' > examples/editor/src/sample-layers.ts
           pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android
           test -s examples/editor/dist/index.html
       - name: Browser proof of original editor and SBR roundtrip
