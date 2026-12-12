@@ -1,7 +1,7 @@
 // Build-time adapter for the ORIGINAL Iki browser editor, not a new rig engine.
 // Run against a disposable checkout, never against the owner's source checkout.
 import {execFileSync} from "node:child_process";
-import {readFileSync,writeFileSync,copyFileSync} from "node:fs";
+import {readFileSync,writeFileSync,copyFileSync,mkdirSync} from "node:fs";
 import {resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 const root=resolve(process.argv[2]??"");
@@ -15,6 +15,20 @@ for(const [name,version] of Object.entries({editor:"0.41.0",engine:"0.15.0",form
 const base=resolve(root,"examples/editor");
 copyFileSync(fileURLToPath(new URL("../iki-creator/limits.mjs",import.meta.url)),resolve(base,"src/sbr-limits.mjs"));
 writeFileSync(resolve(base,"src/sbr-limits.d.mts"),`export const LIMITS: Readonly<{layers:number;side:number;pixels:number;file:number;total:number;model:number;atlas:number}>;\nexport function checkSelection(files: File[]): void;\nexport function pngSize(bytes: ArrayBuffer): [number,number];\nexport function checkPixels(total:number,w:number,h:number):number;\n`);
+// Reuse the exact bounded layer pipeline already used by the SBR Creator.
+// Copy source only to the temporary upstream checkout; no duplicate implementation.
+for (const name of ["layer-pipeline.ts","atlas-plan.mjs","upstream/auto-rig-image.ts"]) {
+ const source=fileURLToPath(new URL("../iki-creator/"+name,import.meta.url));
+ const destination=resolve(base,"src",name);
+ if(name.startsWith("upstream/")) mkdirSync(resolve(base,"src/upstream"),{recursive:true});
+ copyFileSync(source,destination);
+}
+copyFileSync(resolve(base,"src/sbr-limits.mjs"),resolve(base,"src/limits.mjs"));
+copyFileSync(resolve(base,"src/sbr-limits.d.mts"),resolve(base,"src/limits.d.mts"));
+writeFileSync(resolve(base,"src/atlas-plan.d.mts"),`import type {LayerSetMeasurement,AtlasSource} from "@ikijs/editor";
+export function atlasPlan(layers:LayerSetMeasurement["layers"],partIds:(role:string)=>readonly string[]): {sources:AtlasSource[];owners:Map<string,string>};
+export function atlasBudget(layout:{pageWidth:number;pageHeight:number},side:number,pixels:number):number;
+`);
 function patch(path,edits){
  const full=resolve(base,path);let s=readFileSync(full,"utf8");
  for(const [from,to] of edits){
@@ -145,8 +159,11 @@ if (androidHost) {
   window.addEventListener("pagehide", () => { snapshot = undefined; paused = true; player?.stop(); });
 }
 `);
+writeFileSync(resolve(base,"src/sbr-bounded-rig.ts"),"import { EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION, SHUT_BY } from \"@ikijs/editor\";\nimport { checkFolds } from \"@ikijs/engine\";\nimport { measureFiles, createSharedAtlas } from \"./layer-pipeline\";\nimport { pngSize } from \"./sbr-limits.mjs\";\nimport { preflightNativePng } from \"./sbr-import-policy\";\nimport { validateSbrModel } from \"./sbr-model-import\";\n\nexport async function createBoundedDocument(files:File[], status:(s:string)=>void) {\n  await preflightNativePng(files);\n  const [w,h]=pngSize(await files[0].slice(0,33).arrayBuffer());\n  const measured=await measureFiles(files,w,h,status);\n  const byRole=new Map(measured.layers.map(l=>[l.role,l.bbox]));\n  const face=byRole.get(\"face\"),left=byRole.get(\"eye_L\"),right=byRole.get(\"eye_R\");\n  if(face&&left&&right) {\n    const center=(r:{x:number;w:number})=>r.x+r.w/2;\n    if(center(left)<=center(right)) throw Error(\"Eye sides reversed: character left is screen right\");\n    for(const eye of [left,right]) if(center(eye)<face.x-face.w*.2 || center(eye)>face.x+face.w*1.2 ||\n        eye.y+eye.h/2<face.y-face.h*.2 || eye.y+eye.h/2>face.y+face.h*1.2) throw Error(\"Eye outside face\");\n  }\n  const model=generateIkiFromLayerSet(measured.layers,{width:w,height:h},measured.turnOptions);\n  model.generator={tool:\"SBR Iki Editor\",rigger:\"@ikijs/editor@\"+EDITOR_VERSION};\n  const doc=new EditorDocument(model);\n  const atlas=await createSharedAtlas(files,measured,status);\n  doc.applyAtlas(atlas);\n  const candidate=validateSbrModel(doc.serialize(),true);\n  const poses:{name:string;values:Record<string,number>}[]=[{name:\"rest\",values:{}}];\n  for(const p of candidate.parameters) if(p.min!==p.max) poses.push({name:p.id+\":min\",values:{[p.id]:p.min}},{name:p.id+\":max\",values:{[p.id]:p.max}});\n  if(poses.length>640) throw Error(\"Pose review exceeds budget\");\n  const report=checkFolds(candidate,{poses,expected:(target,_,value)=>target.kind===\"part\"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=0.001});\n  if(report.offenders.length) throw Error(\"Mesh quality gate: \"+report.offenders.length+\" abnormal targets\");\n  return doc;\n}\n");
 patch("src/store.ts",[
- ['import { create } from "zustand";','import { create } from "zustand";\nimport { preflightNativePng } from "./sbr-import-policy";\nimport { validateSbrModel } from "./sbr-model-import";'],
+ ["    importLayerSet: async (files) => {","    importLayerSet: async (files) => {\n      if (new URLSearchParams(location.search).get(\"host\")===\"android\") {\n        if(get().importing) return;\n        clearCapture();\n        const before=get(), seq=before.importSeq+1;\n        set({importSeq:seq,importing:true,generatorError:null});\n        try {\n          const doc=await createBoundedDocument(files,()=>{});\n          const current=get();\n          if(current.importSeq!==seq || current.doc!==before.doc || current.revision!==before.revision || current.capture)\n            throw Error(\"Document changed during import\");\n          const old=current.partTextures;\n          set({doc,partTextures:{},params:{},selectedPartId:null,selectedDeformerId:null,gridEditMode:false,capture:null,\n            atlasError:null,generatorError:null,editError:null,exportError:null,revision:current.revision+1});\n          for(const t of Object.values(old)) t.bitmap.close();\n        } catch(error) {\n          if(get().importSeq===seq) set({generatorError:String(error)});\n        } finally {\n          if(get().importSeq===seq) set({importing:false});\n        }\n        return;\n      }"],
+ ["      get().doc.applyAtlas(input);","      // A loaded or shared atlas has no decoded per-part side-table. Never discard unrelated committed textures.\n      if(get().doc.getModel().parts.some(p=>p.texture && !get().partTextures[p.id])) throw Error(\"Atlas contains committed textures; edit source layers before repacking\");\n      get().doc.applyAtlas(input);"],
+ ['import { create } from "zustand";','import { create } from "zustand";\nimport { preflightNativePng } from "./sbr-import-policy";\nimport { validateSbrModel } from "./sbr-model-import";\nimport { createBoundedDocument } from "./sbr-bounded-rig";'],
  ['      const decodedBitmaps: ImageBitmap[] = [];','      const decodedBitmaps: ImageBitmap[] = [];'],
  ['      try {\n        // Decode into a flat ARRAY','      try {\n        if (new URLSearchParams(location.search).get("host")==="android") await preflightNativePng(files);\n        // Decode into a flat ARRAY'],
  ['        // Atomic commit: snapshot old side-table bitmaps before overwriting.','        if (new URLSearchParams(location.search).get("host")==="android") validateSbrModel(doc.serialize(),true);\n        // Atomic commit: snapshot old side-table bitmaps before overwriting.']
