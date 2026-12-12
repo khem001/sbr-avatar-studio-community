@@ -308,16 +308,21 @@ function shapeReplacementAllowed(doc:EditorDocument,plan:ReturnType<typeof textu
    grid.vertices.every((v,i)=>Math.abs(v-mesh.vertices[i])<1e-8)&&
    grid.uvs.every((v,i)=>Math.abs((i%2===0?uv.x+v*uv.width:uv.y+v*uv.height)-mesh.uvs[i])<1e-8);
 }
+// Direct warp-grid children are bilinear, not affine over a source triangle.
+// The clipped mesh proof below is exact only for affine part placement.
+function trimAllowed(doc:EditorDocument,plan:ReturnType<typeof texturePlan>){
+ return shapeReplacementAllowed(doc,plan)&&!doc.getModel().deformers?.some(d=>d.id===doc.findPart(plan.owners[0]).deformer&&d.kind==="warp");
+}
 // The UI and local command bridge use the exact same atlas plan and edit transaction.
 export function compatibleTextureInfo(partId:string,revision:number){
  const s=useEditorStore.getState();
  if(s.revision!==revision||s.importing||s.capture||Object.keys(s.partTextures).length)return null;
- try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowShape:shapeReplacementAllowed(s.doc,p),requiresRefinement:!!(s.doc.findPart(partId).warps?.length||s.doc.findPart(partId).warp2d)};}catch{return null;}
+ try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowShape:shapeReplacementAllowed(s.doc,p),allowTrim:trimAllowed(s.doc,p),requiresRefinement:!!(s.doc.findPart(partId).warps?.length||s.doc.findPart(partId).warp2d)};}catch{return null;}
 }
-export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File,allowShape=false,refineShape=false){
+export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File,allowShape=false,refineShape=false,trimShape=false){
  const bridge=(window as unknown as {sbrIkiLocalReplaceTexture?:(input:unknown,file:File)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalReplaceTexture;
  if(!bridge)throw Error("Editor bridge unavailable");
- const result=await bridge({session,revision,id:partId,owners,allowShape,refineShape},file);
+ const result=await bridge({session,revision,id:partId,owners,allowShape,refineShape,trimShape},file);
  if(!result.ok)throw Error(result.error??"Texture replacement rejected");
 }
 class ReplaceAtlas implements EditCommand{
@@ -355,7 +360,82 @@ function changedShapeTriangles(doc:EditorDocument,plan:ReturnType<typeof texture
  if(selected.length>16||mesh.vertices.length+selected.length*2>8192||mesh.indices.length+selected.length*6>24576)throw Error("Shape refinement exceeds local mesh budget; replace shape without refinement or edit a smaller region");
  return selected.reverse();
 }
-async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:EditorDocument,allowShape=false,refineShape=false){
+// Clip each original UV triangle independently to occupied tiles. Every new
+// vertex carries its source triangle's barycentric weights. No extrapolation,
+// no diagonal flip across a keyform boundary, no alpha threshold above zero.
+type SourceVertex={ids:number[];weights:number[]};
+type TrimPlan={vertices:SourceVertex[];indices:number[]};
+function silhouettePlan(doc:EditorDocument,plan:ReturnType<typeof texturePlan>,pixels:Uint8ClampedArray):TrimPlan{
+ const mesh=doc.findPart(plan.owners[0]).mesh;
+ if(!mesh||!trimAllowed(doc,plan))throw Error("Silhouette trim requires an independent affine full-grid accessory");
+ const {w,h,x,y}=plan.rect,step=Math.max(2,Math.ceil(Math.max(w,h)/8));
+ const cols=Math.ceil(w/step),rows=Math.ceil(h/step),occupied=new Uint8Array(cols*rows);
+ // Include the one-pixel sampling neighbourhood to protect translucent edges.
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++)if(pixels[(j*w+i)*4+3]){
+  for(let r=Math.floor(Math.max(0,j-1)/step);r<=Math.floor(Math.min(h-1,j+1)/step);r++)
+   for(let c=Math.floor(Math.max(0,i-1)/step);c<=Math.floor(Math.min(w-1,i+1)/step);c++)occupied[r*cols+c]=1;
+ }
+ const vertices:SourceVertex[]=[],indices:number[]=[];
+ for(let k=0;k<mesh.indices.length;k+=3){
+  const ids=mesh.indices.slice(k,k+3);
+  const coord=(p:number[],axis:number)=>ids.reduce((s,id,i)=>s+p[i]*(mesh.uvs[id*2+axis]*(axis?plan.h:plan.w)-(axis?y:x)),0);
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+   if(!occupied[r*cols+c])continue;
+   const left=Math.max(.5,c*step),right=Math.min(w-.5,(c+1)*step),top=Math.max(.5,r*step),bottom=Math.min(h-.5,(r+1)*step);
+   if(right<=left||bottom<=top)continue;
+   let poly:number[][]=[[1,0,0],[0,1,0],[0,0,1]];
+   const clip=(axis:number,edge:number,sign:number)=>{
+    const out:number[][]=[];
+    for(let i=0;i<poly.length;i++){
+     const a=poly[i],b=poly[(i+1)%poly.length],da=(coord(a,axis)-edge)*sign,db=(coord(b,axis)-edge)*sign;
+     if(da>=0)out.push(a);
+     if((da>=0)!==(db>=0)){
+      const t=da/(da-db);out.push(a.map((v,j)=>v+(b[j]-v)*t));
+     }
+    }poly=out;
+   };
+   clip(0,left,1);clip(0,right,-1);clip(1,top,1);clip(1,bottom,-1);
+   for(let j=1;j+1<poly.length;j++){
+    const triangle=[poly[0],poly[j],poly[j+1]];
+    const [a,b,d]=triangle.map(p=>[coord(p,0),coord(p,1)]);
+    const area=(b[0]-a[0])*(d[1]-a[1])-(b[1]-a[1])*(d[0]-a[0]);
+    // Ignore zero-area intersections on shared tile/triangle edges only.
+    if(area===0||Math.abs(area)<1e-10)continue;
+    if(vertices.length+3>4096||indices.length+3>24576)throw Error("Silhouette mesh exceeds local budget");
+    for(const weights of triangle){indices.push(vertices.length);vertices.push({ids,weights});}
+   }
+  }
+ }
+ if(!indices.length)throw Error("No visible mesh coverage");
+ return {vertices,indices};
+}
+class TrimSilhouette implements EditCommand{
+ readonly label="Rebuild visible mesh with keyform transfer";
+ private before?:MeshState;private baseBefore?:number[];
+ constructor(private id:string,private plan:TrimPlan){}
+ apply(doc:EditorDocument){
+  const part=doc.findPart(this.id),mesh=part.mesh;
+  if(!mesh)throw Error("Mesh unavailable");
+  const before=structuredClone(meshState(part)),after=structuredClone(before);
+  const base=doc.captureBaseMeshUvs(part.id);doc.restoreBaseMeshUvs(part.id,base);
+  if(!base)throw Error("Base UV history unavailable");
+  const transfer=(array:number[])=>{
+   if(array.length!==mesh.vertices.length)throw Error("Mesh attribute count mismatch");
+   return this.plan.vertices.flatMap(({ids,weights})=>[0,1].map(axis=>ids.reduce((s,id,i)=>s+weights[i]*array[id*2+axis],0)));
+  };
+  after.mesh={vertices:transfer(mesh.vertices),uvs:transfer(mesh.uvs),indices:this.plan.indices.slice()};
+  for(const warp of after.warps??[])for(const frame of warp.keyforms)frame.offsets=transfer(frame.offsets);
+  if(after.warp2d)for(const frame of after.warp2d.keyforms2d)frame.offsets=transfer(frame.offsets);
+  const baseAfter=transfer(base);
+  this.before=before;this.baseBefore=base.slice();
+  installMesh(part,after);doc.restoreBaseMeshUvs(part.id,baseAfter);
+ }
+ invert(doc:EditorDocument){
+  if(!this.before||!this.baseBefore)throw Error("Silhouette history unavailable");
+  installMesh(doc.findPart(this.id),structuredClone(this.before));doc.restoreBaseMeshUvs(this.id,this.baseBefore.slice());
+ }
+}
+async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:EditorDocument,allowShape=false,refineShape=false,trimShape=false){
  if(file.type!=="image/png"||file.size<1||file.size>LIMITS.file)throw Error("PNG input required");
  const [w,h]=pngSize(await file.slice(0,33).arrayBuffer()),r=plan.rect;
  if(w!==r.w||h!==r.h)throw Error("Replacement dimensions must match source crop");
@@ -381,6 +461,7 @@ async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:E
   if(!visible)throw Error("Replacement layer is empty");
   if(!changed)throw Error("No pixel changes");
   const triangles=refineShape?changedShapeTriangles(doc,plan,bounds):[];
+  const trim=trimShape?silhouettePlan(doc,plan,next.data):undefined;
   ctx.clearRect(r.x,r.y,w+2,h+2);ctx.putImageData(next,r.x,r.y);
   ctx.drawImage(patch,w-1,0,1,h,r.x+w,r.y,2,h);
   ctx.drawImage(patch,0,h-1,w,1,r.x,r.y+h,w,2);
@@ -389,11 +470,11 @@ async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:E
    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("PNG encode")),"image/png"));
    const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
-   return {source:doc.retainLocalTexture({sha256,width,height,blob}),triangles};
+   return {source:doc.retainLocalTexture({sha256,width,height,blob}),triangles,trim};
   }
   const source=canvas.toDataURL("image/png");
   if(!source.startsWith("data:image/png;base64,")||source.length>LIMITS.model)throw Error("Replacement exceeds budget");
-  return {source,triangles};
+  return {source,triangles,trim};
  }finally{atlas?.close();replacement?.close();canvas.width=canvas.height=patch.width=patch.height=0;}
 }
 export function installLocalEditorCommands(available:()=>boolean,previewReady:(revision:number)=>boolean){
@@ -402,25 +483,26 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
  Object.assign(window,{sbrIkiLocalReplaceTexture:async(input:unknown,file:File)=>{
   if(replacing)return {ok:false,error:"Editor busy"};
   try{
-   const q=obj(input);if(!("allowShape" in q))q.allowShape=false;if(!("refineShape" in q))q.refineShape=false;exact(q,["session","revision","id","owners","allowShape","refineShape"]);if(typeof q.allowShape!=="boolean"||typeof q.refineShape!=="boolean"||(q.refineShape&&!q.allowShape))throw Error("Invalid shape option");const s=useEditorStore.getState();
+   const q=obj(input);if(!("allowShape" in q))q.allowShape=false;if(!("refineShape" in q))q.refineShape=false;if(!("trimShape" in q))q.trimShape=false;exact(q,["session","revision","id","owners","allowShape","refineShape","trimShape"]);if(typeof q.allowShape!=="boolean"||typeof q.refineShape!=="boolean"||typeof q.trimShape!=="boolean"||((q.refineShape||q.trimShape)&&!q.allowShape)||(q.refineShape&&q.trimShape))throw Error("Invalid shape option");const s=useEditorStore.getState();
    if(q.session!==session||q.revision!==s.revision||!ready(s))throw Error("Stale or busy editor");
    if(Object.keys(s.partTextures).length)throw Error("Uncommitted source texture table");
    const plan=texturePlan(s.doc,id(q.id));
    if(!Array.isArray(q.owners)||JSON.stringify(q.owners.map(id).sort())!==JSON.stringify(plan.owners))throw Error("Shared owners must match");
    if(q.allowShape&&!shapeReplacementAllowed(s.doc,plan))throw Error("Shape change requires an independent full-grid accessory");
    const part=s.doc.findPart(id(q.id));
-   if(q.allowShape&&(part.warps?.length||part.warp2d)&&!q.refineShape)throw Error("Authored keyforms require shape refinement");
+   if(q.trimShape&&!trimAllowed(s.doc,plan))throw Error("Silhouette trim requires an independent affine full-grid accessory");
+   if(q.allowShape&&(part.warps?.length||part.warp2d)&&!q.refineShape&&!q.trimShape)throw Error("Authored keyforms require shape refinement");
    // Preflight authored target sizes before allocating any replacement image.
    const poses=q.allowShape?meshPointPoses(s.doc.getModel(),part.id):[];
    if(1+2*s.doc.getModel().parameters.filter(p=>p.min!==p.max).length+poses.length>640)throw Error("Pose budget exceeded");
    replacing=true;
    try{
-    const after=await replacePixels(plan,file,s.doc,q.allowShape,q.refineShape),current=useEditorStore.getState();
+    const after=await replacePixels(plan,file,s.doc,q.allowShape,q.refineShape,q.trimShape),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
     const texture=new ReplaceAtlas(plan.index,plan.source,after.source);
-    const edit=after.triangles.length?new ReplaceAndRefine([texture,...after.triangles.map(t=>new RefineMeshTriangle(plan.owners[0],t))]):texture;
+    const edit=after.trim?new ReplaceAndRefine([texture,new TrimSilhouette(part.id,after.trim)]):after.triangles.length?new ReplaceAndRefine([texture,...after.triangles.map(t=>new RefineMeshTriangle(plan.owners[0],t))]):texture;
     if(!current.runCommand(new Reviewed(edit,poses)))throw Error(useEditorStore.getState().editError??"Replacement rejected");
-    return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,refinedTriangles:after.triangles.length,localOnly:true};
+    return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,refinedTriangles:after.triangles.length,trimmedTriangles:after.trim?after.trim.indices.length/3:0,localOnly:true};
    }finally{replacing=false;}
   }catch(e){return {ok:false,error:String(e).slice(0,512)};}
  }});

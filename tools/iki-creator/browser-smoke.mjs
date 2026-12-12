@@ -341,6 +341,42 @@ try{
   assert.deepEqual(out.model.deformers,fixture.model.deformers);
   assert.deepEqual(out.model.physicsChains,fixture.model.physicsChains);
   await page.evaluate(()=>window.sbrIkiSplitEnd());
+  // Rebuild the original authored grid around a small visible island.
+  saved=Buffer.from(JSON.stringify(fixture));
+  await page.goto(origin+"/index.html?host=android&storage=split");
+  await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
+  assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+  await page.waitForFunction(()=>{const x=window.sbrIkiLocalCommand({op:"inspect",offset:0});return x.ok&&x.ready&&x.parts.length>0;});
+  const trimState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const trim=await page.evaluate(async ({state,region})=>{
+   const c=document.createElement("canvas");c.width=region.rect.w;c.height=region.rect.h;
+   const ctx=c.getContext("2d");ctx.fillStyle="#9933ee";ctx.fillRect(Math.floor(c.width/2)-1,Math.floor(c.height/2)-1,2,2);
+   const blob=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
+   return window.sbrIkiLocalReplaceTexture({session:state.session,revision:state.revision,id:"extra_head_pin",owners:region.owners,allowShape:true,trimShape:true},new File([blob],"trim.png",{type:"image/png"}));
+  },{state:trimState,region:region.data});
+  assert.ok(trim.ok,JSON.stringify(trim));assert.ok(trim.trimmedTriangles>0);assert.equal(trim.refinedTriangles,0);
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+  const trimInfo=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(trimInfo.state,"ready");
+  const trimmed=JSON.parse((await readSplit(-1,trimInfo.descriptorBytes,trimInfo)).toString("utf8"));
+  const trimmedPart=trimmed.model.parts.find(p=>p.id===part.id),tm=trimmedPart.mesh;
+  assert.equal(tm.indices.length/3,trim.trimmedTriangles);
+  // Source offsets are affine in local coordinates; all transferred vertices
+  // must satisfy that same function even though the old topology is gone.
+  const frames=mode==="1d"?trimmedPart.warps[0].keyforms:trimmedPart.warp2d.keyforms2d;
+  const factors=mode==="1d"?[.01,-.01]:[-.02,-.01,.01,.02];
+  for(let f=0;f<factors.length;f++)for(let i=0;i<tm.vertices.length;i++){
+   const expected=tm.vertices[i]*factors[f]+(i%2===0?factors[f]/4:0);
+   assert.ok(Math.abs(frames[f].offsets[i]-expected)<1e-10);
+  }
+  assert.ok(tm.vertices.every(v=>Math.abs(v)<.49),"Transparent outer grid must be removed");
+  assert.deepEqual(withoutMesh(trimmedPart),withoutMesh(part));
+  assert.deepEqual(trimmed.model.parts.filter(p=>p.id!==part.id),fixture.model.parts.filter(p=>p.id!==part.id));
+  assert.deepEqual(trimmed.model.deformers,fixture.model.deformers);
+  assert.deepEqual(trimmed.model.physicsChains,fixture.model.physicsChains);
+  assert.deepEqual(trimmed.model.parameters,fixture.model.parameters);
+  await page.evaluate(()=>window.sbrIkiSplitEnd());
  }
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.
