@@ -65,7 +65,7 @@ jobs:
       - name: Build unified Android Iki assets
         working-directory: .
         run: |
-          node tools/iki-upstream/prepare.mjs upstream-iki
+          node tools/iki-upstream/prepare.mjs upstream-iki --android-only
           npm install -g pnpm@11.25.0
           (cd upstream-iki && pnpm --filter @ikijs/editor-app... install --frozen-lockfile --ignore-scripts && pnpm --filter @ikijs/editor-app typecheck && pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android)
           (cd tools/iki-creator && npx --no-install vite build --mode sbr-runtime)
