@@ -48,7 +48,8 @@ try{
    ["brow_R",98,83,20,3,"#4b3750"],
    ["brow_L",158,83,20,3,"#4b3750"],
    ["mouth",128,147,14,5,"#a65c66"],
-   ["hair_front",128,42,65,23,"#4b3750"]
+   ["hair_front",128,42,65,23,"#4b3750"],
+   ["extra_head_pin",180,45,8,8,"#9933dd"]
   ]){
    const c=document.createElement("canvas");c.width=c.height=256;
    const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
@@ -134,9 +135,9 @@ try{
  assert.equal(editedDescriptor.model.parts.find(p=>p.id==="face").transform.opacity,.9);
  assert.deepEqual(editedDescriptor.textures,actualDescriptor.textures);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
- // Use a free affine test part to prove local refinement with authored keyforms.
+ // Use a free affine test part to prove reversible local refinement with authored keyforms.
  const fixture=structuredClone(actualDescriptor);
- const testPart={id:"refine_fixture",width:32,height:32,color:[1,1,1,1],order:100,transform:{x:0,y:0},mesh:{vertices:[-.5,-.5,.5,-.5,0,.5],uvs:[0,1,1,1,.5,0],indices:[0,1,2]}};
+ const testPart={id:"refine_fixture",width:32,height:32,color:[1,1,1,1],order:100,transform:{x:0,y:0},mesh:{vertices:[-.5,-.5,.5,-.5,0,.5],uvs:[0,1,1,1,.5,0],indices:[0,1,2]},warps:[{parameter:fixture.model.parameters[0].id,keyforms:[{value:fixture.model.parameters[0].min,offsets:[0,0,.01,0,0,.01]},{value:fixture.model.parameters[0].max,offsets:[0,0,-.01,0,0,-.01]}]}]};
  fixture.model.parts.push(testPart);saved=Buffer.from(JSON.stringify(fixture));
  await page.goto(origin+"/index.html?host=android&storage=split");
  await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
@@ -156,7 +157,21 @@ try{
  assert.deepEqual(rp.mesh.uvs.slice(0,6),testPart.mesh.uvs);
  assert.deepEqual(rp.mesh.indices,[0,1,3,1,2,3,2,0,3]);
  assert.equal(rp.mesh.vertices.length,8);
+ assert.equal(rp.warps[0].keyforms[0].offsets.length,8);
+ assert.ok(Math.abs(rp.warps[0].keyforms[0].offsets[6]-.01/3)<1e-12);
  assert.deepEqual(refinedModel.parts.filter(p=>p.id!=="refine_fixture"),actualDescriptor.model.parts);
+ await page.evaluate(()=>window.sbrIkiSplitEnd());
+ const collapseState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const collapse=point=>page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:collapseState.session,revision:collapseState.revision,edit:{type:"mesh.coarsen",id:"refine_fixture",point}});
+ assert.equal((await collapse(0)).ok,false,"Boundary vertex must not be removed");
+ assert.ok((await collapse(3)).ok,"Redundant centroid must be removable");
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+ await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+ const collapsed=await page.evaluate(()=>window.sbrIkiSplitStatus());
+ assert.equal(collapsed.state,"ready");
+ const cp=JSON.parse((await readSplit(-1,collapsed.descriptorBytes,collapsed)).toString("utf8")).model.parts.find(p=>p.id==="refine_fixture");
+ assert.deepEqual(cp.mesh,testPart.mesh);assert.deepEqual(cp.warps,testPart.warps);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
  // Actual local Android creation path: atlas starts as a document-owned PNG blob.
  await page.goto(origin+"/index.html?host=android&storage=split");
@@ -187,6 +202,25 @@ try{
   },[bytes.toString("base64"),savedModel.textures[i].source.split(",")[1]]);
   assert.equal(equal,true,"Blob atlas must preserve every decoded pixel");
  }
+ await page.evaluate(()=>window.sbrIkiSplitEnd());
+ // Test partial shape edit on a real generated independent accessory.
+ const accessory=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const region=await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"read",session:accessory.session,revision:accessory.revision,section:"texture.region",id:"extra_head_pin",offset:0,axis:0,frame:0});
+ assert.ok(region.ok,JSON.stringify(region));
+ const editShape=allowShape=>page.evaluate(async ({state,region,allowShape})=>{
+  const c=document.createElement("canvas");c.width=region.rect.w;c.height=region.rect.h;const ctx=c.getContext("2d");ctx.fillStyle="#22cc88";ctx.fillRect(2,2,c.width-4,c.height-4);
+  const blob=await new Promise(resolve=>c.toBlob(resolve,"image/png"));const file=new File([blob],"pin.png",{type:"image/png"});
+  return window.sbrIkiLocalReplaceTexture({session:state.session,revision:state.revision,id:"extra_head_pin",owners:region.owners,allowShape},file);
+ },{state:accessory,region:region.data,allowShape});
+ assert.equal((await editShape(false)).ok,false);
+ const changed=await editShape(true);assert.ok(changed.ok,JSON.stringify(changed));
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+ await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+ const changedInfo=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(changedInfo.state,"ready");
+ const changedModel=JSON.parse((await readSplit(-1,changedInfo.descriptorBytes,changedInfo)).toString("utf8"));
+ assert.deepEqual({...changedModel.model,textures:[]},{...generatedDescriptor.model,textures:[]});
+ assert.notEqual(changedModel.textures[region.data.index].sha256,generatedDescriptor.textures[region.data.index].sha256);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.

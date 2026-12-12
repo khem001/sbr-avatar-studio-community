@@ -1,5 +1,5 @@
 // Local editor proof only. Never advertise as a remotely callable Hub operation.
-import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
+import {EditorDocument,createGridMesh,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart} from "@ikijs/format";
 import {pngSize,LIMITS} from "./sbr-limits.mjs";
 import {checkFolds,landParts} from "@ikijs/engine";
@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-const ops=["mesh.point","mesh.refine","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
+const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -113,6 +113,44 @@ export class RefineMeshTriangle implements EditCommand{
   installMesh(doc.findPart(this.partId),structuredClone(this.before));doc.restoreBaseMeshUvs(this.partId,this.baseBefore.slice());
  }
 }
+// Only reverse a centroid subdivision when all attributes, including every
+// authored offset, still interpolate exactly. Never delete arbitrary vertices.
+export class CoarsenMeshPoint implements EditCommand{
+ readonly label="Remove redundant interior mesh point";
+ private before?:MeshState;private after?:MeshState;private baseBefore?:number[];private baseAfter?:number[];
+ constructor(private partId:string,private point:number){}
+ apply(doc:EditorDocument){
+  const p=doc.findPart(this.partId),m=doc.getModel(),mesh=p.mesh,n=this.point;
+  if(!mesh||mesh.vertices.length>8192||mesh.indices.length>24576||!Number.isSafeInteger(n)||n<0||n*2+1>=mesh.vertices.length)throw Error("Mesh point unavailable");
+  if(m.deformers?.find(d=>d.id===p.deformer)?.kind==="warp"||p.clip||p.occlusion||m.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id)))throw Error("Protected warp/mask topology");
+  if(this.after){installMesh(p,structuredClone(this.after));doc.restoreBaseMeshUvs(p.id,this.baseAfter?.slice());return;}
+  const hits:number[]=[];
+  for(let j=0;j<mesh.indices.length;j+=3)if(mesh.indices.slice(j,j+3).includes(n))hits.push(j);
+  if(hits.length!==3||hits[1]!==hits[0]+3||hits[2]!==hits[0]+6)throw Error("Only redundant interior subdivision points can be removed");
+  const at=hits[0],[a,b,k,b2,c,k2,c2,a2,k3]=mesh.indices.slice(at,at+9);
+  if(k!==n||k2!==n||k3!==n||b2!==b||c2!==c||a2!==a||new Set([a,b,c,n]).size!==4)throw Error("Not a reversible centroid subdivision");
+  const remove=(arr:number[])=>{
+   if(arr.length!==mesh.vertices.length)throw Error("Attribute count mismatch");
+   for(let i=0;i<2;i++){
+    const want=(arr[a*2+i]+arr[b*2+i]+arr[c*2+i])/3;
+    if(!Number.isFinite(want)||Math.abs(arr[n*2+i]-want)>1e-9*Math.max(1,Math.abs(want)))throw Error("Point has independent geometry, UV or keyform edits");
+   }
+   return [...arr.slice(0,n*2),...arr.slice(n*2+2)];
+  };
+  const before=structuredClone(meshState(p)),after=structuredClone(before),remap=(v:number)=>v>n?v-1:v;
+  after.mesh={vertices:remove(mesh.vertices),uvs:remove(mesh.uvs),indices:[...mesh.indices.slice(0,at),a,b,c,...mesh.indices.slice(at+9)].map(remap)};
+  for(const warp of after.warps??[])for(const frame of warp.keyforms)frame.offsets=remove(frame.offsets);
+  if(after.warp2d)for(const frame of after.warp2d.keyforms2d)frame.offsets=remove(frame.offsets);
+  const base=doc.captureBaseMeshUvs(p.id);doc.restoreBaseMeshUvs(p.id,base);if(!base)throw Error("Base UV history unavailable");
+  const baseAfter=remove(base);
+  this.before=before;this.after=after;this.baseBefore=base.slice();this.baseAfter=baseAfter;
+  installMesh(p,structuredClone(after));doc.restoreBaseMeshUvs(p.id,baseAfter.slice());
+ }
+ invert(doc:EditorDocument){
+  if(!this.before||!this.baseBefore)throw Error("Mesh history unavailable");
+  installMesh(doc.findPart(this.partId),structuredClone(this.before));doc.restoreBaseMeshUvs(this.partId,this.baseBefore.slice());
+ }
+}
 // Invert only a small local displacement through the actual renderer landing.
 // A finite-difference Jacobian handles matrix/warp chains without duplicating
 // their math; reject singular or non-linear drops rather than guessing.
@@ -136,7 +174,7 @@ export function meshDropDelta(model:IkiModel,params:Record<string,number>,partId
  if(Math.hypot(next[0]-o[0]-dx,next[1]-o[1]-dy)>Math.max(.05,Math.hypot(dx,dy)*.05))throw Error("Nonlinear mesh drop; use a smaller movement or neutral pose");
  return {dx:u,dy:v};
 }
-export function applyCanvasMeshEdit(partId:string,revision:number,edit:{type:"mesh.point";point:number;dx:number;dy:number}|{type:"mesh.refine";triangle:number}){
+export function applyCanvasMeshEdit(partId:string,revision:number,edit:{type:"mesh.point";point:number;dx:number;dy:number}|{type:"mesh.refine";triangle:number}|{type:"mesh.coarsen";point:number}){
  const bridge=(window as unknown as {sbrIkiLocalCommand?:(input:unknown)=>{ok:boolean;error?:string}}).sbrIkiLocalCommand;
  if(!bridge)throw Error("Local mesh editor unavailable");
  const result=bridge({op:"apply",session,revision,edit:{...edit,id:partId}});
@@ -144,6 +182,7 @@ export function applyCanvasMeshEdit(partId:string,revision:number,edit:{type:"me
 }
 function build(a:Record<string,unknown>):EditCommand{
  switch(one(a.type,ops)){
+ case "mesh.coarsen": exact(a,["type","id","point"]);return new CoarsenMeshPoint(id(a.id),int(a.point,0,4095));
  case "mesh.refine": exact(a,["type","id","triangle"]);return new RefineMeshTriangle(id(a.id),int(a.triangle,0,8191));
  case "mesh.point": exact(a,["type","id","point","dx","dy"]);return new MoveMeshPoint(id(a.id),int(a.point,0,4095),num(a.dx,-.025,.025),num(a.dy,-.025,.025));
  case "part.transform": {exact(a,["type","id","field","value"]);const f=one<EditTransformChannel>(a.field,["x","y","rotation","scaleX","scaleY","opacity"]);return new SetPartTransform(id(a.id),f,channelValue(f,a.value));}
@@ -207,16 +246,32 @@ function texturePlan(doc:EditorDocument,partId:string){
  for(const peer of m.parts){if(peer.texture?.index!==index)continue;const r=region(peer,w,h);if(same(rect,r))owners.push(peer.id);else if(intersects(rect,r))throw Error("Overlapping regions");}
  return {index,source,asset,w,h,rect,owners:owners.sort()};
 }
+function shapeReplacementAllowed(doc:EditorDocument,plan:ReturnType<typeof texturePlan>){
+ if(plan.owners.length!==1)return false;
+ const model=doc.getModel(),part=model.parts.find(p=>p.id===plan.owners[0]),mesh=part?.mesh,uv=part?.texture?.uv;
+ if(!part||!mesh||!uv||!/^extra_(head|ear|face|body)_/.test(part.id)||part.clip||part.occlusion||
+    part.bindings?.length||part.warps?.length||part.warp2d||
+    model.parts.some(p=>p.clip?.masks.includes(part.id)||p.occlusion?.by.includes(part.id)))return false;
+ // A full rectangular unit grid is a conservative coverage certificate.
+ // Refuse arbitrary UV topology, moved rest vertices, or altered mesh size.
+ if(mesh.vertices.length>8192||mesh.uvs.length!==mesh.vertices.length)return false;
+ const cols=new Set(mesh.uvs.filter((_,i)=>i%2===0)).size-1,rows=new Set(mesh.uvs.filter((_,i)=>i%2===1)).size-1;
+ if(cols<1||rows<1||(cols+1)*(rows+1)!==mesh.vertices.length/2)return false;
+ const grid=createGridMesh(cols,rows);
+ return grid.indices.length===mesh.indices.length&&grid.indices.every((v,i)=>v===mesh.indices[i])&&
+   grid.vertices.every((v,i)=>Math.abs(v-mesh.vertices[i])<1e-8)&&
+   grid.uvs.every((v,i)=>Math.abs((i%2===0?uv.x+v*uv.width:uv.y+v*uv.height)-mesh.uvs[i])<1e-8);
+}
 // The UI and local command bridge use the exact same atlas plan and edit transaction.
 export function compatibleTextureInfo(partId:string,revision:number){
  const s=useEditorStore.getState();
  if(s.revision!==revision||s.importing||s.capture||Object.keys(s.partTextures).length)return null;
- try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners};}catch{return null;}
+ try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowShape:shapeReplacementAllowed(s.doc,p)};}catch{return null;}
 }
-export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File){
+export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File,allowShape=false){
  const bridge=(window as unknown as {sbrIkiLocalReplaceTexture?:(input:unknown,file:File)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalReplaceTexture;
  if(!bridge)throw Error("Editor bridge unavailable");
- const result=await bridge({session,revision,id:partId,owners},file);
+ const result=await bridge({session,revision,id:partId,owners,allowShape},file);
  if(!result.ok)throw Error(result.error??"Texture replacement rejected");
 }
 class ReplaceAtlas implements EditCommand{
@@ -225,7 +280,7 @@ class ReplaceAtlas implements EditCommand{
  apply(doc:EditorDocument){const t=doc.getModel().textures?.[this.index];if(!t||t.source!==this.before)throw Error("Atlas changed");t.source=this.after;}
  invert(doc:EditorDocument){const t=doc.getModel().textures?.[this.index];if(!t||t.source!==this.after)throw Error("Atlas changed");t.source=this.before;}
 }
-async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:EditorDocument){
+async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:EditorDocument,allowShape=false){
  if(file.type!=="image/png"||file.size<1||file.size>LIMITS.file)throw Error("PNG input required");
  const [w,h]=pngSize(await file.slice(0,33).arrayBuffer()),r=plan.rect;
  if(w!==r.w||h!==r.h)throw Error("Replacement dimensions must match source crop");
@@ -240,11 +295,14 @@ async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:E
   if(!ctx||!pc)throw Error("Canvas unavailable");
   ctx.drawImage(atlas,0,0);pc.drawImage(replacement,0,0);
   const old=ctx.getImageData(r.x,r.y,w,h),next=pc.getImageData(0,0,w,h);
-  let changed=false;
+  let changed=false,visible=false;
   for(let i=0;i<old.data.length;i+=4){
-   if(old.data[i+3]!==next.data[i+3])throw Error("Alpha footprint changed; requires partial rig");
-   if(old.data[i]!==next.data[i]||old.data[i+1]!==next.data[i+1]||old.data[i+2]!==next.data[i+2])changed=true;
+   const alphaChanged=old.data[i+3]!==next.data[i+3];
+   if(alphaChanged&&!allowShape)throw Error("Alpha footprint changed; requires partial rig");
+   if(next.data[i+3]>0)visible=true;
+   if(alphaChanged||old.data[i]!==next.data[i]||old.data[i+1]!==next.data[i+1]||old.data[i+2]!==next.data[i+2])changed=true;
   }
+  if(!visible)throw Error("Replacement layer is empty");
   if(!changed)throw Error("No pixel changes");
   ctx.clearRect(r.x,r.y,w+2,h+2);ctx.putImageData(next,r.x,r.y);
   ctx.drawImage(patch,w-1,0,1,h,r.x+w,r.y,2,h);
@@ -267,16 +325,17 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
  Object.assign(window,{sbrIkiLocalReplaceTexture:async(input:unknown,file:File)=>{
   if(replacing)return {ok:false,error:"Editor busy"};
   try{
-   const q=obj(input);exact(q,["session","revision","id","owners"]);const s=useEditorStore.getState();
+   const q=obj(input);if(!("allowShape" in q))q.allowShape=false;exact(q,["session","revision","id","owners","allowShape"]);if(typeof q.allowShape!=="boolean")throw Error("Invalid shape option");const s=useEditorStore.getState();
    if(q.session!==session||q.revision!==s.revision||!ready(s))throw Error("Stale or busy editor");
    if(Object.keys(s.partTextures).length)throw Error("Uncommitted source texture table");
    const plan=texturePlan(s.doc,id(q.id));
    if(!Array.isArray(q.owners)||JSON.stringify(q.owners.map(id).sort())!==JSON.stringify(plan.owners))throw Error("Shared owners must match");
+   if(q.allowShape&&!shapeReplacementAllowed(s.doc,plan))throw Error("Shape change requires an independent full-grid accessory");
    replacing=true;
    try{
-    const after=await replacePixels(plan,file,s.doc),current=useEditorStore.getState();
+    const after=await replacePixels(plan,file,s.doc,q.allowShape),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
-    if(!current.runCommand(new Reviewed(new ReplaceAtlas(plan.index,plan.source,after),[])))throw Error(useEditorStore.getState().editError??"Replacement rejected");
+    if(!current.runCommand(new Reviewed(new ReplaceAtlas(plan.index,plan.source,after),q.allowShape?meshPointPoses(s.doc.getModel(),plan.owners[0]):[])))throw Error(useEditorStore.getState().editError??"Replacement rejected");
     return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,localOnly:true};
    }finally{replacing=false;}
   }catch(e){return {ok:false,error:String(e).slice(0,512)};}
@@ -322,7 +381,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    if(q.op!=="apply"||q.session!==session||q.revision!==s.revision)throw Error("Stale editor session/revision");
    if(!ready(s))throw Error("Editor busy or preview not ready");
    const edit=obj(q.edit),command=build(edit);
-   const extra=(edit.type==="mesh.point"||edit.type==="mesh.refine")?meshPointPoses(m,id(edit.id)):edit.type==="keyform.point"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
+   const extra=(edit.type==="mesh.point"||edit.type==="mesh.refine"||edit.type==="mesh.coarsen")?meshPointPoses(m,id(edit.id)):edit.type==="keyform.point"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
    if(!s.runCommand(new Reviewed(command,extra)))throw Error(useEditorStore.getState().editError??"Edit rejected");
    return {ok:true,session,revision:useEditorStore.getState().revision,localOnly:true};
   }catch(e){return {ok:false,error:String(e).slice(0,512)};}

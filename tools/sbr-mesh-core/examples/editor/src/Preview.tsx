@@ -34,7 +34,7 @@ export function Preview({ playerRef }: PreviewProps) {
   // directly and must leave authoring `params` untouched.
   // Motion is opt-in; the retired sample loader is no longer needed.
   const [idleOn, setIdleOn] = useState(false);
-  const [meshMode,setMeshMode]=useState<"off"|"move"|"refine">("off");
+  const [meshMode,setMeshMode]=useState<"off"|"move"|"refine"|"coarsen">("off");
   const selectedPartId=useEditorStore(s=>s.selectedPartId);
 
   // True when idle must be blocked: grid-edit mode OR a matrix deformer is
@@ -158,7 +158,7 @@ export function Preview({ playerRef }: PreviewProps) {
           <span style={{ fontSize: 12, color: "#9a9aa5" }}>Edit grid</span>
         </label>
         {androidHost&&<select aria-label="Mesh canvas mode" value={meshMode} onChange={e=>{setGridEditMode(false);setIdleOn(false);setMeshMode(e.currentTarget.value as typeof meshMode);}} style={{fontSize:12}}>
-          <option value="off">Mesh: off</option><option value="move">Move point</option><option value="refine">Add interior point</option>
+          <option value="off">Mesh: off</option><option value="move">Move point</option><option value="refine">Add interior point</option><option value="coarsen">Remove redundant point</option>
         </select>}
         <label
           style={{
@@ -273,7 +273,7 @@ function ParamSliders({
 
 /** Touch/mouse mesh overlay using the actual posed vertex landing. A drag is
  * only a ghost until release; all edits use the same revision/quality gate. */
-function MeshCanvas({canvasRef,partId,mode}:{canvasRef:React.RefObject<HTMLCanvasElement|null>;partId:string;mode:"move"|"refine"}){
+function MeshCanvas({canvasRef,partId,mode}:{canvasRef:React.RefObject<HTMLCanvasElement|null>;partId:string;mode:"move"|"refine"|"coarsen"}){
  const doc=useEditorStore(s=>s.doc),revision=useEditorStore(s=>s.revision),params=useEditorStore(s=>s.params),capture=useEditorStore(s=>s.capture),importing=useEditorStore(s=>s.importing);
  const [size,setSize]=useState({w:0,h:0}),[ghost,setGhost]=useState<{sx:number;sy:number}|null>(null);
  const svg=useRef<SVGSVGElement>(null),drag=useRef<{point:number;pointer:number;revision:number;doc:typeof doc;params:typeof params;x:number;y:number;w:number;h:number}|null>(null);
@@ -301,6 +301,7 @@ function MeshCanvas({canvasRef,partId,mode}:{canvasRef:React.RefObject<HTMLCanva
   let point=-1,best=12;
   for(let i=0;i<pts.length;i++){const d=Math.hypot(pts[i].sx-q.sx,pts[i].sy-q.sy);if(d<best){point=i;best=d;}}
   if(point<0)return;
+  if(mode==="coarsen"){try{applyCanvasMeshEdit(partId,revision,{type:"mesh.coarsen",point});}catch(err){fail(err);}return;}
   drag.current={point,pointer:e.pointerId,revision,doc,params,x:q.sx,y:q.sy,w:size.w,h:size.h};
   e.currentTarget.setPointerCapture(e.pointerId);setGhost(pts[point]);
  }}
@@ -314,7 +315,7 @@ function MeshCanvas({canvasRef,partId,mode}:{canvasRef:React.RefObject<HTMLCanva
  }catch(err){fail(err);}finally{reset();try{e.currentTarget.releasePointerCapture(e.pointerId);}catch{}}}}
  onPointerCancel={reset} onLostPointerCapture={reset}>
  <path d={path} fill="none" stroke="#aa82ff" strokeWidth={.8} pointerEvents="none"/>
- {mode==="move"&&<path d={pts.map(p=>"M"+(p.sx-1)+","+p.sy+"h2").join("")} stroke="#eee6ff" strokeWidth={3} strokeLinecap="round" pointerEvents="none"/>}
+ {mode!=="refine"&&<path d={pts.map(p=>"M"+(p.sx-1)+","+p.sy+"h2").join("")} stroke="#eee6ff" strokeWidth={3} strokeLinecap="round" pointerEvents="none"/>}
  {ghost&&<circle cx={ghost.sx} cy={ghost.sy} r={5} fill="#e0baff" pointerEvents="none"/>}
  </svg>;
 }

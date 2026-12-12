@@ -1412,6 +1412,7 @@ function TextureField({ partId }: { partId: string }) {
   const [dragOver, setDragOver] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
+  const [allowShape,setAllowShape]=useState(false);
   const revision = useEditorStore((s) => s.revision);
   const compatible = androidHost && hasModelTexture && !currentImage ? compatibleTextureInfo(partId,revision) : null;
   // Monotonically increasing counter; each handleFile call captures a snapshot
@@ -1470,13 +1471,15 @@ function TextureField({ partId }: { partId: string }) {
     return <div style={{display:"flex",flexDirection:"column",gap:6}}>
       <span style={labelStyle}>texture</span>
       {compatible ? <>
-        <small>Replace PNG {compatible.width}×{compatible.height}. Same alpha footprint; preserves mesh, keyforms and physics. Shared parts: {compatible.owners.join(", ")}</small>
+        <small>Replace PNG {compatible.width}×{compatible.height}. Preserves mesh, keyforms and physics. Shared parts: {compatible.owners.join(", ")}</small>
+        {compatible.allowShape&&<label><input type="checkbox" checked={allowShape} disabled={replacing} onChange={e=>setAllowShape(e.currentTarget.checked)}/> Allow shape change inside existing crop</label>}
         <label>Replace compatible texture<input aria-label="SBR compatible texture" type="file" accept="image/png" disabled={replacing} onChange={async event=>{
           const file=event.currentTarget.files?.[0];event.currentTarget.value="";
           if(!file||replacing)return;
-          if(!window.confirm("Replace the texture shared by "+compatible.owners.join(", ")+"? Rig and shape remain unchanged."))return;
+          const changeShape=compatible.allowShape&&allowShape;
+          if(!window.confirm("Replace texture for "+compatible.owners.join(", ")+"? "+(changeShape?"Shape may change within the existing mesh.":"Rig and shape remain unchanged.")))return;
           setReplacing(true);setDecodeError(null);
-          try{await replaceCompatibleTexture(partId,revision,compatible.owners,file);}
+          try{await replaceCompatibleTexture(partId,revision,compatible.owners,file,changeShape);}
           catch(error){setDecodeError(String(error));}
           finally{setReplacing(false);}
         }}/></label>
