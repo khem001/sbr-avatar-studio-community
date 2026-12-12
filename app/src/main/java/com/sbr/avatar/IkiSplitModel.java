@@ -95,6 +95,10 @@ final class IkiSplitModel implements Closeable {
    list.add(p);
   }r.endArray();if(list.isEmpty())throw new IOException("Missing textures");return list;
  }
+ void requireDeviceBudget(boolean high)throws IOException{
+  long pixels=0;for(IkiSplitArchive.Page page:pages.values())pixels+=(long)page.width*page.height;
+  IkiSplitArchive.requireDeviceBudget(pages.size(),pixels,high);
+ }
  synchronized InputStream descriptor()throws IOException{
   if(closed)throw new IOException("Split session closed");return new ByteArrayInputStream(descriptor);
  }

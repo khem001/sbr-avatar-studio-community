@@ -9,8 +9,8 @@ final class IkiRuntimeRenderer {
  private static final String ORIGIN="https://iki.sbr.invalid";
  private static final Map<WebView,Session> sessions=new IdentityHashMap<>();
  private static final class Session{
-  final Context context;final String id;final File file;final boolean split;IkiSplitModel archive;boolean closed;
-  Session(Context c,String i,File f,boolean split){context=c.getApplicationContext();id=i;file=f;this.split=split;}
+  final Context context;final String id;final File file;final boolean split,high;IkiSplitModel archive;boolean closed;
+  Session(Context c,String i,File f,boolean split,boolean high){context=c.getApplicationContext();id=i;file=f;this.split=split;this.high=high;}
   synchronized InputStream descriptor()throws Exception{
    if(closed)throw new IOException("Iki session closed");
    if(!split){verify(context,id,file);return new FileInputStream(file);}
@@ -19,7 +19,7 @@ final class IkiRuntimeRenderer {
     if(!hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(file))))throw new IOException("Split rights hash mismatch");
     IkiSplitModel candidate=IkiSplitModel.open(file,()->Thread.currentThread().isInterrupted());
     boolean ok=false;
-    try{if(!hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(file))))throw new IOException("Split file changed");archive=candidate;ok=true;}
+    try{candidate.requireDeviceBudget(high&&IkiCreatorActivity.highResources(context));if(!hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(file))))throw new IOException("Split file changed");archive=candidate;ok=true;}
     finally{if(!ok)candidate.close();}
    }
    return archive.descriptor();
@@ -40,9 +40,10 @@ final class IkiRuntimeRenderer {
  }
  private static void start(Context c,WebView v,String id,File f,String options,boolean split)throws Exception{
   release(v);if(!BuildConfig.IKI_CREATOR_ENABLED)throw new IOException("Iki disabled");
-  synchronized(IkiRuntimeRenderer.class){if(sessions.size()>=4)throw new IOException("Iki renderer session limit");sessions.put(v,new Session(c,id,f,split));}
+  boolean high=split&&IkiCreatorActivity.highResources(c);
+  synchronized(IkiRuntimeRenderer.class){if(sessions.size()>=4)throw new IOException("Iki renderer session limit");sessions.put(v,new Session(c,id,f,split,high));}
   v.getSettings().setBlockNetworkLoads(false);
-  try{v.loadUrl(ORIGIN+"/iki/runtime.html?view=1"+options);}catch(RuntimeException e){release(v);throw e;}
+  try{v.loadUrl(ORIGIN+"/iki/runtime.html?view=1&ramTier="+(high?"high":"standard")+options);}catch(RuntimeException e){release(v);throw e;}
  }
  private static WebResourceResponse deny(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
  static WebResourceResponse intercept(WebView v,WebResourceRequest r){

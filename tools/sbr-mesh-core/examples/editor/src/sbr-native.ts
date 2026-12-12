@@ -179,7 +179,7 @@ if (androidHost) {
           const parsed=JSON.parse(raw);
           let model;const assets:LocalTextureAsset[]=[];
           if(parsed?.format==="sbr-texture-model/1"){
-            const split=parseSplitDescriptor(parsed,parseIkiModelWithLocalTextures);
+            const split=parseSplitDescriptor(parsed,parseIkiModelWithLocalTextures,new URLSearchParams(location.search).get("ramTier")==="high");
             const stopped=()=>{const now=useEditorStore.getState();return paused||now.doc!==before.doc||now.revision!==before.revision||now.importSeq!==before.importSeq||now.importing;};
             for(const entry of split.entries){
               const blob=await readSplitTexture(entry,stopped);

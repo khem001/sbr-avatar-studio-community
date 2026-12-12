@@ -1,5 +1,5 @@
 import { EditorDocument, type LocalTextureAsset } from "@ikijs/editor";
-import { LIMITS, utf8Length, validateModelEnvelope, validateGeometryEnvelope } from "./sbr-limits.mjs";
+import { LIMITS, utf8Length, validateModelEnvelope, validateGeometryEnvelope, splitTextureBudget } from "./sbr-limits.mjs";
 import { loadIkiModel } from "@ikijs/format";
 import { useEditorStore } from "./store";
 
@@ -23,7 +23,9 @@ export function validateSbrModel(raw: string, native = false) {
 
 export function validateSbrDocument(doc:EditorDocument,native=false){
   const model=doc.toIkiModel();
-  validateGeometryEnvelope(model,native);
+  const high=!!model.textures?.some(t=>doc.localTexture(t.source))&&new URLSearchParams(location.search).get("ramTier")==="high";
+  const budget=splitTextureBudget(high);
+  validateGeometryEnvelope(model,native,budget);
   let pixels=0,bytes=0;
   for(const texture of model.textures??[]){
     const asset=doc.localTexture(texture.source);
@@ -37,7 +39,7 @@ export function validateSbrDocument(doc:EditorDocument,native=false){
       if(!w||!h||w>LIMITS.atlas||h>LIMITS.atlas)throw Error("PNG dimensions");
       pixels+=w*h;bytes+=Math.floor((texture.source.length-prefix.length)*3/4);
     }
-    if(pixels>LIMITS.pixels||bytes>256*1024*1024)throw Error("Texture budget");
+    if(pixels>budget.pixels||bytes>256*1024*1024)throw Error("Texture budget");
   }
   // Geometry size measured separately: no full embedded JSON serialization.
   const geometry={...model,textures:model.textures?.map(t=>({source:doc.localTexture(t.source)?t.source:"embedded"}))};

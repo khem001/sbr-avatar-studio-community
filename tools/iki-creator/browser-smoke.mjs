@@ -204,6 +204,20 @@ try{
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
  assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
  assert.deepEqual(await page.evaluate(()=>window.sbrDecodeStats()),{active:0,max:1,closed:2});
+ // Exercise actual high-profile runtime uploads beyond the old 8-page cap.
+ const more=await page.evaluate(()=>Array.from({length:7},(_,i)=>{const c=document.createElement("canvas");c.width=c.height=4;const ctx=c.getContext("2d");ctx.fillStyle="rgb("+(i+1)+",100,200)";ctx.fillRect(0,0,4,4);return c.toDataURL("image/png").split(",")[1];}));
+ for(const data of more){const png=Buffer.from(data,"base64"),sha256=createHash("sha256").update(png).digest("hex");separateTextures.set(sha256,png);entries.push({sha256,bytes:png.length,width:4,height:4});split.textures.push({source:"sbr-texture:"+sha256});}
+ saved=Buffer.from(JSON.stringify({format:"sbr-texture-model/1",model:split,textures:entries}));
+ await page.goto(origin+"/runtime.html?view=1&physics=0");
+ await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState));
+ assert.equal(await page.evaluate(()=>window.sbrState),"error");
+ await page.goto(origin+"/runtime.html?view=1&physics=0&ramTier=high");
+ await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState));
+ assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
+ assert.deepEqual(await page.evaluate(()=>window.sbrDecodeStats()),{active:0,max:1,closed:9});
+ // Restore the ordinary two-page fixture for corruption test.
+ entries.splice(2);split.textures.splice(2);
+ saved=Buffer.from(JSON.stringify({format:"sbr-texture-model/1",model:split,textures:entries}));
  corruptTexture=true;
  await page.goto(origin+"/runtime.html?view=1&physics=0");
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});

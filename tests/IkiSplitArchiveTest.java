@@ -20,6 +20,12 @@ public final class IkiSplitArchiveTest {
   return new IkiSplitArchive.Page(h.toString(),png.length,16,16);
  }
  public static void main(String[] args)throws Exception{
+  IkiSplitArchive.requireDeviceBudget(8,32_000_000,false);
+  IkiSplitArchive.requireDeviceBudget(16,64_000_000,true);
+  reject(()->IkiSplitArchive.requireDeviceBudget(9,1,false));
+  reject(()->IkiSplitArchive.requireDeviceBudget(1,32_000_001,false));
+  reject(()->IkiSplitArchive.requireDeviceBudget(17,1,true));
+  reject(()->IkiSplitArchive.requireDeviceBudget(1,64_000_001,true));
   File root=Files.createTempDirectory("split-proof").toFile();
   try{
    byte[] a=png(0xff9944aa),b=png(0xff117733),descriptor="{\"format\":\"sbr-texture-model/1\",\"model\":{},\"textures\":[]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);

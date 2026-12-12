@@ -53,7 +53,7 @@ type LocalResolver=(source:string,index:number)=>Promise<Blob>;
 async function readRuntimeModel(response:Response):Promise<{model:IkiModel;resolve?:LocalResolver}>{
  const raw=await readBoundedUtf8(response),parsed=JSON.parse(raw);
  if(parsed?.format!=="sbr-texture-model/1"){const model=loadIkiModel(raw);validateModelEnvelope(model,true);return {model};}
- const {model,entries}=parseSplitDescriptor(parsed,parseIkiModelWithLocalTextures);
+ const {model,entries}=parseSplitDescriptor(parsed,parseIkiModelWithLocalTextures,q.get("ramTier")==="high");
  return {model,resolve:(source,index)=>{
   const e=entries[index];if(!e||source!=="sbr-texture:"+e.sha256||dead)throw Error("Texture session unavailable");
   return readSplitTexture(e,()=>dead);

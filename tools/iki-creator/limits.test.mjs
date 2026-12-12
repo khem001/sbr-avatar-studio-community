@@ -1,4 +1,4 @@
-import test from "node:test";import assert from "node:assert/strict";import {LIMITS,inputBudget,checkSelection,pngSize,checkPixels,utf8Length,readBoundedUtf8,validateModelEnvelope} from "./limits.mjs";
+import test from "node:test";import assert from "node:assert/strict";import {LIMITS,inputBudget,checkSelection,pngSize,checkPixels,utf8Length,readBoundedUtf8,validateModelEnvelope,splitTextureBudget,parseSplitDescriptor} from "./limits.mjs";
 test("file size and extension limits",()=>{assert.doesNotThrow(()=>checkSelection([{name:"face.png",size:100}]));assert.throws(()=>checkSelection([]));assert.throws(()=>checkSelection([{name:"flat.jpg",size:100}]));assert.throws(()=>checkSelection([{name:"face.png",size:LIMITS.file+1}]));assert.throws(()=>checkSelection(Array(4).fill({name:"x.png",size:LIMITS.file})));});
 test("reject huge PNG before decode",()=>{const a=new Uint8Array(33);a.set([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);const d=new DataView(a.buffer);d.setUint32(16,1024);d.setUint32(20,1024);assert.deepEqual(pngSize(a),[1024,1024]);d.setUint32(16,99999);assert.throws(()=>pngSize(a));assert.throws(()=>pngSize(new Uint8Array(2)));});
 test("decoded aggregate cap",()=>{assert.equal(checkPixels(0,1024,1024),1048576);assert.throws(()=>checkPixels(LIMITS.pixels,1,1));assert.throws(()=>checkPixels(0,0,1));});
@@ -36,4 +36,17 @@ test("one editor/runtime envelope preserves texture and part caps",()=>{
  assert.throws(()=>validateModelEnvelope({...model,textures:[texture,texture]},true));
  assert.throws(()=>validateModelEnvelope({...model,textures:[]},true));
  assert.throws(()=>validateModelEnvelope({...model,textures:[{source:"https://example.invalid/image.png"}]},true));
+});
+
+test("split high resource profile admits more pages and pixels without weakening legacy limits",()=>{
+ const make=(n,w,h)=>{const textures=Array.from({length:n},(_,i)=>({sha256:i.toString(16).padStart(64,"0"),bytes:100,width:w,height:h}));return {format:"sbr-texture-model/1",textures,model:{canvas:{width:4096,height:4096},parts:[{}],parameters:[],textures:textures.map(t=>({source:"sbr-texture:"+t.sha256}))}};};
+ const parse=x=>x;
+ assert.equal(splitTextureBudget(true).texturePages,16);assert.equal(splitTextureBudget(true).pixels,64_000_000);
+ assert.throws(()=>parseSplitDescriptor(make(9,4,4),parse));
+ assert.doesNotThrow(()=>parseSplitDescriptor(make(16,4,4),parse,true));
+ assert.throws(()=>parseSplitDescriptor(make(17,4,4),parse,true));
+ assert.throws(()=>parseSplitDescriptor(make(3,4096,4096),parse));
+ assert.doesNotThrow(()=>parseSplitDescriptor(make(3,4096,4096),parse,true));
+ assert.throws(()=>parseSplitDescriptor(make(4,4096,4096),parse,true));
+ assert.equal(LIMITS.pixels,32_000_000);assert.equal(LIMITS.texturePages,8);
 });

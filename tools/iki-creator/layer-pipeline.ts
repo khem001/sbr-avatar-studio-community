@@ -1,7 +1,7 @@
 import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LocalTextureAsset,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
-import {LIMITS,pngSize} from "./limits.mjs";
+import {LIMITS,pngSize,splitTextureBudget} from "./limits.mjs";
 const options:ImageBitmapOptions={premultiplyAlpha:"none",imageOrientation:"none"};
 type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number};
 export type SbrLayerMeasurement=LayerSetMeasurement&{extras:ExtraLayer[]};
@@ -26,7 +26,8 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
 export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasurement,status:(s:string)=>void,blobBacked=false){
  const layers=[...measurement.layers,...measurement.extras];
  const {sources,owners}=atlasPlan(layers,(role:string)=>role.startsWith("extra_")?[role]:partIdsOfRole(role));
- const {pages,pixels}=planPages(sources,packAtlas,ATLAS_PADDING,LIMITS.atlas,LIMITS.pixels);
+ const budget=splitTextureBudget(blobBacked&&new URLSearchParams(location.search).get("ramTier")==="high");
+ const {pages,pixels}=planPages(sources,packAtlas,ATLAS_PADDING,LIMITS.atlas,budget.pixels,budget.texturePages);
  const byRole=new Map(layers.map(l=>[l.role,l])),byFile=new Map(files.map(f=>[f.name,f]));
  const output:{textures:{source:string}[];partTextureAssignments:{partId:string;uv:ReturnType<typeof uvRectFor>}[]}[]=[];
  const assets:LocalTextureAsset[]=[];

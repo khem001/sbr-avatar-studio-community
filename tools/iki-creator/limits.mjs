@@ -1,4 +1,7 @@
 export const LIMITS=Object.freeze({layers:256,parts:320,parameters:256,texturePages:8,side:4096,pixels:32_000_000,file:24*1024*1024,total:64*1024*1024,model:32*1024*1024,atlas:4096});
+// Storage maximum is independent of device admission and legacy interchange.
+export const SPLIT_LIMITS=Object.freeze({texturePages:16,pixels:64_000_000});
+export function splitTextureBudget(high=false){return high?SPLIT_LIMITS:LIMITS;}
 // Input work is separate from the decoded GPU texture envelope.
 export function inputBudget(high=false){return Object.freeze(high?{side:4096,pixels:256_000_000}:{side:2048,pixels:32_000_000});}
 export function checkSelection(files){if(!files.length||files.length>LIMITS.layers)throw Error("Select 1–"+LIMITS.layers+" named PNG layers");let total=0;for(const f of files){if(!/\.png$/i.test(f.name)||f.size<=0||f.size>LIMITS.file)throw Error("Invalid PNG file: "+f.name);total+=f.size;}if(total>LIMITS.total)throw Error("Input size budget exceeded");}
@@ -33,11 +36,11 @@ export async function readBoundedUtf8(response,cap=LIMITS.model){
  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 /** Shared policy after upstream format validation. No image decoding here. */
-export function validateGeometryEnvelope(model,native=false){
+export function validateGeometryEnvelope(model,native=false,budget=LIMITS){
  const textures=model.textures??[];
  if(model.canvas.width>LIMITS.side||model.canvas.height>LIMITS.side||
     model.parameters.length>LIMITS.parameters||!model.parts.length||
-    model.parts.length>LIMITS.parts||textures.length>LIMITS.texturePages||
+    model.parts.length>LIMITS.parts||textures.length>budget.texturePages||
     (native&&!textures.length))throw Error("Model complexity exceeds SBR limits");
 }
 export function validateModelEnvelope(model,native=false){
@@ -57,9 +60,10 @@ export function validateModelEnvelope(model,native=false){
 }
 
 /** Shared split descriptor and verified local PNG retrieval. */
-export function parseSplitDescriptor(parsed,parseModel){
+export function parseSplitDescriptor(parsed,parseModel,high=false){
+ const budget=splitTextureBudget(high);
  if(parsed?.format!=="sbr-texture-model/1"||Object.keys(parsed).sort().join(",")!=="format,model,textures"||!Array.isArray(parsed.textures))throw Error("Split descriptor envelope");
- const model=parseModel(parsed.model);validateGeometryEnvelope(model,true);
+ const model=parseModel(parsed.model);validateGeometryEnvelope(model,true,budget);
  const entries=parsed.textures;
  if(entries.length!==model.textures?.length)throw Error("Split texture count");
  let pixels=0,bytes=0;const seen=new Set();
@@ -68,7 +72,7 @@ export function parseSplitDescriptor(parsed,parseModel){
     !Number.isSafeInteger(e.bytes)||e.bytes<45||e.bytes>68*1024*1024||
     !Number.isSafeInteger(e.width)||!Number.isSafeInteger(e.height)||e.width<1||e.height<1||e.width>LIMITS.atlas||e.height>LIMITS.atlas||
     seen.has(e.sha256)||model.textures[index].source!=="sbr-texture:"+e.sha256||
-    (pixels+=e.width*e.height)>LIMITS.pixels||(bytes+=e.bytes)>256*1024*1024)throw Error("Split texture budget or identity");
+    (pixels+=e.width*e.height)>budget.pixels||(bytes+=e.bytes)>256*1024*1024)throw Error("Split texture budget or identity");
   seen.add(e.sha256);
  }
  return {model,entries};

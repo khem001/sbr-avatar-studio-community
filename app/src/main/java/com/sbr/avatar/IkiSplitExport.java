@@ -15,9 +15,9 @@ final class IkiSplitExport {
  private static final int CHUNK=24576;
  private static final Handler MAIN=new Handler(Looper.getMainLooper());
  private final WebView web;
- private final BooleanSupplier permitted;
+ private final BooleanSupplier permitted;private final boolean high;
  private final long deadline=SystemClock.elapsedRealtime()+20*60_000L;
- private IkiSplitExport(WebView web,BooleanSupplier permit){this.web=web;permitted=permit;}
+ private IkiSplitExport(WebView web,BooleanSupplier permit,boolean high){this.web=web;permitted=permit;this.high=high;}
  private boolean allowed(){return permitted.getAsBoolean()&&SystemClock.elapsedRealtime()<deadline&&!Thread.currentThread().isInterrupted();}
  private void check()throws IOException{if(!allowed())throw new InterruptedIOException("Split export cancelled or timed out");}
  private Object eval(String script)throws Exception{
@@ -79,6 +79,7 @@ final class IkiSplitExport {
     if(!hashes.add(p.hash)||(total+=p.bytes)>IkiSplitArchive.MAX_ARCHIVE||(pixels+=(long)p.width*p.height)>IkiSplitArchive.MAX_PIXELS)throw new IOException("Split budget");
     pages.add(p);
    }
+   IkiSplitArchive.requireDeviceBudget(pages.size(),pixels,high);
    LibraryStorage.require(parent,2*total+1024*1024);
    stage=Files.createTempDirectory(parent.toPath(),"iki-split-stage-").toFile();
    File descriptor=new File(stage,"model.json");pull(descriptor,token,-1,descriptorBytes);
@@ -103,8 +104,8 @@ final class IkiSplitExport {
    if(!success)dest.delete();
   }
  }
- static Result receive(WebView web,File dest,BooleanSupplier permit)throws Exception{
+ static Result receive(WebView web,File dest,BooleanSupplier permit,boolean high)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Split worker required");
-  return new IkiSplitExport(web,permit).run(dest);
+  return new IkiSplitExport(web,permit,high).run(dest);
  }
 }

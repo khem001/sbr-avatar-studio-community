@@ -13,8 +13,8 @@ import java.util.zip.*;
  * the editor or runtime. No path extraction, network access or Base64 expansion. */
 final class IkiSplitArchive {
  static final String DESCRIPTOR="model.json";
- static final int MAX_DESCRIPTOR=32*1024*1024, MAX_PAGE=68*1024*1024, MAX_PAGES=8;
- static final long MAX_ARCHIVE=256L*1024*1024, MAX_PIXELS=32_000_000L;
+ static final int MAX_DESCRIPTOR=32*1024*1024, MAX_PAGE=68*1024*1024, MAX_PAGES=16;
+ static final long MAX_ARCHIVE=256L*1024*1024, MAX_PIXELS=64_000_000L;
  static final class Page {
   final String hash;final long bytes;final int width,height;
   Page(String hash,long bytes,int width,int height)throws IOException{
@@ -24,6 +24,9 @@ final class IkiSplitArchive {
   String path(){return "textures/"+hash+".png";}
  }
  interface Source {InputStream open(Page page)throws IOException;}
+ static void requireDeviceBudget(int count,long pixels,boolean high)throws IOException{
+  if(count<1||count>(high?MAX_PAGES:8)||pixels<1||pixels>(high?MAX_PIXELS:32_000_000L))throw new IOException("Texture budget exceeds current device profile");
+ }
  private static void check(BooleanSupplier stop)throws IOException{
   if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Split archive cancelled");
  }

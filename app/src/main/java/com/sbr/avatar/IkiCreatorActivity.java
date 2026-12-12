@@ -15,8 +15,8 @@ public final class IkiCreatorActivity extends Activity {
  private static final int PICK=301,PSD=303;
  private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
  private boolean saving;private volatile boolean closed;private volatile IkiSplitModel openArchive;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
- private boolean highResources(){
-  android.app.ActivityManager manager=getSystemService(android.app.ActivityManager.class);
+ static boolean highResources(Context context){
+  android.app.ActivityManager manager=context.getSystemService(android.app.ActivityManager.class);
   if(manager==null)return false;
   android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(mem);
   return !mem.lowMemory&&mem.totalMem>=8L*1024*1024*1024&&mem.availMem>=3L*1024*1024*1024&&manager.getMemoryClass()>=256;
@@ -34,7 +34,7 @@ public final class IkiCreatorActivity extends Activity {
  @Override public void onCreate(Bundle state){super.onCreate(state);
   if(!BuildConfig.IKI_CREATOR_ENABLED||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){if(getIntent().getBooleanExtra("local_iki_handoff",false))new File(getCacheDir(),"iki-aligned-handoff.json").delete();finish();return;}
   try(InputStream asset=getAssets().open("iki/index.html")){}catch(IOException e){finish();return;}
-  if(highResources())home=HOME+"&ramTier=high";
+  if(highResources(this))home=HOME+"&ramTier=high";
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
   LinearLayout tools=new LinearLayout(this);root.addView(tools);
   button(tools,"กลับ",this::finish);save=button(tools,"บันทึก",this::confirmSave);psdButton=button(tools,"นำเข้า PSD",this::pickPsd);
@@ -53,7 +53,7 @@ public final class IkiCreatorActivity extends Activity {
     try{
      if(p.equals("/iki/local-model")&&!r.isForMainFrame()){String id=openModel,hash=openHash;if(id==null||hash==null)return blocked();File f=ModelLibrary.ikiFile(IkiCreatorActivity.this,id);if(!hash.equals(MeshRevision.hashIkiFile(f)))return blocked();InputStream stream;
       if(IkiSplitModel.isArchive(f)){IkiSplitModel candidate=IkiSplitModel.open(f,()->closed);boolean adopted=false;
-       try{if(!hash.equals(MeshRevision.hashIkiFile(f)))return blocked();synchronized(IkiCreatorActivity.this){if(closed)return blocked();if(openArchive!=null)openArchive.close();openArchive=candidate;stream=candidate.descriptor();adopted=true;}}
+       try{candidate.requireDeviceBudget(home.contains("ramTier=high")&&highResources(IkiCreatorActivity.this));if(!hash.equals(MeshRevision.hashIkiFile(f)))return blocked();synchronized(IkiCreatorActivity.this){if(closed)return blocked();if(openArchive!=null)openArchive.close();openArchive=candidate;stream=candidate.descriptor();adopted=true;}}
        finally{if(!adopted)candidate.close();}}
       else stream=new FileInputStream(f);
       openModel=null;return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),stream);}
@@ -87,7 +87,7 @@ public final class IkiCreatorActivity extends Activity {
   new Thread(()->{File dest=null;String failure=null,id=null,newHash=null;IkiSplitExport.Result snapshot=null;
    try{
     File dir=directory();dest=new File(dir,"iki-save-"+UUID.randomUUID()+".tmp");
-    snapshot=IkiSplitExport.receive(source,dest,()->!closed&&!cancelled);
+    snapshot=IkiSplitExport.receive(source,dest,()->!closed&&!cancelled,home.contains("ramTier=high")&&highResources(this));
     String sourceHash=null;
     if(snapshot.source!=null){synchronized(consumedBundles){File bundle=consumedBundles.get(snapshot.source);if(bundle==null)throw new IOException("Source bundle lost");sourceHash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),bundle);}}
     else if(snapshot.parent&&parent!=null)sourceHash=ModelLibrary.ikiSourceHash(this,parent);
@@ -132,7 +132,7 @@ public final class IkiCreatorActivity extends Activity {
     boolean ready=psdMemoryReady();
     nextCheck[0]=android.os.SystemClock.elapsedRealtime()+500;
     return !ready;
-   },home.contains("ramTier=high")&&highResources());
+   },home.contains("ramTier=high")&&highResources(this));
   }catch(Exception|OutOfMemoryError e){error=e.getMessage()==null?"PSD ไม่รองรับหรือหน่วยความจำไม่พอ":e.getMessage();}
   final File file=tmp;final String failure=error;runOnUiThread(()->{
    if(closed||failure!=null){if(file!=null)file.delete();if(!closed){status.setText(failure);setSaving(false);}return;}
