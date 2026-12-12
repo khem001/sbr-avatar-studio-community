@@ -1,6 +1,6 @@
 import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION, SHUT_BY } from "@ikijs/editor";
 import { checkFolds, foldPoses, type FoldPose } from "@ikijs/engine";
-import type { IkiModel } from "@ikijs/format";
+import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
@@ -49,6 +49,26 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   return {poses:poses.length,issues:[...failures.values()]};
 }
 
+// Explicit dangling-piece roles only: an ear, hat, pin or fitted garment is
+// not automatically a flexible object. Keep the original attachment and rest
+// art. Reuse Iki's spring and 1D mesh keyforms, not a second physics engine.
+function addSupplementalSway(model:IkiModel,part:IkiPart){
+  const kind=/^extra_(head|ear|body)_(earring|earrings|earwear|ribbon|hair_ribbon|hair_tassel|tassel|scarf|necktie|tie)(?:_[LR])?$/.exec(part.id);
+  if(!kind||!part.mesh)return;
+  // Direct nonlinear warp children need room and pose-specific proof before
+  // adding a new motion; keep those attached to the original body warp.
+  if(model.deformers?.some(d=>d.id===part.deformer&&d.kind==="warp"))return;
+  if(model.parameters.length>=LIMITS.parameters)throw Error("Supplemental motion parameter budget");
+  const parameter="SbrSway_"+part.id;
+  const extent=Math.min(.08,part.height*.07/part.width);
+  const mesh=part.mesh;
+  part.warps=[{parameter,keyforms:[-1,0,1].map(value=>({value,offsets:mesh.vertices.map((v,i)=>i%2===0?value*extent*Math.pow(.5-mesh.vertices[i+1],2):0)}))}];
+  model.parameters.push({id:parameter,name:"Sway "+part.id,min:-1,max:1,default:0});
+  const body=kind[1]==="body",driver=body?P.BodyAngleZ:P.AngleZ;
+  if(!model.parameters.some(p=>p.id===driver))throw Error("Supplemental sway driver missing");
+  (model.physics??=[]).push({id:"sbrSpring_"+part.id,input:{parameter:driver,weight:1,mode:"lag"},output:{parameter,scale:.75},mass:1,stiffness:body?32:60,damping:body?5:7});
+}
+
 export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false) {
   await preflightNativePng(files);
   const [w,h]=pngSize(await files[0].slice(0,33).arrayBuffer());
@@ -87,8 +107,8 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     if(b&&!intersects(b,expanded))throw Error("Source alignment: "+role+" is outside face");
   }
   const model=generateIkiFromLayerSet(measured.layers,{width:w,height:h},measured.turnOptions);
-  // Keep supplemental art as independent mesh/texture parts. The existing
-  // Iki head/body hierarchy drives them; do not invent semantic keyforms.
+  // Keep supplemental art as independent mesh/texture parts. Explicitly
+  // named dangling pieces may receive bounded secondary motion.
   const original=model.parts.slice().sort((a,b)=>a.order-b.order);
   const groups=new Map<string,typeof original>();
   for(const layer of measured.extras){
@@ -111,6 +131,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     }
     const part:typeof original[number]={id:layer.role,width:b.w,height:b.h,color:[1,1,1,1],transform:{x,y},order:0,deformer,
       mesh:createGridMesh(Math.max(1,Math.min(24,Math.ceil(b.w/24))),Math.max(1,Math.min(24,Math.ceil(b.h/24))) )};
+    addSupplementalSway(model,part);
     const group=groups.get(anchor)??[];group.push(part);groups.set(anchor,group);
   }
   model.parts=original.flatMap(p=>[...(groups.get("before:"+p.id)??[]),p,...(groups.get("after:"+p.id)??[])]);

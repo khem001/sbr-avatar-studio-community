@@ -49,7 +49,9 @@ try{
    ["brow_L",158,83,20,3,"#4b3750"],
    ["mouth",128,147,14,5,"#a65c66"],
    ["hair_front",128,42,65,23,"#4b3750"],
-   ["extra_head_pin",180,45,8,8,"#9933dd"]
+   ["extra_head_pin",180,45,8,8,"#9933dd"],
+   ["extra_head_ribbon",180,65,6,17,"#7733cc"],
+   ["extra_ear_earring_R",60,127,4,13,"#ddbb33"]
   ]){
    const c=document.createElement("canvas");c.width=c.height=256;
    const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
@@ -68,6 +70,26 @@ try{
  const decode=chunks=>JSON.parse(Buffer.concat(chunks.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
  const model=decode(await readExport());
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
+ // Real generated output: two independent springs, neutral root, distinct
+ // editable keyforms, original parent and no automatic motion for a pin.
+ for(const id of ["extra_head_ribbon","extra_ear_earring_R"]){
+  const p=model.parts.find(p=>p.id===id),parameter="SbrSway_"+id;
+  assert.equal(p.deformer,"headDeformer");
+  assert.deepEqual(model.parameters.find(p=>p.id===parameter),{id:parameter,name:"Sway "+id,min:-1,max:1,default:0});
+  const spring=model.physics.find(r=>r.output.parameter===parameter);
+  assert.equal(spring.input.parameter,"ParamAngleZ");assert.equal(spring.input.mode,"lag");
+  assert.equal(p.warps.length,1);assert.equal(p.warps[0].parameter,parameter);
+  const [minus,rest,plus]=p.warps[0].keyforms;
+  assert.deepEqual([minus.value,rest.value,plus.value],[-1,0,1]);
+  for(let i=0;i<p.mesh.vertices.length;i+=2){
+   assert.equal(rest.offsets[i],0);assert.equal(rest.offsets[i+1],0);
+   assert.equal(plus.offsets[i+1],0);assert.equal(minus.offsets[i+1],0);
+   assert.ok(Math.abs(plus.offsets[i]+minus.offsets[i])<1e-12);
+   if(p.mesh.vertices[i+1]===.5)assert.equal(plus.offsets[i],0);
+  }
+  assert.ok(plus.offsets.some(v=>v>0));
+ }
+ assert.equal(model.parts.find(p=>p.id==="extra_head_pin").warps,undefined);
  // Prove that a malformed prepared AI layer result cannot replace the
  // current document. Use the actual native import route, not a mock rig.
  const originalState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
