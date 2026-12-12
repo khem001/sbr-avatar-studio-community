@@ -21,10 +21,15 @@ HAIR={"headwear","earwear","earwear-l","earwear-r"}
 def role(name):
     n=name.lower().strip().replace("_","-")
     if n in DIRECT:return DIRECT[n]
-    if n in BODY:return "body"
-    if n in FACE:return "face"
-    if n in HAIR:return "hair_front"
-    if n=="eyewear":raise ValueError("Glasses/eyewear need custom rigging; cannot safely flatten over eyes")
+    canonical=n.replace("-","_")
+    canonical=re.sub(r"_([lr])$",lambda m:"_"+m[1].upper(),canonical)
+    if re.fullmatch(r"extra_(body|ear|head|face)_[a-z0-9_]{1,48}(?:_[LR])?",canonical):return canonical
+    if canonical in {"face","nose","mouth","mouth_open","mouth_inner","mouth_tongue","mouth_teeth","lip_lower","lip_upper","body","hair_back","hair_front","hair_side_L","hair_side_R","arm_L","arm_R","forearm_pose_L","forearm_pose_R","eye_L","eye_R","iris_L","iris_R","pupil_L","pupil_R","highlight_L","highlight_R","lash_L","lash_R","lash_lower_L","lash_lower_R","brow_L","brow_R","blush_L","blush_R"}:return canonical
+    if n=="skin":return "body"
+    if n in BODY:return "extra_body_"+canonical
+    if n=="beard":return "extra_face_beard"
+    if n in FACE:return "extra_ear_"+canonical
+    if n in HAIR or n=="eyewear":return "extra_head_"+canonical
     m=re.fullmatch(r"(eyewhite|irides|eyelash|eyebrow)-([lr])",n)
     if m:return SIDES[m[1]]+"_"+m[2].upper()
     if n in SIDES or n=="eyes":raise ValueError("Unsplit eye layer: "+name)
@@ -39,7 +44,8 @@ def prepare_layers(psd_path):
     if not layers or len(layers)>32 or len(layers)*w*h>MAX_PIXELS:raise ValueError("PSD pixel budget exceeded")
     grouped={}
     warnings=[]
-    # psd-tools iterates bottom-to-top. Preserve ordering inside each grouped role.
+    # psd-tools iterates bottom-to-top. Retain separate supplemental roles.
+    has_body=any(role(l.name)=="body" for l in layers if l.name.lower().strip() not in {"background","bg"})
     for layer in layers:
         if not layer.visible:raise ValueError("Hidden layer requires manual preparation: "+layer.name)
         if layer.is_group():raise ValueError("Unexpected PSD group")
@@ -47,18 +53,20 @@ def prepare_layers(psd_path):
         if name.lower().strip() in {"background","bg"}:
             warnings.append("Background excluded from avatar.");continue
         r=role(name)
+        if r=="extra_body_neck" and not has_body:
+            r="body";has_body=True;warnings.append("Neck used as body anchor")
         image=layer.composite(viewport=layer.bbox) if layer.has_mask() else layer.topil()
         if image is None:raise ValueError("Missing PSD pixels: "+name)
         image=image.convert("RGBA")
         if image.size!=(layer.width,layer.height):raise ValueError("Mask canvas mismatch: "+name)
         if image.width*image.height>MAX_PIXELS or layer.opacity!=255:raise ValueError("Unsupported layer size/opacity")
         if not (0<=layer.left<layer.right<=w and 0<=layer.top<layer.bottom<=h):raise ValueError("Layer extends outside canvas: "+name)
-        if image.getchannel("A").getbbox() is None:continue
-        if r not in grouped:grouped[r]=Image.new("RGBA",(w,h))
+        if image.getchannel("A").getbbox() is None:raise ValueError("Empty source layer: "+name)
+        if r in grouped:raise ValueError("Duplicate semantic role; name each piece explicitly: "+name)
+        grouped[r]=Image.new("RGBA",(w,h))
         canvas=grouped[r]
         canvas.alpha_composite(image,(layer.left,layer.top))
-        if name.lower().strip() in BODY|FACE|HAIR and name.lower().strip()!=r:
-            warnings.append(name+" grouped into "+r+" (not independently rigged)")
+        if r.startswith("extra_"):warnings.append(name+" retained as independent attached mesh")
     missing={"face","eye_L","eye_R","mouth"}-grouped.keys()
     if missing:raise ValueError("Missing required roles: "+", ".join(sorted(missing)))
     # Verify actual screen-side geometry, not suffix guesses.
@@ -72,7 +80,7 @@ def prepare_layers(psd_path):
         b64=base64.b64encode(payload).decode("ascii");encoded+=len(b64)
         if encoded>MAX_BUNDLE-65536:raise ValueError("Layer bundle exceeds Android/browser budget")
         result.append({"name":name+".png","png":b64})
-    return {"format":"sbrlayers/1","layers":result,"warnings":warnings+["Portrait starter rig: grouped clothing/accessories are not individually articulated."]}
+    return {"format":"sbrlayers/1","layers":result,"warnings":warnings+["Supplemental meshes follow head/body attachments; custom articulation requires editing."]}
 
 PROFILES={
     "balanced":("inference_psd.py",["--resolution","1280","--resolution_depth","768","--group_offload"],1800),

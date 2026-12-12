@@ -9,16 +9,18 @@ final class IkiPsdRoles {
   String n=raw.trim().toLowerCase(Locale.ROOT).replace(' ','_').replace('-','_');
   if(n.equals("background")||n.equals("bg"))return null;
   String canonical=n.replaceFirst("_l$","_L").replaceFirst("_r$","_R");
-  if(CANONICAL.contains(canonical))return canonical;
+  if(CANONICAL.contains(canonical)||canonical.matches("extra_(body|ear|head|face)_[A-Za-z0-9_]{1,50}"))return canonical;
   switch(n){
    case "hairf":case "front_hair":case "hairfront":return "hair_front";
    case "hairb":case "back_hair":case "hairback":return "hair_back";
    case "eyel":return "eye_L";case "eyer":return "eye_R";
    case "irisl":return "iris_L";case "irisr":return "iris_R";
    case "browl":return "brow_L";case "browr":return "brow_R";
-   case "skin":case "neck":case "topwear":case "bottomwear":case "legwear":case "footwear":case "neckwear":case "handwear":case "handwear_l":case "handwear_r":case "arm":case "arms":case "leg":case "legs":return "body";
-   case "ears":case "earl":case "earr":case "ears_l":case "ears_r":case "beard":return "face";
-   case "headwear":case "earwear":case "earwear_l":case "earwear_r":return "hair_front";
+   case "skin":return "body";
+   case "neck":case "topwear":case "bottomwear":case "legwear":case "footwear":case "neckwear":case "handwear":case "handwear_l":case "handwear_r":case "arm":case "arms":case "leg":case "legs":return "extra_body_"+canonical;
+   case "ears":case "earl":case "earr":case "ears_l":case "ears_r":return "extra_ear_"+canonical;
+   case "beard":return "extra_face_beard";
+   case "headwear":case "earwear":case "earwear_l":case "earwear_r":case "eyewear":return "extra_head_"+canonical;
   }
   if(n.matches("(eyewhite|eye_white|irides|eyelash|eyebrow)_[lr]")){
    String key=n.substring(0,n.length()-2),side=n.substring(n.length()-1).toUpperCase(Locale.ROOT);

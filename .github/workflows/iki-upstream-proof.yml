@@ -127,7 +127,8 @@ jobs:
                 ["eye_R",98,103,19,11,"#fff"],["eye_L",158,103,19,11,"#fff"],
                 ["iris_R",98,103,7,8,"#6446ab"],["iris_L",158,103,7,8,"#6446ab"],
                 ["brow_R",98,83,20,3,"#4b3750"],["brow_L",158,83,20,3,"#4b3750"],
-                ["mouth",128,147,14,5,"#a65c66"],["hair_front",128,42,65,23,"#4b3750"]
+                ["mouth",128,147,14,5,"#a65c66"],["hair_front",128,42,65,23,"#4b3750"],
+                ["extra_head_hat",128,25,25,8,"#be96e0"],["extra_ear_ear_L",194,110,10,16,"#edc9ac"],["extra_body_jacket",128,218,55,27,"#222233"]
               ]){
                 const c=document.createElement("canvas");c.width=c.height=256;
                 const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
@@ -169,6 +170,10 @@ jobs:
             assert.equal(rig.generator.tool,"SBR Iki Editor","Native path must use bounded shared pipeline");
             assert.deepEqual(desktopRig.parts,rig.parts,"Desktop and Android must use the same generated rig");
             assert.deepEqual(desktopRig.deformers,rig.deformers);
+            for(const id of ["extra_head_hat","extra_ear_ear_L","extra_body_jacket"]){const part=rig.parts.find(p=>p.id===id);assert.ok(part?.mesh&&part.texture&&part.deformer,id);}
+            assert.ok(rig.parts.find(p=>p.id==="extra_ear_ear_L").order<rig.parts.find(p=>p.id==="face").order);
+            assert.equal(rig.parts.find(p=>p.id==="extra_head_hat").deformer,"headDeformer");
+            assert.equal(rig.parts.find(p=>p.id==="extra_body_jacket").deformer,"bodyWarp");
             assert.ok(rig.parts.every(p=>!p.texture||p.texture.index===0));
             const local=await native.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
             assert.ok(local.ok&&local.ready);

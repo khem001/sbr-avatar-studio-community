@@ -1,4 +1,4 @@
-import { EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION, SHUT_BY } from "@ikijs/editor";
+import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION, SHUT_BY } from "@ikijs/editor";
 import { checkFolds, foldPoses, type FoldPose } from "@ikijs/engine";
 import type { IkiModel } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
@@ -62,6 +62,37 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
         eye.y+eye.h/2<face.y-face.h*.2 || eye.y+eye.h/2>face.y+face.h*1.2) throw Error("Eye outside face");
   }
   const model=generateIkiFromLayerSet(measured.layers,{width:w,height:h},measured.turnOptions);
+  // Keep supplemental art as independent mesh/texture parts. The existing
+  // Iki head/body hierarchy drives them; do not invent semantic keyforms.
+  const original=model.parts.slice().sort((a,b)=>a.order-b.order);
+  const groups=new Map<string,typeof original>();
+  for(const layer of measured.extras){
+    const b=layer.bbox,kind=layer.role.split("_")[1];
+    const x=b.x+b.w/2-w/2,y=h/2-b.y-b.h/2;
+    let deformer="headDeformer",anchor=kind==="ear"?"before:face":kind==="face"?"after:face":"top";
+    if(kind==="body"){
+      const body=model.deformers?.find(d=>d.id==="bodyWarp"&&d.kind==="warp");
+      if(!body||body.kind!=="warp")throw Error("Separate body layer requires a body/skin anchor: "+layer.fileName);
+      const {points,cols,rows}=body.grid;
+      const minX=points[0],maxX=points[cols*2],maxY=points[1],minY=points[rows*(cols+1)*2+1];
+      // If the crop lies outside the body grid, carry it rigidly at a valid
+      // pivot instead of extrapolating a deformation or flattening the art.
+      if(x-b.w/2>=minX&&x+b.w/2<=maxX&&y-b.h/2>=minY&&y+b.h/2<=maxY)deformer=body.id;
+      else{
+        deformer=layer.role+"_anchor";
+        (model.deformers??=[]).push({id:deformer,parent:body.id,pivot:{x:Math.max(minX,Math.min(maxX,x)),y:Math.max(minY,Math.min(maxY,y))}});
+      }
+      anchor="after:body";
+    }
+    const part:typeof original[number]={id:layer.role,width:b.w,height:b.h,color:[1,1,1,1],transform:{x,y},order:0,deformer,
+      mesh:createGridMesh(Math.max(1,Math.min(24,Math.ceil(b.w/24))),Math.max(1,Math.min(24,Math.ceil(b.h/24))) )};
+    const group=groups.get(anchor)??[];group.push(part);groups.set(anchor,group);
+  }
+  model.parts=original.flatMap(p=>[...(groups.get("before:"+p.id)??[]),p,...(groups.get("after:"+p.id)??[])]);
+  model.parts.push(...(groups.get("top")??[]));
+  if(model.parts.length!==original.length+measured.extras.length)throw Error("Supplemental draw order anchor missing");
+  if(model.parts.length>128)throw Error("Model part budget");
+  model.parts.forEach((p,i)=>p.order=i);
   model.generator={tool:"SBR Iki Editor",rigger:"@ikijs/editor@"+EDITOR_VERSION};
   const doc=new EditorDocument(model);
   const atlas=await createSharedAtlas(files,measured,status);

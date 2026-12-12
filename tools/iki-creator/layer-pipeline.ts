@@ -1,25 +1,33 @@
-import {createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LayerSetMeasurement} from "@ikijs/editor";
+import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
 import {LIMITS} from "./limits.mjs";
 const options:ImageBitmapOptions={premultiplyAlpha:"none",imageOrientation:"none"};
-export async function measureFiles(files:File[],w:number,h:number,status:(s:string)=>void):Promise<LayerSetMeasurement>{
+type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number};
+export type SbrLayerMeasurement=LayerSetMeasurement&{extras:ExtraLayer[]};
+export async function measureFiles(files:File[],w:number,h:number,status:(s:string)=>void):Promise<SbrLayerMeasurement>{
  const roles=parseLayerRoles(files.map(f=>f.name)),byName=new Map(roles.map(r=>[r.fileName,r.role]));
  const measurer=createLayerSetMeasurer({width:w,height:h});
+ const extras:ExtraLayer[]=[];
  for(const file of files){
   status("วัด Layer: "+file.name);
   const bitmap=await createImageBitmap(file,options);
   try{
    if(bitmap.width!==w||bitmap.height!==h)throw Error("Decoded canvas dimensions changed: "+file.name);
-   if(!measurer.add({fileName:file.name,role:byName.get(file.name)!,rgba:bitmapRgba(bitmap)}))throw Error("Empty layer: "+file.name);
+   const role=byName.get(file.name)!,rgba=bitmapRgba(bitmap);
+   if(role.startsWith("extra_")){
+    const bbox=detectAlphaBbox(rgba,w,h);if(!bbox)throw Error("Empty layer: "+file.name);
+    extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h});
+   }else if(!measurer.add({fileName:file.name,role,rgba}))throw Error("Empty layer: "+file.name);
   }finally{bitmap.close();}
  }
- return measurer.finish();
+ return {...measurer.finish(),extras};
 }
-export async function createSharedAtlas(files:File[],measurement:LayerSetMeasurement,status:(s:string)=>void){
- const {sources,owners}=atlasPlan(measurement.layers,partIdsOfRole);
+export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasurement,status:(s:string)=>void){
+ const layers=[...measurement.layers,...measurement.extras];
+ const {sources,owners}=atlasPlan(layers,(role:string)=>role.startsWith("extra_")?[role]:partIdsOfRole(role));
  const {pages,pixels}=planPages(sources,packAtlas,ATLAS_PADDING,LIMITS.atlas,LIMITS.pixels);
- const byRole=new Map(measurement.layers.map(l=>[l.role,l])),byFile=new Map(files.map(f=>[f.name,f]));
+ const byRole=new Map(layers.map(l=>[l.role,l])),byFile=new Map(files.map(f=>[f.name,f]));
  const output:{textures:{source:string}[];partTextureAssignments:{partId:string;uv:ReturnType<typeof uvRectFor>}[]}[]=[];
  let encoded=0;
  for(const [pageIndex,layout] of pages.entries()){

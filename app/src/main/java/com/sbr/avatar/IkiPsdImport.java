@@ -20,9 +20,12 @@ final class IkiPsdImport {
   PsdRigSource.Document doc=PsdRigSource.readSemantic(in,high);
   Map<String,List<PsdRigSource.Layer>> grouped=new LinkedHashMap<>();JSONArray warnings=new JSONArray();
   List<PsdRigSource.Layer> order=new ArrayList<>(doc.layers.values());Collections.reverse(order); // PSD records front-to-back.
+  boolean hasBody=false;for(PsdRigSource.Layer layer:order)if("body".equals(IkiPsdRoles.role(layer.name)))hasBody=true;
   for(PsdRigSource.Layer layer:order){
    String role=IkiPsdRoles.role(layer.name);
    if(role==null){warnings.put("Background excluded");continue;}
+   if(!hasBody&&role.equals("extra_body_neck")){role="body";hasBody=true;warnings.put("Neck used as body anchor");}
+   if(grouped.containsKey(role))throw new IOException("Duplicate semantic role; name each separate piece explicitly: "+layer.name);
    grouped.computeIfAbsent(role,k->new ArrayList<>()).add(layer);
    if(!role.equals(layer.name))warnings.put(layer.name+" mapped to "+role);
   }

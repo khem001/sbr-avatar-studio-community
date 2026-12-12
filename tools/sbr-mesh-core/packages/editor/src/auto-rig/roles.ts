@@ -303,7 +303,7 @@ export function parseLayerRoles(
   const out: { role: string; fileName: string }[] = [];
   for (const fileName of fileNames) {
     const role = roleOf(fileName);
-    if (!SPEC_BY_ROLE.has(role)) {
+    if (!SPEC_BY_ROLE.has(role) && !/^extra_(?:body|ear|head|face)_[a-z0-9_]{1,48}(?:_[LR])?$/.test(role)) {
       throw new Error(
         `auto-rig: "${fileName}" names no known role (expected one of ${ROLE_TABLE.map((r) => r.role).join(", ")})`,
       );

@@ -215,7 +215,7 @@ export function Inspector() {
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <span style={labelStyle}>Auto-rig from layers</span>
         <p style={{ margin: 0, fontSize: 11, color: "#9a9aa5" }}>
-          Named PNG layers: face, eye_L, eye_R, mouth, … {androidHost ? "· PSD: use the Android toolbar" : "or a single .psd"} (
+          Named PNG layers: face, eye_L, eye_R, mouth, … · extra_head_*, extra_ear_*, extra_face_*, extra_body_* {androidHost ? "· PSD: use the Android toolbar" : "or a single .psd"} (
           <a
             href="https://github.com/zeikar/iki#auto-rig-layers-you-already-have"
             target="_blank"
