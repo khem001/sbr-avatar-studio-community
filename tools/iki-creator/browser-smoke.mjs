@@ -146,7 +146,14 @@ try{
  const bounds=await page.evaluate(()=>window.sbrOverlayBounds());assert.ok(bounds.length===2&&bounds[0]>0&&bounds[1]>=.45&&bounds[1]<=1);
  await page.evaluate(()=>window.sbrSetTrackingHold(true));const held=await page.evaluate(()=>window.sbrIkiMotionState());await page.evaluate(()=>window.setPose(-30,0,0,0,0,0));await page.waitForTimeout(100);assert.deepEqual((await page.evaluate(()=>window.sbrIkiMotionState())).current,held.current);await page.evaluate(()=>{window.sbrSetTrackingHold(false);window.setPose(0,0,0,0,0,0);});
  const png=await page.locator("canvas").screenshot();assert.ok(png.length>1000,"Canvas screenshot is unexpectedly small");
- await page.evaluate(()=>{window.sbrSetPaused(true);window.sbrSetPaused(false);});
+ const count=await page.evaluate(()=>{window.sbrRenderCap=15;return {n:window.sbrFrames,t:performance.now()};});
+ await page.waitForFunction(n=>window.sbrFrames>n,count.n,{timeout:10000});await page.waitForTimeout(400);
+ const capped=await page.evaluate(()=>({n:window.sbrFrames,t:performance.now(),cap:window.sbrIkiMotionState().renderCap}));
+ assert.equal(capped.cap,15);assert.ok(capped.n-count.n<=Math.ceil((capped.t-count.t)*15/1000)+2,"Actual draw calls must respect runtime cap");
+ const pausedCount=await page.evaluate(()=>{window.sbrSetPaused(true);return window.sbrFrames;});
+ await page.waitForTimeout(150);assert.equal(await page.evaluate(()=>window.sbrFrames),pausedCount);
+ await page.evaluate(()=>{window.sbrRenderCap=60;window.sbrSetPaused(false);});
+ await page.waitForFunction(n=>window.sbrFrames>n,pausedCount,{timeout:10000});
  assert.deepEqual(errors,[]);
  console.log("Synthetic aligned layers -> actual Iki auto-rig -> native export -> WebGL2 runtime/pose passed");
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

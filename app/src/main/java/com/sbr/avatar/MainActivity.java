@@ -453,8 +453,8 @@ public class MainActivity extends Activity {
             
             if(!ModelLibrary.iki(model)){
                 selector(form,"ความละเอียด Renderer",key+"dpr",ModelDisplay.QUALITY,2,false);
-                selector(form,"เพดาน Render FPS",key+"fps",ModelDisplay.FPS_LABELS,1,false);
-            }else add(form,text("Iki ใช้ความละเอียดและจังหวะเรนเดอร์ของ Engine · ยังไม่รองรับเพดาน FPS/DPR แบบ SBR",12,MUTED,false),8);
+            }else add(form,text("Iki ใช้ความละเอียดตามจอของ Engine · ยังไม่รองรับการปรับ DPR",12,MUTED,false),8);
+            selector(form,"เพดาน Render FPS",key+"fps",ModelDisplay.FPS_LABELS,1,false);
             if(!ModelLibrary.pngt(model)&&!ModelLibrary.mesh(model)&&!ModelLibrary.largeMesh(model)&&!ModelLibrary.iki(model))toggle(form,"ขยับแขนจาก Tracking (SVG)",key+"arms",false);
         }
         add(form,text("ปรับค่ารายโมเดล · FPS คือเพดาน ไม่รับประกันความเร็วจริง · โมเดลครึ่งตัวจะไม่สร้างส่วนขาที่ไม่มีอยู่",13,MUTED,false),8);
@@ -471,7 +471,7 @@ public class MainActivity extends Activity {
         LinearLayout scene=card(content);add(scene,text("Game Capture + Avatar",17,INK,true),10);
         add(scene,text("โมเดล: "+ModelLibrary.label(selectedModel()),15,INK,false),8);
         action(scene,"เลือกตัวละคร",false,()->showTab(1));
-        add(scene,text("Output: H.264 · 30 FPS เป้าหมาย · MP4 · สูงสุด 5 นาที (AI เลือกได้สูงสุด 2 นาที)",14,MUTED,false),12);
+        add(scene,text("Output: H.264 · 30 FPS เป้าหมาย · MP4 · บันทึกต่อเนื่องตามพื้นที่และทรัพยากร",14,MUTED,false),12);
         LinearLayout video=advanced(scene,"คุณภาพและการจัดฉาก");
         selector(video,"สัดส่วนภาพ","streamAspect",new String[]{"อัตโนมัติตามจอ (แนะนำ)","16:9 · รักษาสัดส่วนภาพเกม"},0,false);
         selector(video,"คุณภาพ Output","streamQuality",new String[]{"720p · 4.5 Mbps · ประหยัด","960p · 6.5 Mbps · สมดุล","1080p · 10 Mbps · คมชัด"},0,false);
