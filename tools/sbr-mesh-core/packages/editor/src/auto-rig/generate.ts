@@ -1,0 +1,1220 @@
+/**
+ * `generateIkiFromLayerSet`: role layers in, a rigged `.iki` out.
+ *
+ * The rig's shape is a 2D head rig's usual one (`profile.ts`): a body warp
+ * (`body.ts`) that breathes, follows the head's turn and tilt a little and
+ * turns on BodyAngleX/Y/Z, its legs planted; a head deformer hung from it
+ * that rolls about the chin and breathes; each arm hung from it too, as an
+ * upper arm, a forearm and an elbow cap turning about the shoulder and the
+ * elbow (`arms.ts`), and with a drawn pose forearm a switch that swaps it in
+ * for the hanging one (`forearm-pose.ts`); one small warp grid per feature
+ * (each eye, each brow, the nose, the mouth), translating and foreshortening
+ * it by its own lead over the plate; and the plate, the hair and the blush
+ * moved by per-vertex keyforms of their own — the plate as up to four
+ * islands of one drawing: a head that slides, a neck that stays on the torso
+ * and two ears that lag. Blink, gaze, brows, mouth, breath and
+ * hair sway are part warps and bindings under those. The model also declares
+ * the default expressions, motions and loops, and with a pose forearm the
+ * Wave (`../animations.ts`). The mouth has two paths,
+ * chosen by the layers: `mouth` alone stretches, with `mouth_open` it
+ * crossfades; the lip set folds open like the eyelid (`mouth.ts`), its
+ * optional `mouth_tongue` and `mouth_teeth` clipped to its interior.
+ */
+
+import {
+  IKI_FORMAT_VERSION,
+  StandardParameter as P,
+  parseIkiModel,
+  type IkiBinding,
+  type IkiDeformer,
+  type IkiMesh,
+  type IkiModel,
+  type IkiParameter,
+  type IkiPart,
+  type IkiPhysics,
+  type IkiWarp,
+  type IkiWarpDeformer,
+} from "@ikijs/format";
+import { defaultAnimations } from "../animations";
+import {
+  ARM_RANGE,
+  ELBOW_RANGE,
+  armDeformers,
+  armGeometry,
+  armParts,
+  type ArmGeometry,
+  type ArmRole,
+} from "./arms";
+import {
+  POSE_ANGLE_RANGE,
+  POSE_OF_ARM,
+  POSE_PARAMS,
+  forearmPoseDeformer,
+  forearmPosePart,
+  type ForearmPoseRole,
+} from "./forearm-pose";
+import {
+  BODY_WARP_ID,
+  buildBodyWarp,
+  headOwnBreath,
+  headOwnRoll,
+} from "./body";
+import { checkHeadEdges, checkLayers, checkStrandEdges } from "./checks";
+import { renderedLander, sideIrises, solveContext } from "./context";
+import { buildHeadFrame, type HeadFrame } from "./head";
+import { buildFaceMesh, type Region } from "./face-mesh";
+import { applyPatches } from "./patches";
+import { applyBakes, parseBakes } from "./bakes";
+import {
+  buildCustomParts,
+  checkCustomParts,
+  writeOcclusion,
+} from "./custom-parts";
+import {
+  bh,
+  boxOfLayer,
+  bw,
+  cellsFor,
+  cx,
+  cy,
+  columnMesh,
+  gridMesh,
+  roundTo,
+  unionBoxes,
+  type Box,
+  type Cells,
+} from "./layout";
+import {
+  clipMaskOf,
+  isLipInsideRole,
+  isLipRole,
+  partIdsOfRole,
+  roleOfPart,
+  roleSpec,
+  ROLE_TABLE,
+  type Family,
+  type RoleSpec,
+} from "./roles";
+import {
+  buildMouthRig,
+  checkClosedMouth,
+  isLipSet,
+  mouthFoldWarp,
+  mouthMesh,
+  teethLift,
+  type MouthRig,
+} from "./mouth";
+import { bake, lattice, X_STOPS, Y_STOPS, type Lattice } from "./grid";
+import {
+  chinSlide,
+  earField,
+  FACE_CELL_PX,
+  faceCellPx,
+  familyField,
+  hairFrontBends,
+  neckField,
+  SIDE_ROOT_BLEND,
+  sideRootBlend,
+  type Field,
+  type HairFrontGrid,
+  type TurnModel,
+} from "./fields";
+import {
+  buildTurn,
+  checkedKeys,
+  fitTurn,
+  resolveTurnTargets,
+  TURN_TARGET_KEYS,
+  turnReport,
+  type ResolvedTargets,
+  type TurnFit,
+} from "./solve";
+import {
+  blinkFold,
+  closedLash,
+  browBindings,
+  browReach,
+  gazeBindings,
+  gazeReach,
+  hairHangWeight,
+  hairSway,
+  lashFold,
+  lashShape,
+  localWarp,
+  lockHangWeight,
+  lockSway,
+  motionReach,
+  shutLashFades,
+  smileBend,
+  smileLashFold,
+  mouthForm,
+  mouthOpenGrow,
+  mouthWiden,
+  SWAY_RANGE,
+  tiltHang,
+  type LashShape,
+  type Reach,
+} from "./drivers";
+import {
+  RigPlanError,
+  resolveRigPlan,
+  rigPlanReport,
+  styleRemovedMessage,
+  type ResolvedRigPlan,
+} from "./rig-plan";
+import {
+  type BakeReport,
+  type GenerateOptions,
+  type LayerInput,
+} from "./types";
+
+/** Mesh cells per role. The plate's head island carries the chin's lead and
+ *  the jaw's narrowing; the hair only sways and hangs. */
+const MESH_CELLS: Record<string, Cells> = {
+  face: { px: FACE_CELL_PX, min: 4, max: 24 },
+  // The front hair eases from riding the face to holding the outline.
+  hair_front: { px: 32, min: 3, max: 24 },
+  // A side lock's rows come from `sideLockGrid`: even ones, plus the root
+  // band's (`sideRootBlend`), which a long lock's coarse cells would straddle.
+  hair_side_L: { px: 20, min: 3, max: 24 },
+  hair_side_R: { px: 20, min: 3, max: 24 },
+  hair_back: { px: 56, min: 3, max: 18 },
+};
+const NECK_CELLS: Cells = { px: 20, min: 3, max: 12 };
+const FEATURE_MESH_CELLS: Cells = { px: 14, min: 2, max: 12 };
+
+type GridFamily = "eye_L" | "eye_R" | "brow_L" | "brow_R" | "nose" | "mouth";
+
+/** Grid cells per feature: each only translates, foreshortens and tilts, so a
+ *  few cells carry it; they mostly hold the room its own motions need. */
+const GRID_CELLS: Record<GridFamily, Cells> = {
+  eye_L: { px: 24, min: 2, max: 8 },
+  eye_R: { px: 24, min: 2, max: 8 },
+  brow_L: { px: 32, min: 2, max: 6 },
+  brow_R: { px: 32, min: 2, max: 6 },
+  nose: { px: 16, min: 2, max: 8 },
+  mouth: { px: 16, min: 2, max: 8 },
+};
+const WARP_ID: Record<GridFamily, string> = {
+  eye_L: "eyeWarp_L",
+  eye_R: "eyeWarp_R",
+  brow_L: "browWarp_L",
+  brow_R: "browWarp_R",
+  nose: "noseWarp",
+  mouth: "mouthWarp",
+};
+const isGridFamily = (f: Family): f is GridFamily => f in WARP_ID;
+/** An arm's spec: the `arm` family, whose roles `arms.ts` rigs. */
+const isArm = (spec: RoleSpec): spec is RoleSpec & { role: ArmRole } =>
+  spec.family === "arm";
+/** A pose forearm's spec: the `forearm_pose` family, whose roles
+ *  `forearm-pose.ts` rigs. */
+const isPose = (spec: RoleSpec): spec is RoleSpec & { role: ForearmPoseRole } =>
+  spec.family === "forearm_pose";
+const GRID_PAD = 6;
+
+type Grids = Map<Family, { lattice: Lattice; keyforms: number[][] }>;
+
+export function generateIkiFromLayerSet(
+  layers: LayerInput[],
+  canvas: { width: number; height: number },
+  options: GenerateOptions = {},
+): IkiModel {
+  checkLayers(layers, canvas);
+  const byRole = new Map(layers.map((l) => [l.role, l]));
+  const has = (role: string) => byRole.has(role);
+  const box = (role: string) => boxOfLayer(byRole.get(role)!);
+  const hasNose = has("nose");
+  const plateHalf = byRole.get("face")!.cropW / 2;
+
+  checkHeadEdges(options.headEdges, byRole);
+  const physics = has("hair_front") ? hairPhysics(has("hair_back")) : undefined;
+  const parameters = declareParameters(new Set(byRole.keys()));
+  // An empty list runs nothing; a non-array still reaches the check.
+  const entries =
+    options.customParts !== undefined &&
+    !(Array.isArray(options.customParts) && options.customParts.length === 0)
+      ? checkCustomParts(
+          options.customParts,
+          byRole,
+          canvas,
+          parameters,
+          new Set((physics ?? []).map((r) => r.output.parameter)),
+        )
+      : [];
+  // Parsed here so a bad input fails before any rigging, as `customParts` does.
+  const bakes =
+    options.bakes === undefined
+      ? undefined
+      : parseBakes(options.bakes, entries, parameters);
+  checkStrandEdges(
+    options.strandEdges,
+    sideIrises(byRole),
+    has("hair_front") ? box("hair_front") : undefined,
+  );
+  // Checked before any rigging, as `customParts` is.
+  const closedMouth =
+    options.closedMouth === undefined
+      ? undefined
+      : checkClosedMouth(options.closedMouth, byRole, canvas);
+  if (options.style !== undefined) {
+    throw new RigPlanError(styleRemovedMessage("options.style"));
+  }
+  const plan = resolveRigPlan(options.rigPlan);
+
+  // Without a nose there is no turn to fit: the face turns on the profile,
+  // inside its own outline. Every turn option — the cues, the measured head,
+  // its edges and strands — is then inert; the edges and strands are still
+  // checked against the layers, and the cues' object for a misspelt field.
+  checkedKeys("turnTargets", options.turnTargets, TURN_TARGET_KEYS);
+  const targets: ResolvedTargets = hasNose
+    ? resolveTurnTargets(options.turnTargets, plateHalf)
+    : { given: new Set() };
+  const turnOptions: GenerateOptions = hasNose ? options : {};
+  const frameOptions = {
+    headHalfWidth: targets.headHalfWidth,
+    headEdges:
+      targets.headHalfWidth !== undefined ? options.headEdges : undefined,
+  };
+  const solveFrame = buildHeadFrame(layers, frameOptions);
+
+  // --- the turn ---
+  const ctx = solveContext(solveFrame, byRole, turnOptions, hasNose);
+  const boxes: TurnModel["boxes"] = Object.fromEntries(
+    (
+      [
+        "eye_L",
+        "eye_R",
+        "iris_L",
+        "iris_R",
+        "brow_L",
+        "brow_R",
+        "hair_side_L",
+        "hair_side_R",
+        "lash_L",
+        "lash_R",
+      ] as const
+    )
+      .filter(has)
+      .map((r) => [r, box(r)]),
+  );
+  const landmarks: Pick<
+    TurnModel,
+    "boxes" | "noseAt" | "noseTopY" | "mouthAt" | "hairTop" | "hairFrontGrid"
+  > = {
+    boxes,
+    noseAt: ctx.noseAt,
+    noseTopY: ctx.noseBox?.y1,
+    mouthAt: ctx.mouthAt,
+    hairTop: has("hair_front") ? box("hair_front").y1 : solveFrame.face.y1,
+    // The field reads the grid the mesh is built on (the rebuilt frame below
+    // differs only in the jaw's cut, which the grid does not read).
+    hairFrontGrid: has("hair_front")
+      ? hairFrontGrid(box("hair_front"), solveFrame, boxes)
+      : undefined,
+  };
+  const build = (q: Parameters<typeof buildTurn>[2]) =>
+    buildTurn(solveFrame, landmarks, q, plan.profile.TURN);
+  // Without a nose there are no targets, but the art's room still bounds
+  // the profile's turn.
+  const fit: TurnFit = fitTurn(ctx, targets, plan, build);
+
+  // The jaw's cut takes the chin's shade only as far as the solved turn
+  // keeps it inside the neck, so the frame is rebuilt with the chin's slide;
+  // the two differ only in the cut, which the solve does not read.
+  const frame = buildHeadFrame(layers, {
+    ...frameOptions,
+    chinSlide: chinSlide(fit.model),
+  });
+  const turn: TurnModel = { ...fit.model, frame };
+
+  // --- the body warp the head and the arms hang from ---
+  // An arm implies a body (`checkLayers`); its side is read off the body's
+  // axis, and its shoulder is a pivot the body warp's band A must hold.
+  const arms = new Map<ArmRole, ArmGeometry>();
+  for (const spec of ROLE_TABLE) {
+    const layer = byRole.get(spec.role);
+    if (layer === undefined || !isArm(spec)) continue;
+    arms.set(spec.role, armGeometry(layer, cx(box("body"))));
+  }
+  const bodyWarp = has("body")
+    ? buildBodyWarp({
+        body: byRole.get("body")!,
+        chin: { x: frame.axisX, y: frame.chinY },
+        hh: frame.hh,
+        pivots: [...arms.values()].map((g) => g.shoulder),
+      })
+    : undefined;
+
+  // --- parts, with the warps and bindings that are not the turn's ---
+  // The anchor (`mouthAnchor`) reads the unshifted seam: the drawn line moves
+  // the lips' closed key, not where the head's frame finds the mouth.
+  const lips = isLipSet(byRole)
+    ? buildMouthRig(byRole, closedMouth)
+    : undefined;
+  const parts: IkiPart[] = [];
+  const reach = new Map<string, Reach>();
+  let regionOf: Region[] = [];
+  let headStart = 0;
+  for (const spec of ROLE_TABLE) {
+    const layer = byRole.get(spec.role);
+    if (layer === undefined) continue;
+    if (isArm(spec)) {
+      // Three parts cut from the one crop, on the arm's two deformers; with a
+      // pose forearm, the forearm and the cap swap out for it.
+      const pose = POSE_OF_ARM[spec.role];
+      parts.push(
+        ...armParts(
+          spec.role,
+          layer,
+          arms.get(spec.role)!,
+          parts.length,
+          has(pose) ? POSE_PARAMS[pose].pose : undefined,
+        ),
+      );
+      continue;
+    }
+    if (isPose(spec)) {
+      parts.push(forearmPosePart(spec.role, layer, parts.length));
+      continue;
+    }
+    const built = buildPart(
+      spec,
+      boxOfLayer(layer),
+      parts.length,
+      frame,
+      byRole,
+      plan,
+      landmarks.hairFrontGrid,
+      lips,
+    );
+    if (built.region !== undefined) {
+      regionOf = built.region;
+      headStart = built.headStart;
+    }
+    reach.set(spec.role, built.reach);
+    parts.push(built.part);
+    if (spec.role === "lash_L" || spec.role === "lash_R") {
+      for (const extra of shutLashParts(
+        spec.role,
+        built.part,
+        boxOfLayer(layer),
+        box(spec.role === "lash_L" ? "eye_L" : "eye_R"),
+        lashShape(layer, boxOfLayer(layer)),
+        plan.eyes.blink,
+        parts.length,
+      )) {
+        reach.set(extra.part.id, extra.reach);
+        parts.push(extra.part);
+      }
+    }
+  }
+
+  // --- the features' grids ---
+  const grids: Grids = new Map();
+  for (const family of Object.keys(WARP_ID) as GridFamily[]) {
+    const members = parts.filter(
+      (p) => roleSpec(roleOfPart(p.id)).family === family,
+    );
+    if (members.length === 0) continue;
+    // `reach` is the 1D warps' and bindings' (`motionReach`): a part's
+    // `warp2d` is not in it. The smile's bend stays inside the eye's own box;
+    // toward smile 0 the smiling lash's lowest rows can pass the lattice's
+    // bottom and are clamped there. That is accepted: at smile 0 its opacity
+    // is 0 (`shutLashFades`), so the clamp is largest where it is invisible.
+    const area = unionBoxes(
+      members.map((p) => {
+        const r = reach.get(p.id)!;
+        const b = box(roleOfPart(p.id));
+        return {
+          x0: b.x0 - r.left - GRID_PAD,
+          x1: b.x1 + r.right + GRID_PAD,
+          y0: b.y0 - r.bottom - GRID_PAD,
+          y1: b.y1 + r.top + GRID_PAD,
+        };
+      }),
+    );
+    const cells = GRID_CELLS[family];
+    const l = lattice(area, cells.px, cells.min, cells.max);
+    grids.set(family, {
+      lattice: l,
+      keyforms: bake(l, familyField(turn, family)),
+    });
+  }
+
+  // --- the plate, the blush and the hair: their own turn keyforms ---
+  for (const part of parts) {
+    const family = roleSpec(roleOfPart(part.id)).family;
+    if (isGridFamily(family)) {
+      part.deformer = WARP_ID[family];
+      continue;
+    }
+    if (family === "body") {
+      // Its mesh is cut on the body warp's lattice lines (`bodyMesh`), and
+      // the warp is its whole motion.
+      part.deformer = BODY_WARP_ID;
+      part.mesh = bodyWarp!.mesh;
+      continue;
+    }
+    // `armParts` and `forearmPosePart` hung each on its own deformer.
+    if (family === "arm" || family === "forearm_pose") continue;
+    part.deformer = "headDeformer";
+    if (part.mesh === undefined) continue;
+    const own = familyField(turn, family);
+    const fieldOf: (i: number) => Field =
+      part.id === "face" ? plateFields(turn, regionOf, own) : () => own;
+    part.warps = [
+      ...turnWarps(part.mesh, box(part.id), fieldOf),
+      ...(part.warps ?? []),
+    ];
+  }
+
+  // Every keyform is baked by now, and the model and the turn report below
+  // read these same arrays, so both describe the patched rig.
+  const reports =
+    options.patches === undefined
+      ? undefined
+      : applyPatches(options.patches, {
+          grids: new Map(
+            [...grids].map(([family, g]) => [WARP_ID[family as GridFamily], g]),
+          ),
+          parts,
+          boxOf: (role) => (has(role) ? box(role) : undefined),
+          faceWidth: byRole.get("face")!.cropW,
+          parameters,
+        });
+  // Built before the model literal: the bake solves through the head's chain.
+  const deformerList = deformers(
+    frame,
+    grids,
+    bodyWarp?.deformer,
+    arms,
+    byRole,
+  );
+  let bakeReports: BakeReport[] | undefined;
+  // Built after the patch replay and the role loops above: they look every
+  // part up by role, and a custom part has none.
+  if (entries.length > 0) {
+    const built = buildCustomParts(entries, canvas);
+    entries.forEach((entry, i) => {
+      const group = new Set(partIdsOfRole(entry.after));
+      for (let j = 0; j < i; j++) {
+        if (entries[j].after === entry.after) group.add(entries[j].id);
+      }
+      const last = parts.map((p) => group.has(p.id)).lastIndexOf(true);
+      parts.splice(last + 1, 0, built[i]);
+    });
+    parts.forEach((p, i) => {
+      p.order = i;
+    });
+    writeOcclusion(entries, built, parts);
+    if (bakes !== undefined) {
+      bakeReports = applyBakes(bakes, built, entries, {
+        canvas,
+        deformers: deformerList,
+        parameters,
+        faceWidth: byRole.get("face")!.cropW,
+      });
+    }
+  }
+  const model: IkiModel = {
+    version: IKI_FORMAT_VERSION,
+    name: "auto-rigged",
+    canvas: { width: canvas.width, height: canvas.height },
+    parameters,
+    parts,
+    deformers: deformerList,
+    ...(physics !== undefined ? { physics } : {}),
+    ...defaultAnimations(new Set(parameters.map((p) => p.id))),
+  };
+
+  // Reported only for a model that validates.
+  const valid = parseIkiModel(model);
+  if (reports !== undefined) options.onPatchesApplied?.(reports);
+  if (bakeReports !== undefined) options.onBakesApplied?.(bakeReports);
+  if (lips?.shift !== undefined)
+    options.onClosedMouthApplied?.(lips.shift.report);
+  options.onRigPlanResolved?.(
+    rigPlanReport(options.rigPlan ?? {}, plan, targets, fit),
+  );
+  if (hasNose && options.onTurnSolved) {
+    options.onTurnSolved(
+      turnReport(
+        ctx,
+        fit,
+        renderedLander(turn, parts, grids, new Map([["face", headStart]])),
+      ),
+    );
+  }
+  return valid;
+}
+
+/** A part's own turn and nod keyforms off its vertices' fields — split into
+ *  AngleX and AngleY, which add as the fields do. */
+function turnWarps(
+  mesh: IkiMesh,
+  b: Box,
+  fieldOf: (i: number) => Field,
+): IkiWarp[] {
+  return [
+    localWarp(P.AngleX, mesh, b, X_STOPS, ([x, y], v, i) =>
+      v === 0 ? [0, 0] : [fieldOf(i)(x, y, v, 0)[0], 0],
+    ),
+    localWarp(P.AngleY, mesh, b, Y_STOPS, ([x, y], v, i) =>
+      v === 0 ? [0, 0] : [0, fieldOf(i)(x, y, 0, v)[1]],
+    ),
+  ];
+}
+
+/** The plate's islands each on their own motion: the head on the plate's
+ *  field, the ears lagging it, the neck still but for the shade under the
+ *  chin. */
+function plateFields(
+  turn: TurnModel,
+  region: Region[],
+  head: Field,
+): (i: number) => Field {
+  const ear = earField(turn);
+  const neck = neckField(turn);
+  return (i) =>
+    region[i] === "ear" ? ear : region[i] === "neck" ? neck : head;
+}
+
+// --- parts ----------------------------------------------------------------------
+
+/**
+ * The two parts an upper lash's layer becomes besides the lash, on its box and
+ * crop and drawn over it: the two shut lashes, which show as the eye shuts
+ * and the drawn lash thins away (`shutLashFades`). EyeSmile says which: the
+ * closed lash (`closedLash`) at 0, the smiling lash (`smileLashFold`) at 1.
+ * The two shut lashes, the white, the lower lash and the drawn lash all shut
+ * onto one line, the closed line bent toward the arch by the smile
+ * (`smileBend`).
+ */
+function shutLashParts(
+  role: "lash_L" | "lash_R",
+  lash: IkiPart,
+  b: Box,
+  eye: Box,
+  shape: LashShape,
+  travel: number,
+  order: number,
+): { part: IkiPart; reach: Reach }[] {
+  const left = role === "lash_L";
+  const eyeOpen = left ? P.EyeOpenLeft : P.EyeOpenRight;
+  const eyeSmile = left ? P.EyeSmileLeft : P.EyeSmileRight;
+  const [, closedId, smileId] = partIdsOfRole(role);
+  const own = {
+    color: lash.color,
+    width: lash.width,
+    height: lash.height,
+    transform: { ...lash.transform },
+  };
+  const closed = closedLash(eyeOpen, b, eye, travel, shape);
+  const smile = smileLashFold(eyeOpen, lash.mesh!, b, eye, travel, shape);
+  const bend = (mesh: IkiMesh, shutsOn: "closed" | "arch") =>
+    smileBend(eyeOpen, eyeSmile, mesh, b, eye, travel, shutsOn);
+  return [
+    {
+      part: {
+        id: closedId,
+        ...own,
+        order,
+        mesh: closed.mesh,
+        warps: [closed.warp],
+        warp2d: bend(closed.mesh, "closed"),
+        bindings: shutLashFades(eyeOpen, eyeSmile, false),
+      },
+      reach: motionReach([closed.warp], closed.mesh, b),
+    },
+    {
+      part: {
+        id: smileId,
+        ...own,
+        order: order + 1,
+        mesh: structuredClone(lash.mesh!),
+        warps: [smile],
+        warp2d: bend(lash.mesh!, "arch"),
+        bindings: shutLashFades(eyeOpen, eyeSmile, true),
+      },
+      reach: motionReach([smile], lash.mesh!, b),
+    },
+  ];
+}
+
+function buildPart(
+  spec: RoleSpec,
+  b: Box,
+  order: number,
+  frame: HeadFrame,
+  byRole: Map<string, LayerInput>,
+  plan: ResolvedRigPlan,
+  frontGrid: HairFrontGrid | undefined,
+  lips: MouthRig | undefined,
+): { part: IkiPart; reach: Reach; region?: Region[]; headStart: number } {
+  const box = (role: string) => boxOfLayer(byRole.get(role)!);
+  const part: IkiPart = {
+    id: spec.role,
+    color: [1, 1, 1, 1],
+    width: bw(b),
+    height: bh(b),
+    transform: { x: cx(b), y: cy(b) },
+    order,
+  };
+  const pivot: [number, number] = [frame.axisX, frame.chinY];
+  const warps: IkiWarp[] = [];
+  const bindings: IkiBinding[] = [];
+  let extra: [number, number] = [0, 0];
+  let mesh: IkiMesh | undefined;
+  let knotXs: number[] | undefined;
+  let region: Region[] | undefined;
+  let headStart = 0;
+  if (spec.role === "face") {
+    const px = faceCellPx(frame);
+    const fm = buildFaceMesh(frame, b, { ...MESH_CELLS.face, px }, NECK_CELLS);
+    mesh = fm.mesh;
+    region = fm.region;
+    headStart = fm.headStart;
+  } else if (spec.role === "hair_front") {
+    mesh = columnMesh(b, frontGrid!);
+  } else if (spec.role === "hair_side_L" || spec.role === "hair_side_R") {
+    mesh = columnMesh(b, sideLockGrid(b, frame, spec.role));
+  } else if (
+    lips !== undefined &&
+    (isLipRole(spec.role) || isLipInsideRole(spec.role))
+  ) {
+    ({ mesh, xs: knotXs } = mouthMesh(b, lips.knots));
+  } else if (spec.family !== "body") {
+    const cells = MESH_CELLS[spec.role] ?? FEATURE_MESH_CELLS;
+    // No coarser than a fraction of the head, whatever its size.
+    const px = Math.min(cells.px, meshScale(spec.role, frame));
+    mesh = gridMesh(
+      cellsFor(bw(b), px, cells.min, cells.max),
+      cellsFor(bh(b), px, cells.min, cells.max),
+    );
+  }
+  if (mesh !== undefined) part.mesh = mesh;
+  const side = spec.role.endsWith("_L") ? "L" : "R";
+  const eyeOpen = side === "L" ? P.EyeOpenLeft : P.EyeOpenRight;
+  const eyeSmile = side === "L" ? P.EyeSmileLeft : P.EyeSmileRight;
+  // The shut line bends with the smile for every part that shuts onto it, and
+  // EyeSmile is declared only with an upper lash.
+  const bendWithSmile = () => {
+    if (!byRole.has(`lash_${side}`)) return;
+    part.warp2d = smileBend(
+      eyeOpen,
+      eyeSmile,
+      mesh!,
+      b,
+      box(`eye_${side}`),
+      plan.eyes.blink,
+      "closed",
+    );
+  };
+  const hh = frame.hh;
+  const swayAmp = plan.hair.sway * plan.profile.AMPLITUDE.sway * hh;
+  switch (spec.role) {
+    case "face":
+      if (region?.some((r) => r === "neck")) {
+        const isNeck = region.map((r) => r === "neck");
+        // The neck stays on the shoulders through the roll, undoing the
+        // head's own roll only, and rises with them on a breath (the head
+        // rises less).
+        warps.push(
+          tiltHang(
+            mesh!,
+            b,
+            pivot,
+            (_y, i) => (isNeck[i] ? 1 : 0),
+            headOwnRoll(byRole.has("body")),
+          ),
+          localWarp(P.Breath, mesh!, b, [0, 1], (_p, v, i) =>
+            v === 1 && isNeck[i]
+              ? [
+                  0,
+                  (plan.profile.AMPLITUDE.breathBody -
+                    plan.profile.AMPLITUDE.breathHead) *
+                    hh,
+                ]
+              : [0, 0],
+          ),
+        );
+      }
+      break;
+    case "eye_L":
+    case "eye_R":
+      warps.push(blinkFold(eyeOpen, mesh!, b, plan.eyes.blink));
+      bendWithSmile();
+      break;
+    case "lash_lower_L":
+    case "lash_lower_R":
+      warps.push(
+        blinkFold(eyeOpen, mesh!, b, plan.eyes.blink, box(`eye_${side}`)),
+      );
+      bendWithSmile();
+      break;
+    case "lash_L":
+    case "lash_R":
+      warps.push(
+        lashFold(
+          eyeOpen,
+          mesh!,
+          b,
+          box(`eye_${side}`),
+          plan.eyes.blink,
+          lashShape(byRole.get(spec.role)!, b),
+        ),
+      );
+      bendWithSmile();
+      break;
+    case "iris_L":
+    case "iris_R":
+    case "pupil_L":
+    case "pupil_R":
+    case "highlight_L":
+    case "highlight_R": {
+      // A highlight is a reflection: it travels half as far.
+      const share = spec.role.startsWith("highlight") ? 0.5 : 1;
+      const iris = byRole.get(`iris_${side}`);
+      const irisW =
+        iris !== undefined ? iris.cropW : 0.46 * bw(box(`eye_${side}`));
+      bindings.push(...gazeBindings(irisW, share));
+      extra = gazeReach(irisW, share);
+      break;
+    }
+    case "brow_L":
+    case "brow_R": {
+      const r = browReach(hh);
+      bindings.push(...browBindings(side, r));
+      extra = [0.15 * bw(b), r + 0.15 * bw(b)];
+      break;
+    }
+    case "mouth":
+      warps.push(mouthForm(mesh!, b));
+      if (byRole.has("mouth_open")) {
+        warps.push(mouthWiden(mesh!, b));
+        // Two multiplying fades: the closed lips are gone by the time the
+        // open drawing is half grown.
+        bindings.push(
+          { parameter: P.MouthOpen, channel: "opacity", from: 1, to: 0 },
+          { parameter: P.MouthOpen, channel: "opacity", from: 1, to: 0 },
+        );
+        extra = [(plan.profile.AMPLITUDE.mouthOpenWidth - 1) * (bw(b) / 2), 0];
+      } else {
+        // One drawing only: stretch it open downward from its top lip, to
+        // the profile's open height, and wider.
+        const grow = Math.max(
+          0,
+          (plan.profile.AMPLITUDE.mouthOpenHeight * bw(b)) / bh(b) - 1,
+        );
+        bindings.push(
+          {
+            parameter: P.MouthOpen,
+            channel: "scaleY",
+            from: 0,
+            to: roundTo(grow, 0.01),
+          },
+          {
+            parameter: P.MouthOpen,
+            channel: "scaleX",
+            from: 0,
+            to: roundTo(plan.profile.AMPLITUDE.mouthOpenWidth - 1, 0.01),
+          },
+          {
+            parameter: P.MouthOpen,
+            channel: "translateY",
+            from: 0,
+            to: -roundTo((grow * bh(b)) / 2, 0.01),
+          },
+        );
+        extra = [
+          (plan.profile.AMPLITUDE.mouthOpenWidth - 1) * (bw(b) / 2),
+          grow * bh(b),
+        ];
+      }
+      break;
+    case "mouth_open":
+      warps.push(mouthForm(mesh!, b), mouthOpenGrow(mesh!, b));
+      bindings.push({
+        parameter: P.MouthOpen,
+        channel: "opacity",
+        from: 0,
+        to: 1,
+      });
+      extra = [(plan.profile.AMPLITUDE.mouthOpenWidth - 1) * (bw(b) / 2), 0];
+      break;
+    case "mouth_inner":
+    case "mouth_tongue":
+    case "mouth_teeth":
+    case "lip_lower":
+    case "lip_upper":
+      // Every travel is a warp, so `extra` stays 0 and `motionReach` sees it.
+      warps.push(
+        mouthFoldWarp(spec.role, mesh!, knotXs!, b, lips!.opening, lips!.shift),
+        mouthForm(
+          mesh!,
+          b,
+          lips!.frame,
+          spec.role === "mouth_teeth"
+            ? teethLift(byRole.get(spec.role)!, knotXs!, lips!.opening)
+            : undefined,
+        ),
+        // No `mouthWiden`: the open drawing is already wider than the
+        // tapered closed line, and on top of it the widening read as the
+        // mouth stretching sideways (+25..34 % at full open on the corpus).
+      );
+      break;
+    case "blush_L":
+    case "blush_R":
+      bindings.push({
+        parameter: P.Cheek,
+        channel: "opacity",
+        from: plan.profile.AMPLITUDE.blushRest,
+        to: 1,
+      });
+      break;
+    case "hair_front":
+    case "hair_back":
+      if (byRole.has("hair_front")) {
+        if (spec.role === "hair_front") {
+          warps.push(
+            hairSway(P.HairSwayX, mesh!, b, swayAmp),
+            hairSway(P.HairSwayZ, mesh!, b, swayAmp),
+          );
+        } else {
+          warps.push(hairSway(P.HairBackSway, mesh!, b, swayAmp));
+        }
+      }
+      warps.push(tiltHang(mesh!, b, pivot, hairHangWeight(frame.chinY, b.y0)));
+      break;
+    case "hair_side_L":
+    case "hair_side_R": {
+      // On the bangs' springs and amplitude, attached where they hide its
+      // root (`checkLayers` refuses a lock without them).
+      const { rootEnd, weight } = sideRootBlend(frame, spec.role, b);
+      const attach = { box: box("hair_front"), weight };
+      warps.push(
+        lockSway(P.HairSwayX, mesh!, b, swayAmp, attach),
+        lockSway(P.HairSwayZ, mesh!, b, swayAmp, attach),
+        // Under a roll it swings about its root, where it leaves the bangs.
+        tiltHang(
+          mesh!,
+          b,
+          [(b.x0 + b.x1) / 2, rootEnd],
+          lockHangWeight(weight),
+        ),
+      );
+      break;
+    }
+  }
+  const mask = clipMaskOf(spec.role, byRole);
+  if (mask !== undefined) part.clip = { masks: [mask] };
+  if (warps.length > 0) part.warps = warps;
+  if (bindings.length > 0) part.bindings = bindings;
+  return {
+    part,
+    reach: motionReach(part.warps, mesh, b, extra),
+    region,
+    headStart,
+  };
+}
+
+/** Vertex rows between the cap's limit and the irises' top the ramp wants. */
+const RAMP_ROWS = 3;
+/** The smallest cell a ramp row may leave, px. */
+const MIN_RAMP_CELL = 4;
+
+/** The front hair's mesh grid over its box `b`: even cells no coarser than a
+ *  fraction of the head, plus columns where its follow bends, so the mesh
+ *  carries the bends exactly, plus rows between the cap and the irises where
+ *  it has fewer than `RAMP_ROWS`, which the cap's blend ramps out over. */
+function hairFrontGrid(
+  b: Box,
+  frame: HeadFrame,
+  boxes: TurnModel["boxes"],
+): HairFrontGrid {
+  const cells = MESH_CELLS.hair_front;
+  const px = Math.min(cells.px, meshScale("hair_front", frame));
+  const cols = cellsFor(bw(b), px, cells.min, cells.max);
+  const rows = cellsFor(bh(b), px, cells.min, cells.max);
+  const { inner, left, right } = hairFrontBends(frame, boxes);
+  const step = bw(b) / cols;
+  const xs = Array.from({ length: cols + 1 }, (_, c) => b.x0 + c * step);
+  for (const x of [
+    frame.axisX - left,
+    frame.axisX - inner,
+    frame.axisX + inner,
+    frame.axisX + right,
+  ]) {
+    if (x <= b.x0 + 0.25 || x >= b.x1 - 0.25) continue;
+    const near = xs.findIndex((v) => Math.abs(v - x) < 0.3 * step);
+    if (near > 0 && near < xs.length - 1) xs[near] = x;
+    else if (near < 0) xs.push(x);
+  }
+  xs.sort((p, q) => p - q);
+  const ys = Array.from(
+    { length: rows + 1 },
+    (_, r) => b.y1 - (bh(b) * r) / rows,
+  );
+  // The cap's blend ramps out over the rows between its limit and the irises'
+  // top pixel row's centre, so a coarse mesh gets rows strictly between them
+  // (and inside the box, so the cap's rows never change): the widest segment
+  // is halved until three rows lie there, or none is 8 px, so no cell under
+  // 4 px is made.
+  const eyes = [boxes.eye_L, boxes.eye_R].filter((e) => e !== undefined);
+  const irises = [boxes.iris_L, boxes.iris_R].filter((e) => e !== undefined);
+  if (eyes.length > 0 && irises.length > 0) {
+    const eyeY = eyes.reduce((t, e) => t + (e.y0 + e.y1) / 2, 0) / eyes.length;
+    const eyeH = eyes.reduce((t, e) => t + (e.y1 - e.y0), 0) / eyes.length;
+    const hi = Math.min(eyeY + 1.5 * eyeH, b.y1);
+    const lo = Math.max(Math.max(...irises.map((e) => e.y1)) - 0.5, b.y0);
+    for (;;) {
+      const edges = [hi, ...ys.filter((y) => y < hi && y > lo), lo];
+      if (edges.length - 2 >= RAMP_ROWS) break;
+      let gap = 0;
+      for (let i = 1; i + 1 < edges.length; i++)
+        if (edges[i] - edges[i + 1] > edges[gap] - edges[gap + 1]) gap = i;
+      if (edges[gap] - edges[gap + 1] < 2 * MIN_RAMP_CELL) break;
+      ys.push((edges[gap] + edges[gap + 1]) / 2);
+      ys.sort((p, q) => q - p);
+    }
+  }
+  return { xs, ys };
+}
+
+/** A side lock's mesh grid over its box `b`: even cells, plus rows at the
+ *  bangs' attachment (`rootEnd`) and the blend's end, with `BLEND_ROWS` more
+ *  between, so no cell straddles the attachment and the smoothstep is sampled
+ *  at any lock length. */
+const BLEND_ROWS = 3;
+function sideLockGrid(
+  b: Box,
+  frame: HeadFrame,
+  role: "hair_side_L" | "hair_side_R",
+): { xs: number[]; ys: number[] } {
+  const cells = MESH_CELLS[role];
+  const px = Math.min(cells.px, meshScale(role, frame));
+  const cols = cellsFor(bw(b), px, cells.min, cells.max);
+  const rows = cellsFor(bh(b), px, cells.min, cells.max);
+  const xs = Array.from(
+    { length: cols + 1 },
+    (_, c) => b.x0 + (bw(b) * c) / cols,
+  );
+  const ys = Array.from(
+    { length: rows + 1 },
+    (_, r) => b.y1 - (bh(b) * r) / rows,
+  );
+  const { rootEnd } = sideRootBlend(frame, role, b);
+  const end = rootEnd - SIDE_ROOT_BLEND * frame.hh;
+  for (let i = 0; i <= BLEND_ROWS + 1; i++) {
+    const y = rootEnd + ((end - rootEnd) * i) / (BLEND_ROWS + 1);
+    if (
+      y > b.y0 + 0.25 &&
+      y < b.y1 - 0.25 &&
+      ys.every((v) => Math.abs(v - y) > 0.25)
+    )
+      ys.push(y);
+  }
+  return { xs, ys: ys.sort((p, q) => q - p) };
+}
+
+function meshScale(role: string, frame: HeadFrame): number {
+  switch (role) {
+    case "hair_front":
+    case "hair_side_L":
+    case "hair_side_R":
+    case "hair_back":
+      // It only sways and hangs: smooth bends a coarse mesh carries.
+      return Math.max(2, (frame.shellRight - frame.shellLeft) / 9);
+    default:
+      return Infinity;
+  }
+}
+
+// --- deformers, parameters, physics ---------------------------------------------
+
+function deformers(
+  frame: HeadFrame,
+  grids: Grids,
+  bodyWarp: IkiWarpDeformer | undefined,
+  arms: Map<ArmRole, ArmGeometry>,
+  byRole: Map<string, LayerInput>,
+): IkiDeformer[] {
+  const out: IkiDeformer[] = [];
+  if (bodyWarp !== undefined) out.push(bodyWarp);
+  for (const [role, g] of arms) out.push(...armDeformers(role, g));
+  for (const [role, arm] of arms) {
+    const pose = POSE_OF_ARM[role];
+    if (byRole.has(pose)) out.push(forearmPoseDeformer(pose, arm));
+  }
+  // On a body, the head's roll and breath are its own, on top of what the
+  // body warp already gives the chin (`headOwnRoll`, `headOwnBreath`).
+  const hasBody = bodyWarp !== undefined;
+  const roll = headOwnRoll(hasBody);
+  out.push({
+    id: "headDeformer",
+    ...(hasBody ? { parent: BODY_WARP_ID } : {}),
+    pivot: { x: roundTo(frame.axisX, 0.01), y: roundTo(frame.chinY, 0.01) },
+    bindings: [
+      // AngleZ is clockwise-positive (Live2D's); a rotation is CCW-positive.
+      { parameter: P.AngleZ, channel: "rotate", from: roll, to: -roll },
+      {
+        parameter: P.Breath,
+        channel: "translateY",
+        from: 0,
+        to: roundTo(headOwnBreath(hasBody) * frame.hh, 0.01),
+      },
+    ],
+  });
+  for (const [family, g] of grids) {
+    out.push({
+      kind: "warp",
+      id: WARP_ID[family as GridFamily],
+      parent: "headDeformer",
+      grid: {
+        cols: g.lattice.cols,
+        rows: g.lattice.rows,
+        points: g.lattice.points,
+      },
+      warp2d: {
+        parameter: P.AngleX,
+        parameterY: P.AngleY,
+        valuesX: X_STOPS,
+        valuesY: Y_STOPS,
+        keyforms2d: g.keyforms.map((offsets) => ({ offsets })),
+      },
+    });
+  }
+  return out;
+}
+
+/** Two pendulum springs for `hair_front`, one per head axis the hair swings
+ *  behind, and with `hasBack` a third for `hair_back` (below). Both front
+ *  inputs lag: the hair trails a turn or tilt, overshoots and settles back to
+ *  rest while the head holds, since a held pose is the rig's job, not the
+ *  spring's (`tiltHang` alone hangs the hair under a roll). An instant step
+ *  of the head to its end swings the output at most scale × weight, 14 and 9.
+ *  `hairSway` also follows the idle's ambient sway at a quarter weight: a
+ *  lagging spring barely stirs under the idle's slow head sway, so this is
+ *  the hair's visible drift in idle. f₀ 1.40 Hz and ζ 0.40 (damping 7) let the hair
+ *  swing out and settle within about one overshoot; a lighter ζ 0.25 rang
+ *  twice for ~0.8 s after the Shake, and with the wider tip travel that read
+ *  as jitter. Scale 14 is picked so the Shake clip with the ambient at its
+ *  peak stays inside the ±20 sway range.
+ *
+ *  `hairBack` is one merged rig on its own output, a slower pendulum (k 32,
+ *  c 4.5: f₀ 0.90 Hz, ζ 0.40, the back layer being the longer one). Its
+ *  ambient is a LAG input at 1.73: a follow input at any weight stays in step
+ *  with the front, while both springs sit far above the ambient's slow
+ *  components, so only lag mode puts the back a beat behind (0.62 s). The one
+ *  output adds the turn, the tilt and the ambient, so the three bounds (scale
+ *  × weight: 7, 2.8, 12.1) are what hair-motion.test.ts holds under 20
+ *  together on the real driver (Shake, Tilt, a full turn-and-tilt and
+ *  endpoint-to-endpoint head sweeps, every ambient phase). The scale is kept
+ *  low and the ambient weight high so only the head-driven response is cut:
+ *  a -30 to +30 sweep in 200 ms drove a scale-11 back to 23.6. A one-frame jump of `AmbientSway` (a slider) snaps the
+ *  back by its bound, as `AngleX` already does. */
+function hairPhysics(hasBack: boolean): IkiPhysics[] {
+  const spring = { mass: 1, stiffness: 77, damping: 7 };
+  const rigs: IkiPhysics[] = [
+    {
+      id: "hairSway",
+      inputs: [
+        { parameter: P.AngleX, weight: 1, mode: "lag" },
+        { parameter: P.AmbientSway, weight: 0.25 },
+      ],
+      output: { parameter: P.HairSwayX, scale: 14 },
+      ...spring,
+    },
+    {
+      id: "hairTilt",
+      input: { parameter: P.AngleZ, weight: 1, mode: "lag" },
+      output: { parameter: P.HairSwayZ, scale: 9 },
+      ...spring,
+    },
+  ];
+  if (hasBack) {
+    rigs.push({
+      id: "hairBack",
+      inputs: [
+        { parameter: P.AngleX, weight: 1, mode: "lag" },
+        { parameter: P.AngleZ, weight: 0.4, mode: "lag" },
+        { parameter: P.AmbientSway, weight: 1.73, mode: "lag" },
+      ],
+      output: { parameter: P.HairBackSway, scale: 7 },
+      mass: 1,
+      stiffness: 32,
+      damping: 4.5,
+    });
+  }
+  return rigs;
+}
+
+function declareParameters(roles: Set<string>): IkiParameter[] {
+  const out: IkiParameter[] = [];
+  const add = (
+    id: string,
+    name: string,
+    min: number,
+    max: number,
+    def: number,
+  ) => out.push({ id, name, min, max, default: def });
+  add(P.AngleX, "Head Angle", -30, 30, 0);
+  add(P.AngleY, "Head Angle Y", -30, 30, 0);
+  add(P.AngleZ, "Head Angle Z", -30, 30, 0);
+  if (roles.has("body")) {
+    add(P.BodyAngleX, "Body Angle X", -10, 10, 0);
+    add(P.BodyAngleY, "Body Angle Y", -10, 10, 0);
+    add(P.BodyAngleZ, "Body Angle Z", -10, 10, 0);
+  }
+  const addPose = (side: string, pose: string, angle: string) => {
+    add(pose, `Arm Pose ${side}`, 0, 1, 0);
+    add(angle, `Arm Pose Angle ${side}`, ...POSE_ANGLE_RANGE, 0);
+  };
+  const [armMin, armMax] = ARM_RANGE;
+  const [elbowMin, elbowMax] = ELBOW_RANGE;
+  if (roles.has("arm_L")) {
+    add(P.ArmLeft, "Arm L", armMin, armMax, 0);
+    add(P.ElbowLeft, "Elbow L", elbowMin, elbowMax, 0);
+    if (roles.has("forearm_pose_L"))
+      addPose("L", P.ArmPoseLeft, P.ArmPoseAngleLeft);
+  }
+  if (roles.has("arm_R")) {
+    add(P.ArmRight, "Arm R", armMin, armMax, 0);
+    add(P.ElbowRight, "Elbow R", elbowMin, elbowMax, 0);
+    if (roles.has("forearm_pose_R"))
+      addPose("R", P.ArmPoseRight, P.ArmPoseAngleRight);
+  }
+  add(P.EyeOpenLeft, "Eye L", 0, 1, 1);
+  add(P.EyeOpenRight, "Eye R", 0, 1, 1);
+  // The shape an eye shuts into is its upper lash's (`shutLashParts`).
+  if (roles.has("lash_L")) add(P.EyeSmileLeft, "Eye L Smile", 0, 1, 0);
+  if (roles.has("lash_R")) add(P.EyeSmileRight, "Eye R Smile", 0, 1, 0);
+  if ([...roles].some((r) => /^(iris|pupil|highlight)_/.test(r))) {
+    add(P.EyeballX, "Gaze X", -1, 1, 0);
+    add(P.EyeballY, "Gaze Y", -1, 1, 0);
+  }
+  add(P.MouthOpen, "Mouth Open", 0, 1, 0);
+  add(P.MouthForm, "Mouth Form", -1, 1, 0);
+  if (roles.has("brow_L")) {
+    add(P.BrowLeftY, "Brow L Y", -1, 1, 0);
+    add(P.BrowLeftAngle, "Brow L Angle", -1, 1, 0);
+  }
+  if (roles.has("brow_R")) {
+    add(P.BrowRightY, "Brow R Y", -1, 1, 0);
+    add(P.BrowRightAngle, "Brow R Angle", -1, 1, 0);
+  }
+  if (roles.has("blush_L") || roles.has("blush_R")) {
+    add(P.Cheek, "Cheek", 0, 1, 0);
+  }
+  add(P.Breath, "Breath", 0, 1, 0);
+  if (roles.has("hair_front")) {
+    add(P.HairSwayX, "Hair Sway X", -SWAY_RANGE, SWAY_RANGE, 0);
+    add(P.HairSwayZ, "Hair Sway Z", -SWAY_RANGE, SWAY_RANGE, 0);
+    if (roles.has("hair_back")) {
+      add(P.HairBackSway, "Hair Back Sway", -SWAY_RANGE, SWAY_RANGE, 0);
+    }
+    add(P.AmbientSway, "Ambient Sway", -1, 1, 0);
+  }
+  return out;
+}
