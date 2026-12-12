@@ -43,8 +43,12 @@ export function bitmapRgba(bitmap: ImageBitmap): Uint8ClampedArray {
     throw new Error("auto-rig: bitmapRgba: could not obtain 2d canvas context");
   }
 
-  ctx.drawImage(bitmap, 0, 0);
-  return ctx.getImageData(0, 0, width, height).data;
+  try {
+    ctx.drawImage(bitmap, 0, 0);
+    return ctx.getImageData(0, 0, width, height).data;
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 /**

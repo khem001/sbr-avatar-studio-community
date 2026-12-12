@@ -74,6 +74,18 @@ function texturePlan(m:IkiModel,partId:string){
  for(const peer of m.parts){if(peer.texture?.index!==index)continue;const r=region(peer,w,h);if(same(rect,r))owners.push(peer.id);else if(intersects(rect,r))throw Error("Overlapping regions");}
  return {index,source,w,h,rect,owners:owners.sort()};
 }
+// The UI and local command bridge use the exact same atlas plan and edit transaction.
+export function compatibleTextureInfo(partId:string,revision:number){
+ const s=useEditorStore.getState();
+ if(s.revision!==revision||s.importing||s.capture||Object.keys(s.partTextures).length)return null;
+ try{const p=texturePlan(s.doc.getModel(),partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners};}catch{return null;}
+}
+export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File){
+ const bridge=(window as unknown as {sbrIkiLocalReplaceTexture?:(input:unknown,file:File)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalReplaceTexture;
+ if(!bridge)throw Error("Editor bridge unavailable");
+ const result=await bridge({session,revision,id:partId,owners},file);
+ if(!result.ok)throw Error(result.error??"Texture replacement rejected");
+}
 class ReplaceAtlas implements EditCommand{
  readonly label="Replace compatible texture region";
  constructor(private index:number,private before:string,private after:string){}

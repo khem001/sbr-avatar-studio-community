@@ -38,8 +38,6 @@ jobs:
           pnpm --filter @ikijs/editor-app typecheck
           pnpm --filter @ikijs/editor-app build --base=./
           cp LICENSE examples/editor/dist/SBR-IKI-LICENSE.txt
-          # Browser proof keeps its fixtures; Android build has no eager sample PNG dependency.
-          printf '%s\n' 'export const SAMPLE_LAYER_NAMES: readonly string[] = [];' 'export async function fetchSampleLayers(): Promise<File[]> { throw Error("Sample layers are not included in Android"); }' 'export function sampleRequested(): boolean { return false; }' > examples/editor/src/sample-layers.ts
           pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android
           test -s examples/editor/dist/index.html
       - name: Browser proof of original editor and SBR roundtrip
@@ -245,6 +243,32 @@ jobs:
             assert.notDeepEqual(replaced.textures,rig.textures);
             assert.deepEqual(replaced.parts,rig.parts);assert.deepEqual(replaced.deformers,rig.deformers);
             assert.deepEqual(replaced.physicsChains,rig.physicsChains);
+            await native.getByRole("button",{name:"Undo",exact:true}).click();
+            assert.deepEqual((await readNative()).textures,rig.textures);
+            // Verify the actual inspector routes through the existing guarded replacement.
+            await native.getByRole("button",{name:"face",exact:true}).click();
+            const compatibleInput=native.getByLabel("SBR compatible texture",{exact:true});
+            await compatibleInput.waitFor();
+            const replacementBytes=await native.evaluate(async model=>{
+              const inspect=window.sbrIkiLocalCommand({op:"inspect",offset:0});
+              const plan=window.sbrIkiLocalCommand({op:"read",session:inspect.session,revision:inspect.revision,section:"texture.region",id:"face",offset:0,axis:null,frame:null});
+              if(!plan.ok)throw Error(JSON.stringify(plan));
+              const {rect:r,index}=plan.data;
+              const bmp=await createImageBitmap(await (await fetch(model.textures[index].source)).blob(),{premultiplyAlpha:"none"});
+              const c=document.createElement("canvas");c.width=r.w;c.height=r.h;const ctx=c.getContext("2d");
+              ctx.drawImage(bmp,r.x,r.y,r.w,r.h,0,0,r.w,r.h);bmp.close();
+              const data=ctx.getImageData(0,0,r.w,r.h);
+              for(let i=0;i<data.data.length;i+=4)if(data.data[i+3]===255)data.data[i]=255-data.data[i];
+              ctx.putImageData(data,0,0);return c.toDataURL("image/png").split(",")[1];
+            },rig);
+            native.once("dialog",d=>d.accept());
+            await compatibleInput.setInputFiles({name:"replacement.png",mimeType:"image/png",buffer:Buffer.from(replacementBytes,"base64")});
+            // Wait for the guarded transaction, not just the input event.
+            await native.waitForFunction(()=>!document.querySelector('[aria-label="SBR compatible texture"]').disabled,{},{timeout:60000});
+            const uiReplacement=await readNative();
+            assert.notDeepEqual(uiReplacement.textures,rig.textures);
+            assert.deepEqual(uiReplacement.parts,rig.parts);
+            assert.deepEqual(uiReplacement.deformers,rig.deformers);
             await native.getByRole("button",{name:"Undo",exact:true}).click();
             assert.deepEqual((await readNative()).textures,rig.textures);
             const grid=rig.deformers.find(d=>d.kind==="warp"&&d.warp2d);

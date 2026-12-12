@@ -1,5 +1,5 @@
 import {createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LayerSetMeasurement} from "@ikijs/editor";
-import {bitmapRgba} from "./upstream/auto-rig-image";
+import {bitmapRgba} from "./auto-rig-image";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
 import {LIMITS} from "./limits.mjs";
 const options:ImageBitmapOptions={premultiplyAlpha:"none",imageOrientation:"none"};

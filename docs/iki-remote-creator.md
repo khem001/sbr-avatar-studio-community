@@ -59,3 +59,7 @@ All builds with SBR Creator enabled use the single new-model creation entry in C
 ## Retire isolated Creator prototype
 
 The duplicate proof HTML, main.ts, RigInspector and RigHandles were removed. The optional loopback GPU/PSD and .sbrlayers workflows now enter the one SBR Creator editor and its bounded import transaction; existing headless runtime assertions use the same packaged Android editor and retain motion/hold/render-cap/pause checks. Native offline UI does not expose the loopback server. The real GPU path is not claimed verified; synthetic browser proof only. Old .sbrmesh/.sbrv2 runtime and archived project readers still have live compatibility consumers and are not deleted here. No model or project data deleted.
+
+## Remove stale sample loader and duplicate pixel helper
+
+Removed the missing corpus sample-layer import, store action, UI and build-time stub; the generated sample model used for desktop schema proof is retained. The sequential layer pipeline now uses the single core bitmapRgba helper, which releases the canvas immediately. The Android inspector routes compatible atlas PNG replacement through the existing revision-bound command and undo transaction; unsafe committed-atlas replacement is refused instead of showing a non-working repack control. Shape-changing replacement and lossless legacy migration are not implemented here. No user data, old file readers, Hub or plugin were removed.

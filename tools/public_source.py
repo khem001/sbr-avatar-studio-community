@@ -35,7 +35,6 @@ SBR_CORE_SOURCE = {
     "tools/sbr-mesh-core/examples/editor/src/mesh-generator.ts",
     "tools/sbr-mesh-core/examples/editor/src/overlay-math.ts",
     "tools/sbr-mesh-core/examples/editor/src/psd-import.ts",
-    "tools/sbr-mesh-core/examples/editor/src/sample-layers.ts",
     "tools/sbr-mesh-core/examples/editor/src/sample-model.ts",
     "tools/sbr-mesh-core/examples/editor/src/vite-env.d.ts",
     "tools/sbr-mesh-core/examples/editor/vite.config.ts",

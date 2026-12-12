@@ -35,6 +35,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { decodeImageFile } from "./atlas-image";
 import { useEditorStore } from "./store";
 import { androidHost } from "./sbr-native";
+import { compatibleTextureInfo, replaceCompatibleTexture } from "./local-editor-commands";
 
 /**
  * Engine transform defaults (verified in the engine's `deform.ts`). DISPLAYED
@@ -185,7 +186,6 @@ export function Inspector() {
     return s.doc.canRedo();
   });
   const importLayerSet = useEditorStore((s) => s.importLayerSet);
-  const importSampleLayers = useEditorStore((s) => s.importSampleLayers);
   const generatorError = useEditorStore((s) => s.generatorError);
   const importing = useEditorStore((s) => s.importing);
   const layerSetInputRef = useRef<HTMLInputElement>(null);
@@ -241,7 +241,6 @@ export function Inspector() {
         >
           {importing ? "Importing…" : "Import layer set"}
         </button>
-        {!androidHost && <button type="button" onClick={() => void importSampleLayers()} disabled={importing} style={smallBtnStyle}>Try sample layers</button>}
         {generatorError && <p style={errorStyle}>{generatorError}</p>}
       </div>
 
@@ -1408,6 +1407,9 @@ function TextureField({ partId }: { partId: string }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [replacing, setReplacing] = useState(false);
+  const revision = useEditorStore((s) => s.revision);
+  const compatible = androidHost && hasModelTexture && !currentImage ? compatibleTextureInfo(partId,revision) : null;
   // Monotonically increasing counter; each handleFile call captures a snapshot
   // at call start and compares after the async decode to detect stale results.
   const decodeSeqRef = useRef(0);
@@ -1458,6 +1460,25 @@ function TextureField({ partId }: { partId: string }) {
     if (files.length === 0) return;
     // Multi-file drop: take only the first file.
     void handleFile(files[0]);
+  }
+
+  if (androidHost && hasModelTexture && !currentImage) {
+    return <div style={{display:"flex",flexDirection:"column",gap:6}}>
+      <span style={labelStyle}>texture</span>
+      {compatible ? <>
+        <small>Replace PNG {compatible.width}×{compatible.height}. Same alpha footprint; preserves mesh, keyforms and physics. Shared parts: {compatible.owners.join(", ")}</small>
+        <label>Replace compatible texture<input aria-label="SBR compatible texture" type="file" accept="image/png" disabled={replacing} onChange={async event=>{
+          const file=event.currentTarget.files?.[0];event.currentTarget.value="";
+          if(!file||replacing)return;
+          if(!window.confirm("Replace the texture shared by "+compatible.owners.join(", ")+"? Rig and shape remain unchanged."))return;
+          setReplacing(true);setDecodeError(null);
+          try{await replaceCompatibleTexture(partId,revision,compatible.owners,file);}
+          catch(error){setDecodeError(String(error));}
+          finally{setReplacing(false);}
+        }}/></label>
+      </> : <small>This atlas cannot be safely replaced in place. Keep the existing texture until source-aware re-rig is available.</small>}
+      {decodeError && <p style={errorStyle}>{decodeError}</p>}
+    </div>;
   }
 
   return (
