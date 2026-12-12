@@ -9,3 +9,7 @@ Still missing: persistent reopen/edit and asset replacement, full part/mesh/rig/
 ## Local immutable library reopen
 
 Saved .iki copies can now be opened from the selected model's library actions through the isolated native file route. Native verifies the saved rights SHA-256 before serving; the actual pinned editor validates, adopts and renders the same serialized model. A subsequent local save records parent ID and SHA only when the exported editor document has that lineage. Importing a different document does not claim that parent. Existing copies are not overwritten. This is local model lineage, not a remote project journal or durable asset-source archive. Original source PNG retention, safe texture replacement, partial re-rig and authenticated remote dispatch still require implementation.
+
+## Exact-footprint texture edit (local proof only)
+
+The local async command replaces a known SBR atlas source crop only with exact shared owners, unchanged dimensions and alpha footprint, no overlapping regions, and in-rect UVs. It commits through the editor undo stack. No geometry or bindings change. Arbitrary shape changes, source PNG archives, partial re-rig and native/Hub dispatch remain unimplemented. Tests compare the texture and full rig before/after, reject unsafe inputs, and undo the edit. No remote capability advertised.
