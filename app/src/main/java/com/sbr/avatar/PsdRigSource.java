@@ -2,6 +2,8 @@ package com.sbr.avatar;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.zip.Inflater;
+import java.util.zip.DataFormatException;
 /** Restricted original PSD v1 reader: named, normal raster layers; no effects or external references. */
 final class PsdRigSource {
  static final int MAX_FILE=24*1024*1024;
@@ -36,17 +38,33 @@ final class PsdRigSource {
     Cursor c=new Cursor(bytes,channel.offset,channel.offset+channel.size);int mode=c.u16();
     int[] lengths=null;
     if(mode==1){lengths=new int[h];for(int y=0;y<h;y++)lengths[y]=c.u16();}
-    else if(mode!=0)throw bad("รองรับ RAW/RLE เท่านั้น (ไม่รองรับ ZIP)");
+    else if(mode!=0&&mode!=2&&mode!=3)throw bad("รูปแบบ channel ไม่รองรับ");
+    byte[] zip=(mode==2||mode==3)?inflate(c,w,h,mode==3):null;
     int shift=channel.id==-1?24:(2-channel.id)*8,mask=~(255<<shift);
     for(int y=0;y<h;y++){
      if(mode==0){c.need(w);System.arraycopy(bytes,c.pos,row,0,w);c.skip(w);}
-     else unpack(c.part(lengths[y]),row);
+     else if(mode==1)unpack(c.part(lengths[y]),row);
+     else System.arraycopy(zip,y*w,row,0,w);
      for(int x=0;x<w;x++){int i=y*w+x;rgba[i]=(rgba[i]&mask)|((row[x]&255)<<shift);}
     }
     if(c.left()!=0)throw bad("ขนาดข้อมูล channel ไม่ตรง");
    }
    return rgba;
   }
+ }
+ // Photoshop PSD v1, 8-bit ZIP channels. Exact decoded size, no trailing streams.
+ static byte[] inflate(Cursor c,int w,int h,boolean prediction)throws IOException{
+  long expected=(long)w*h;if(expected<1||expected>32_000_000)throw bad("ZIP pixel budget");
+  byte[] out=new byte[(int)expected];Inflater inflater=new Inflater();
+  try{
+   inflater.setInput(c.data,c.pos,c.left());int n=0;
+   while(n<out.length){int k=inflater.inflate(out,n,out.length-n);if(k==0)throw bad("ZIP channel incomplete");n+=k;}
+   byte[] extra=new byte[1];int more=inflater.finished()?0:inflater.inflate(extra);
+   if(more!=0||!inflater.finished()||inflater.getRemaining()!=0)throw bad("ZIP channel size/trailing bytes");
+   c.skip(c.left());
+  }catch(DataFormatException e){throw bad("ZIP channel invalid");}finally{inflater.end();}
+  if(prediction)for(int y=0;y<h;y++)for(int x=1;x<w;x++){int i=y*w+x;out[i]=(byte)(out[i]+out[i-1]);}
+  return out;
  }
  static void unpack(Cursor c,byte[] row)throws IOException{
   int x=0;
@@ -99,7 +117,7 @@ final class PsdRigSource {
    records.add(l);
   }
   for(Layer l:records)for(Channel channel:l.channels){
-   Cursor data=info.part(channel.size);channel.offset=data.pos;int mode=data.u16();if(mode!=0&&mode!=1)throw bad("รองรับ RAW/RLE เท่านั้น");
+   Cursor data=info.part(channel.size);channel.offset=data.pos;int mode=data.u16();if(mode!=0&&mode!=1&&(!semantic||(mode!=2&&mode!=3)))throw bad("รูปแบบ compression ไม่รองรับ");
   }
   if(info.left()>1)throw bad("ข้อมูลเลเยอร์เกินขนาด");
   if(!semantic&&!byName.keySet().containsAll(AlignedRigSource.REQUIRED))throw bad("ขาด body, face, eyeL, eyeR หรือ mouth");

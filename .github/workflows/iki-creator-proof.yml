@@ -68,7 +68,8 @@ jobs:
         run: |
           mkdir -p /tmp/iki-java-tests
           javac -d /tmp/iki-java-tests app/src/main/java/com/sbr/avatar/{PsdRigSource,AlignedRigSource,PngLayer,IkiPsdRoles}.java tests/PsdRigSourceTest.java
-          java -cp /tmp/iki-java-tests com.sbr.avatar.PsdRigSourceTest
+          python tools/iki-creator/psd_fixture.py /tmp/sbr-seethrough-writer.psd
+          java -cp /tmp/iki-java-tests com.sbr.avatar.PsdRigSourceTest /tmp/sbr-seethrough-writer.psd
       - name: Compile Android integration without APK
         working-directory: .
         env:

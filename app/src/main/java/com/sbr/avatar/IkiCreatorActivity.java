@@ -24,7 +24,8 @@ public final class IkiCreatorActivity extends Activity {
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
   LinearLayout tools=new LinearLayout(this);root.addView(tools);
   button(tools,"กลับ",this::finish);save=button(tools,"บันทึก",this::confirmSave);psdButton=button(tools,"นำเข้า PSD",this::pickPsd);
-  status=new TextView(this);status.setText("Iki · สร้างจาก PSD / Layer ในเครื่อง · GPU ภายนอกเท่านั้น");root.addView(status);
+  LinearLayout aiTools=new LinearLayout(this);root.addView(aiTools);button(aiTools,"สร้าง Layer ด้วย AI ภายนอก",this::openSeparationGuide);
+  status=new TextView(this);status.setText("Iki · นำเข้า PSD / Layer และสร้าง Rig ในเครื่อง · AI แยกภาพใช้บริการภายนอกโดยสมัครใจ");root.addView(status);
   web=RendererHost.create(this);web.getSettings().setAllowContentAccess(true);web.getSettings().setBlockNetworkLoads(false);
   if(getIntent().getBooleanExtra("local_iki_handoff",false)){File handoff=new File(getCacheDir(),"iki-aligned-handoff.json");if(handoff.isFile()&&handoff.length()<=IkiPsdImport.MAX_BUNDLE)stagedBundle=handoff;}
   web.setWebViewClient(new WebViewClient(){
@@ -82,6 +83,13 @@ public final class IkiCreatorActivity extends Activity {
   }catch(Exception e){abort("บันทึกไม่สำเร็จ: "+e.getMessage());}
  }
  private void abort(String message){try{if(out!=null)out.close();}catch(IOException ignored){}out=null;if(temporary!=null)temporary.delete();temporary=null;if(!closed&&web!=null){web.evaluateJavascript("window.sbrIkiExportEnd&&window.sbrIkiExportEnd()",null);setSaving(false);status.setText(message==null?"บันทึกไม่สำเร็จ":message);}}
+ private void openSeparationGuide(){
+  new AlertDialog.Builder(this).setTitle("แยกภาพและเติมส่วนที่ถูกบัง · See-through")
+   .setMessage("เปิดบริการภายนอกในเบราว์เซอร์ ไม่ส่งภาพจากแอปอัตโนมัติ\n1. เลือกภาพหน้าตรงครึ่งตัวที่มีสิทธิ์ใช้\n2. เลือก Resolution 768 และเปิด Split arms, eyes and ears into left/right layers (จำเป็นสำหรับแยกตาและผม)\n3. กด Run แล้วดาวน์โหลด layered PSD\n4. กลับมาที่ Iki และกดนำเข้า PSD\n\nZeroGPU มีโควต้าและคิวของผู้ให้บริการเอง ตรวจเงื่อนไขและความเป็นส่วนตัวก่อนส่งภาพ ไม่รับประกันว่าจะได้ทุกเลเยอร์หรือใช้ได้กับทุกภาพ")
+   .setNegativeButton("ยกเลิก",null).setPositiveButton("เปิดเว็บไซต์",(d,w)->{
+    try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://huggingface.co/spaces/24yearsold/see-through-demo")));}catch(Exception e){status.setText("เปิดเบราว์เซอร์ไม่ได้");}
+   }).show();
+ }
  private void pickPsd(){
   Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
   try{startActivityForResult(i,PSD);}catch(Exception e){status.setText("เปิดตัวเลือก PSD ไม่ได้");}

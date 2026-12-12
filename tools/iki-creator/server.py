@@ -7,6 +7,7 @@ from psd_tools import PSDImage
 
 MAX_INPUT=24*1024*1024
 MAX_OUTPUT=64*1024*1024
+MAX_BUNDLE=44*1024*1024
 MAX_SIDE=2048
 MAX_PIXELS=32_000_000
 PIN="fc4440db7c076518e313f378e28b1504e9886a95"
@@ -40,7 +41,7 @@ def prepare_layers(psd_path):
     warnings=[]
     # psd-tools iterates bottom-to-top. Preserve ordering inside each grouped role.
     for layer in layers:
-        if not layer.visible:continue
+        if not layer.visible:raise ValueError("Hidden layer requires manual preparation: "+layer.name)
         if layer.is_group():raise ValueError("Unexpected PSD group")
         name=layer.name
         if name.lower().strip() in {"background","bg"}:
@@ -50,8 +51,10 @@ def prepare_layers(psd_path):
         if image is None:raise ValueError("Missing PSD pixels: "+name)
         image=image.convert("RGBA")
         if image.width*image.height>MAX_PIXELS or layer.opacity!=255:raise ValueError("Unsupported layer size/opacity")
+        if not (0<=layer.left<layer.right<=w and 0<=layer.top<layer.bottom<=h):raise ValueError("Layer extends outside canvas: "+name)
         if image.getchannel("A").getbbox() is None:continue
-        canvas=grouped.setdefault(r,Image.new("RGBA",(w,h)))
+        if r not in grouped:grouped[r]=Image.new("RGBA",(w,h))
+        canvas=grouped[r]
         canvas.alpha_composite(image,(layer.left,layer.top))
         if name.lower().strip() in BODY|FACE|HAIR and name.lower().strip()!=r:
             warnings.append(name+" grouped into "+r+" (not independently rigged)")
@@ -61,11 +64,13 @@ def prepare_layers(psd_path):
     left=grouped["eye_L"].getchannel("A").getbbox()
     right=grouped["eye_R"].getchannel("A").getbbox()
     if not left or not right or left[0]+left[2]<=right[0]+right[2]:raise ValueError("Eye positions are reversed or ambiguous")
-    result=[]; total=0
+    result=[]; total=0; encoded=0
     for name,img in grouped.items():
         buf=io.BytesIO();img.save(buf,format="PNG");payload=buf.getvalue();total+=len(payload)
         if len(payload)>MAX_INPUT or total>MAX_OUTPUT:raise ValueError("Layer output exceeds budget")
-        result.append({"name":name+".png","png":base64.b64encode(payload).decode("ascii")})
+        b64=base64.b64encode(payload).decode("ascii");encoded+=len(b64)
+        if encoded>MAX_BUNDLE-65536:raise ValueError("Layer bundle exceeds Android/browser budget")
+        result.append({"name":name+".png","png":b64})
     return {"format":"sbrlayers/1","layers":result,"warnings":warnings+["Portrait starter rig: grouped clothing/accessories are not individually articulated."]}
 
 PROFILES={
