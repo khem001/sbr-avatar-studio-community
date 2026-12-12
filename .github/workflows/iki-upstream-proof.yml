@@ -158,6 +158,7 @@ jobs:
             const read=(section,id=null,axis=null,frame=null,offset=0)=>native.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"read",session:local.session,revision:local.revision,section,id,axis,frame,offset});
             const params=await read("parameters");assert.ok(params.ok&&params.data.total>0);
             const mesh=await read("mesh.vertices","face");assert.ok(mesh.ok&&mesh.data.total>0&&mesh.data.items.length<=128);
+            const deps=await read("dependencies","face");assert.ok(deps.ok&&Array.isArray(deps.data.atlasPeers));
             const targets=await read("keytargets");assert.ok(targets.ok&&targets.data.total>0);
             const target=targets.data.items[0];
             const key=await read("keyform."+target.kind,target.id,target.axis,0);assert.ok(key.ok&&key.data.total>0);
@@ -185,7 +186,19 @@ jobs:
             await native.getByText("Error: Invalid layer bundle",{exact:false}).first().waitFor();
             assert.ok(await native.evaluate(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;}),"Rejected input must retain current model");
             assert.deepEqual(errors,[]);
-            console.log("Native host layer-to-rig, chunk export, pause and rejected-input retention passed");
+            let savedPayload=bytes.toString("utf8");
+            await native.route("**/local-model",route=>route.fulfill({contentType:"application/json",body:savedPayload}));
+            assert.equal(await native.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+            await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin(),parent=window.sbrIkiExportHasParent();window.sbrIkiExportEnd();return n>0&&parent;},{},{timeout:60000});
+            const reopened=await native.evaluate(()=>{const n=window.sbrIkiExportBegin(),a=[];for(let i=0;i<n;i+=24576)a.push(window.sbrIkiExportChunk(i,Math.min(24576,n-i)));window.sbrIkiExportEnd();return a;});
+            const reopenedModel=JSON.parse(Buffer.concat(reopened.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
+            assert.deepEqual(reopenedModel.parts,rig.parts);
+            assert.deepEqual(reopenedModel.deformers,rig.deformers);
+            assert.deepEqual(reopenedModel.physicsChains,rig.physicsChains);
+            savedPayload="invalid JSON";
+            assert.equal(await native.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+            await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin(),parent=window.sbrIkiExportHasParent();window.sbrIkiExportEnd();return n>0&&parent;});
+            console.log("Native host layer-to-rig, chunk export, pause, reopen and rejected-input retention passed");
 
             const readNative=async()=>{
               await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:60000});

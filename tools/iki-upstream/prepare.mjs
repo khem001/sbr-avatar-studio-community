@@ -98,12 +98,15 @@ writeFileSync(resolve(base,"src/sbr-import-policy.ts"),"import { LIMITS, checkSe
 copyFileSync(fileURLToPath(new URL("./local-editor-commands.ts",import.meta.url)),resolve(base,"src/local-editor-commands.ts"));
 writeFileSync(resolve(base,"src/sbr-native.ts"),`import { useEditorStore } from "./store";
 import { installLocalEditorCommands } from "./local-editor-commands";
-import { validateSbrModel } from "./sbr-model-import";
+import { validateSbrModel, adoptSbrModel } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
 import type { IkiPlayer } from "@ikijs/engine";
 
 export const androidHost = import.meta.env.MODE === "sbr-android" || new URLSearchParams(location.search).get("host") === "android";
 let snapshot: Uint8Array | undefined;
+let snapshotDoc: ReturnType<typeof useEditorStore.getState>["doc"] | undefined;
+let parentDoc: typeof snapshotDoc;
+let snapshotHasParent=false;
 let player: IkiPlayer | null = null;
 let paused = false;
 let readyRevision = -1;
@@ -119,13 +122,13 @@ if (androidHost) {
   installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot,rev=>rev===readyRevision);
   Object.assign(window, {
     sbrIkiExportBegin: () => {
-      snapshot = undefined;
+      snapshot = undefined; snapshotDoc=undefined; snapshotHasParent=false;
       const state = useEditorStore.getState();
       if (paused || nativeImportBusy || state.importing || state.revision !== readyRevision || state.capture) return 0;
       try {
         const raw = state.doc.serialize();
         validateSbrModel(raw, true);
-        snapshot = new TextEncoder().encode(raw);
+        snapshot = new TextEncoder().encode(raw);snapshotDoc=state.doc;snapshotHasParent=parentDoc===state.doc;
         return snapshot.length;
       } catch (error) {
         state.setExportError(String(error));
@@ -137,7 +140,30 @@ if (androidHost) {
           offset < 0 || length < 1 || length > 24576 || offset + length > snapshot.length) return null;
       return btoa(String.fromCharCode(...snapshot.subarray(offset, offset + length)));
     },
-    sbrIkiExportEnd: () => { snapshot = undefined; },
+    sbrIkiExportHasParent:()=>!!snapshot&&snapshotHasParent,
+    sbrIkiMarkSaved:()=>{if(snapshot&&snapshotDoc)parentDoc=snapshotDoc;},
+    sbrIkiExportEnd: () => { snapshot = undefined;snapshotDoc=undefined;snapshotHasParent=false; },
+    sbrIkiOpenNativeModel:()=>{
+      if(nativeImportBusy||snapshot||useEditorStore.getState().importing)return false;
+      nativeImportBusy=true;
+      const before=useEditorStore.getState();
+      void(async()=>{
+        try{
+          const response=await fetch("./local-model",{cache:"no-store"});
+          if(!response.ok||!response.body)throw Error("Saved model unavailable");
+          const reader=response.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+          let raw="",bytes=0;
+          try{
+            while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>32*1024*1024)throw Error("Saved model exceeds budget");raw+=decoder.decode(value,{stream:true});}
+            raw+=decoder.decode();
+          }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+          const model=validateSbrModel(raw,true);adoptSbrModel(model,before);
+          parentDoc=useEditorStore.getState().doc;
+        }catch(e){useEditorStore.getState().setExportError(String(e));}
+        finally{nativeImportBusy=false;}
+      })();
+      return true;
+    },
     sbrIkiImportNativePsd: () => {
       if (nativeImportBusy || useEditorStore.getState().importing) return false;
       nativeImportBusy=true;

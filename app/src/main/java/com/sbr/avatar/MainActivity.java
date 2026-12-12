@@ -383,7 +383,8 @@ public class MainActivity extends Activity {
         });catalog.restoreQuery(libraryQuery,libraryFilter,librarySort);if(resumed)catalog.resume();add(content,catalog,12);
         String selected=selectedModel();LinearLayout library=advanced(content,"จัดการโมเดลที่เลือก · "+ModelLibrary.label(selected));
 
-        if(ModelLibrary.custom(selected)&&ModelLibrary.mesh(selected))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
+        if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.iki(selected))action(library,"แก้ไขโมเดล Iki",true,()->openIkiCreator(selected));
+        if(ModelLibrary.custom(selected)&&(ModelLibrary.mesh(selected)||ModelLibrary.iki(selected)))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
         if(ModelLibrary.custom(selected))action(library,"ลบโมเดลที่เลือก",false,()->confirmDelete(selected));
         LinearLayout manage=advanced(content,"เครื่องมือนำเข้า / ส่งออกและข้อมูลไฟล์");
         action(manage,"นำเข้า SVG ของเรา",false,()->pickOwned(41));
@@ -449,7 +450,8 @@ public class MainActivity extends Activity {
         Intent intent=new Intent(this,rig?MeshEditorActivity.class:ImageCutoutActivity.class).putExtra("project_id",id);
         startActivityForResult(intent,rig?64:66);
     }
-    private void openIkiCreator(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุด Connect และเซสชันก่อนเปิด Iki Creator");return;}startActivityForResult(new Intent(this,IkiCreatorActivity.class),64);}
+    private void openIkiCreator(){openIkiCreator(null);}
+    private void openIkiCreator(String model){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุด Connect และเซสชันก่อนเปิด Iki Creator");return;}Intent intent=new Intent(this,IkiCreatorActivity.class);if(model!=null)intent.putExtra("iki_model_id",model);startActivityForResult(intent,64);}
     private void openLargeCreator(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Creator V2");return;}startActivity(new Intent(this,LargeTexturePreviewActivity.class));}
     private void openImageCutout(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Image Editor");return;}startActivityForResult(new Intent(this,ImageCutoutActivity.class),67);}
     private void openReplay(){openReplay(null);}

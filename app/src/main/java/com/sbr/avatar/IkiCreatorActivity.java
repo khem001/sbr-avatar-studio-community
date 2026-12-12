@@ -15,7 +15,7 @@ public final class IkiCreatorActivity extends Activity {
  private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android";
  private static final int PICK=301,PSD=303,MAX=32*1024*1024,CHUNK=24576;
  private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
- private File temporary;private OutputStream out;private boolean saving,closed;private int expected,offset;private volatile File stagedBundle;private volatile boolean cancelled;
+ private File temporary;private OutputStream out;private boolean saving,closed;private int expected,offset;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private boolean snapshotHasParent;
  private File directory(){File d=new File(getFilesDir(),"models");d.mkdirs();return d;}
  private Button button(LinearLayout row,String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->{if(!saving)action.run();});row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
  @Override public void onCreate(Bundle state){super.onCreate(state);
@@ -28,14 +28,16 @@ public final class IkiCreatorActivity extends Activity {
   status=new TextView(this);status.setText("พร้อมนำเข้า");root.addView(status);
   web=RendererHost.create(this);web.getSettings().setAllowContentAccess(true);web.getSettings().setBlockNetworkLoads(false);
   if(getIntent().getBooleanExtra("local_iki_handoff",false)){File handoff=new File(getCacheDir(),"iki-aligned-handoff.json");if(handoff.isFile()&&handoff.length()<=IkiPsdImport.MAX_BUNDLE)stagedBundle=handoff;}
+  openModel=getIntent().getStringExtra("iki_model_id");if(openModel!=null)try{ModelLibrary.ikiFile(this,openModel);openHash=ModelLibrary.runtimeRightsHash(this,openModel);parentModel=openModel;parentHash=openHash;}catch(Exception e){openModel=null;status.setText("ไม่พบโมเดลหรือข้อมูลสิทธิ์");}
   web.setWebViewClient(new WebViewClient(){
-   @Override public void onPageFinished(WebView v,String url){if(!closed&&HOME.equals(url)&&stagedBundle!=null){v.evaluateJavascript("window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false",value->{if(!"true".equals(value)){status.setText("Iki Creator ยังไม่พร้อมรับชุดเลเยอร์");}});}}
+   @Override public void onPageFinished(WebView v,String url){if(!closed&&HOME.equals(url)&&openModel!=null){v.evaluateJavascript("window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false",value->{if(!"true".equals(value))status.setText("เปิดโมเดลเดิมไม่ได้");});}else if(!closed&&HOME.equals(url)&&stagedBundle!=null){v.evaluateJavascript("window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false",value->{if(!"true".equals(value)){status.setText("Iki Creator ยังไม่พร้อมรับชุดเลเยอร์");}});}}
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
     Uri u=r.getUrl();String p=u.getPath();
     if("data".equals(u.getScheme()))return null;
     if(!"https".equals(u.getScheme())||!"iki.sbr.invalid".equals(u.getHost())||u.getPort()!=-1||!"GET".equals(r.getMethod())||p==null)return blocked();
     try{
+     if(p.equals("/iki/local-model")&&!r.isForMainFrame()){String id=openModel,hash=openHash;if(id==null||hash==null)return blocked();File f=ModelLibrary.ikiFile(IkiCreatorActivity.this,id);if(!hash.equals(MeshRevision.hash(new FileInputStream(f))))return blocked();InputStream stream=new FileInputStream(f);openModel=null;return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),stream);}
      if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return blocked();InputStream stream=new FileInputStream(f);stagedBundle=null;f.delete();return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),stream);}
      if(!p.equals("/iki/index.html")&&!p.matches("/iki/assets/[a-zA-Z0-9_.-]+\\.(js|css)"))return blocked();
      String mime=p.endsWith(".js")?"application/javascript":p.endsWith(".css")?"text/css":"text/html";
@@ -62,7 +64,7 @@ public final class IkiCreatorActivity extends Activity {
  private void beginSave(String note){
   if(saving||closed)return;setSaving(true);status.setText("กำลังอ่านโมเดลที่ตรวจแล้ว");
   web.evaluateJavascript("window.sbrIkiExportBegin?window.sbrIkiExportBegin():0",value->{
-   if(closed)return;try{expected=Integer.parseInt(value);if(expected<1||expected>MAX||!LibraryStorage.enough(directory().getUsableSpace(),expected))throw new IOException("ไม่มีโมเดลพร้อมบันทึก หรือพื้นที่ไม่พอ");offset=0;temporary=File.createTempFile("iki-",".tmp",directory());out=new FileOutputStream(temporary);pull(note);}catch(Exception e){abort(e.getMessage());}
+   if(closed)return;try{expected=Integer.parseInt(value);if(expected<1||expected>MAX||!LibraryStorage.enough(directory().getUsableSpace(),expected))throw new IOException("ไม่มีโมเดลพร้อมบันทึก หรือพื้นที่ไม่พอ");offset=0;temporary=File.createTempFile("iki-",".tmp",directory());out=new FileOutputStream(temporary);web.evaluateJavascript("window.sbrIkiExportHasParent?window.sbrIkiExportHasParent():false",parent->{if(closed||!saving)return;snapshotHasParent="true".equals(parent)&&parentModel!=null;pull(note);});}catch(Exception e){abort(e.getMessage());}
   });
  }
  private void pull(String note){
@@ -77,9 +79,10 @@ public final class IkiCreatorActivity extends Activity {
  private void finishSave(String note){
   try{
    out.close();out=null;if(temporary.length()!=expected)throw new IOException("Export length mismatch");
-   String id=ModelLibrary.storeIki(this,temporary,note);temporary=null;
+   String id=ModelLibrary.storeIki(this,temporary,note,snapshotHasParent?parentModel:null,snapshotHasParent?parentHash:null);temporary=null;
+   parentModel=id;parentHash=ModelLibrary.runtimeRightsHash(this,id);
    getSharedPreferences("avatar",MODE_PRIVATE).edit().putString("model",id).apply();
-   setResult(RESULT_OK,new Intent().putExtra("model",id));status.setText("บันทึกเข้าคลังโมเดลหลักแล้ว · "+id);setSaving(false);web.evaluateJavascript("window.sbrIkiExportEnd()",null);
+   setResult(RESULT_OK,new Intent().putExtra("model",id));status.setText("บันทึกเข้าคลังโมเดลหลักแล้ว · "+id);setSaving(false);web.evaluateJavascript("window.sbrIkiMarkSaved&&window.sbrIkiMarkSaved();window.sbrIkiExportEnd()",null);
   }catch(Exception e){abort("บันทึกไม่สำเร็จ: "+e.getMessage());}
  }
  private void abort(String message){try{if(out!=null)out.close();}catch(IOException ignored){}out=null;if(temporary!=null)temporary.delete();temporary=null;if(!closed&&web!=null){web.evaluateJavascript("window.sbrIkiExportEnd&&window.sbrIkiExportEnd()",null);setSaving(false);status.setText(message==null?"บันทึกไม่สำเร็จ":message);}}

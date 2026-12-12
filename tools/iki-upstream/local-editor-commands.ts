@@ -61,7 +61,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     if(q.session!==session||q.revision!==s.revision)throw Error("Stale editor session/revision");
     if(!available()||s.importing||s.capture)throw Error("Editor busy");
     const offset=int(q.offset,0,1000000);
-    const section=one(q.section,["parameters","deformers","chains","keytargets","part","mesh.vertices","mesh.uvs","mesh.indices","keyform.part","keyform.grid"]);
+    const section=one(q.section,["parameters","deformers","chains",keytargets","part","dependencies","mesh.vertices","mesh.uvs","mesh.indices","keyform.part","keyform.grid"]);
     const page=(values:readonly unknown[],size=16)=>({total:values.length,items:values.slice(offset,offset+size),next:offset+size<values.length?offset+size:null});
     let data:unknown;
     if(section==="parameters")data=page(m.parameters);
@@ -76,6 +76,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     }else{
      const part=m.parts.find(p=>p.id===id(q.id));if(!part)throw Error("Part not found");
      if(section==="part")data={id:part.id,width:part.width,height:part.height,order:part.order,transform:part.transform,deformer:part.deformer,color:part.color,texture:part.texture,clip:part.clip,occlusion:part.occlusion,bindings:part.bindings,mesh:part.mesh?{vertices:part.mesh.vertices.length/2,triangles:part.mesh.indices.length/3}:null};
+     else if(section==="dependencies")data={parent:part.deformer??null,maskUsers:m.parts.filter(x=>x.clip?.masks.includes(part.id)).map(x=>x.id),occlusionUsers:m.parts.filter(x=>x.occlusion?.by.includes(part.id)).map(x=>x.id),clip:part.clip??null,occlusion:part.occlusion??null,warpCount:part.warps?.length??0,warp2d:!!part.warp2d,textureIndex:part.texture?.index??null,atlasPeers:part.texture?m.parts.filter(x=>x.id!==part.id&&x.texture?.index===part.texture?.index).map(x=>x.id):[],chainAnchors:(m.physicsChains??[]).filter(x=>x.anchorDeformer===part.deformer).map(x=>x.id)};
      else{if(!part.mesh)throw Error("No explicit mesh");data=page(section==="mesh.vertices"?part.mesh.vertices:section==="mesh.uvs"?part.mesh.uvs:part.mesh.indices,128);}
     }
     const result={ok:true,session,revision:s.revision,section,data,localOnly:true};
