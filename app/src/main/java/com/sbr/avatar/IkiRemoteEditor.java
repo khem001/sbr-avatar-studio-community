@@ -30,10 +30,9 @@ final class IkiRemoteEditor {
  private volatile boolean closed;
  private IkiRemoteEditor(Context c,File input,boolean create,BooleanSupplier permit){context=c.getApplicationContext();this.input=input;this.create=create;this.permit=permit;}
  private boolean allowed(){
-  PowerManager power=context.getSystemService(PowerManager.class);
-  return !closed&&permit.getAsBoolean()&&SystemClock.elapsedRealtime()<deadline&&(power==null||power.getCurrentThermalStatus()<PowerManager.THERMAL_STATUS_SEVERE);
+  return !closed&&permit.getAsBoolean()&&SystemClock.elapsedRealtime()<deadline;
  }
- private void check()throws IOException{if(!allowed()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Iki cancelled, thermal guard or timeout");}
+ private void check()throws IOException{if(!allowed()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Iki cancelled or timeout");}
  private <T>T await(CompletableFuture<T> value)throws Exception{
   while(true){check();try{return value.get(200,TimeUnit.MILLISECONDS);}catch(TimeoutException ignored){}}
  }

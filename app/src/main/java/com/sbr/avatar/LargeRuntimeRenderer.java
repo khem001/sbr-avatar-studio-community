@@ -15,9 +15,9 @@ final class LargeRuntimeRenderer {
  private static final ThreadPoolExecutor WORK=new ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(4));
  static {WORK.allowCoreThreadTimeOut(true);}
  static boolean allowed(Context c,long pixels){
-  ActivityManager m=c.getSystemService(ActivityManager.class);PowerManager p=c.getSystemService(PowerManager.class);
-  if(m==null||p==null)return false;ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();m.getMemoryInfo(info);
-  return CreatorMemoryBudget.permitLarge(info.availMem,info.threshold,info.lowMemory,p.getCurrentThermalStatus(),pixels);
+  ActivityManager m=c.getSystemService(ActivityManager.class);
+  if(m==null)return false;ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();m.getMemoryInfo(info);
+  return CreatorMemoryBudget.permitLarge(info.availMem,info.threshold,info.lowMemory,pixels);
  }
  private static synchronized Session session(WebView v){return SESSIONS.get(v);}
  static boolean attached(WebView v){return session(v)!=null;}

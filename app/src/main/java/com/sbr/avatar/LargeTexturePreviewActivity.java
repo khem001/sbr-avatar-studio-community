@@ -143,8 +143,8 @@ public final class LargeTexturePreviewActivity extends Activity {
   });
  }
  private boolean allowed(long pixels){
-  ActivityManager m=getSystemService(ActivityManager.class);PowerManager p=getSystemService(PowerManager.class);if(m==null||p==null)return false;
-  ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();m.getMemoryInfo(info);return CreatorMemoryBudget.permitLarge(info.availMem,info.threshold,info.lowMemory,p.getCurrentThermalStatus(),pixels);
+  ActivityManager m=getSystemService(ActivityManager.class);if(m==null)return false;
+  ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();m.getMemoryInfo(info);return CreatorMemoryBudget.permitLarge(info.availMem,info.threshold,info.lowMemory,pixels);
  }
  private void load(Uri uri){load(uri,null,0,0);}
  private void load(Uri uri,String id,long expected,long revision){
@@ -341,7 +341,7 @@ public final class LargeTexturePreviewActivity extends Activity {
   worker.execute(()->{String id=null,error=null;
    try{
     LargeRigTexturePack.Info info=LargeRigTexturePack.inspect(input,()->closed||cancel.get(),(hash,png,w,h)->{
-     if(!allowed((long)w*h))throw new IOException("Memory or thermal");
+     if(!allowed((long)w*h))throw new IOException("Insufficient memory");
      android.graphics.Bitmap bitmap=android.graphics.BitmapFactory.decodeByteArray(png,0,png.length);
      if(bitmap==null)throw new IOException("PNG decode failed");
      try{if(bitmap.getWidth()!=w||bitmap.getHeight()!=h)throw new IOException("PNG dimensions");}finally{bitmap.recycle();}
