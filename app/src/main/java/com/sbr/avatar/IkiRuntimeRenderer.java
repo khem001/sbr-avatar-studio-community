@@ -31,16 +31,12 @@ final class IkiRuntimeRenderer {
  static void release(WebView v){Session s;synchronized(IkiRuntimeRenderer.class){s=sessions.remove(v);}if(s!=null)s.close();}
  private static synchronized Session get(WebView v){return sessions.get(v);}
  static void verify(Context c,String id,File f)throws Exception{
-  if(!f.isFile()||f.length()<1||f.length()>32L*1024*1024)throw new IOException("Iki file size");
+  if(!f.isFile()||f.length()<1||f.length()>IkiSplitArchive.MAX_ARCHIVE)throw new IOException("Iki file size");
   String hash=ModelLibrary.runtimeRightsHash(c,id);
-  try(InputStream in=new FileInputStream(f)){if(!hash.equals(MeshRevision.hashIkiModel(in)))throw new IOException("Iki rights hash mismatch");}
+  if(!hash.equals(MeshRevision.hashIkiFile(f)))throw new IOException("Iki rights hash mismatch");
  }
  static void load(Context c,WebView v,String id,File f,String options)throws Exception{
-  start(c,v,id,f,options,false);
- }
- /** Staged split reader; library publication must opt in after editor and backup support. */
- static void loadSplit(Context c,WebView v,String id,File f,String options)throws Exception{
-  if(!IkiSplitModel.isArchive(f))throw new IOException("Split archive required");start(c,v,id,f,options,true);
+  start(c,v,id,f,options,IkiSplitModel.isArchive(f));
  }
  private static void start(Context c,WebView v,String id,File f,String options,boolean split)throws Exception{
   release(v);if(!BuildConfig.IKI_CREATOR_ENABLED)throw new IOException("Iki disabled");

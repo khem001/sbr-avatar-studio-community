@@ -251,12 +251,12 @@ public final class HubQueueService extends ContextWrapper {
      public JSONObject iki(String op,JSONObject args,java.util.function.BooleanSupplier allow)throws Exception{
       if(!BuildConfig.IKI_CREATOR_ENABLED||!allow.getAsBoolean())throw new IOException("Iki creator unavailable");
       if("iki.list".equals(op)){
-       ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model))ids.add(model);
+       ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model)&&!IkiSplitModel.isArchive(ModelLibrary.ikiFile(HubQueueService.this,model)))ids.add(model);
        int offset=args.getInt("offset");JSONArray rows=new JSONArray();for(int i=offset;i<Math.min(ids.size(),offset+16);i++){if(!allow.getAsBoolean())throw new IOException("Permission");String model=ids.get(i);rows.put(new JSONObject().put("model_id",model).put("sha256",ModelLibrary.runtimeRightsHash(HubQueueService.this,model)).put("bytes",ModelLibrary.ikiFile(HubQueueService.this,model).length()));}
        return new JSONObject().put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL);
       }
       if("iki.inspect".equals(op)){
-       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);
+       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);if(IkiSplitModel.isArchive(file))throw new IOException("Split model requires newer Connect protocol");
        if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model)))throw new IOException("Model revision conflict");
        IkiBackupGuard.validate(file);
        byte[] bytes=java.nio.file.Files.readAllBytes(file.toPath());
@@ -279,7 +279,7 @@ public final class HubQueueService extends ContextWrapper {
       }
       if("iki.preview".equals(op)||"iki.preview_read".equals(op)){
        if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");
-       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);
+       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);if(IkiSplitModel.isArchive(file))throw new IOException("Split model requires newer Connect protocol");
        if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiModel(new FileInputStream(file)))||!allow.getAsBoolean())throw new IOException("Iki revision conflict");
        String key=MeshRevision.hash(model+"\\n"+hash);long now=System.currentTimeMillis()/1000;
        if("iki.preview_read".equals(op))return ikiPreviewCache.read(key,1,args.getString("preview_sha256"),args.getInt("offset"),now).put("model_id",model).put("model_sha256",hash);
@@ -294,6 +294,7 @@ public final class HubQueueService extends ContextWrapper {
        boolean create="iki.create".equals(op);String parent=create?null:args.getString("model_id"),parentHash=create?null:args.getString("sha256");
        String source=create?args.getString("source_sha256"):ModelLibrary.ikiSourceHash(HubQueueService.this,parent);
        File input=create?IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source):ModelLibrary.ikiFile(HubQueueService.this,parent);
+       if(!create&&IkiSplitModel.isArchive(input))throw new IOException("Split model requires newer Connect protocol");
        if(!create&&(!parentHash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,parent))||!parentHash.equals(MeshRevision.hashIkiModel(new FileInputStream(input)))))throw new IOException("Iki revision conflict");
        File dir=new File(getFilesDir(),"models");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Model directory");
        File temp=File.createTempFile("iki-remote-",".tmp",dir);

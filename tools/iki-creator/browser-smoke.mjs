@@ -101,12 +101,25 @@ try{
   assert.equal(actualDescriptor.model.textures[i].source,"sbr-texture:"+p.sha256);
  }
  assert.equal(await page.evaluate(()=>window.sbrIkiSplitChunk("wrong",-1,0,1)),null);
+ assert.equal(await page.evaluate(token=>window.sbrIkiSplitMarkSaved(token),splitInfo.token),true);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
  assert.equal(await page.evaluate(()=>window.sbrIkiSplitStatus().state),"idle");
  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
  assert.equal(await page.evaluate(()=>window.sbrIkiSplitStatus().state),"idle");
  assert.deepEqual(decode(await readExport()),savedModel);
+ for(const [i,entry] of splitInfo.pages.entries())separateTextures.set(entry.sha256,Buffer.from(savedModel.textures[i].source.split(",")[1],"base64"));
+ saved=Buffer.from(JSON.stringify(actualDescriptor));
+ await page.goto(origin+"/index.html?host=android");
+ await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
+ assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+ assert.deepEqual(decode(await readExport()),savedModel);
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+ await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+ const reopened=await page.evaluate(()=>window.sbrIkiSplitStatus());
+ assert.equal(reopened.state,"ready");assert.equal(reopened.parent,true);
+ await page.evaluate(()=>window.sbrIkiSplitEnd());
+ saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});

@@ -40,10 +40,16 @@ public final class WorkspaceBackupTest {
   ok(WorkspaceBackup.verify(new ByteArrayInputStream(ikiOut.toByteArray()),()->false)==2);
   try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(ikiOut.toByteArray()))){ZipEntry e;boolean found=false;while((e=zip.getNextEntry())!=null){if(e.getName().equals(WorkspaceBackup.MANIFEST))found=new String(zip.readAllBytes(),StandardCharsets.UTF_8).startsWith(WorkspaceBackup.HEADER_V3);}ok(found);}
   ok(WorkspaceBackup.allowed("models/avatar.sbrmesh3")&&WorkspaceBackup.iki("models/avatar.sbrmesh3"));
-  ok(!WorkspaceBackup.allowed("models/../avatar.sbrmesh3")&&WorkspaceBackup.fileLimit("models/avatar.sbrmesh3")==32*WorkspaceBackup.MIB);
+  ok(!WorkspaceBackup.allowed("models/../avatar.sbrmesh3")&&WorkspaceBackup.fileLimit("models/avatar.sbrmesh3")==256*WorkspaceBackup.MIB);
   ByteArrayOutputStream v3out=new ByteArrayOutputStream();WorkspaceBackup.write(v3out,Arrays.asList(new WorkspaceBackup.Item("models/avatar.sbrmesh3",payload),new WorkspaceBackup.Item("models/avatar.iki",payload)),()->false);
   ok(WorkspaceBackup.verify(new ByteArrayInputStream(v3out.toByteArray()),()->false)==2);
   try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(v3out.toByteArray()))){ZipEntry e;boolean found=false;while((e=zip.getNextEntry())!=null){if(e.getName().equals(WorkspaceBackup.MANIFEST))found=new String(zip.readAllBytes(),StandardCharsets.UTF_8).startsWith(WorkspaceBackup.HEADER_V4);}ok(found);}
+  String source="iki-source-v1/"+"a".repeat(64)+".json";
+  ok(WorkspaceBackup.ikiSource(source)&&WorkspaceBackup.fileLimit(source)==44*WorkspaceBackup.MIB);
+  ok(!WorkspaceBackup.allowed("iki-source-v1/../test.json"));
+  ByteArrayOutputStream sourceOut=new ByteArrayOutputStream();WorkspaceBackup.write(sourceOut,Arrays.asList(new WorkspaceBackup.Item(source,payload),new WorkspaceBackup.Item("models/avatar.sbrmesh3",payload)),()->false);
+  ok(WorkspaceBackup.verify(new ByteArrayInputStream(sourceOut.toByteArray()),()->false)==2);
+  ok(WorkspaceBackup.header(List.of(source)).equals(WorkspaceBackup.HEADER_V5));
   List<WorkspaceBackup.Item> many=new ArrayList<>();for(int n=0;n<64;n++)many.add(new WorkspaceBackup.Item("models/model-"+n+".iki",payload));
   ByteArrayOutputStream manyOut=new ByteArrayOutputStream();WorkspaceBackup.write(manyOut,many,()->false);ok(WorkspaceBackup.verify(new ByteArrayInputStream(manyOut.toByteArray()),()->false)==64);
   reject(()->WorkspaceBackup.estimate(Collections.singletonList(new WorkspaceBackup.Item("model-metadata.json",new byte[WorkspaceBackup.MAX_MANIFEST+1]))));

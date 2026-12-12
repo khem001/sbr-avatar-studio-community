@@ -58,7 +58,8 @@ final class IkiSplitExport {
   }
   if(file.length()!=size)throw new IOException("Split staged length");
  }
- private void run(File dest)throws Exception{
+ static final class Result{final String token,source;final boolean parent;Result(String t,String s,boolean p){token=t;source=s;parent=p;}}
+ private Result run(File dest)throws Exception{
   check();if(dest.exists())throw new IOException("Split destination exists");
   File parent=dest.getAbsoluteFile().getParentFile(),stage=null;
   boolean started=false,success=false;
@@ -78,6 +79,8 @@ final class IkiSplitExport {
     if(!hashes.add(p.hash)||(total+=p.bytes)>IkiSplitArchive.MAX_ARCHIVE||(pixels+=(long)p.width*p.height)>IkiSplitArchive.MAX_PIXELS)throw new IOException("Split budget");
     pages.add(p);
    }
+   long encoded=0;for(IkiSplitArchive.Page page:pages)encoded+=((page.bytes+2)/3)*4;
+   if(encoded>IkiSplitArchive.MAX_DESCRIPTOR)throw new IOException("Split model exceeds current editor texture memory budget");
    LibraryStorage.require(parent,2*total+1024*1024);
    stage=Files.createTempDirectory(parent.toPath(),"iki-split-stage-").toFile();
    File descriptor=new File(stage,"model.json");pull(descriptor,token,-1,descriptorBytes);
@@ -95,15 +98,15 @@ final class IkiSplitExport {
    IkiSplitArchive.write(dest,bytes,declared,p->new FileInputStream(new File(work,p.hash+".png")),()->!allowed());
    // Writer validates every byte; re-open with the actual native descriptor reader.
    try(IkiSplitModel verified=IkiSplitModel.open(dest,()->!allowed())){check();}
-   success=true;
+   success=true;return new Result(token,info.isNull("source")?null:info.getString("source"),info.getBoolean("parent"));
   }finally{
-   if(started){MAIN.post(()->{try{if(permitted.getAsBoolean())web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);}catch(RuntimeException ignored){}});}
+   if(started&&!success){MAIN.post(()->{try{if(permitted.getAsBoolean())web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);}catch(RuntimeException ignored){}});}
    if(stage!=null){File[] files=stage.listFiles();if(files!=null)for(File f:files)f.delete();stage.delete();}
    if(!success)dest.delete();
   }
  }
- static void receive(WebView web,File dest,BooleanSupplier permit)throws Exception{
+ static Result receive(WebView web,File dest,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Split worker required");
-  new IkiSplitExport(web,permit).run(dest);
+  return new IkiSplitExport(web,permit).run(dest);
  }
 }

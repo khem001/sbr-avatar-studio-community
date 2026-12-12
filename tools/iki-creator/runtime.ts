@@ -6,7 +6,7 @@ import {measurePosedFraming} from "./posed-framing.mjs";
 import {RenderClock,frameCap,bindDraw} from "./render-clock.mjs";
 const canvas=document.querySelector<HTMLCanvasElement>("#avatar")!;
 const w=window as any,q=new URLSearchParams(location.search);
-import {LIMITS,pngSize,readBoundedUtf8,validateModelEnvelope,validateGeometryEnvelope} from "./limits.mjs";
+import {readBoundedUtf8,validateModelEnvelope,parseSplitDescriptor,readSplitTexture} from "./limits.mjs";
 let player:IkiPlayer|undefined,physics:PhysicsMotion|undefined,chains:HairChainMotion|undefined,model:IkiModel|undefined,raf=0,paused=false,dead=false;
 w.sbrState="loading";w.sbrFrames=0;
 const renderClock=new RenderClock(frameCap(q.get("fps")??60));
@@ -49,49 +49,14 @@ w.sbrIkiMotionState=()=>({current:pose.current.slice(),held:pose.held,activeMs:p
 function shutdown(){dead=true;cancelAnimationFrame(raf);draw=undefined;player?.destroy();player=undefined;}
 canvas.addEventListener("webglcontextlost",e=>{e.preventDefault();w.sbrState="contextlost";shutdown();});
 window.addEventListener("pagehide",shutdown);
-type TextureEntry={sha256:string;bytes:number;width:number;height:number};
 type LocalResolver=(source:string,index:number)=>Promise<Blob>;
-// A split descriptor can only name content-addressed PNGs owned by the host.
-// Native storage/interception is a separate milestone; embedded files remain unchanged.
 async function readRuntimeModel(response:Response):Promise<{model:IkiModel;resolve?:LocalResolver}>{
- const raw=await readBoundedUtf8(response);
- const parsed=JSON.parse(raw);
- if(parsed?.format!=="sbr-texture-model/1"){
-  const m=loadIkiModel(raw);validateModelEnvelope(m,true);return {model:m};
- }
- if(Object.keys(parsed).sort().join(",")!=="format,model,textures"||!Array.isArray(parsed.textures))throw Error("Split descriptor envelope");
- const m=parseIkiModelWithLocalTextures(parsed.model);validateGeometryEnvelope(m,true);
- const entries:TextureEntry[]=parsed.textures;
- if(entries.length!==m.textures?.length)throw Error("Split texture count");
- let pixels=0,bytes=0;const seen=new Set<string>();
- for(const [index,e] of entries.entries()){
-  if(!e||Object.keys(e).sort().join(",")!=="bytes,height,sha256,width"||!(/^[a-f0-9]{64}$/).test(e.sha256)||
-    !Number.isSafeInteger(e.bytes)||e.bytes<33||e.bytes>68*1024*1024||
-    !Number.isSafeInteger(e.width)||!Number.isSafeInteger(e.height)||e.width<1||e.height<1||e.width>LIMITS.atlas||e.height>LIMITS.atlas||
-    seen.has(e.sha256)||m.textures[index].source!=="sbr-texture:"+e.sha256||
-    (pixels+=e.width*e.height)>LIMITS.pixels||(bytes+=e.bytes)>256*1024*1024)throw Error("Split texture budget or identity");
-  seen.add(e.sha256);
- }
- return {model:m,resolve:async(source,index)=>{
-  const e=entries[index];
-  if(!e||source!=="sbr-texture:"+e.sha256||dead)throw Error("Texture session unavailable");
-  const r=await fetch("./local-texture/"+e.sha256+".png",{cache:"no-store",redirect:"error"});
-  if(!r.ok||!r.body||r.headers.get("Content-Type")?.split(";")[0]!=="image/png")throw Error("Local texture unavailable");
-  const reader=r.body.getReader();let count=0;const chunks:Uint8Array[]=[];
-  try{
-   while(true){const {done,value}=await reader.read();if(done)break;
-    if(dead||(count+=value.byteLength)>e.bytes)throw Error("Texture size/session");
-    chunks.push(new Uint8Array(value));
-   }
-  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
-  if(count!==e.bytes)throw Error("Texture length mismatch");
-  const blob=new Blob(chunks,{type:"image/png"});chunks.length=0;
-  const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
-  if(width!==e.width||height!==e.height)throw Error("Texture dimensions mismatch");
-  const digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
-  const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
-  if(hex!==e.sha256||dead)throw Error("Texture hash/session");
-  return blob;
+ const raw=await readBoundedUtf8(response),parsed=JSON.parse(raw);
+ if(parsed?.format!=="sbr-texture-model/1"){const model=loadIkiModel(raw);validateModelEnvelope(model,true);return {model};}
+ const {model,entries}=parseSplitDescriptor(parsed,parseIkiModelWithLocalTextures);
+ return {model,resolve:(source,index)=>{
+  const e=entries[index];if(!e||source!=="sbr-texture:"+e.sha256||dead)throw Error("Texture session unavailable");
+  return readSplitTexture(e,()=>dead);
  }};
 }
 (async()=>{try{

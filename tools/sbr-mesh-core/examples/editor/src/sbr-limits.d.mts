@@ -6,3 +6,7 @@ export function checkPixels(total:number,w:number,h:number,budget?:Readonly<{sid
 export function utf8Length(raw:string):number;
 export function readBoundedUtf8(response:Response,cap?:number):Promise<string>;
 export function validateModelEnvelope(model:import("@ikijs/format").IkiModel,native?:boolean):void;
+
+export type SplitEntry={sha256:string;bytes:number;width:number;height:number};
+export function parseSplitDescriptor(parsed:unknown,parseModel:(input:unknown)=>import("@ikijs/format").IkiModel):{model:import("@ikijs/format").IkiModel;entries:SplitEntry[]};
+export function readSplitTexture(entry:SplitEntry,stopped?:()=>boolean):Promise<Blob>;

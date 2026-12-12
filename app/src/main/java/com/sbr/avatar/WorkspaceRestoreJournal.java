@@ -19,7 +19,7 @@ final class WorkspaceRestoreJournal {
   if(!f.getCanonicalFile().equals(f)||Files.isSymbolicLink(f.toPath()))throw new IOException("Invalid restore path");return f;
  }
  static boolean allowed(String path){
-  return path.startsWith("models/")&&WorkspaceBackup.allowed(path)
+  return path.startsWith("models/")&&WorkspaceBackup.allowed(path)||WorkspaceBackup.ikiSource(path)
    ||path.matches("(creator-projects-v1|rig-drafts-v1|rig-texture-projects-v2)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
  }
  private static void validStage(File root,File stage)throws IOException{

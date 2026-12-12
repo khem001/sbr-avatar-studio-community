@@ -25,7 +25,7 @@ public final class WorkspaceBackupActivity extends Activity {
   text(root,"ข้อมูลหลักอยู่ในอุปกรณ์ · ขนาดที่เห็นเป็นไฟล์ในโฟลเดอร์ที่ระบุ ไม่ใช่โควต้า Hub หรือขนาดแอปทั้งหมด",14);
   storage=new TextView(this);storage.setText("ยังไม่ได้ตรวจพื้นที่");root.addView(storage);
   refreshStorage=button(root,"ตรวจพื้นที่ในเครื่อง",false,()->scanStorage());text(root,"สำรองโมเดลและโปรเจกต์ที่บันทึกแล้ว รวม Texture V2 พร้อมประวัติที่ยังอยู่ในเครื่อง และการตั้งค่าบางส่วน · ไม่รวมข้อมูลจับคู่ Token กุญแจ หรือเสียง",14);
-  if(BuildConfig.IKI_CREATOR_ENABLED)text(root,"Workspace ZIP รวมโมเดล Iki ที่บันทึกแล้ว · ตรวจ SHA-256 และโครงสร้างก่อนกู้คืน · ต้องตรวจการแสดงผลหลังเปิดโมเดลจริง · ไม่รวมแพ็กเสียงหรือไฟล์ Layer ที่ยังไม่ได้บันทึก",14);
+  if(BuildConfig.IKI_CREATOR_ENABLED)text(root,"Workspace ZIP รวมโมเดล Iki ที่บันทึกแล้ว · ตรวจ SHA-256 และโครงสร้างก่อนกู้คืน · ต้องตรวจการแสดงผลหลังเปิดโมเดลจริง · รวม Layer ต้นฉบับที่อ้างอิงในโมเดล · ไม่รวมแพ็กเสียงหรือ Layer ที่ยังไม่ได้บันทึก",14);
   text(root,"ไฟล์มีภาพและข้อมูลส่วนตัว เลือกที่จัดเก็บที่คุณควบคุมได้ · ZIP ไม่ได้เข้ารหัส · กู้คืนเฉพาะไฟล์สำรองของคุณเอง · ไม่เขียนทับข้อมูลเดิม",14);
   status=new TextView(this);status.setText("พร้อม");root.addView(status);
   export=button(root,"สร้างไฟล์สำรอง ZIP",true,()->choose(EXPORT));
@@ -56,9 +56,12 @@ public final class WorkspaceBackupActivity extends Activity {
   ArrayList<WorkspaceBackup.Item> result=new ArrayList<>(WorkspaceBackup.collect(getFilesDir()));JSONObject rights=new JSONObject(),revisions=new JSONObject();
   Set<String> visible=new HashSet<>(ModelLibrary.ids(this));result.removeIf(i->i.name.startsWith("models/")&&!visible.contains(i.name.substring(7)));
   for(WorkspaceBackup.Item i:result)if(i.name.startsWith("models/")){String id=i.name.substring(7);rights.put(id,ModelLibrary.rights(this,id));revisions.put(id,ModelLibrary.revisionInfo(this,id));}
+  Set<String> sourceHashes=new TreeSet<>();
+  for(String id:visible)if(ModelLibrary.iki(id)){String hash=ModelLibrary.ikiSourceHash(this,id);if(hash!=null)sourceHashes.add(hash);}
+  for(String hash:sourceHashes){File source=IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),hash);result.add(new WorkspaceBackup.Item("iki-source-v1/"+hash+".json",source));}
   JSONObject metadata=new JSONObject().put("rights",rights).put("revisions",revisions);
   JSONObject settings=new JSONObject(),panels=new JSONObject();SharedPreferences a=getSharedPreferences("avatar",MODE_PRIVATE),p=getSharedPreferences("workspace_panels_v1",MODE_PRIVATE);
-  Set<String> keys=new HashSet<>(Arrays.asList("performanceProfile","physics","body","hands","lipSensitivity","head","eye","trackingQualityRC9","adaptiveMeshV3","size","corner","smartBounds","locked","studioRailCollapsed","streamAspect","streamQuality","streamFrame","streamTracking","streamKey","streamCorner","streamSize","streamAudioMode","streamVoicePitch","streamMicGain","streamNoise","voiceComputeProfile","streamVoiceDuration"));
+  Set<String> keys=new HashSet<>(Arrays.asList("performanceProfile","physics","body","hands","lipSensitivity","head","eye","trackingQualityRC9","adaptiveMeshV3","adaptivePerformanceV37","size","corner","smartBounds","locked","studioRailCollapsed","streamAspect","streamQuality","streamFrame","streamTracking","streamKey","streamCorner","streamSize","streamAudioMode","streamVoicePitch","streamMicGain","streamNoise","voiceComputeProfile","streamVoiceDuration"));
   for(Map.Entry<String,?> e:a.getAll().entrySet())if(keys.contains(e.getKey())&&(e.getValue() instanceof Number||e.getValue() instanceof Boolean))settings.put(e.getKey(),e.getValue());
   for(Map.Entry<String,?> e:p.getAll().entrySet())if(e.getKey().matches("(model|image|live)\\.(layers|tools|layersPercent|toolsPercent|hideLayers|hideTools)")&&(e.getValue() instanceof Number||e.getValue() instanceof Boolean))panels.put(e.getKey(),e.getValue());
   result.add(new WorkspaceBackup.Item("model-metadata.json",metadata.toString().getBytes(StandardCharsets.UTF_8)));

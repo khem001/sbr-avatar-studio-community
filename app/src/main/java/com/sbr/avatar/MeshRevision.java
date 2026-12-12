@@ -11,6 +11,7 @@ final class MeshRevision {
  static String hashCreatorTexture(InputStream input)throws Exception{return hashBounded(input,PngLayer.CREATOR_MAX_BYTES);}
  static String hashIkiModel(InputStream input)throws Exception{return hashBounded(input,32*1024*1024);}
  static String hashIkiArchive(InputStream input)throws Exception{return hashBounded(input,256*1024*1024);}
+ static String hashIkiFile(File f)throws Exception{boolean split;try(InputStream in=new FileInputStream(f)){split=in.read()==0x50&&in.read()==0x4b&&in.read()==3&&in.read()==4;}return split?hashIkiArchive(new FileInputStream(f)):hashIkiModel(new FileInputStream(f));}
  static String hashIkiSource(InputStream input)throws Exception{return hashBounded(input,44*1024*1024);}
  private static String hashBounded(InputStream input,int maxBytes)throws Exception{
   if(input==null)throw new IOException("Missing input");

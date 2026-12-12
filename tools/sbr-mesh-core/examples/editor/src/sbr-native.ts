@@ -2,7 +2,7 @@ import { useEditorStore } from "./store";
 import { installLocalEditorCommands } from "./local-editor-commands";
 import { validateSbrModel, adoptSbrModel } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
-import { LIMITS, pngSize, readBoundedUtf8, validateModelEnvelope } from "./sbr-limits.mjs";
+import { LIMITS, pngSize, readBoundedUtf8, validateModelEnvelope, parseSplitDescriptor, readSplitTexture } from "./sbr-limits.mjs";
 import { parseIkiModelWithLocalTextures } from "@ikijs/format";
 import type { IkiPlayer } from "@ikijs/engine";
 
@@ -133,7 +133,10 @@ if (androidHost) {
       return true;
     },
     sbrIkiSplitChunkResult:()=>splitChunkPending?{state:"pending"}:splitChunkResult?{state:"ready",...splitChunkResult}:{state:"error"},
-    sbrIkiSplitEnd:()=>{clearSplit();splitChunkPending=false;splitChunkResult=null;},
+    sbrIkiSplitMarkSaved:(token:string)=>{
+      const s=splitSnapshot;if(!s||s.token!==token||!sameSplit(s))return false;parentDoc=s.doc;return true;
+    },
+    sbrIkiSplitEnd:()=>{clearSplit();},
     sbrIkiExportBegin: () => {
       if(splitBusy())return 0;
       snapshot = undefined; snapshotDoc=undefined; snapshotHasParent=false;snapshotSourceToken=null;
@@ -166,7 +169,22 @@ if (androidHost) {
         try{
           const response=await fetch("./local-model",{cache:"no-store"});
           const raw=await readBoundedUtf8(response);
-          const model=validateSbrModel(raw,true);adoptSbrModel(model,before);
+          const parsed=JSON.parse(raw);
+          let model;
+          if(parsed?.format==="sbr-texture-model/1"){
+            const split=parseSplitDescriptor(parsed,parseIkiModelWithLocalTextures);
+            const stopped=()=>{const now=useEditorStore.getState();return paused||now.doc!==before.doc||now.revision!==before.revision||now.importSeq!==before.importSeq||now.importing;};
+            let encoded=0;
+            for(const [i,entry] of split.entries.entries()){
+              if((encoded+=Math.ceil(entry.bytes/3)*4)>LIMITS.model)throw Error("Split model exceeds current editor texture memory budget");
+              const blob=await readSplitTexture(entry,stopped);
+              const source=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>typeof reader.result==="string"?resolve(reader.result):reject(Error("PNG read"));reader.onerror=()=>reject(Error("PNG read"));reader.readAsDataURL(blob);});
+              if(stopped())throw Error("Document changed during split import");
+              split.model.textures![i].source=source;
+            }
+            model=split.model;validateModelEnvelope(model,true);
+          }else model=validateSbrModel(raw,true);
+          adoptSbrModel(model,before);
           parentDoc=useEditorStore.getState().doc;
         }catch(e){useEditorStore.getState().setExportError(String(e));}
         finally{nativeImportBusy=false;}

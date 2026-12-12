@@ -44,18 +44,19 @@ final class ModelLibrary {
     static boolean iki(String id){return id!=null&&(id.endsWith(".iki")||id.endsWith(".sbrmesh3"));}
     static File ikiFile(Context c,String id)throws IOException{
         if(!BuildConfig.IKI_CREATOR_ENABLED||!iki(id)||!ids(c).contains(id))throw new IOException("Iki model unavailable");
-        File f=modelFile(c,id);if(f.length()<1||f.length()>32L*1024*1024)throw new IOException("Iki size limit");return f;
+        File f=modelFile(c,id);if(f.length()<1||f.length()>(id.endsWith(".sbrmesh3")&&IkiSplitModel.isArchive(f)?IkiSplitArchive.MAX_ARCHIVE:IkiBackupGuard.MAX))throw new IOException("Iki size limit");return f;
     }
     static synchronized String storeIki(Context c,File source,String declaration)throws Exception{return storeIki(c,source,declaration,null,null);}
     static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash)throws Exception{return storeIki(c,source,declaration,parent,parentHash,null);}
     static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash,String sourceHash)throws Exception{return storeIki(c,source,declaration,parent,parentHash,sourceHash,()->true);}
     static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash,String sourceHash,java.util.function.BooleanSupplier permitted)throws Exception{
-        if(!BuildConfig.IKI_CREATOR_ENABLED||source.length()<1||source.length()>32L*1024*1024)throw new IOException("Iki size limit");
+        if(!BuildConfig.IKI_CREATOR_ENABLED||source.length()<1)throw new IOException("Iki size limit");
+        boolean split=IkiSplitModel.isArchive(source);if(source.length()>(split?IkiSplitArchive.MAX_ARCHIVE:IkiBackupGuard.MAX))throw new IOException("Iki size limit");
         LibraryStorage.require(dir(c),0);
         if(declaration==null||declaration.trim().length()<5||declaration.length()>2000)throw new IOException("Rights declaration required");
-        if(parent!=null&&(!MeshRevision.validHash(parentHash)||!parentHash.equals(runtimeRightsHash(c,parent))||!parentHash.equals(MeshRevision.hashIkiModel(new FileInputStream(ikiFile(c,parent))))))throw new IOException("Iki parent changed");
+        if(parent!=null&&(!MeshRevision.validHash(parentHash)||!parentHash.equals(runtimeRightsHash(c,parent))||!parentHash.equals(MeshRevision.hashIkiFile(ikiFile(c,parent)))))throw new IOException("Iki parent changed");
         if(sourceHash!=null)IkiLayerBundle.verified(new File(c.getFilesDir(),"iki-source-v1"),sourceHash);
-        IkiBackupGuard.validate(source);
+        if(split){try(IkiSplitModel checked=IkiSplitModel.open(source,()->!permitted.getAsBoolean())){}}else IkiBackupGuard.validate(source);
         String id="SBR Avatar.sbrmesh3";int i=2;while(modelFile(c,id).exists())id="SBR Avatar ("+(i++)+").sbrmesh3";
         File dest=modelFile(c,id);boolean ok=false;
         try{if(!permitted.getAsBoolean())throw new IOException("Publication permission");java.nio.file.Files.move(source.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);recordRights(c,id,declaration,dest);String info="SBR Mesh V3 · immutable saved copy\nSHA-256: "+runtimeRightsHash(c,id);if(parent!=null)info+="\nParent: "+parent+"\nParent SHA-256: "+parentHash;if(sourceHash!=null)info+="\nSource bundle SHA-256: "+sourceHash;if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,info).commit())throw new IOException("Revision metadata");if(!permitted.getAsBoolean())throw new IOException("Publication permission");ok=true;return id;}

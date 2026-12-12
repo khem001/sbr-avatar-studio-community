@@ -55,3 +55,41 @@ export function validateModelEnvelope(model,native=false){
   if(!width||!height||width>LIMITS.atlas||height>LIMITS.atlas||(pixels+=width*height)>LIMITS.pixels)throw Error("Embedded PNG pixel budget exceeded");
  }
 }
+
+/** Shared split descriptor and verified local PNG retrieval. */
+export function parseSplitDescriptor(parsed,parseModel){
+ if(parsed?.format!=="sbr-texture-model/1"||Object.keys(parsed).sort().join(",")!=="format,model,textures"||!Array.isArray(parsed.textures))throw Error("Split descriptor envelope");
+ const model=parseModel(parsed.model);validateGeometryEnvelope(model,true);
+ const entries=parsed.textures;
+ if(entries.length!==model.textures?.length)throw Error("Split texture count");
+ let pixels=0,bytes=0;const seen=new Set();
+ for(const [index,e] of entries.entries()){
+  if(!e||Object.keys(e).sort().join(",")!=="bytes,height,sha256,width"||typeof e.sha256!=="string"||!(/^[a-f0-9]{64}$/).test(e.sha256)||
+    !Number.isSafeInteger(e.bytes)||e.bytes<45||e.bytes>68*1024*1024||
+    !Number.isSafeInteger(e.width)||!Number.isSafeInteger(e.height)||e.width<1||e.height<1||e.width>LIMITS.atlas||e.height>LIMITS.atlas||
+    seen.has(e.sha256)||model.textures[index].source!=="sbr-texture:"+e.sha256||
+    (pixels+=e.width*e.height)>LIMITS.pixels||(bytes+=e.bytes)>256*1024*1024)throw Error("Split texture budget or identity");
+  seen.add(e.sha256);
+ }
+ return {model,entries};
+}
+export async function readSplitTexture(e,stopped=()=>false){
+ if(stopped())throw Error("Texture session unavailable");
+ const r=await fetch("./local-texture/"+e.sha256+".png",{cache:"no-store",redirect:"error"});
+ if(!r.ok||!r.body||r.headers.get("Content-Type")?.split(";")[0]!=="image/png")throw Error("Local texture unavailable");
+ const reader=r.body.getReader();let count=0;const chunks=[];
+ try{
+  while(true){const {done,value}=await reader.read();if(done)break;
+   if(stopped()||(count+=value.byteLength)>e.bytes)throw Error("Texture size/session");
+   chunks.push(value);
+  }
+ }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+ if(count!==e.bytes)throw Error("Texture length mismatch");
+ const blob=new Blob(chunks,{type:"image/png"});chunks.length=0;
+ const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
+ if(width!==e.width||height!==e.height)throw Error("Texture dimensions mismatch");
+ const digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+ const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+ if(hex!==e.sha256||stopped())throw Error("Texture hash/session");
+ return blob;
+}

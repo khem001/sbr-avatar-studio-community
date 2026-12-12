@@ -16,7 +16,7 @@ final class WorkspaceRestore {
  static File[] files(File dir)throws IOException{if(!dir.exists())return new File[0];if(!dir.isDirectory()||Files.isSymbolicLink(dir.toPath()))throw new IOException("Invalid directory");File[] f=dir.listFiles();if(f==null)throw new IOException("Cannot list");Arrays.sort(f,Comparator.comparing(File::getName));return f;}
  static void clear(File f){if(f.isDirectory()&&!Files.isSymbolicLink(f.toPath())){File[] children=f.listFiles();if(children!=null)for(File c:children)clear(c);}f.delete();}
  static String text(File f,long max)throws IOException{if(!f.isFile()||f.length()<1||f.length()>max)throw new IOException("Invalid file size");return new String(Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8);}
- static String hash(File f)throws Exception{return f.getName().endsWith(".sbrv2")?LargeRigTexturePack.runtimeHash(f):ModelLibrary.iki(f.getName())?MeshRevision.hashIkiModel(new FileInputStream(f)):MeshRevision.hash(new FileInputStream(f));}
+ static String hash(File f)throws Exception{return f.getName().endsWith(".sbrv2")?LargeRigTexturePack.runtimeHash(f):ModelLibrary.iki(f.getName())?MeshRevision.hashIkiFile(f):MeshRevision.hash(new FileInputStream(f));}
  static final class Result {int models,projects,skipped;}
  static final class Move {final File from,to;Move(File a,File b){from=a;to=b;}}
  static synchronized Result restore(Context c,InputStream raw,BooleanSupplier stop)throws Exception{
@@ -43,12 +43,23 @@ final class WorkspaceRestore {
     if(original.length()>4096||revision.length()>4096||!original.startsWith("ผู้ใช้ยืนยันเอง: ")||!original.contains("\nSHA-256 ของไฟล์ที่บันทึก: "+hash(model)+"\n"))throw new IOException("Model rights/hash mismatch");
     if(id.endsWith(".sbrv2")){LargeRigTexturePack.Info info=LargeRigTexturePack.inspect(model,stop);LargeRigTexturePack.runtimeGeometry(info,info.geometry);}
     else if(id.endsWith(".sbrmesh"))MeshPack.validate(text(model,MeshPack.MAX));
-    else if(ModelLibrary.iki(id)){if(!BuildConfig.IKI_CREATOR_ENABLED)throw new IOException("Iki Creator required to restore this backup");IkiBackupGuard.validate(model);}
+    else if(ModelLibrary.iki(id)){if(!BuildConfig.IKI_CREATOR_ENABLED)throw new IOException("Iki Creator required to restore this backup");if(id.endsWith(".sbrmesh3")&&IkiSplitModel.isArchive(model)){try(IkiSplitModel checked=IkiSplitModel.open(model,stop)){}}else IkiBackupGuard.validate(model);}
     else if(id.endsWith(".svg"))ModelLibrary.validate(text(model,ModelLibrary.MAX));
     else if(id.endsWith(".pngt"))try(InputStream in=new FileInputStream(model)){PngTuberPack.read(in);}
     else throw new IOException("Unknown model");
     re.putString(id,original);if(!revision.isEmpty())rv.putString(id,revision);
     plan.add(new Move(model,dest));result.models++;
+   }
+   File sourceRoot=new File(root,"iki-source-v1"),incomingSources=new File(stage,"iki-source-v1");
+   Set<String> referenced=new HashSet<>();
+   for(File model:incoming){if(!ModelLibrary.iki(model.getName()))continue;String revision=v.optString(model.getName(),"");String marker="\nSource bundle SHA-256: ";int at=revision.indexOf(marker);if(at>=0){String h=revision.substring(at+marker.length());if(!MeshRevision.validHash(h))throw new IOException("Source metadata");referenced.add(h);}}
+   long usedSources=0;for(File old:files(sourceRoot))if(old.getName().matches("[a-f0-9]{64}\\.json")&&old.isFile())usedSources+=old.length();
+   for(File source:files(incomingSources)){
+    check(stop);String name=source.getName();if(!WorkspaceBackup.ikiSource("iki-source-v1/"+name)||!referenced.contains(name.substring(0,64)))throw new IOException("Unreferenced source");
+    String h=name.substring(0,64);IkiLayerBundle.verified(incomingSources,h);File dest=new File(sourceRoot,name);
+    if(dest.exists()){IkiLayerBundle.verified(sourceRoot,h);continue;}
+    if((usedSources+=source.length())>2L*1024*1024*1024)throw new IOException("Source storage budget");
+    plan.add(new Move(source,dest));
    }
    for(String kind:PROJECTS){
     File parent=new File(root,kind),source=new File(stage,kind);
