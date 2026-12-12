@@ -11,6 +11,11 @@ public class VoiceMathTest {
   float[] a=VoiceMath.upsample(new float[]{1,2,3,4},2,2,3);
   check(a.length==6&&a[0]==1&&a[2]==1&&a[4]==3);
   check(VoiceMath.pcm(Float.NaN)==0&&VoiceMath.pcm(2)==32767);
+  check(VoiceMath.liveInputFresh(1500)&&!VoiceMath.liveInputFresh(1501)&&!VoiceMath.liveInputFresh(-1));
+  check(VoiceMath.liveOutputFresh(2500)&&!VoiceMath.liveOutputFresh(2501));
+  check(VoiceMath.livePressure(0,1001,1001,false)==1&&VoiceMath.livePressure(4,500,1600,false)==5);
+  check(VoiceMath.livePressure(4,900,900,true)==5&&VoiceMath.livePressure(4,900,900,false)==0);
+  check(VoiceMath.liveMeterDue(100,120)&&!VoiceMath.liveMeterDue(100,119)&&!VoiceMath.liveMeterDue(100,99));
   System.out.println("Voice math tests passed");
  }
 }

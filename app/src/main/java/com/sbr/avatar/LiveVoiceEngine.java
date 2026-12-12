@@ -47,7 +47,8 @@ final class LiveVoiceEngine {
   volatile String captureError="",playbackError="";
   volatile int played=0;
   final LiveVoiceMeter meter=new LiveVoiceMeter();
-  void sampleMouth(AudioTrack track){mouth.accept(meter.level(Integer.toUnsignedLong(track.getPlaybackHeadPosition()),SystemClock.elapsedRealtime()));}
+  long lastMeterAt=0;
+  void sampleMouth(AudioTrack track){long now=SystemClock.elapsedRealtime();if(!VoiceMath.liveMeterDue(lastMeterAt,now))return;lastMeterAt=now;mouth.accept(meter.level(Integer.toUnsignedLong(track.getPlaybackHeadPosition()),now));}
   LiveSession(File p,int s,int profile,AudioDeviceInfo d,boolean share){pack=p;semitones=s;this.profile=profile;device=d;shareCapture=share;}
   boolean active(){return !cancelled&&allowed.getAsBoolean();}
   void capture(){
@@ -94,7 +95,7 @@ final class LiveVoiceEngine {
    }return n==length;
   }
   void playback(){
-   AudioTrack track=null;long last=-2;float[] tail=new float[FADE];
+   AudioTrack track=null;long last=-2;float[] tail=new float[FADE];short[] pcm=new short[OUT];
    try{
     if(!active())return;
     int min=AudioTrack.getMinBufferSize(OUT,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
@@ -112,10 +113,10 @@ final class LiveVoiceEngine {
      RenderedChunk chunk=rendered.poll(50,TimeUnit.MILLISECONDS);
      if(chunk==null){sampleMouth(track);continue;}
      long age=SystemClock.elapsedRealtime()-chunk.at;
-     if(age>2500){outputDropped.incrementAndGet();continue;}
+     if(!VoiceMath.liveOutputFresh(age)){outputDropped.incrementAndGet();continue;}
      RvcPreview.Audio output=chunk.audio;
      boolean contiguous=last+1==chunk.sequence&&played>0;
-     short[] pcm=new short[OUT];int n=0;
+     int n=0;
      if(contiguous)for(int k=0;k<FADE;k++){
       float f=k/(float)FADE;
       pcm[n++]=VoiceMath.pcm(tail[k]*(1-f)+StreamVoiceMath.interpolate(output.samples,k*output.rate/(double)OUT)*f);
@@ -139,7 +140,7 @@ final class LiveVoiceEngine {
   }
   void run(){
    Thread input=null,outputThread=null;String result="หยุด Live Voice";
-   try(RvcPreview.Engine engine=new RvcPreview.Engine(context,new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile)){
+   try(RvcPreview.Engine engine=new RvcPreview.Engine(context,new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,this::active,true)){
     if(!active())return;
     outputThread=new Thread(this::playback,"SBR-LiveOutput");outputThread.start();
     if(!playbackReady.await(3,TimeUnit.SECONDS))throw new IOException("เปิดเสียงออกไม่ทันเวลา");
@@ -147,24 +148,27 @@ final class LiveVoiceEngine {
     if(!active())return;
     input=new Thread(this::capture,"SBR-LiveMic");input.start();
     msg(shareCapture?"Live Voice · เปิดให้จับเสียง · เริ่มพูดได้":"Live Voice · เริ่มพูดได้");
-    int overload=0;
+    int overload=0,lastDrops=0;
     while(active()){
      PowerManager power=context.getSystemService(PowerManager.class);
      if(power!=null&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("เครื่องร้อน · หยุด Live Voice");
      LiveChunk chunk=queue.poll(100,TimeUnit.MILLISECONDS);if(chunk==null)continue;
-     if(SystemClock.elapsedRealtime()-chunk.at>1500){dropped.incrementAndGet();continue;}
+     long inputAge=SystemClock.elapsedRealtime()-chunk.at;
+     if(!VoiceMath.liveInputFresh(inputAge)){dropped.incrementAndGet();overload=VoiceMath.livePressure(overload,0,inputAge,true);if(overload>=5)throw new IOException("เสียงเข้าค้างต่อเนื่อง · หยุดเพื่อไม่ให้สะสมความหน่วง");continue;}
      long started=SystemClock.elapsedRealtime();
      RvcPreview.Audio output=engine.run(chunk.samples,semitones,ignored->{});
      long elapsed=SystemClock.elapsedRealtime()-started;
      if(!active())break;
-     // Sustained slower-than-input inference cannot provide a usable live conversation.
-     if(elapsed>1000){if(++overload>=5)throw new IOException("AI แปลงช้ากว่าเสียงเข้า 5 ช่วงติดกัน · ลองโหมดประหยัดหรือโมเดลเบาลง");}else overload=0;
-     if(SystemClock.elapsedRealtime()-chunk.at>2500){dropped.incrementAndGet();continue;}
+     // Include queue pressure as well as compute time. Never expand queues.
+     long age=SystemClock.elapsedRealtime()-chunk.at;int drops=dropped.get()+outputDropped.get();
+     overload=VoiceMath.livePressure(overload,elapsed,age,drops!=lastDrops);lastDrops=drops;
+     if(overload>=5)throw new IOException("เสียง AI ตามไม่ทัน 5 ช่วงติดกัน · ลองลดภาระเกมหรือเลือกโปรไฟล์อื่น");
+     if(!VoiceMath.liveOutputFresh(age)){dropped.incrementAndGet();continue;}
      RenderedChunk converted=new RenderedChunk(chunk,output,elapsed);
      if(!rendered.offer(converted)){if(rendered.poll()!=null)outputDropped.incrementAndGet();rendered.offer(converted);}
     }
    }catch(OutOfMemoryError e){result="หยุด Live Voice · RAM ไม่พอ";}
-   catch(Exception|LinkageError e){result="หยุด Live Voice · "+e.getMessage();}
+   catch(Exception|LinkageError e){if(active())result="หยุด Live Voice · "+e.getMessage();}
    finally{
     cancelled=true;
     // Join both I/O workers before another session may start.

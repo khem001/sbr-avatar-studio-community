@@ -70,7 +70,12 @@ public final class BackgroundVoiceService extends Service{
      if(!link.isEmpty()){
       report("รอกล้องและตัวละครพร้อม · ยังไม่เปิดไมค์");
       long deadline=SystemClock.elapsedRealtime()+30000;
-      while(!destroyed&&!local.cancelled&&!AvatarService.linkedVoiceReady(link)&&SystemClock.elapsedRealtime()<deadline)Thread.sleep(100);
+      while(!destroyed&&!local.cancelled&&SystemClock.elapsedRealtime()<deadline){
+       if(AvatarService.linkedVoiceReady(link))break;
+       // A different overlay token means the requested avatar was retired.
+       String active=AvatarService.overlayVoiceToken;if(!active.isEmpty()&&!active.equals(link))break;
+       Thread.sleep(100);
+      }
       if(destroyed||local.cancelled)return;
       if(!AvatarService.linkedVoiceReady(link)){report("ตัวละครหรือกล้องไม่พร้อม · ยังไม่ได้เปิดไมค์");return;}
      }

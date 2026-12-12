@@ -7,6 +7,7 @@ import android.os.PowerManager;
 import java.io.*;
 import java.nio.*;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 import org.json.JSONObject;
 
 /** Local four-second RVC ONNX preview; FP32 voice-changer export contract.
@@ -30,10 +31,14 @@ final class RvcPreview {
   long total=0;for(File file:files){long n=file.length();if(!file.isFile()||n<64||n>VoicePack.LIMIT)throw new IOException("ไฟล์โมเดลไม่สมบูรณ์");total+=n;}return total;
  }
  static OrtSession open(OrtEnvironment env,File file)throws Exception{return open(env,file,1);}
- static OrtSession open(OrtEnvironment env,File file,int profile)throws Exception{
+ static OrtSession open(OrtEnvironment env,File file,int profile)throws Exception{return open(env,file,profile,false);}
+ static OrtSession open(OrtEnvironment env,File file,int profile,boolean live)throws Exception{
   if(!file.isFile()||file.length()<64)throw new IOException("ไฟล์โมเดลไม่สมบูรณ์");
   try(OrtSession.SessionOptions opts=new OrtSession.SessionOptions()){
    opts.setIntraOpNumThreads(VoiceMath.threads(profile,Runtime.getRuntime().availableProcessors()));opts.setInterOpNumThreads(1);
+   // ORT 1.20.0: avoid idle spinning in three concurrently resident CPU sessions.
+   // Preserve the selected thread profile and leave offline conversion unchanged.
+   if(live){opts.addConfigEntry("session.intra_op.allow_spinning","0");opts.addConfigEntry("session.inter_op.allow_spinning","0");}
    if(VoiceMath.profile(profile)==0){opts.setCPUArenaAllocator(false);opts.setMemoryPatternOptimization(false);}
    return env.createSession(file.getAbsolutePath(),opts);
   }
@@ -83,50 +88,68 @@ final class RvcPreview {
   private final OrtEnvironment env=OrtEnvironment.getEnvironment();
   private OrtSession h,p,voice;
   private final Context context;
+  private final BooleanSupplier allowed;
+  private final boolean live;
+  private Spec spec;
+  private String pitchOutput;
   Engine(Context context,File hubert,File pitch,File synth,int profile)throws Exception{
-   this.context=context.getApplicationContext();
-   guard(this.context,modelBytes(hubert,pitch,synth));
-   try{voice=open(env,synth,profile);guard(this.context,modelBytes(hubert,pitch));h=open(env,hubert,profile);guard(this.context,modelBytes(pitch));p=open(env,pitch,profile);}catch(Exception|LinkageError|OutOfMemoryError e){close();throw e;}
+   this(context,hubert,pitch,synth,profile,()->true,false);
   }
-  @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;}
+  Engine(Context context,File hubert,File pitch,File synth,int profile,BooleanSupplier allowed,boolean live)throws Exception{
+   this.context=context.getApplicationContext();this.allowed=allowed;this.live=live;
+   stage(modelBytes(hubert,pitch,synth));
+   try{
+    voice=open(env,synth,profile,live);spec=new Spec(voice);
+    stage(modelBytes(hubert,pitch));h=open(env,hubert,profile,live);spec.checkEmbedder(h);
+    stage(modelBytes(pitch));p=open(env,pitch,profile,live);spec.checkPitch(p);pitchOutput=p.getOutputNames().iterator().next();
+    stage(0);
+   }catch(Exception|LinkageError|OutOfMemoryError e){close();throw e;}
+  }
+  private void stage(long upcoming)throws IOException{
+   if(!allowed.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("หยุด AI");
+   if(live){
+    PowerManager power=context.getSystemService(PowerManager.class);
+    if(power!=null&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("เครื่องร้อน · หยุด Live Voice");
+   }
+   guard(context,upcoming);
+  }
+  @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;}
   Audio run(float[] speech,int semitones,Progress progress)throws Exception{
-  guard(context,0);
+  stage(0);
+  if(spec==null)throw new IOException("AI session closed");
   if(speech.length<RATE/2||speech.length>MAX_SAMPLES)throw new IOException("เสียงต้องยาว 0.5–5 วินาที");
   // Add quiet boundary context; crop the matching time span from synth output.
   int pad=RATE/4;float[] waveform=new float[speech.length+pad*2];System.arraycopy(speech,0,waveform,pad,speech.length);
-  progress.update("กำลังตรวจโมเดลเสียง");
   {
-   Spec spec=new Spec(voice);spec.checkEmbedder(h);spec.checkPitch(p);
    int sampleRate=spec.rate,channels=spec.channels;String unit=spec.unit;
    progress.update("HuBERT · แยกเนื้อหาคำพูด");
    float[] embeddings;int count;
    try(OnnxTensor input=floats(env,waveform,1,waveform.length)){
-    inputs(h,"audio");if(!h.getOutputNames().contains(unit))throw new IOException("HuBERT ไม่มี "+unit);
     try(OrtSession.Result result=h.run(Collections.singletonMap("audio",input),Collections.singleton(unit))){
      OnnxTensor t=output(result,unit);long[] shape=t.getInfo().getShape();
      if(shape.length!=3||shape[0]!=1||shape[2]!=channels||shape[1]<1||shape[1]>400)throw new IOException("HuBERT shape ไม่ตรงกับ Synth");
      count=(int)shape[1];embeddings=copy(t,400*768);
     }
    }
-   guard(context,0);
+   stage(0);
    progress.update("RMVPE · วิเคราะห์ระดับเสียง");
    float[] f0;
    try(OnnxTensor wav=floats(env,waveform,1,waveform.length);OnnxTensor threshold=floats(env,new float[]{.3f},1)){
     inputs(p,"waveform","threshold");
     Map<String,OnnxTensor> input=new HashMap<>();input.put("waveform",wav);input.put("threshold",threshold);
-    if(p.getOutputNames().size()!=1)throw new IOException("RMVPE ต้องมี output เดียว");
-    try(OrtSession.Result result=p.run(input)){f0=copy(output(result,p.getOutputNames().iterator().next()),800);}
+    try(OrtSession.Result result=p.run(input,Collections.singleton(pitchOutput))){f0=copy(output(result,pitchOutput),800);}
    }
    int frames=VoiceMath.frames(waveform.length,count,f0.length);if(frames<25)throw new IOException("จำนวนเฟรมเสียงไม่พอ");
    float[] feats=VoiceMath.upsample(embeddings,count,channels,frames),pitchf=new float[frames];long[] pitchc=new long[frames];
    for(int j=0;j<frames;j++){pitchf[j]=VoiceMath.shift(f0[j],semitones);pitchc[j]=VoiceMath.coarse(pitchf[j]);}
-   guard(context,0);
+   stage(0);
    progress.update("RVC Synth · สร้างเนื้อเสียงใหม่");
    float[] audio;
    try(OnnxTensor a=floats(env,feats,1,frames,channels);OnnxTensor b=longs(env,new long[]{frames},1);OnnxTensor c=longs(env,pitchc,1,frames);OnnxTensor d=floats(env,pitchf,1,frames);OnnxTensor e=longs(env,new long[]{0},1)){
     Map<String,OnnxTensor> in=new HashMap<>();in.put("feats",a);in.put("p_len",b);in.put("pitch",c);in.put("pitchf",d);in.put("sid",e);
     try(OrtSession.Result result=voice.run(in,Collections.singleton("audio"))){audio=copy(output(result,"audio"),48000*8);}
    }
+   stage(0);
    int start=Math.min(audio.length,sampleRate/4),length=Math.min(audio.length-start,speech.length*sampleRate/RATE);
    if(length<sampleRate/4)throw new IOException("เสียงผลลัพธ์สั้นผิดปกติ");
    if(length<speech.length*sampleRate/RATE-sampleRate/10)throw new IOException("ผลลัพธ์เสียงสั้นเกิน 100 ms");

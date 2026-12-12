@@ -6,6 +6,13 @@ final class VoiceMath {
   if(low||available<0||threshold<0||modelBytes<0||modelBytes>1536L*1024*1024)return false;
   return available>=threshold&&available-threshold>=256L*1024*1024+2*modelBytes;
  }
+ // Queue age is measured from completion of microphone capture, not end-to-end latency.
+ static boolean liveInputFresh(long age){return age>=0&&age<=1500;}
+ static boolean liveOutputFresh(long age){return age>=0&&age<=2500;}
+ static int livePressure(int consecutive,long inferenceMs,long age,boolean dropped){
+  return inferenceMs>1000||!liveInputFresh(age)||dropped?Math.min(5,consecutive+1):0;
+ }
+ static boolean liveMeterDue(long last,long now){return now>=last&&now-last>=20;}
  static int profile(int p){return p>=0&&p<=2?p:1;}
  static int threads(int p,int available){return Math.max(1,Math.min(Math.max(1,available),new int[]{1,3,4}[profile(p)]));}
  static float shift(float f,int semitones){
