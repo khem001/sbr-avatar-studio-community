@@ -159,5 +159,52 @@ jobs:
             assert.deepEqual(errors,[]);
             console.log("Native host layer-to-rig, chunk export, pause and rejected-input retention passed");
 
+            const readNative=async()=>{
+              await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:60000});
+              const chunks=await native.evaluate(()=>{const n=window.sbrIkiExportBegin(),a=[];for(let i=0;i<n;i+=24576)a.push(window.sbrIkiExportChunk(i,Math.min(24576,n-i)));window.sbrIkiExportEnd();return a;});
+              return JSON.parse(Buffer.concat(chunks.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
+            };
+            await native.getByText("Advanced rig tools",{exact:true}).click();
+            const grid=rig.deformers.find(d=>d.kind==="warp"&&d.warp2d);
+            assert.ok(grid);
+            await native.getByLabel("SBR keyform",{exact:true}).selectOption(JSON.stringify({kind:"grid",id:grid.id,axis:-1}));
+            const offset=grid.warp2d.keyforms2d[0].offsets[0],changed=offset+.001;
+            await native.getByLabel("SBR key offset",{exact:true}).fill(String(changed));
+            await native.getByRole("button",{name:"Apply keyform point",exact:true}).click();
+            await native.getByText("Applied — use the editor Undo / Redo",{exact:true}).waitFor();
+            assert.ok(Math.abs((await readNative()).deformers.find(d=>d.id===grid.id).warp2d.keyforms2d[0].offsets[0]-changed)<1e-8);
+            await native.getByRole("button",{name:"Undo",exact:true}).click();
+            assert.deepEqual((await readNative()).deformers.find(d=>d.id===grid.id).warp2d,grid.warp2d);
+            await native.getByRole("button",{name:"Redo",exact:true}).click();
+            assert.ok(Math.abs((await readNative()).deformers.find(d=>d.id===grid.id).warp2d.keyforms2d[0].offsets[0]-changed)<1e-8);
+            const authorModel=structuredClone(rig);
+            authorModel.name="Chain proof";
+            const head=authorModel.deformers.find(d=>d.kind!=="warp"&&d.bindings?.some(b=>b.parameter==="ParamAngleZ"&&b.channel==="rotate"));
+            assert.ok(head);
+            for(const [id,y] of [["pendant_root",0],["pendant_tip",-28]])authorModel.parts.push({id,width:12,height:28,color:[.8,.6,.2,1],order:100,transform:{x:78,y},deformer:head.id});
+            native.on("dialog",d=>d.accept());
+            await native.getByLabel("Open .iki model",{exact:true}).setInputFiles({name:"chain.iki",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(authorModel))});
+            await native.getByRole("button",{name:"pendant_root",exact:true}).waitFor();
+            await native.getByText("Advanced rig tools",{exact:true}).click();
+            await native.getByLabel("SBR chain root",{exact:true}).selectOption("pendant_root");
+            await native.getByLabel("SBR chain second",{exact:true}).selectOption("pendant_tip");
+            await native.getByRole("button",{name:"Create physics chain",exact:true}).click();
+            await native.getByText("Applied — use the editor Undo / Redo",{exact:true}).waitFor();
+            const authored=await readNative(),chain=authored.physicsChains.find(c=>c.id.startsWith("sbr_hang_"));
+            assert.ok(chain&&chain.segments.length===2);
+            await native.getByLabel("SBR chain",{exact:true}).selectOption(chain.id);
+            await native.getByLabel("SBR chain value",{exact:true}).fill("4");
+            await native.getByRole("button",{name:"Apply chain tuning",exact:true}).click();
+            assert.equal((await readNative()).physicsChains.find(c=>c.id===chain.id).segments[0].damping,4);
+            await native.getByRole("button",{name:"Undo",exact:true}).click();
+            assert.equal((await readNative()).physicsChains.find(c=>c.id===chain.id).segments[0].damping,chain.segments[0].damping);
+            await native.getByRole("button",{name:"Undo",exact:true}).click();
+            assert.ok(!(await readNative()).physicsChains?.some(c=>c.id===chain.id));
+            await native.getByRole("button",{name:"Redo",exact:true}).click();
+            assert.ok((await readNative()).physicsChains?.some(c=>c.id===chain.id));
+            assert.deepEqual(errors,[]);
+            console.log("Existing keyform, actual chain authoring and tuning, native editor shared undo/redo passed");
+
+
           } finally {await browser.close();}
           JS
