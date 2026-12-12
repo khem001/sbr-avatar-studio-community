@@ -316,12 +316,27 @@ jobs:
           "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
           "${ANDROID_HOME}/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.sbr.avatar.community'"
           sha256sum "$APK"
-      - name: Lint opt-in Iki integration
+      - uses: actions/checkout@v4
+        if: github.ref == 'refs/heads/feature/iki-creator-proof'
+        with:
+          repository: zeikar/iki
+          ref: 8c27475ce235d71b89983daaef537e9bbd74ac64
+          path: upstream-iki
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: github.ref == 'refs/heads/feature/iki-creator-proof'
+        with:
+          node-version: '22'
+      - name: Lint unified Iki integration
         if: github.ref == 'refs/heads/feature/iki-creator-proof'
         run: |
-          cd tools/iki-creator
-          npm install --ignore-scripts --no-audit --no-fund
-          npm run build
-          cd ../..
-          gradle --no-daemon -PsbrIkiCreator=true :app:lintDebug
+          node tools/iki-upstream/prepare.mjs upstream-iki
+          npm install -g pnpm@11.25.0
+          (cd upstream-iki && pnpm --filter @ikijs/editor-app... install --frozen-lockfile --ignore-scripts && pnpm --filter @ikijs/editor-app typecheck && pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android)
+          (cd tools/iki-creator && npm install --ignore-scripts --no-audit --no-fund && npx --no-install vite build --mode sbr-runtime)
+          node tools/iki-upstream/package-android.mjs upstream-iki
+          gradle --no-daemon -PsbrIkiCreator=true :app:prepareIkiCreatorAssets :app:lintDebug
+          test -f app/build/generated/ikiAssets/iki/index.html
+          test -f app/build/generated/ikiAssets/iki/runtime.html
+          test -f app/build/generated/ikiAssets/licenses/Iki-MIT.txt
       # Source-only project: never upload an APK, model, report or other artifact.
