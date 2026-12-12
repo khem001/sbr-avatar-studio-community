@@ -37,3 +37,7 @@ Native `iki.create` takes a verified prepared source SHA and `iki.edit` takes an
 ## Actual pose preview in native app candidate
 
 The existing Iki canvas provides a synchronous render-and-copy preview, bounded to 1024 pixels on the longest side and 2 MiB PNG. Parameters are checked against the actual model range and restored after capture. New Android queue candidate `iki.preview` / `iki.preview_read` reuse the bounded preview cache with a separate namespace tied to model ID and SHA. No screen capture or arbitrary script. This is static pose preview, not physics simulation or video. Shared reviewed edit wrapper is reused by UI and command adapter. No Hub or plugin changes in this batch; Android device validation is pending.
+
+## SBR Creator source ownership (SBR Mesh V3 direction)
+
+The modified editor application files are now checked in as editable source under `tools/iki-upstream/editor-source/` rather than rewritten by string patches. Core packages remain the exact pinned Iki MIT dependencies; no core fork, duplicate renderer or rewritten rig engine. The upstream license is retained beside the derived files and packaged with the application. The build copies the explicit source list into the clean pinned checkout. Existing `.iki`, `.sbrmesh` and `.sbrv2` formats and internal names remain unchanged; SBR Mesh V3 is the product direction, not a new serialization format yet. No Site/plugin changes.

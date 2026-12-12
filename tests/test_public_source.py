@@ -39,6 +39,11 @@ class PublicSourceTest(unittest.TestCase):
         self.assertTrue(self.inspect({"tools/iki-upstream/unreviewed.ts": "export {}"}))
         self.assertTrue(self.inspect({path: "https://owner." + "chatgpt.site"}))
 
+    def test_sbr_editor_sources(self):
+        self.assertEqual(self.inspect({name: "export {}" for name in guard.SBR_EDITOR_SOURCE}), [])
+        self.assertTrue(self.inspect({"tools/iki-upstream/editor-source/src/unreviewed.tsx": "export {}"}))
+        self.assertTrue(self.inspect({"tools/iki-upstream/editor-source/src/sbr-native.ts": "https://owner." + "chatgpt.site"}))
+
     def test_credentials_and_origin(self):
         for name, value in [
             ("app/google-services.json", "{}"),

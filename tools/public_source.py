@@ -11,6 +11,21 @@ import zipfile
 
 TEXT_SUFFIXES = {".java", ".js", ".html", ".md", ".gradle", ".properties",
                  ".xml", ".svg", ".txt", ".yml", ".yaml", ".py", ".json"}
+SBR_EDITOR_SOURCE = {
+    "tools/iki-upstream/editor-source/index.html",
+    "tools/iki-upstream/editor-source/src/App.tsx",
+    "tools/iki-upstream/editor-source/src/Inspector.tsx",
+    "tools/iki-upstream/editor-source/src/Preview.tsx",
+    "tools/iki-upstream/editor-source/src/SbrRigTools.tsx",
+    "tools/iki-upstream/editor-source/src/atlas-plan.d.mts",
+    "tools/iki-upstream/editor-source/src/sbr-bounded-rig.ts",
+    "tools/iki-upstream/editor-source/src/sbr-import-policy.ts",
+    "tools/iki-upstream/editor-source/src/sbr-limits.d.mts",
+    "tools/iki-upstream/editor-source/src/sbr-model-import.ts",
+    "tools/iki-upstream/editor-source/src/sbr-native.ts",
+    "tools/iki-upstream/editor-source/src/store.ts",
+    "tools/iki-upstream/editor-source/src/useReloadPreview.ts",
+}
 REQUIRED = {"LICENSE", "NOTICE.md", "CONTRIBUTING.md", "AGENTS.md",
             "app/build.gradle", ".github/workflows/build.yml"}
 PATTERNS = {
@@ -41,7 +56,8 @@ def forbidden_path(name):
         or (base not in {"license", ".gitignore", ".env.example"}
             and path.suffix.lower() not in TEXT_SUFFIXES
             and not (parts[:2] == ["tools", "iki-creator"] and path.suffix.lower() in {".ts", ".mjs"})
-            and name not in {"tools/iki-upstream/prepare.mjs", "tools/iki-upstream/package-android.mjs", "tools/iki-upstream/local-editor-commands.ts"})
+            and name not in {"tools/iki-upstream/prepare.mjs", "tools/iki-upstream/package-android.mjs", "tools/iki-upstream/local-editor-commands.ts"}
+            and name not in SBR_EDITOR_SOURCE)
     )
 
 

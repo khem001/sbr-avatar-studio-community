@@ -1,0 +1,60 @@
+import { useState } from "react";
+import type { EditCommand } from "@ikijs/editor";
+import { Reviewed } from "./local-editor-commands";
+import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
+import { eligiblePart, AddHangingChain } from "./chain-author";
+import { SetChainSegment } from "./chain-edit";
+import { useEditorStore } from "./store";
+
+export function SbrRigTools(){
+ const doc=useEditorStore(s=>s.doc);
+ const revision=useEditorStore(s=>s.revision);
+ const busy=useEditorStore(s=>s.importing||s.capture!==null);
+ const run=useEditorStore(s=>s.runCommand);
+ const model=doc.getModel();
+ void revision;
+ const targets=keyTargets(model), [targetKey,setTarget]=useState(""),[frame,setFrame]=useState(0),[point,setPoint]=useState(0),[axis,setAxis]=useState(0);
+ const [keyValue,setKeyValue]=useState("");
+ const target=targets.find(t=>JSON.stringify(t)===targetKey);
+ const info=target?keyInfo(model,target):undefined;
+ const fi=Math.min(frame,Math.max(0,(info?.frames.length??1)-1)), pi=Math.min(point,Math.max(0,(info?.points.length??2)/2-1));
+ const current=info?.frames[fi]?.offsets[pi*2+axis];
+ const chains=model.physicsChains??[],[chainId,setChain]=useState(""),[segment,setSegment]=useState(0),[field,setField]=useState<"mass"|"stiffness"|"damping"|"scale"|"restAngle">("damping"),[chainValue,setChainValue]=useState("");
+ const chain=chains.find(c=>c.id===chainId),si=Math.min(segment,Math.max(0,(chain?.segments.length??1)-1)),seg=chain?.segments[si];
+ const coefficient=seg?(field==="scale"?seg.output.scale:seg[field]??0):undefined;
+ const candidates=model.parts.filter(p=>eligiblePart(model,p));
+ const [root,setRoot]=useState(""),[middle,setMiddle]=useState(""),[tip,setTip]=useState("");
+ const anchor=candidates.find(p=>p.id===root);
+ const siblings=candidates.filter(p=>p.deformer===anchor?.deformer&&p.id!==root);
+ const [message,setMessage]=useState("");
+ function apply(command:EditCommand,extra:Record<string,number>[]=[]){
+  if(busy)return;
+  setMessage(run(new Reviewed(command,extra,false))?"Applied — use the editor Undo / Redo":"Edit rejected — see editor error");
+ }
+ function number(value:string){return value.trim()?Number(value):NaN;}
+ return <details className="sbr-rig-tools"><summary>Advanced rig tools</summary>
+  <fieldset disabled={busy}><legend>Existing keyform points</legend>
+   <label>Keyform<select aria-label="SBR keyform" value={target?targetKey:""} onChange={e=>{setTarget(e.target.value);setFrame(0);setPoint(0);setKeyValue("");}}>
+    <option value="">Select authored keyform</option>{targets.map(t=><option key={JSON.stringify(t)} value={JSON.stringify(t)}>{t.id} / {t.axis===-1?"2D":t.axis}</option>)}
+   </select></label>
+   {info&&target&&<><label>Frame<select aria-label="SBR frame" value={fi} onChange={e=>{setFrame(Number(e.target.value));setKeyValue("");}}>{info.poses.map((p,i)=><option key={i} value={i}>{Object.entries(p).map(([k,v])=>k+"="+v).join(" / ")}</option>)}</select></label>
+   <label>Point<input aria-label="SBR point" type="number" min={0} max={info.points.length/2-1} value={pi} onChange={e=>{setPoint(Math.max(0,Math.floor(Number(e.target.value)||0)));setKeyValue("");}}/></label>
+   <label>Axis<select value={axis} onChange={e=>{setAxis(Number(e.target.value));setKeyValue("");}}><option value={0}>X</option><option value={1}>Y</option></select></label>
+   <label>Offset (current {current?.toFixed(5)})<input aria-label="SBR key offset" type="number" step="any" value={keyValue} onChange={e=>setKeyValue(e.target.value)}/></label>
+   <button type="button" disabled={!Number.isFinite(number(keyValue))} onClick={()=>{apply(new SetKeyPoint(target,fi,pi*2+axis,number(keyValue)),info.poses);setKeyValue("");}}>Apply keyform point</button></>}
+  </fieldset>
+  <fieldset disabled={busy}><legend>Physics chain tuning</legend>
+   <label>Chain<select aria-label="SBR chain" value={chain?chainId:""} onChange={e=>{setChain(e.target.value);setSegment(0);setChainValue("");}}><option value="">Select chain</option>{chains.map(c=><option key={c.id} value={c.id}>{c.id}</option>)}</select></label>
+   {seg&&chain&&<><label>Segment<select value={si} onChange={e=>{setSegment(Number(e.target.value));setChainValue("");}}>{chain.segments.map((_,i)=><option key={i} value={i}>{i+1}</option>)}</select></label>
+   <label>Property<select value={field} onChange={e=>{setField(e.target.value as typeof field);setChainValue("");}}>{["mass","stiffness","damping","scale","restAngle"].map(k=><option key={k}>{k}</option>)}</select></label>
+   <label>Value (current {coefficient})<input aria-label="SBR chain value" type="number" step="any" value={chainValue} onChange={e=>setChainValue(e.target.value)}/></label>
+   <button type="button" disabled={!Number.isFinite(number(chainValue))} onClick={()=>{apply(new SetChainSegment(chain.id,si,field,number(chainValue)));setChainValue("");}}>Apply chain tuning</button></>}
+  </fieldset>
+  <fieldset disabled={busy}><legend>Create hanging chain</legend><small>Choose separated, adjacent pieces from root to tip, sharing one matrix. No automatic cutting.</small>
+   <label>Root<select aria-label="SBR chain root" value={anchor?root:""} onChange={e=>{setRoot(e.target.value);setMiddle("");setTip("");}}><option value="">Select root</option>{candidates.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
+   <label>Second<select aria-label="SBR chain second" value={siblings.some(p=>p.id===middle)?middle:""} onChange={e=>{setMiddle(e.target.value);setTip("");}}><option value="">None</option>{siblings.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
+   {middle&&<label>Third<select value={tip} onChange={e=>setTip(e.target.value)}><option value="">None</option>{siblings.filter(p=>p.id!==middle).map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>}
+   <button type="button" disabled={!anchor} onClick={()=>apply(new AddHangingChain([root,middle,tip].filter(Boolean)))}>Create physics chain</button>
+  </fieldset><p role="status">{message}</p>
+ </details>;
+}
