@@ -207,7 +207,7 @@ public class MainActivity extends Activity {
         LinearLayout voiceOptions=advanced(panel,"ปรับเสียงและประสิทธิภาพ");
         slider(voiceOptions,"Pitch สำหรับครั้งถัดไป","streamVoicePitch",-12,12,0,-12," semitones");
         selector(voiceOptions,"โปรไฟล์ AI สำหรับครั้งถัดไป","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · 3 threads","เร็ว · 4 threads"},1,false);
-        add(panel,text("พูดผ่านไมค์และฟังเสียง AI ทางหูฟังสาย/USB · ทดลอง 60 วินาทีหลังเปิดไมค์ · ปากอิงระดับเสียงที่เล่น ไม่ใช่การซิงก์หน่วยเสียง",13,MUTED,false),8);
+        add(panel,text("พูดผ่านไมค์และฟังเสียง AI ทางหูฟังสาย/USB · ใช้ต่อเนื่องจนกดหยุด · ปากอิงระดับเสียงที่เล่น ไม่ใช่การซิงก์หน่วยเสียง",13,MUTED,false),8);
         startBoth=button("เริ่มตัวละคร + เสียง AI",true,()->startGamingVoice(true));add(panel,startBoth,8);
         voiceStop=button("หยุดเฉพาะเสียง AI",false,this::stopGamingVoice);add(panel,voiceStop,8);
         action(panel,"จัดการโมเดลเสียง / Benchmark",false,this::openVoiceStudio);
@@ -236,8 +236,8 @@ public class MainActivity extends Activity {
     }
     private void startGamingVoice(boolean withAvatar){
         if(!gamingVoiceReady(withAvatar))return;
-        new AlertDialog.Builder(this).setTitle(withAvatar?"ตัวละคร + เสียง AI (ทดลอง)":"ทดลองเสียง AI เบื้องหลัง")
-            .setMessage("เปิดไมค์เพื่อแปลงเสียงในเครื่องและฟังทางหูฟัง · จำกัด 60 วินาทีหลังเปิดไมค์ · หยุดได้จาก Studio หรือแถบแจ้งเตือน"+(withAvatar?" · เสียงจะหยุดเมื่อปิดตัวละคร":"")+"\n\nเลือกอนุญาตแชร์เสียงเฉพาะเมื่อจะทดสอบ Screen Share · ไม่ใช่ไมโครโฟนเสมือน")
+        new AlertDialog.Builder(this).setTitle(withAvatar?"ตัวละคร + เสียง AI":"เสียง AI เบื้องหลัง")
+            .setMessage("เปิดไมค์เพื่อแปลงเสียงในเครื่องและฟังทางหูฟัง · ไม่กำหนดระยะเวลา · หยุดได้จาก Studio หรือแถบแจ้งเตือน"+(withAvatar?" · เสียงจะหยุดเมื่อปิดตัวละคร":"")+"\n\nเลือกอนุญาตแชร์เสียงเฉพาะเมื่อจะทดสอบ Screen Share · ไม่ใช่ไมโครโฟนเสมือน")
             .setNegativeButton("ยกเลิก",null)
             .setNeutralButton("เริ่มและอนุญาตแชร์เสียง",(d,w)->launchGamingVoice(withAvatar,true))
             .setPositiveButton("เริ่มฟังในหูฟัง",(d,w)->launchGamingVoice(withAvatar,false)).show();

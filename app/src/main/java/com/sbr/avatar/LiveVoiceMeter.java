@@ -5,13 +5,19 @@ package com.sbr.avatar;
 final class LiveVoiceMeter {
  private final short[] ring=new short[96000];
  private long written=0,lastHead=0,lastProgress=Long.MIN_VALUE;
+ // AudioTrack playback head is an unsigned 32-bit frame counter.
+ private long headEpoch=0,lastRaw=0;
+ static long unwrap(long previous,long raw){long base=previous&~0xffffffffL,old=previous&0xffffffffL;return base+raw+(old>0xf0000000L&&raw<0x10000000L?0x100000000L:0);}
  void append(short[] data,int from,int n){
   if(n<0||from<0||from>data.length-n)throw new IllegalArgumentException("PCM range");
   for(int i=0;i<n;i++)ring[(int)((written+i)%ring.length)]=data[from+i];
   written+=n;
  }
- float level(long head,long now){
+ float level(long raw,long now){
+  if(raw<0||raw>0xffffffffL)return 0;
+  long head=unwrap(headEpoch+lastRaw,raw);
   if(head<=0||head>written||head<lastHead)return 0;
+  headEpoch=head&~0xffffffffL;lastRaw=raw;
   if(head>lastHead){lastHead=head;lastProgress=now;}
   if(lastProgress==Long.MIN_VALUE||now-lastProgress>120)return 0;
   long start=Math.max(Math.max(0,written-ring.length),head-960);

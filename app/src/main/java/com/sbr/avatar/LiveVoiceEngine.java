@@ -63,13 +63,16 @@ final class LiveVoiceEngine {
     ar.startRecording();
     if(ar.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("ไมค์ไม่เริ่มทำงาน");
     short[] pcm=new short[CORE];float[] previous=new float[OVERLAP];long sequence=0;
-    long deadline=SystemClock.elapsedRealtime()+60000;
-    while(active()&&SystemClock.elapsedRealtime()<deadline){
+    long lastRead=SystemClock.elapsedRealtime();
+    // User-owned continuous session; no arbitrary duration deadline.
+    while(active()){
      int n=0;
-     while(n<CORE&&active()&&SystemClock.elapsedRealtime()<deadline){
+     while(n<CORE&&active()){
       int k=ar.read(pcm,n,Math.min(320,CORE-n),AudioRecord.READ_NON_BLOCKING);
       if(k<0)throw new IOException("อ่านไมค์ไม่ได้: "+k);
-      if(k==0){Thread.sleep(5);continue;}n+=k;
+      long now=SystemClock.elapsedRealtime();
+      if(k==0){if(VoiceMath.liveMicStalled(lastRead,now))throw new IOException("ไมค์ไม่ส่งข้อมูลต่อเนื่อง");Thread.sleep(5);continue;}
+      lastRead=now;n+=k;
      }
      if(n<CORE||!active())break;
      AudioRecordingConfiguration config=ar.getActiveRecordingConfiguration();

@@ -7,7 +7,7 @@ import android.content.pm.ServiceInfo;
 import android.media.AudioDeviceInfo;
 import android.os.*;
 import java.io.File;
-/** Explicit user-started short microphone experiment; never restarts automatically. */
+/** Explicit user-started continuous microphone session; never restarts automatically. */
 public final class BackgroundVoiceService extends Service{
  static volatile boolean busy=false;
  private static volatile String linkedToken="";
@@ -30,7 +30,7 @@ public final class BackgroundVoiceService extends Service{
  private Notification notification(String text){
   PendingIntent stop=PendingIntent.getService(this,23,new Intent(this,BackgroundVoiceService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
   PendingIntent open=PendingIntent.getActivity(this,24,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
-  return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("SBR · เสียง AI (ทดลอง)").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุดเสียง AI",stop).build()).build();
+  return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("SBR · เสียง AI").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุดเสียง AI",stop).build()).build();
  }
  private void report(String text){
   status=text;
@@ -79,7 +79,7 @@ public final class BackgroundVoiceService extends Service{
       if(destroyed||local.cancelled)return;
       if(!AvatarService.linkedVoiceReady(link)){report("ตัวละครหรือกล้องไม่พร้อม · ยังไม่ได้เปิดไมค์");return;}
      }
-     report("กำลังโหลดโมเดลเสียง · ทดลอง 60 วินาทีหลังเปิดไมค์");
+     report("กำลังโหลดโมเดลเสียง · ใช้ต่อเนื่องจนกดหยุด");
      ran=true;local.run();
     }catch(InterruptedException e){Thread.currentThread().interrupt();report("หยุดการเตรียมเสียง AI");}
     finally{if(!ran)main.post(this::complete);}

@@ -51,15 +51,15 @@ public final class VoiceStudioActivity extends Activity{
   button(benchmarkTools,"ทดสอบความเร็วเสียงสด (Benchmark)",this::benchmark);
   Button cancelBenchmark=new Button(this);cancelBenchmark.setAllCaps(false);cancelBenchmark.setText("ยกเลิก Benchmark");cancelBenchmark.setOnClickListener(v->{benchmarkCancelled=true;});StudioStyle.button(cancelBenchmark,false);benchmarkTools.addView(cancelBenchmark);
   benchmarkTools.addView(text("Benchmark ใช้เสียงที่อัดไว้ ไม่เปิดไมค์เพิ่ม ไม่ส่งเสียงออก และไม่ใช่เสียงสดจริง · เปรียบเทียบช่วง 0.5 / 1 / 2 วินาที"));
-  root.addView(text("Live Voice Preview · ทดลองฟังเสียง AI ต่อเนื่องสูงสุด 60 วินาที · ต้องใช้หูฟังแบบสาย/USB · ไม่ส่งเสียงไป Discord และไม่บันทึกไฟล์"));
-  button(root,"เริ่ม Live Voice Preview",()->startLive(false));
+  root.addView(text("Live Voice · ฟังเสียง AI ต่อเนื่องจนกดหยุด · ต้องใช้หูฟังแบบสาย/USB · โหมดฟังส่วนตัวไม่อนุญาตให้จับเสียงและไม่บันทึกไฟล์"));
+  button(root,"เริ่ม Live Voice",()->startLive(false));
   LinearLayout discordTools=fold(root,"ทดสอบเสียงกับ Discord");
   discordTools.addView(text("ทดสอบ Discord Audio Capture · เปิดแชร์ทั้งหน้าจอใน Discord ก่อน กลับมาที่หน้านี้และให้ผู้รับยืนยันเสียง · ไม่ใช่ไมโครโฟนเสมือน"));
   button(discordTools,"ทดสอบแชร์เสียงสัญญาณ (ไม่ใช้ไมค์)",this::captureTone);
   button(discordTools,"ทดสอบแชร์เสียง AI ที่แปลงแล้ว",()->confirmCapture(()->play(new File(work,"converted.wav"),true)));
   button(discordTools,"ทดลองแชร์เสียง AI สด",()->confirmCapture(()->startLive(true)));
   Button stopLive=new Button(this);stopLive.setAllCaps(false);stopLive.setText("หยุด Live Voice");stopLive.setOnClickListener(v->stopLive());StudioStyle.button(stopLive,false);root.addView(stopLive,new LinearLayout.LayoutParams(-1,-2));
-  root.addView(text("Background Voice · ทดลอง 60 วินาที · ใช้หูฟังสาย/USB · สลับแอปได้ · เริ่มจากหน้านี้และหยุดที่แถบแจ้งเตือน · ไม่รับประกันว่า Discord จะจับเสียงได้"));
+  root.addView(text("Background Voice · ใช้ต่อเนื่อง · ใช้หูฟังสาย/USB · สลับแอปได้ · เริ่มจากหน้านี้และหยุดที่แถบแจ้งเตือน · ไม่รับประกันว่า Discord จะจับเสียงได้"));
   button(root,"เริ่มเสียง AI เบื้องหลัง",()->confirmCapture(this::startBackground));
   Button stopBackground=new Button(this);stopBackground.setAllCaps(false);stopBackground.setText("หยุดเสียงเบื้องหลัง");stopBackground.setOnClickListener(view->{if(BackgroundVoiceService.busy){try{startService(new Intent(this,BackgroundVoiceService.class).setAction("STOP"));msg("กำลังหยุดเสียงเบื้องหลัง");}catch(Exception e){msg("หยุดจากแถบแจ้งเตือน");}}else msg("ไม่มีเสียงเบื้องหลัง");});StudioStyle.button(stopBackground,false);root.addView(stopBackground,new LinearLayout.LayoutParams(-1,-2));
   Button bgStatus=new Button(this);bgStatus.setAllCaps(false);bgStatus.setText("ดูสถานะเสียงเบื้องหลัง");bgStatus.setOnClickListener(view->msg(BackgroundVoiceService.status));StudioStyle.button(bgStatus,false);root.addView(bgStatus);

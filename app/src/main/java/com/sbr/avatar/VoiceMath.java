@@ -12,6 +12,7 @@ final class VoiceMath {
  static int livePressure(int consecutive,long inferenceMs,long age,boolean dropped){
   return inferenceMs>1000||!liveInputFresh(age)||dropped?Math.min(5,consecutive+1):0;
  }
+ static boolean liveMicStalled(long last,long now){return now>=last&&now-last>=3000;}
  static boolean liveMeterDue(long last,long now){return now>=last&&now-last>=20;}
  static int profile(int p){return p>=0&&p<=2?p:1;}
  static int threads(int p,int available){return Math.max(1,Math.min(Math.max(1,available),new int[]{1,3,4}[profile(p)]));}

@@ -16,6 +16,7 @@ public class VoiceMathTest {
   check(VoiceMath.livePressure(0,1001,1001,false)==1&&VoiceMath.livePressure(4,500,1600,false)==5);
   check(VoiceMath.livePressure(4,900,900,true)==5&&VoiceMath.livePressure(4,900,900,false)==0);
   check(VoiceMath.liveMeterDue(100,120)&&!VoiceMath.liveMeterDue(100,119)&&!VoiceMath.liveMeterDue(100,99));
+  check(!VoiceMath.liveMicStalled(0,2999)&&VoiceMath.liveMicStalled(0,3000)&&!VoiceMath.liveMicStalled(90000000,90000001));
   System.out.println("Voice math tests passed");
  }
 }
