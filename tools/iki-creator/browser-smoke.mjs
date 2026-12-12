@@ -280,6 +280,68 @@ try{
  assert.deepEqual(partialModel.model.physicsChains,changedModel.model.physicsChains);
  assert.notEqual(partialModel.textures[region.data.index].sha256,changedModel.textures[region.data.index].sha256);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ // Reopen authored full-grid accessories with 1D and 2D keyforms separately.
+ // Use the original verified PNG pages, and deliberately nonconstant offsets.
+ for(const mode of ["1d","2d"]){
+  const fixture=structuredClone(actualDescriptor),part=fixture.model.parts.find(p=>p.id==="extra_head_pin");
+  assert.ok(part&&part.mesh);
+  const [px,py]=fixture.model.parameters.filter(p=>p.min!==p.max);
+  assert.ok(px&&py);
+  const offsets=f=>part.mesh.vertices.map((v,i)=>v*f+(i%2===0?f/4:0));
+  if(mode==="1d")part.warps=[{parameter:px.id,keyforms:[{value:px.min,offsets:offsets(.01)},{value:px.max,offsets:offsets(-.01)}]}];
+  else part.warp2d={parameter:px.id,parameterY:py.id,valuesX:[px.min,px.max],valuesY:[py.min,py.max],keyforms2d:[-.02,-.01,.01,.02].map(f=>({offsets:offsets(f)}))};
+  saved=Buffer.from(JSON.stringify(fixture));
+  await page.goto(origin+"/index.html?host=android&storage=split");
+  await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
+  assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+  await page.waitForFunction(()=>{const x=window.sbrIkiLocalCommand({op:"inspect",offset:0});return x.ok&&x.ready&&x.parts.length>0;});
+  const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const patch=refineShape=>page.evaluate(async ({state,region,refineShape})=>{
+   const c=document.createElement("canvas");c.width=region.rect.w;c.height=region.rect.h;
+   const ctx=c.getContext("2d");ctx.fillStyle="#2277cc";ctx.fillRect(2,2,c.width-4,c.height-4);
+   const blob=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
+   return window.sbrIkiLocalReplaceTexture({session:state.session,revision:state.revision,id:"extra_head_pin",owners:region.owners,allowShape:true,refineShape},new File([blob],"authored.png",{type:"image/png"}));
+  },{state,region:region.data,refineShape});
+  const refused=await patch(false);assert.equal(refused.ok,false);assert.match(refused.error,/Authored keyforms require/);
+  const result=await patch(true);assert.ok(result.ok,JSON.stringify(result));assert.ok(result.refinedTriangles>0);
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+  const info=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(info.state,"ready");
+  const out=JSON.parse((await readSplit(-1,info.descriptorBytes,info)).toString("utf8"));
+  const after=out.model.parts.find(p=>p.id===part.id),oldCount=part.mesh.vertices.length/2;
+  assert.deepEqual(after.mesh.vertices.slice(0,oldCount*2),part.mesh.vertices);
+  assert.deepEqual(after.mesh.uvs.slice(0,oldCount*2),part.mesh.uvs);
+  assert.equal(after.mesh.vertices.length,part.mesh.vertices.length+2*result.refinedTriangles);
+  const beforeFrames=mode==="1d"?part.warps[0].keyforms:part.warp2d.keyforms2d;
+  const afterFrames=mode==="1d"?after.warps[0].keyforms:after.warp2d.keyforms2d;
+  assert.equal(afterFrames.length,beforeFrames.length);
+  for(let f=0;f<beforeFrames.length;f++){
+   const before=beforeFrames[f],next=afterFrames[f];
+   assert.deepEqual(next.offsets.slice(0,oldCount*2),before.offsets);
+   assert.deepEqual({...next,offsets:[]},{...before,offsets:[]});
+   for(let v=oldCount;v<after.mesh.vertices.length/2;v++){
+    // Each new centroid is the final vertex of three original-vertex triangles.
+    const neighbors=new Set();
+    for(let k=0;k<after.mesh.indices.length;k+=3){
+     const tri=after.mesh.indices.slice(k,k+3);
+     if(tri.includes(v))for(const n of tri)if(n!==v)neighbors.add(n);
+    }
+    assert.equal(neighbors.size,3);assert.ok([...neighbors].every(n=>n<oldCount));
+    for(let axis=0;axis<2;axis++){
+     const expected=[...neighbors].reduce((sum,n)=>sum+before.offsets[2*n+axis],0)/3;
+     assert.ok(Math.abs(next.offsets[2*v+axis]-expected)<1e-12);
+    }
+   }
+  }
+  const withoutMesh=p=>({...p,mesh:null,warps:undefined,warp2d:undefined});
+  assert.deepEqual(withoutMesh(after),withoutMesh(part));
+  assert.deepEqual(out.model.parts.filter(p=>p.id!==part.id),fixture.model.parts.filter(p=>p.id!==part.id));
+  assert.deepEqual(out.model.parameters,fixture.model.parameters);
+  assert.deepEqual(out.model.deformers,fixture.model.deformers);
+  assert.deepEqual(out.model.physicsChains,fixture.model.physicsChains);
+  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ }
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");

@@ -1474,11 +1474,11 @@ function TextureField({ partId }: { partId: string }) {
       {compatible ? <>
         <small>Replace PNG {compatible.width}×{compatible.height}. Preserves mesh, keyforms and physics. Shared parts: {compatible.owners.join(", ")}</small>
         {compatible.allowShape&&<label><input type="checkbox" checked={allowShape} disabled={replacing} onChange={e=>setAllowShape(e.currentTarget.checked)}/> Allow shape change inside existing crop</label>}
-        {compatible.allowShape&&allowShape&&<label><input type="checkbox" checked={refineShape} disabled={replacing} onChange={e=>setRefineShape(e.currentTarget.checked)}/> Refine changed mesh region (up to 16 triangles)</label>}
+        {compatible.allowShape&&allowShape&&<label><input type="checkbox" checked={compatible.requiresRefinement||refineShape} disabled={replacing||compatible.requiresRefinement} onChange={e=>setRefineShape(e.currentTarget.checked)}/> Refine changed mesh region (up to 16 triangles; required for authored keyforms)</label>}
         <label>Replace compatible texture<input aria-label="SBR compatible texture" type="file" accept="image/png" disabled={replacing} onChange={async event=>{
           const file=event.currentTarget.files?.[0];event.currentTarget.value="";
           if(!file||replacing)return;
-          const changeShape=compatible.allowShape&&allowShape,refine=changeShape&&refineShape;
+          const changeShape=compatible.allowShape&&allowShape,refine=changeShape&&(compatible.requiresRefinement||refineShape);
           if(!window.confirm("Replace texture for "+compatible.owners.join(", ")+"? "+(refine?"Changed region will be refined without replacing the entire rig.":changeShape?"Shape may change within the existing mesh.":"Rig and shape remain unchanged.")))return;
           setReplacing(true);setDecodeError(null);
           try{await replaceCompatibleTexture(partId,revision,compatible.owners,file,changeShape,refine);}

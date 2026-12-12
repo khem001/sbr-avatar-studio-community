@@ -295,10 +295,11 @@ function shapeReplacementAllowed(doc:EditorDocument,plan:ReturnType<typeof textu
  if(plan.owners.length!==1)return false;
  const model=doc.getModel(),part=model.parts.find(p=>p.id===plan.owners[0]),mesh=part?.mesh,uv=part?.texture?.uv;
  if(!part||!mesh||!uv||!/^extra_(head|ear|face|body)_/.test(part.id)||part.clip||part.occlusion||
-    part.bindings?.length||part.warps?.length||part.warp2d||
+    part.bindings?.length||
     model.parts.some(p=>p.clip?.masks.includes(part.id)||p.occlusion?.by.includes(part.id)))return false;
  // A full rectangular unit grid is a conservative coverage certificate.
  // Refuse arbitrary UV topology, moved rest vertices, or altered mesh size.
+ // Authored part warps are carried by the existing centroid interpolation.
  if(mesh.vertices.length>8192||mesh.uvs.length!==mesh.vertices.length)return false;
  const cols=new Set(mesh.uvs.filter((_,i)=>i%2===0)).size-1,rows=new Set(mesh.uvs.filter((_,i)=>i%2===1)).size-1;
  if(cols<1||rows<1||(cols+1)*(rows+1)!==mesh.vertices.length/2)return false;
@@ -311,7 +312,7 @@ function shapeReplacementAllowed(doc:EditorDocument,plan:ReturnType<typeof textu
 export function compatibleTextureInfo(partId:string,revision:number){
  const s=useEditorStore.getState();
  if(s.revision!==revision||s.importing||s.capture||Object.keys(s.partTextures).length)return null;
- try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowShape:shapeReplacementAllowed(s.doc,p)};}catch{return null;}
+ try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowShape:shapeReplacementAllowed(s.doc,p),requiresRefinement:!!(s.doc.findPart(partId).warps?.length||s.doc.findPart(partId).warp2d)};}catch{return null;}
 }
 export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File,allowShape=false,refineShape=false){
  const bridge=(window as unknown as {sbrIkiLocalReplaceTexture?:(input:unknown,file:File)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalReplaceTexture;
@@ -407,13 +408,18 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    const plan=texturePlan(s.doc,id(q.id));
    if(!Array.isArray(q.owners)||JSON.stringify(q.owners.map(id).sort())!==JSON.stringify(plan.owners))throw Error("Shared owners must match");
    if(q.allowShape&&!shapeReplacementAllowed(s.doc,plan))throw Error("Shape change requires an independent full-grid accessory");
+   const part=s.doc.findPart(id(q.id));
+   if(q.allowShape&&(part.warps?.length||part.warp2d)&&!q.refineShape)throw Error("Authored keyforms require shape refinement");
+   // Preflight authored target sizes before allocating any replacement image.
+   const poses=q.allowShape?meshPointPoses(s.doc.getModel(),part.id):[];
+   if(1+2*s.doc.getModel().parameters.filter(p=>p.min!==p.max).length+poses.length>640)throw Error("Pose budget exceeded");
    replacing=true;
    try{
     const after=await replacePixels(plan,file,s.doc,q.allowShape,q.refineShape),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
     const texture=new ReplaceAtlas(plan.index,plan.source,after.source);
     const edit=after.triangles.length?new ReplaceAndRefine([texture,...after.triangles.map(t=>new RefineMeshTriangle(plan.owners[0],t))]):texture;
-    if(!current.runCommand(new Reviewed(edit,q.allowShape?meshPointPoses(s.doc.getModel(),plan.owners[0]):[])))throw Error(useEditorStore.getState().editError??"Replacement rejected");
+    if(!current.runCommand(new Reviewed(edit,poses)))throw Error(useEditorStore.getState().editError??"Replacement rejected");
     return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,refinedTriangles:after.triangles.length,localOnly:true};
    }finally{replacing=false;}
   }catch(e){return {ok:false,error:String(e).slice(0,512)};}
