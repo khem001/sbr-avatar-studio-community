@@ -1,0 +1,1496 @@
+/**
+ * The head's motion as one displacement field per family, read off the
+ * profile (`profile.ts`). A turn is parallax: the plate translates,
+ * each feature leads it by its own amount (and the eyes foreshorten about
+ * their own centres), the front hair rides it, the back hair follows it a
+ * little, and the neck under the jaw does not move. A nod is the same,
+ * vertically. Every field is linear in each parameter on each side of rest,
+ * so the keyforms at 0 and ±30 carry it exactly, and a turn and a nod add.
+ */
+
+import type { Family } from "./roles";
+import { clamp, cx, cy, DEG, smoothstep, type Box } from "./layout";
+import { outerEdge, runReach, type HeadFrame } from "./head";
+import { NOD, TURN } from "./profile";
+
+export type Field = (
+  x: number,
+  y: number,
+  ax: number,
+  ay: number,
+) => [number, number];
+
+type Side = { far: number; near: number };
+type Nod = { up: number; down: number };
+
+/** Everything the fields need, in px (turn amounts along the turn at ±30). */
+export interface TurnModel {
+  frame: HeadFrame;
+  /** The plate's translation, and the chin's lead over it. */
+  face: number;
+  chinLead: number;
+  /** The plate's width at full turn, eye/cheek rows and jaw. */
+  widthUpper: number;
+  widthJaw: number;
+  eye: Side;
+  /** Each eye's width at full turn (far, near). */
+  eyeScale: Side;
+  brow: Side;
+  nose: number;
+  mouth: number;
+  mouthWidth: number;
+  /** The mouth's and the nose's tilts, as a share of the profile's. */
+  tilt: number;
+  hairFront: number;
+  /** The front hair over the far eye: at least as far as that eye's outer
+   *  corner goes, so the lock over it keeps it no deeper than drawn. */
+  hairFar: number;
+  /** The front hair's outer edge — the head's outline where it draws it. */
+  hairOuter: number;
+  hairBack: number;
+  /** The hair layers' width at full turn, about the axis (the silhouette). */
+  shellScale: number;
+  /** The far ear's outer edge's share of the plate's slide. */
+  earFar: number;
+  /** The far ear's width at full turn, about its outer edge. */
+  earFarScale: number;
+  /** Landmarks: each eye white's, lash's, brow's and side lock's box, the
+   *  nose's landmark and bridge top, the mouth anchor (`mouth.ts`): the closed
+   *  drawing's centre, or the lip set's seam. */
+  boxes: Partial<
+    Record<
+      | "eye_L"
+      | "eye_R"
+      | "iris_L"
+      | "iris_R"
+      | "brow_L"
+      | "brow_R"
+      | "hair_side_L"
+      | "hair_side_R"
+      | "lash_L"
+      | "lash_R",
+      Box
+    >
+  >;
+  noseAt?: { x: number; y: number };
+  noseTopY?: number;
+  mouthAt: { x: number; y: number };
+  /** The front hair's top edge, model y. */
+  hairTop: number;
+  /** The front hair's mesh grid. The render interpolates linearly between
+   *  its vertices, so its outer edge's ride is bounded per vertex row. */
+  hairFrontGrid?: HairFrontGrid;
+}
+
+/** The front hair's mesh grid, model coords: its vertex columns left to
+ *  right (even columns plus those where its follow bends), and its vertex
+ *  rows top to bottom (even rows, plus those the cap's ramp needs). */
+export interface HairFrontGrid {
+  xs: number[];
+  ys: number[];
+}
+
+/** The nose's tip swings to the far side about its bridge top by this much
+ *  at a full turn: it stands further proud than its bridge. */
+export const NOSE_TILT_DEG = 6;
+
+/** Screen-down hh at ±30 → model dy (y up), px. */
+function nodDy(v: Nod, ay: number, hh: number): number {
+  const up = Math.max(0, ay) / 30;
+  const down = Math.max(0, -ay) / 30;
+  return -(up * v.up + down * v.down) * hh;
+}
+
+/** Rotate (px, py) about (ox, oy) by `a` radians, CCW; the displacement. */
+function spin(
+  x: number,
+  y: number,
+  ox: number,
+  oy: number,
+  a: number,
+): [number, number] {
+  if (a === 0) return [0, 0];
+  const px = x - ox;
+  const py = y - oy;
+  return [
+    px * Math.cos(a) - py * Math.sin(a) - px,
+    px * Math.sin(a) + py * Math.cos(a) - py,
+  ];
+}
+
+/**
+ * The head's own plate: a translation, the chin leading it, its width as
+ * the profile and the fit give it — and, above the eyes and the ears, its far
+ * side held back where the front hair over its outline turns less than it
+ * does (`foreheadHold`), so the forehead never comes out from under the
+ * bangs.
+ */
+export function faceField(m: TurnModel): Field {
+  const plate = plateField(m);
+  const floor = foreheadFloor(m);
+  // Built on the first point above the floor: the turn solve reads the plate
+  // on the eyes' rows and below, where it holds nothing.
+  let hold: ForeheadHold | null | undefined;
+  return (x, y, ax, ay) => {
+    const d = plate(x, y, ax, ay);
+    if (ax === 0 || y <= floor) return d;
+    if (hold === undefined) hold = foreheadHold(m, floor) ?? null;
+    if (hold === null) return d;
+    const s = Math.sign(ax);
+    return [d[0] - (s * Math.abs(ax) * hold(x, y, s)) / 30, d[1]];
+  };
+}
+
+/** The plate without its forehead's hold. */
+function plateField(m: TurnModel): Field {
+  const f = m.frame;
+  return (x, y, ax, ay) => {
+    const s = Math.sign(ax);
+    const a = Math.abs(ax) / 30;
+    const chin = smoothstep(f.mouthY, f.chinY, y);
+    const width =
+      m.widthUpper +
+      (m.widthJaw - m.widthUpper) * smoothstep(f.cheekY, f.jawY, y);
+    // Without hair the plate is the silhouette, and the silhouette's own
+    // width change is its.
+    const shell = f.hairShell ? 0 : m.shellScale - 1;
+    const dx =
+      s * a * (m.face + m.chinLead * chin) +
+      a * (width - 1 + shell) * (x - f.axisX);
+    const t = Math.min(
+      1,
+      Math.max(0, (f.face.y1 - y) / Math.max(1, f.face.y1 - f.chinY)),
+    );
+    const v = {
+      up: NOD.faceTop.up + (NOD.chin.up - NOD.faceTop.up) * t,
+      down: NOD.faceTop.down + (NOD.chin.down - NOD.faceTop.down) * t,
+    };
+    return [dx, nodDy(v, ay, f.hh)];
+  };
+}
+
+/** The head island's cell size, px: its mesh's columns and rows lie about
+ *  this far apart. */
+export function faceCellPx(frame: HeadFrame): number {
+  return Math.min(FACE_CELL_PX, (2 * frame.wMax) / 14);
+}
+export const FACE_CELL_PX = 28;
+
+/** Over how much of a gap between the front hair's edge and the plate's
+ *  outline outside it, hh, the forehead's hold fades out: where the plate
+ *  shows past the hair at rest its outline is the head's, and turns whole. */
+const FOREHEAD_FADE = 0.04;
+
+/** How far the far side of the plate is held back at a full turn toward s,
+ *  px, at (x, y). */
+type ForeheadHold = (x: number, y: number, s: number) => number;
+
+/** The row the forehead's hold ends at, model y: the eyes' top, or the ears'
+ *  where they start higher. From there down the plate turns whole — the far
+ *  eye's room, the ears' roots and the features are read against it there. */
+function foreheadFloor(m: TurnModel): number {
+  const f = m.frame;
+  const eyes = [m.boxes.eye_L, m.boxes.eye_R].filter(
+    (e): e is Box => e !== undefined,
+  );
+  const eyeTop = eyes.length > 0 ? Math.max(...eyes.map((e) => e.y1)) : f.eyeY;
+  return Math.max(eyeTop, f.ears === undefined ? -Infinity : f.ears.top + 2);
+}
+
+/**
+ * The forehead under the front hair: on a pixel row above `floor` where the
+ * front hair's outer edge lies at or outside the plate's outline, the outline
+ * on the far side lands no further out at a full turn than that edge does,
+ * less a pixel of the cover it has at rest — the hair holds the head's
+ * outline (`hairOuter`), the plate slides under it, and a cover thinner than
+ * the difference would let the forehead out past the bangs. Where the plate
+ * already shows past the hair at rest the hold fades out over FOREHEAD_FADE
+ * hh of that gap. `undefined` without the face's and the front hair's runs,
+ * or where no row asks for a hold.
+ *
+ * The render interpolates linearly over the head island's cells, whose rows
+ * are not level from column to column. So a row's hold reaches the rows
+ * within a cell of it whole, and fades evenly to nothing two cells further
+ * on — rows that ask for nothing themselves are held too — and it is whole
+ * from a cell inside that row's outline out; from there in it eases to
+ * nothing over the span out from the eyes' outer corner, where the front
+ * hair's own follow starts to ease, or over two cells, or twice the hold,
+ * where that is wider, so the eased span keeps half its width — but never
+ * from across the axis: a row whose outline lies within a cell of the axis
+ * holds nothing, and one too near it for that span holds half of what span
+ * it has, less than it asks for. A point takes the largest hold the rows
+ * around it give, less toward `floor`: none there, all of it two cells above.
+ */
+function foreheadHold(m: TurnModel, floor: number): ForeheadHold | undefined {
+  const f = m.frame;
+  const top = f.face.y1;
+  const count = Math.floor(top - floor);
+  if (
+    count <= 0 ||
+    f.faceRuns(top - 0.5) === undefined ||
+    f.hairRuns("hair_front", top - 0.5) === undefined
+  ) {
+    return undefined;
+  }
+  const plate = plateField(m);
+  const front = hairFrontField(m);
+  const { inner } = hairFrontBends(f, m.boxes);
+  const cell = faceCellPx(f);
+  const fade = FOREHEAD_FADE * f.hh;
+  const sides = [-1, 1] as const;
+  // Per side and pixel row under the plate's top: the hold the row asks for
+  // (0: none), where it is whole from, as an offset from the axis, and the
+  // span it eases over inside that.
+  const hold = sides.map(() => new Float64Array(count));
+  const whole = sides.map(() => new Float64Array(count));
+  const span = sides.map(() => new Float64Array(count));
+  let any = false;
+  for (let i = 0; i < count; i++) {
+    const y = top - i - 0.5;
+    const faceRuns = f.faceRuns(y)!;
+    const hairRuns = f.hairRuns("hair_front", y)!;
+    sides.forEach((side, k) => {
+      const edge = outerEdge(faceRuns, f.axisX, side);
+      const hair = outerEdge(hairRuns, f.axisX, side);
+      if (edge === undefined || hair === undefined) return;
+      const end = side * (edge - f.axisX) - cell;
+      if (end <= 0) return;
+      const cover = side * (hair - edge);
+      const room = Math.max(0, cover);
+      const goes = side * plate(edge - side * 0.5, y, 30 * side, 0)[0];
+      const held = side * front(hair - side * 0.5, y, 30 * side, 0)[0];
+      const need =
+        clamp(1 + cover / fade, 0, 1) *
+        Math.max(0, goes - held - room + Math.min(1, room));
+      if (need <= 0) return;
+      const over = Math.min(end, Math.max(2 * cell, end - inner, 2 * need));
+      hold[k][i] = Math.min(need, over / 2);
+      whole[k][i] = end;
+      span[k][i] = over;
+      any = true;
+    });
+  }
+  if (!any) return undefined;
+  const reach = Math.ceil(cell);
+  return (x, y, s) => {
+    const u = s * (x - f.axisX);
+    if (s === 0 || u <= 0 || y <= floor) return 0;
+    const k = s < 0 ? 0 : 1;
+    const i = clamp(Math.floor(top - y), 0, count - 1);
+    let h = 0;
+    const j1 = Math.min(count - 1, i + 3 * reach);
+    for (let j = Math.max(0, i - 3 * reach); j <= j1; j++) {
+      if (hold[k][j] === 0) continue;
+      const near = clamp((3 * reach - Math.abs(i - j)) / (2 * reach), 0, 1);
+      const across = clamp((u - (whole[k][j] - span[k][j])) / span[k][j], 0, 1);
+      h = Math.max(h, hold[k][j] * near * across);
+    }
+    return h * clamp((y - floor) / (2 * cell), 0, 1);
+  };
+}
+
+/**
+ * The ears the plate paints: on the head, but behind the face, so they lag
+ * its slide, and nod with it. The far one's outer edge lags most (at the
+ * plan's `turn.farEar` of 0 it holds, and the head slides over the ear), and
+ * the ear narrows about it (to `earFarScale` of its width at a full turn,
+ * where the head leaves it room): its root follows the head a little, under
+ * the cheek, but never further than the head moves on the line
+ * under the ear — so where the head leaves less room, it narrows less — and
+ * its tucked strip no further than the head over it, so it stays covered. The
+ * turn solve keeps the head moving at least as far on that line as the
+ * ear's outer edge (`farEarCovered`), so the ear never widens. The near
+ * one's root — what lies inside the head's own outline, tucked under it —
+ * moves as the head moves it there, and the ear eases evenly out to its own
+ * lag at its widest reach: it widens a little rather than sliding out from
+ * under the head, so its tucked strip never shows.
+ */
+export function earField(m: TurnModel): Field {
+  const f = m.frame;
+  const ears = f.ears;
+  if (ears === undefined) return () => [0, 0];
+  const face = faceField(m);
+  return (x, y, ax, ay) => {
+    const s = Math.sign(ax);
+    const a = Math.abs(ax) / 30;
+    const dy = face(x, y, 0, ay)[1];
+    const d = Math.abs(x - f.axisX);
+    const attach = ears.attachAt(y);
+    const span = Math.max(1, ears.outer - attach);
+    if (sideOf(m, x, s) === "far") {
+      const rim = m.earFar * m.face;
+      // How much further than the rim the root goes at a full turn: as far
+      // as the ear's narrowing takes it, but no further than the head there
+      // — and where the head moves less than the rim, not at all: the ear
+      // never widens.
+      const root = earRoot(m, face, y, s);
+      const lead = Math.max(
+        0,
+        Math.min((1 - m.earFarScale) * span, root - rim),
+      );
+      let along = rim + (lead * (ears.outer - d)) / span;
+      // The tucked strip, inside that line, no further than the head over
+      // it: the narrowing's slope can outrun a head narrowing less there
+      // (and should the head not cover the rim, this still keeps it).
+      if (d < attach) along = Math.min(along, s * face(x, y, 30 * s, 0)[0]);
+      return [s * a * along, dy];
+    }
+    if (d <= attach) return [face(x, y, ax, 0)[0], dy];
+    const root = face(f.axisX + Math.sign(x - f.axisX) * attach, y, ax, 0)[0];
+    const rim = s * a * TURN.earNear * m.face;
+    const t = Math.min(1, (d - attach) / span);
+    return [root + (rim - root) * t, dy];
+  };
+}
+
+/** The head's motion along a full turn toward s on the line under the ears
+ *  at model y (the plate's `face` field), px. */
+function earRoot(m: TurnModel, face: Field, y: number, s: number): number {
+  const f = m.frame;
+  return s * face(f.axisX + s * f.ears!.attachAt(y), y, 30 * s, 0)[0];
+}
+
+/**
+ * Whether the head covers the far ear's slide: on every row of the ear
+ * islands (the band and the 2 px they run past it either way), the head
+ * moves at least as far along a full turn, either way, on the line under the
+ * ear as the far ear's outer edge does (`earFar` of the plate's slide).
+ * True without ear islands.
+ */
+export function farEarCovered(m: TurnModel): boolean {
+  const ears = m.frame.ears;
+  if (ears === undefined) return true;
+  const face = faceField(m);
+  const rim = m.earFar * m.face;
+  const y0 = ears.bottom - 2;
+  const y1 = ears.top + 2;
+  const n = Math.max(1, Math.ceil(y1 - y0));
+  for (let i = 0; i <= n; i++) {
+    const y = y0 + ((y1 - y0) * i) / n;
+    for (const s of [-1, 1]) if (earRoot(m, face, y, s) < rim) return false;
+  }
+  return true;
+}
+
+/** How far the chin slides at a full turn, px. */
+export function chinSlide(m: TurnModel): number {
+  const f = m.frame;
+  return Math.abs(faceField(m)(f.axisX, f.chinY, 30, 0)[0]);
+}
+
+/** How far the shade under the chin may slide across the neck, as a share of
+ *  the neck's half-width: its outline stays put, and the drawing between them
+ *  keeps more than half its width. */
+const NECK_SHADE_MAX = 0.45;
+/** How far down from the chin's cut the shade still slides whole, as a share
+ *  of the neck below it. */
+const NECK_SHADE_FULL = 0.2;
+
+/**
+ * The neck the plate paints: still, its outline and its base on the
+ * shoulders — but the shade the chin casts on it slides sideways with the
+ * chin, most under the chin and not at all at the base, across and not over
+ * its outline. (A nod needs none: looking down, the chin covers the shade;
+ * looking up, it uncovers more of it, in the hidden top's shade.)
+ */
+export function neckField(m: TurnModel): Field {
+  const f = m.frame;
+  const nk = f.neck;
+  if (nk === undefined) return () => [0, 0];
+  const face = faceField(m);
+  const full = chinSlide(m);
+  const share = Math.min(1, (NECK_SHADE_MAX * nk.waist) / Math.max(1e-6, full));
+  // By row only: from a little under the chin up it slides whole, fading to
+  // nothing at the neck's base — the jaw's V and the neck's rows under it
+  // make narrow cells, which a weight changing across them would fold.
+  const bottom = f.face.y0;
+  const tip = f.cutAt(f.axisX);
+  const top = tip - NECK_SHADE_FULL * (tip - bottom);
+  return (x, y, ax) => {
+    const wy = Math.min(
+      1,
+      Math.max(0, (y - bottom) / Math.max(1, top - bottom)),
+    );
+    const wx = Math.max(0, 1 - Math.abs(x - f.axisX) / nk.waist);
+    return [share * face(f.axisX, f.chinY, ax, 0)[0] * wx * wy, 0];
+  };
+}
+
+function sideOf(m: TurnModel, x: number, s: number): "far" | "near" {
+  return s * (x - m.frame.axisX) > 0 ? "far" : "near";
+}
+
+function eyeField(m: TurnModel, box: Box): Field {
+  const xe = cx(box);
+  const ye = cy(box);
+  const hh = m.frame.hh;
+  return (x, y, ax, ay) => {
+    const s = Math.sign(ax);
+    const a = Math.abs(ax) / 30;
+    const side = sideOf(m, xe, s);
+    const dx = s * a * m.eye[side] + a * (m.eyeScale[side] - 1) * (x - xe);
+    const up = Math.max(0, ay) / 30;
+    const down = Math.max(0, -ay) / 30;
+    const squash =
+      up * (NOD.eyeHeight.up - 1) + down * (NOD.eyeHeight.down - 1);
+    return [dx, nodDy(NOD.eye, ay, hh) + squash * (y - ye)];
+  };
+}
+
+function browField(m: TurnModel, box: Box): Field {
+  const xb = cx(box);
+  return (_x, _y, ax, ay) => {
+    const s = Math.sign(ax);
+    const a = Math.abs(ax) / 30;
+    return [s * a * m.brow[sideOf(m, xb, s)], nodDy(NOD.brow, ay, m.frame.hh)];
+  };
+}
+
+function noseField(m: TurnModel): Field {
+  const at = m.noseAt!;
+  const top = m.noseTopY ?? at.y;
+  return (x, y, ax, ay) => {
+    const s = Math.sign(ax);
+    const a = Math.abs(ax) / 30;
+    // The tip swings toward the far side: a CCW turn of a point below the
+    // bridge top moves it toward +x.
+    const [tx, ty] = spin(
+      x,
+      y,
+      at.x,
+      top,
+      s * a * m.tilt * NOSE_TILT_DEG * DEG,
+    );
+    return [s * a * m.nose + tx, nodDy(NOD.nose, ay, m.frame.hh) + ty];
+  };
+}
+
+function mouthField(m: TurnModel): Field {
+  const c = m.mouthAt;
+  return (x, y, ax, ay) => {
+    const s = Math.sign(ax);
+    const a = Math.abs(ax) / 30;
+    // Narrower about its centre, then the far corner up: a CCW turn lifts
+    // the +x corner, which is the far one turning toward +x.
+    const wx = c.x + (x - c.x) * (1 + a * (m.mouthWidth - 1));
+    const [tx, ty] = spin(
+      wx,
+      y,
+      c.x,
+      c.y,
+      s * a * m.tilt * TURN.mouthTiltDeg * DEG,
+    );
+    return [
+      s * a * m.mouth + wx - x + tx,
+      nodDy(NOD.mouth, ay, m.frame.hh) + ty,
+    ];
+  };
+}
+
+function hairField(m: TurnModel, shift: number, nod: Nod): Field {
+  const f = m.frame;
+  return (x, _y, ax, ay) => {
+    const s = Math.sign(ax);
+    const a = Math.abs(ax) / 30;
+    return [
+      s * a * shift + a * (m.shellScale - 1) * (x - f.axisX),
+      nodDy(nod, ay, f.hh),
+    ];
+  };
+}
+
+/**
+ * Where the front hair's follow bends, as offsets from the axis: it rides the
+ * face whole out to the eyes' outer corners (`inner`), then eases evenly to
+ * the outline's own follow at the outline on each side (`left`, `right`) —
+ * spread over all of that width, since on the far side the lock is squeezed
+ * by as much as the face out-turns the outline. The hair's mesh has columns
+ * here, so it carries the bends exactly.
+ */
+export function hairFrontBends(
+  frame: HeadFrame,
+  boxes: TurnModel["boxes"],
+): { inner: number; left: number; right: number } {
+  const f = frame;
+  const eyes = [boxes.eye_L, boxes.eye_R].filter(
+    (e): e is Box => e !== undefined,
+  );
+  const inner = Math.max(
+    1,
+    Math.min(
+      f.paintedHalfAt(f.eyeY),
+      ...eyes.map((e) => Math.max(f.axisX - e.x0, e.x1 - f.axisX)),
+    ),
+  );
+  return {
+    inner,
+    left: Math.max(inner + 1, f.axisX - f.shellLeft),
+    right: Math.max(inner + 1, f.shellRight - f.axisX),
+  };
+}
+
+/**
+ * The front hair: over the face its bangs and the inner parts of its side
+ * locks ride the face (and over the far eye, as far as that eye's corner
+ * goes); out at the head's outline its outer edge follows only as far as
+ * `hairOuter`, never less than the back hair's own turn — the outline is
+ * the head's shell, and turns as it does —
+ * the lock easing between. On a row where the back hair paints behind that
+ * edge at every turn and nod angle, the edge rides further, up to the face's
+ * follow, and on its cap less — the cap's blend easing out over the rows
+ * below it to the eyes' top — so that the turn never carries the edge
+ * further outside the back hair painted behind it than the nod alone does
+ * (`outerRide`). Its crown, above the face plate's top, rides the cap on
+ * the turn: every crown row moves as the cap's top row (the first vertex row
+ * at or below the plate's top) does at its column, so the whole front hair
+ * turns as one piece, nothing leaning between its crown and its cap, and the
+ * crown's sides hold where that row's edges hold. Where the back hair painted
+ * above and beside the crown is thinner than the crown's slide, the crown's
+ * top edge turns past it and draws the head's top outline itself. On the nod
+ * the crown eases to its cap top's — one slide for the whole cap
+ * (`capSlide`), so the cap moves with the face rather than its bangs
+ * stretching from a pinned top.
+ */
+function hairFrontField(m: TurnModel): Field {
+  const f = m.frame;
+  const cap = { up: NOD.hairFrontTop.up, down: capSlide(m) };
+  // The rows the far eye's own lead reaches: its box, easing out over one
+  // eye height above and below (the lock bends there, not over its length).
+  const eyes = [m.boxes.eye_L, m.boxes.eye_R].filter(
+    (e): e is Box => e !== undefined,
+  );
+  const { inner, left, right } = hairFrontBends(f, m.boxes);
+  // The cap's top row: the first vertex row at or below the plate's top,
+  // which every crown row turns as.
+  const capTop = m.hairFrontGrid?.ys.find((y) => y <= f.face.y1) ?? f.face.y1;
+  const eyeY =
+    eyes.length > 0
+      ? eyes.reduce((t, e) => t + cy(e), 0) / eyes.length
+      : f.eyeY;
+  const eyeH =
+    eyes.length > 0
+      ? eyes.reduce((t, e) => t + (e.y1 - e.y0), 0) / eyes.length
+      : 1;
+  // Turning toward s: from the near side's follow to the far eye's across
+  // the face (on the eye's rows) ...
+  const coreAt = (x: number, y: number, s: number) => {
+    const u = s * (x - f.axisX);
+    const across = Math.min(1, Math.max(0, (u + inner) / (2 * inner)));
+    const band = 1 - smoothstep(eyeH / 2, 1.5 * eyeH, Math.abs(y - eyeY));
+    return m.hairFront + (m.hairFar - m.hairFront) * across * band;
+  };
+  // ... then out to the outline's.
+  const followAt = (x: number, y: number, s: number) => {
+    const core = coreAt(x, y, s);
+    const out = Math.min(
+      1,
+      Math.max(
+        0,
+        (Math.abs(x - f.axisX) - inner) /
+          ((x < f.axisX ? left : right) - inner),
+      ),
+    );
+    return core + (m.hairOuter - core) * out;
+  };
+  // The cap: the rows above the eyes and off the far eye's band, its blend
+  // easing out down to the eyes' top, where the far eye's lead is whole.
+  const ride = outerRide(
+    m,
+    inner,
+    coreAt,
+    followAt,
+    eyeY + 1.5 * eyeH,
+    eyeY + eyeH / 2,
+    Math.max(
+      ...[m.boxes.iris_L, m.boxes.iris_R].map((b) => b?.y1 ?? -Infinity),
+    ),
+  );
+  const followOf = (x: number, y: number, s: number) =>
+    followAt(x, y, s) + (ride === undefined ? 0 : ride.lift(x, y, s));
+  // The back hair's own motion, as a drift against the turn (negative: it
+  // follows the head).
+  const drift = -m.hairBack;
+  // On the cap the follow gives up its local cut, then blends toward the
+  // back hair's own motion (a follow of −drift).
+  const boundOf = (x: number, y: number, s: number) => {
+    if (ride === undefined) return followOf(x, y, s);
+    const b = ride.blend(x, y, s);
+    return (1 - b) * (followOf(x, y, s) + ride.cut(x, y, s)) - b * drift;
+  };
+  return (x, y, ax, ay) => {
+    const s = Math.sign(ax);
+    const a = Math.abs(ax) / 30;
+    const rx =
+      s * a * boundOf(x, Math.min(y, capTop), s) +
+      a * (m.shellScale - 1) * (x - f.axisX);
+    const ry = nodDy(NOD.hairFront, ay, f.hh);
+    const by = nodDy(cap, ay, f.hh);
+    return [rx, by + crownBlend(m, y) * (ry - by)];
+  };
+}
+
+/** How far down a side lock blends from the bangs' motion to the face's,
+ *  hh, from where it leaves the bangs: long enough that the lock leans over
+ *  it rather than kinking at the bangs' edge, short enough that most of its
+ *  length moves as the face beside it. */
+export const SIDE_ROOT_BLEND = 0.2;
+
+/**
+ * A side lock's root band: `rootEnd`, model y, the first pixel row's top,
+ * going down from the lock's top, on which any of its opaque runs lies
+ * outside the front hair's — where it first shows under the bangs (its
+ * bottom if it never does); without both layers' runs, a quarter of the way
+ * down its box. `weight(y)` is the face's share of its motion at model y:
+ * none at and above `rootEnd`, all of it SIDE_ROOT_BLEND hh further down.
+ */
+export function sideRootBlend(
+  f: HeadFrame,
+  role: "hair_side_L" | "hair_side_R",
+  box: Box,
+): { rootEnd: number; weight: (y: number) => number } {
+  let rootEnd = box.y1 - (box.y1 - box.y0) / 4;
+  if (
+    f.hairRuns(role, box.y1 - 0.5) !== undefined &&
+    f.hairRuns("hair_front", box.y1 - 0.5) !== undefined
+  ) {
+    const shows = (y: number) => {
+      const lock = f.hairRuns(role, y)!;
+      const front = f.hairRuns("hair_front", y)!;
+      for (let k = 0; k < lock.length; k += 2) {
+        for (let px = lock[k]; px < lock[k + 1]; px++) {
+          if (!paints(front, px)) return true;
+        }
+      }
+      return false;
+    };
+    const rows = Array.from(
+      { length: Math.round(box.y1 - box.y0) },
+      (_, i) => i,
+    );
+    const i = rows.findIndex((i) => shows(box.y1 - i - 0.5));
+    rootEnd = i < 0 ? box.y0 : box.y1 - i;
+  }
+  const end = rootEnd - SIDE_ROOT_BLEND * f.hh;
+  return { rootEnd, weight: (y) => smoothstep(rootEnd, end, y) };
+}
+
+/**
+ * The front side locks: a shear in y from the bangs' motion at the root to
+ * the face's below it. The root, hidden under the bangs, takes the front
+ * hair's field exactly, so the junction moves with the cap wherever its nod
+ * (`capSlide`) and turn (`spreadBlend`) take it; past `sideRootBlend`'s band
+ * the lock moves as the face it hangs beside does, so its width changes only
+ * as the face's does. Holding the outline across x instead — the bangs'
+ * follow at the head's outline easing to the face's inside it — squeezed
+ * the far lock to about 0.6 of its width at ±30 and widened the near one
+ * (AUTO-RIG.md, the held outline). The weight depends on y alone, so the
+ * blend adds no distortion of its own: through the root and the band a row's
+ * width follows the bangs' own follow across the lock's columns — on the
+ * tests' side-lock fixture a row just under `rootEnd` turns about 14 px of
+ * 70 narrower (far side) or wider (near side) at ±30 — fading out with the
+ * weight over the band; below the band the width holds.
+ */
+function hairSideField(m: TurnModel): Field {
+  const front = hairFrontField(m);
+  const face = faceField(m);
+  const locks = (["hair_side_L", "hair_side_R"] as const).flatMap((role) => {
+    const box = m.boxes[role];
+    return box === undefined
+      ? []
+      : [{ box, ...sideRootBlend(m.frame, role, box) }];
+  });
+  return (x, y, ax, ay) => {
+    const lock = locks.find((l) => x >= l.box.x0 && x <= l.box.x1);
+    if (lock === undefined) return face(x, y, ax, ay);
+    const t = lock.weight(y);
+    if (t === 0) return front(x, y, ax, ay);
+    if (t === 1) return face(x, y, ax, ay);
+    const [fx, fy] = front(x, y, ax, ay);
+    const [gx, gy] = face(x, y, ax, ay);
+    return [fx * (1 - t) + gx * t, fy * (1 - t) + gy * t];
+  };
+}
+
+/** The share of the bangs' own nod at model y, the rest the cap top's: all
+ *  of it up to the face plate's top, none at the hair's top. */
+function crownBlend(m: TurnModel, y: number): number {
+  const top = m.frame.face.y1;
+  return 1 - smoothstep(top, Math.max(top + 1, m.hairTop), y);
+}
+
+/** Where model y falls among the vertex rows `ys` (top to bottom), as the
+ *  render interpolates between them: the row above it, `r`, and its share `t`
+ *  of the way to the next. With `snap`, a vertex — whose y the mesh rounds to
+ *  1e-5 of its box — reads its own row alone. */
+function gridRow(
+  ys: number[],
+  y: number,
+  snap = false,
+): { r: number; t: number } {
+  const n = ys.length;
+  const yc = clamp(y, ys[n - 1], ys[0]);
+  let r = 0;
+  while (r < n - 2 && ys[r + 1] >= yc) r++;
+  let v = r + (ys[r] - yc) / (ys[r] - ys[r + 1]);
+  if (snap && Math.abs(v - Math.round(v)) < 1e-3) v = Math.round(v);
+  r = Math.min(n - 2, Math.floor(v));
+  return { r, t: v - r };
+}
+
+/** Where model x falls among the vertex columns `xs` (left to right): the
+ *  cell's left column, `c`, and its share `t` of the way across it. */
+function gridCol(xs: number[], x: number): { c: number; t: number } {
+  let c = 0;
+  while (c < xs.length - 2 && xs[c + 1] < x) c++;
+  return { c, t: clamp((x - xs[c]) / (xs[c + 1] - xs[c]), 0, 1) };
+}
+
+/** The pixel rows, [first, end), indexed from the hair's top `ys[0]`, that
+ *  overlap the cells either side of vertex row r — none at or past `limit`. */
+function rowWindow(ys: number[], r: number, limit: number): [number, number] {
+  const n = ys.length;
+  return [
+    Math.max(0, Math.floor(ys[0] - ys[Math.max(0, r - 1)])),
+    Math.min(limit, Math.ceil(ys[0] - ys[Math.min(n - 1, r + 1)])),
+  ];
+}
+
+/** The crown's blend at each of the front hair's vertex rows `ys` (top to
+ *  bottom), and between them as the render interpolates it. */
+function renderedCrownBlend(
+  m: TurnModel,
+  ys: number[],
+): { wr: number[]; blendAt: (y: number) => number } {
+  const wr = ys.map((y) => crownBlend(m, y));
+  return {
+    wr,
+    blendAt: (y) => {
+      const { r, t } = gridRow(ys, y);
+      return wr[r] + (wr[r + 1] - wr[r]) * t;
+    },
+  };
+}
+
+/** The most back-hair cover, hh, a crown column may lose at its top when the
+ *  cap's top slides looking down, beyond what it loses at the back hair's
+ *  own nod (the slide without runs): a pixel or two, so the slide opens no
+ *  notch in the head's top. The rest of the cap's slide is the art's to
+ *  earn, with a back hair drawn up past the front hair's top. */
+const CAP_COVER_LOSS = 0.01;
+
+/**
+ * How far the front hair's cap top slides looking down, hh at −30: one value
+ * for the whole cap, the largest up to `NOD.hairFrontTop.down` at which no
+ * crown column loses more than `CAP_COVER_LOSS` of back-hair cover beyond
+ * what it loses at the back hair's own nod (`least`). Without both hair
+ * layers' runs it is that nod.
+ *
+ * A column's top, its first opaque row, drops by the crown's blend of the
+ * bangs' nod and the slide there, read between the mesh's vertex rows as the
+ * render interpolates it (in the crown the drop depends on the row alone, so
+ * across vertex columns it adds nothing). The pixel rows whose centres it
+ * uncovers show the back hair at its own posed place, its nod lower, or
+ * nothing; the cost is how many more show nothing than at `least`. It never
+ * falls as the slide grows, so bisection finds the largest.
+ */
+function capSlide(m: TurnModel): number {
+  const f = m.frame;
+  const least = NOD.hairBack.down;
+  const grid = m.hairFrontGrid;
+  if (
+    grid === undefined ||
+    f.hairRuns("hair_front", grid.ys[0]) === undefined ||
+    f.hairRuns("hair_back", grid.ys[0]) === undefined
+  ) {
+    return least;
+  }
+  const { xs, ys } = grid;
+  const top = ys[0];
+  const n = ys.length;
+  const bangs = NOD.hairFront.down;
+  const { wr, blendAt } = renderedCrownBlend(m, ys);
+  // From the first vertex row whose blend is 1 down, the slide moves nothing.
+  const flat = ys[wr.findIndex((w) => w >= 1)] ?? ys[n - 1];
+  // Each pixel column's top, in pixel rows under the hair's top: the first
+  // row above `flat` that paints it.
+  const x0 = xs[0];
+  const tops = new Float64Array(Math.round(xs[xs.length - 1] - x0)).fill(NaN);
+  for (let i = 0; i < top - flat; i++) {
+    const runs = f.hairRuns("hair_front", top - i - 0.5)!;
+    for (let k = 0; k < runs.length; k += 2) {
+      for (let px = runs[k]; px < runs[k + 1]; px++) {
+        const j = Math.round(px - x0);
+        if (Number.isNaN(tops[j])) tops[j] = i;
+      }
+    }
+  }
+  // The pixel rows under a column's top whose centres a drop of s px bares,
+  // up to the most either nod, the bangs' or the cap top's, drops it.
+  const hh = f.hh;
+  const most = Math.ceil(Math.max(bangs, NOD.hairFrontTop.down) * hh);
+  const bared = (s: number) => clamp(Math.ceil(s - 0.5), 0, most);
+  const dropAt = (w: number, slide: number) =>
+    (w * bangs + (1 - w) * slide) * hh;
+  // Per crown column: its blend, how many of the first r rows under its top
+  // the posed back hair leaves empty (`empty[r]`), and that at `least`.
+  const backNod = NOD.hairBack.down * hh;
+  const backRows = new Map<number, number[]>();
+  const columns: { w: number; empty: Int32Array; base: number }[] = [];
+  tops.forEach((i, j) => {
+    if (Number.isNaN(i)) return;
+    const w = blendAt(top - i);
+    const empty = new Int32Array(most + 1);
+    for (let r = 0; r < most; r++) {
+      // The back hair's own pixel row behind that row's centre, its nod up.
+      const at = Math.floor(i + r + 0.5 - backNod);
+      let runs = backRows.get(at);
+      if (runs === undefined) {
+        runs = f.hairRuns("hair_back", top - at - 0.5)!;
+        backRows.set(at, runs);
+      }
+      empty[r + 1] = empty[r] + (paints(runs, x0 + j) ? 0 : 1);
+    }
+    columns.push({ w, empty, base: empty[bared(dropAt(w, least))] });
+  });
+  const budget = CAP_COVER_LOSS * hh;
+  const fits = (slide: number) =>
+    columns.every((c) => c.empty[bared(dropAt(c.w, slide))] - c.base <= budget);
+  let lo: number = least;
+  let hi: number = NOD.hairFrontTop.down;
+  if (fits(hi)) return hi;
+  // `least` always fits (it costs nothing); 30 halvings leave the slide far
+  // finer than a keyform's rounding.
+  for (let k = 0; k < 30; k++) {
+    const mid = (lo + hi) / 2;
+    if (fits(mid)) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Whether `runs` (model x boundaries) paint the pixel column starting at
+ *  model x `px`. */
+function paints(runs: number[], px: number): boolean {
+  for (let k = 0; k < runs.length; k += 2) {
+    if (runs[k] <= px && px + 1 <= runs[k + 1]) return true;
+  }
+  return false;
+}
+
+type Follow = (x: number, y: number, s: number) => number;
+
+/** The front hair's outer edge against the back hair behind it, on the
+ *  turn (see `outerRide`). */
+interface OuterRide {
+  /** How much further than `followAt` the edge rides. */
+  lift: Follow;
+  /** On the cap, the follow a row gives up out toward its edge (≤ 0). */
+  cut: Follow;
+  /** On the cap and the rows under it down to the eyes' top, the share of
+   *  the follow at a point that blends toward the back hair's own motion. */
+  blend: Follow;
+}
+
+/** A bound edge of the cap, as a vertex row bounds it: its side, its own
+ *  column, the column the render reads the row at for it, and how far its
+ *  back hair's run reaches past it and inside it, the least over the nod. */
+interface CapEdge {
+  side: -1 | 1;
+  x: number;
+  at: number;
+  outward: number;
+  inward: number;
+}
+
+/**
+ * The front hair's outer edge against the back hair painted behind it, at
+ * (x, y) turning toward s; `undefined` unless both hair layers carry runs.
+ *
+ * On a pixel row, take the back hair's run holding the front's outermost
+ * pixel on a side, on each back row the row passes over on the nod, read at
+ * the edge's rest column: `c_in` the least it reaches inside the edge,
+ * `c_out` the least past it (both 0 where the back hair is transparent there
+ * on any of them, or where the edge rises above the back hair's top looking
+ * up). Both layers take the shell's width term, and the back hair moves
+ * with the turn by `hairBack` (`drift` is that, against the turn, so it is
+ * negative); above the chin both roll rigidly with the
+ * head, so the roll changes nothing between them.
+ *
+ * `lift`: how much further than `followAt` the edge rides where the back
+ * hair stays behind it. On the far side the edge goes out, and stays over
+ * that run's outer end while its follow is at most shellScale·c_out − drift;
+ * on the near side it comes in, and the strip it leaves is that run while
+ * its follow is at most shellScale·c_in − drift. The full turn binds both,
+ * and the face's follow caps them. The render interpolates linearly between
+ * the mesh's vertices, so each vertex row takes the smallest allowance among
+ * the pixel rows within one row interval either side, and the innermost of
+ * their edges: its ride is what the allowance leaves over today's follow
+ * there, ramped from 0 at the eyes' outer corners (`inner`) to 1 at that
+ * edge, and 1 beyond — a linear interpolation of that concave ramp never
+ * exceeds it. A vertex row whose edges nothing covers rides nothing more:
+ * today's hold.
+ *
+ * `cut` and `blend`: on its cap — the cells whose two vertex rows both lie
+ * at or above `capLimit`, above the eyes and off the far eye's band, from
+ * the plate's top down (a crown row turns as the cap's top row and binds
+ * nothing of its own; the cap's pixel rows above that row lie in its
+ * window, and are read off both vertex rows that render them, the crown
+ * row's read on the cap's top row's motion) — the turn puts the edge no
+ * further outside the back hair than the nod alone puts it. A cap row and side is bound where the back
+ * hair at rest paints the pixel just inside the edge; elsewhere the front
+ * draws the outline itself, and nothing bounds it. A bound edge moves
+ * against the back hair by its follow + drift, so its follow must lie in
+ * [−shellScale·c_back − drift, shellScale·c_fwd − drift]: c_fwd the reach
+ * the way it moves against
+ * the back hair (c_out turning toward its side, c_in away), c_back the
+ * other. Where a reach is 0 the nod alone already shows the edge outside, so
+ * the turn may add nothing; the back hair's own motion, a follow of −drift,
+ * lies in every interval. The render reads a vertex row for a point between
+ * rows at one column of the point's cell (its TL→BR split): at or toward −x
+ * of the point on the row above, toward +x on the row below — inside the
+ * edge on the row above and outside it on the row below on the +x side, the
+ * reverse on −x — so each vertex row holds each bound edge in its window
+ * where the render reads it there.
+ *
+ * On a cap row at or below the plate's top, where today's follow exceeds an
+ * interval's upper end, the row first gives up a local cut: growing cell by
+ * cell from the axis's cell out to the first vertex column at or past the
+ * outermost bound edge in its window, constant beyond, each cell taking a
+ * share proportional to a quarter of its width at a full turn (of its rest
+ * width where the turn widens it), scaled to the least that meets every
+ * bound edge and never past that quarter: no cell narrows below 3/4 of
+ * today's width. Then the row blends toward the back hair's motion column by
+ * column: at the two vertex columns the render reads each bound edge in its
+ * window between, by the least share that brings that edge inside its
+ * interval there — and `spreadBlend` spreads it: out
+ * from the axis no column blends less than the one inside it, and in toward
+ * the axis the blend falls as fast as each cell can take, so the bangs over
+ * the face keep riding it while the cap's held edges hold. Going up, no cap
+ * row blends less than the one under it, column by column. Under a cap row
+ * at or below the plate's top the
+ * blend falls, column by column, no faster than evenly in distance, to
+ * nothing at the first vertex row at or below the
+ * eyes' top (`eyeTop`, where the far eye's lead is whole; stepped up a row
+ * at a time while it lies under the irises' top, `irisTop`, so no painted
+ * iris row takes any of the ramp, and no further than the row under the
+ * cap's last; `hairFrontGrid` adds rows, inside its box, between the cap's
+ * limit and the irises' top up to three where it had fewer and the span can
+ * take them in cells of 4 px or more; a span thinner than
+ * that keeps the rows it has, so the ramp there is as short as they allow), so a
+ * strand leans
+ * across those rows instead of bending in one; a cap row with no bound edge
+ * of its own ramps too. What falls is the cap row's whole ease at that
+ * column — the share of the way from today's hold to the back hair's motion
+ * that its cut and its blend give up together — and a row under it takes
+ * that share, less with distance, as a blend (its own cut, if it has one,
+ * counting toward it): a cap row that meets its bound by its cut alone
+ * still leans the rows under it, rather than handing the cut back in one. That vertex row and those under it keep today's
+ * motion, where the far eye's lock and the turn solve's far-iris bound
+ * (`strand.y`) read it; the pixel rows between that row and the one above
+ * take a fading share of the row above's blend — its blend times their
+ * distance from that row over one row interval — so they leave today's
+ * motion by at most the row above's change times the slab over one row
+ * interval. The ramp is even in the blend, not in the motion: a row's own
+ * follow still rises toward the eyes. Raising a blend only moves an edge
+ * toward the back hair's motion, which lies in every interval, so the bound
+ * holds unchanged. The cut and the blend are linear between vertex columns,
+ * so the render carries them.
+ *
+ * So at every angle of the turn, the nod and the roll the cap's edge goes no
+ * further outside the back hair than the nod alone puts it. From the first
+ * vertex row at or below the eyes' top (or the row above, past a shallow
+ * eye) down the front hair keeps today's
+ * motion, so the lock over the far eye still goes as far as that eye's
+ * corner and the turn solve's far-iris bound is untouched; and the sway
+ * springs, which swing each layer by its own height, are bounded by nothing.
+ */
+function outerRide(
+  m: TurnModel,
+  inner: number,
+  coreAt: Follow,
+  followAt: Follow,
+  capLimit: number,
+  eyeTop: number,
+  irisTop: number,
+): OuterRide | undefined {
+  const f = m.frame;
+  const grid = m.hairFrontGrid;
+  if (grid === undefined) return undefined;
+  const { xs, ys } = grid;
+  const top = ys[0];
+  // Both layers must carry runs: `hairRuns` answers undefined on every row
+  // of a layer without them, so any row tells.
+  if (
+    f.hairRuns("hair_front", top) === undefined ||
+    f.hairRuns("hair_back", top) === undefined
+  ) {
+    return undefined;
+  }
+  const drift = -m.hairBack;
+  const sides = [-1, 1] as const;
+  const n = ys.length;
+  const count = Math.round(top - ys[n - 1]);
+  // The cap's last vertex row (0: no cap), and its pixel rows: those whose
+  // centres lie on or above that row.
+  let last = 0;
+  while (last + 1 < n && ys[last + 1] >= capLimit) last++;
+  const capRows =
+    last === 0 ? 0 : Math.min(count, Math.floor(top - ys[last] - 0.5) + 1);
+  // On the nod a front row passes over the back hair's rows: down by the
+  // bangs' nod less the back hair's looking down, up by theirs looking up
+  // (the crown, easing to the cap's smaller nod, passes over fewer). The
+  // back's pixel rows, indexed as the front's from its top, from `j0`.
+  const below = (NOD.hairFront.down - NOD.hairBack.down) * f.hh;
+  const above = (NOD.hairBack.up - NOD.hairFront.up) * f.hh;
+  const j0 = Math.floor(-above);
+  const backRows = Array.from(
+    { length: Math.ceil(count + below) - j0 },
+    (_, j) => f.hairRuns("hair_back", top - (j + j0) - 0.5)!,
+  );
+  // Per pixel row of the front hair's crop and side (−x, +x): the edge's
+  // offset from the axis (NaN without one there), its back hair's least
+  // reaches past it and inside it, and on the cap whether it is bound.
+  const offset = sides.map(() => new Float64Array(count).fill(NaN));
+  const reachOut = sides.map(() => new Float64Array(count));
+  const reachIn = sides.map(() => new Float64Array(count));
+  const bound = sides.map(() => new Uint8Array(count));
+  for (let i = 0; i < count; i++) {
+    const y = top - i - 0.5;
+    const front = f.hairRuns("hair_front", y)!;
+    sides.forEach((side, k) => {
+      const edge = outerEdge(front, f.axisX, side);
+      if (edge === undefined) return;
+      // The least reach over every back row the row's span overlaps at some
+      // nod: a turn and a nod add.
+      let outward = Infinity;
+      let inward = Infinity;
+      for (let j = Math.floor(i - above); j < Math.ceil(i + 1 + below); j++) {
+        const c = runReach(backRows[j - j0], edge, side);
+        outward = Math.min(outward, c.outward);
+        inward = Math.min(inward, c.inward);
+      }
+      offset[k][i] = side * (edge - f.axisX);
+      reachOut[k][i] = outward;
+      reachIn[k][i] = inward;
+      // A crown row (above the plate's top) binds nothing: it turns as the
+      // cap's top row, and where the back hair above and beside it is
+      // thinner than its slide it draws the head's top outline itself.
+      if (
+        i < capRows &&
+        y <= f.face.y1 &&
+        runReach(backRows[i - j0], edge, side).inward > 0
+      )
+        bound[k][i] = 1;
+    });
+  }
+  // Per vertex row and side: the innermost edge in its window, and the ride
+  // turning toward −x and toward +x.
+  const end = new Float64Array(n * 2);
+  const lift = new Float64Array(n * 4);
+  for (let r = 0; r < n; r++) {
+    const [i0, i1] = rowWindow(ys, r, count);
+    sides.forEach((side, k) => {
+      let d = Infinity;
+      let outward = Infinity;
+      let inward = Infinity;
+      for (let i = i0; i < i1; i++) {
+        if (Number.isNaN(offset[k][i])) continue;
+        d = Math.min(d, offset[k][i]);
+        outward = Math.min(outward, reachOut[k][i]);
+        inward = Math.min(inward, reachIn[k][i]);
+      }
+      end[r * 2 + k] = d;
+      if (d === Infinity || d <= inner) return;
+      const x = f.axisX + side * d;
+      sides.forEach((s, j) => {
+        const allow = Math.min(
+          coreAt(x, ys[r], s),
+          m.shellScale * (s === side ? outward : inward) - drift,
+        );
+        lift[(r * 2 + k) * 2 + j] = Math.max(0, allow - followAt(x, ys[r], s));
+      });
+    });
+  }
+  const rowRide = (r: number, k: number, j: number, d: number) => {
+    const v = lift[(r * 2 + k) * 2 + j];
+    return v === 0
+      ? 0
+      : v * Math.min(1, (d - inner) / (end[r * 2 + k] - inner));
+  };
+  const liftAt: Follow = (x, y, s) => {
+    const d = Math.abs(x - f.axisX);
+    if (s === 0 || d <= inner) return 0;
+    const k = x < f.axisX ? 0 : 1;
+    const j = s < 0 ? 0 : 1;
+    // Between vertex rows, as the render interpolates; a vertex reads its
+    // own row's ride alone.
+    const { r, t } = gridRow(ys, y, true);
+    return rowRide(r, k, j, d) * (1 - t) + rowRide(r + 1, k, j, d) * t;
+  };
+
+  // --- the cap ---
+  const nc = xs.length;
+  /** Linear between vertex columns, as the render reads a row's values. */
+  const along = (v: ArrayLike<number>, x: number) => {
+    const { c, t } = gridCol(xs, x);
+    return v[c] + (v[c + 1] - v[c]) * t;
+  };
+  /** Where the render reads vertex row r for the point (x, y), within x's
+   *  cell: at or toward −x of x in the cell under r, toward +x in the cell
+   *  above it; undefined where r has no weight there. */
+  const readAt = (r: number, x: number, y: number): number | undefined => {
+    const { c, t: fx } = gridCol(xs, x);
+    const dx = xs[c + 1] - xs[c];
+    if (r + 1 < n && y <= ys[r] && y >= ys[r + 1]) {
+      const fy = (ys[r] - y) / (ys[r] - ys[r + 1]);
+      if (fy >= 1) return undefined;
+      return fx <= fy ? xs[c] : xs[c] + ((fx - fy) / (1 - fy)) * dx;
+    }
+    if (r > 0 && y > ys[r] && y < ys[r - 1]) {
+      const fy = (ys[r - 1] - y) / (ys[r - 1] - ys[r]);
+      return fx <= fy ? xs[c] + (fx / fy) * dx : xs[c + 1];
+    }
+    return undefined;
+  };
+  // Turning toward s a bound edge moves against the back hair toward s: out
+  // past its run on the side it turns toward, in on the other. Its reach
+  // that way, and the other.
+  const ahead = (e: CapEdge, s: number) =>
+    s === e.side ? e.outward : e.inward;
+  const behind = (e: CapEdge, s: number) =>
+    s === e.side ? e.inward : e.outward;
+  /**
+   * The local cut on vertex row r turning toward s, on `side` (its bound
+   * edges `mine`; `today` the row's follow at each vertex column): each
+   * cell's quarter of its width at a full turn (of its rest width where the
+   * turn widens it), summed cell by cell from the axis's cell out to the
+   * first vertex column at or past the outermost of those edges, constant
+   * beyond, and scaled to the least that brings every edge to its interval's
+   * upper end, never past that quarter. Per vertex column; 0 on the other
+   * side.
+   */
+  const capCut = (
+    r: number,
+    s: number,
+    side: -1 | 1,
+    today: number[],
+    mine: CapEdge[],
+  ): Float64Array => {
+    const reach = Math.max(...mine.map((e) => side * (e.x - f.axisX)));
+    const quarter = new Float64Array(nc);
+    const cols = xs
+      .map((_, c) => c)
+      .filter((c) => (xs[c] < f.axisX ? -1 : 1) === side);
+    if (side < 0) cols.reverse();
+    let total = 0;
+    let x0 = f.axisX;
+    let d0 = s * followAt(f.axisX, ys[r], s);
+    let open = true;
+    for (const c of cols) {
+      if (open) {
+        const d = (m.shellScale - 1) * (xs[c] - f.axisX) + s * today[c];
+        const rest = side * (xs[c] - x0);
+        const full = rest + side * (d - d0);
+        total += Math.max(0, Math.min(full, rest)) / 4;
+        x0 = xs[c];
+        d0 = d;
+        open = side * (xs[c] - f.axisX) < reach;
+      }
+      quarter[c] = total;
+    }
+    let scale = 0;
+    for (const e of mine) {
+      const need = along(today, e.at) - (m.shellScale * ahead(e, s) - drift);
+      if (need <= 0) continue;
+      const q = along(quarter, e.at);
+      scale = Math.max(scale, q > 0 ? need / q : 1);
+    }
+    scale = Math.min(1, scale);
+    return quarter.map((q) => scale * q);
+  };
+  // Per vertex row, direction and vertex column: the cut, and the blend.
+  const cuts = new Float64Array(n * 2 * nc);
+  const blend = new Float64Array(n * 2 * nc);
+  // Per vertex row and direction: the motion against the back hair at each
+  // vertex column before the blend.
+  const motion: (number[] | undefined)[] = new Array(n * 2);
+  // The same before the cut: today's hold against the back hair.
+  const held: (number[] | undefined)[] = new Array(n * 2);
+  // The vertex columns from the axis out on each side (one at the axis
+  // starts both), as the blend spreads along them.
+  const outward = sides.map((side) => {
+    const cols = xs
+      .map((_, c) => c)
+      .filter((c) => side * (xs[c] - f.axisX) >= 0);
+    return side < 0 ? cols.reverse() : cols;
+  });
+  const wr = ys.map((y) => crownBlend(m, y));
+  for (let r = 0; r <= last && capRows > 0; r++) {
+    // A crown row turns as the cap's top row, whose window reaches the
+    // crown's lowest pixel rows (`hairFrontField`).
+    if (wr[r] < 1) continue;
+    // The bound edges in the row's window, each where the render reads the
+    // row for it. On the cap's top row, a bound pixel row above it (between
+    // the plate's top and the row) is also read off the crown row above,
+    // which turns as this row does: at the column the render reads that row
+    // for it, on this row's motion.
+    const edges: CapEdge[] = [];
+    const copied = r > 0 && wr[r - 1] < 1;
+    const [i0, i1] = rowWindow(ys, r, capRows);
+    for (let i = i0; i < i1; i++) {
+      const y = top - i - 0.5;
+      sides.forEach((side, k) => {
+        if (bound[k][i] === 0) return;
+        const x = f.axisX + side * offset[k][i];
+        for (const at of [
+          readAt(r, x, y),
+          copied && y > ys[r] ? readAt(r - 1, x, y) : undefined,
+        ]) {
+          if (at === undefined) continue;
+          edges.push({
+            side,
+            x,
+            at,
+            outward: reachOut[k][i],
+            inward: reachIn[k][i],
+          });
+        }
+      });
+    }
+    if (edges.length === 0) continue;
+    sides.forEach((s, j) => {
+      // Today's follow at each vertex column, and after the cut.
+      const today = xs.map((x) => followAt(x, ys[r], s) + liftAt(x, ys[r], s));
+      const after = today.slice();
+      for (const side of sides) {
+        const mine = edges.filter((e) => e.side === side);
+        if (mine.length === 0) continue;
+        const cut = capCut(r, s, side, today, mine);
+        for (let c = 0; c < nc; c++) after[c] -= cut[c];
+      }
+      // Each bound edge's interval holds at both vertex columns the render
+      // reads it between, so it holds between them: the least blend there
+      // that brings the motion inside it.
+      const b = blend.subarray((r * 2 + j) * nc, (r * 2 + j + 1) * nc);
+      for (const e of edges) {
+        const hi = m.shellScale * ahead(e, s);
+        const lo = -m.shellScale * behind(e, s);
+        const { c, t } = gridCol(xs, e.at);
+        for (const [cc, weight] of [
+          [c, 1 - t],
+          [c + 1, t],
+        ]) {
+          if (weight <= 0) continue;
+          const rel = after[cc] + drift;
+          if (rel > hi) b[cc] = Math.max(b[cc], 1 - hi / rel);
+          else if (rel < lo) b[cc] = Math.max(b[cc], 1 - lo / rel);
+        }
+      }
+      motion[r * 2 + j] = after.map((v) => v + drift);
+      held[r * 2 + j] = today.map((v) => v + drift);
+      for (let c = 0; c < nc; c++)
+        cuts[(r * 2 + j) * nc + c] = after[c] - today[c];
+    });
+  }
+  const at = (r: number, j: number, c: number) => (r * 2 + j) * nc + c;
+  // The first vertex row under the cap at or below the eyes' top (n: none):
+  // it and the rows under it keep today's motion.
+  let zero = last + 1;
+  while (zero < n && ys[zero] > eyeTop) zero++;
+  // A shallow eye can put that row under the irises' top: step back up to the
+  // row at or above the centre of the irises' top pixel row (a row below the
+  // zero row is untouched), so the ramp never reaches a painted iris row; it
+  // goes no further up than the row under the cap's last, where it is only the
+  // cap's.
+  while (zero > last + 1 && zero < n && ys[zero] < irisTop - 0.5) zero--;
+  // Under a cap row at or below the plate's top the blend falls no faster
+  // than evenly in distance, column by column, to nothing at `zero`: a strand
+  // leans across those rows instead of bending in one.
+  // Where it ends, y: `zero`'s row, or — hair that ends above the eyes' top
+  // has none — the row it would sit on, the eyes' top stepped back to the
+  // irises' top pixel row's centre, kept under the mesh's last row. With every
+  // row on the cap there is nothing to ramp over.
+  const endY =
+    zero < n
+      ? ys[zero]
+      : Math.min(Math.max(eyeTop, irisTop - 0.5), ys[n - 1] - 1);
+  // Every other row's motion against the back hair: today's. And for every
+  // row, today's own, before any cut.
+  for (let r = 0; r < n; r++) {
+    sides.forEach((s, j) => {
+      motion[r * 2 + j] ??= xs.map(
+        (x) => followAt(x, ys[r], s) + liftAt(x, ys[r], s) + drift,
+      );
+      held[r * 2 + j] ??= motion[r * 2 + j];
+    });
+  }
+  // Column by column: going up, no cap row blends less than the one under
+  // it; then the ramp; then each row's blend spreads
+  // along it (`spreadBlend`). Each only raises a blend, so the passes settle,
+  // and the last one leaves every row spread.
+  for (let pass = 0; pass < 8; pass++) {
+    const was = blend.slice();
+    for (let j = 0; j < 2; j++) {
+      for (let r = n - 2; r >= 0; r--) {
+        if (r > last && wr[r] >= 1) continue;
+        for (let c = 0; c < nc; c++)
+          blend[at(r, j, c)] = Math.max(
+            blend[at(r, j, c)],
+            blend[at(r + 1, j, c)],
+          );
+      }
+    }
+    for (let j = 0; j < 2 && last < n - 1; j++) {
+      for (let r = 1; r < zero; r++) {
+        for (let q = 0; q < r && q <= last; q++) {
+          if (wr[q] < 1) continue;
+          const k = (ys[r] - endY) / (ys[q] - endY);
+          const [mq, hq] = [motion[q * 2 + j]!, held[q * 2 + j]!];
+          const [mr, hr] = [motion[r * 2 + j]!, held[r * 2 + j]!];
+          for (let c = 0; c < nc; c++) {
+            // The share of the way from today's hold to the back hair's
+            // motion that row q gives up here, by its cut and its blend
+            // together (its blend alone where today's hold is no further
+            // along than the back hair) ...
+            const bq = blend[at(q, j, c)];
+            const ease =
+              hq[c] > 0 ? clamp(1 - ((1 - bq) * mq[c]) / hq[c], 0, 1) : bq;
+            // ... and the blend that brings row r's own share, its cut
+            // included, up to k of it.
+            const want = ease * k;
+            const br =
+              mr[c] > 0 && hr[c] > 0 ? 1 - ((1 - want) * hr[c]) / mr[c] : want;
+            blend[at(r, j, c)] = Math.max(blend[at(r, j, c)], br);
+          }
+        }
+      }
+    }
+    for (let r = 0; r < n; r++) {
+      sides.forEach((s, j) =>
+        spreadBlend(
+          blend.subarray(at(r, j, 0), at(r, j, nc)),
+          motion[r * 2 + j]!,
+          xs,
+          outward,
+          s,
+        ),
+      );
+    }
+    if (blend.every((v, i) => v === was[i])) break;
+  }
+  const cutRow = (r: number, j: number, x: number) =>
+    r > last ? 0 : along(cuts.subarray(at(r, j, 0), at(r, j, nc)), x);
+  return {
+    lift: liftAt,
+    // Between vertex rows, as the render interpolates; a vertex reads its own
+    // row's alone.
+    cut: (x, y, s) => {
+      if (s === 0) return 0;
+      const j = s < 0 ? 0 : 1;
+      const { r, t } = gridRow(ys, y, true);
+      return cutRow(r, j, x) * (1 - t) + cutRow(r + 1, j, x) * t;
+    },
+    blend: (x, y, s) => {
+      if (s === 0) return 0;
+      const j = s < 0 ? 0 : 1;
+      const { r, t } = gridRow(ys, y, true);
+      const row = (q: number) =>
+        along(blend.subarray(at(q, j, 0), at(q, j, nc)), x);
+      return row(r) * (1 - t) + row(r + 1) * t;
+    },
+  };
+}
+
+/**
+ * Spread a cap row's blend `b` (per vertex column, raised in place) from the
+ * columns its bound edges need it at, turning toward s; `a` is the row's
+ * motion against the back hair at each column before the blend (after the
+ * cut), and `outward` the vertex columns from the axis out on each side (a
+ * column on the axis starts both).
+ *
+ * Out from the axis no column blends less than the one inside it: the outline
+ * beyond a held edge holds too. In toward the axis the blend falls as fast as
+ * each cell allows: it narrows or widens no cell at a full turn by more than
+ * a quarter of its rest width beyond what `a` already does, so the bangs
+ * over the face keep riding the face and the cap leans between them and its
+ * held edges. Where a cell cannot take that, the column inside it blends
+ * more, up to as much as the one outside it. With no column on the axis, the
+ * cell across it is held to the same allowance: its column that blends less
+ * blends more.
+ */
+function spreadBlend(
+  b: Float64Array,
+  a: number[],
+  xs: number[],
+  outward: number[][],
+  s: number,
+): void {
+  /** Raise column ci's blend, the least, so cell (ci, co) — whose width at a
+   *  full turn changes by g × (co's motion − ci's) — keeps the allowance. */
+  const fit = (ci: number, co: number, g: number) => {
+    const quarter = Math.abs(xs[co] - xs[ci]) / 4;
+    const today = g * (a[co] - a[ci]);
+    const [lo, hi] = [
+      Math.min(today, 0) - quarter,
+      Math.max(today, 0) + quarter,
+    ];
+    // Column ci's g × motion, (1 − B) × ga, must lie in [outer − hi,
+    // outer − lo]: the blends that put it there.
+    const ga = g * a[ci];
+    if (ga === 0) return;
+    const outer = g * (1 - b[co]) * a[co];
+    const [b0, b1] = [1 - (outer - hi) / ga, 1 - (outer - lo) / ga];
+    const least = Math.max(b[ci], Math.min(b0, b1));
+    if (least <= Math.min(1, Math.max(b0, b1))) b[ci] = least;
+    else if (Math.min(b0, b1) > 1) b[ci] = 1;
+  };
+  for (const cols of outward) {
+    for (let i = 1; i < cols.length; i++)
+      b[cols[i]] = Math.max(b[cols[i]], b[cols[i - 1]]);
+  }
+  // The columns either side of the axis, when none lies on it.
+  const [left, right] = outward.map((cols) => cols[0]);
+  const across = left !== undefined && right !== undefined && left !== right;
+  // Twice: a column at or beside the axis may rise on the second.
+  for (let pass = 0; pass < 2; pass++) {
+    outward.forEach((cols, k) => {
+      const g = (k === 0 ? -1 : 1) * s;
+      for (let i = cols.length - 1; i > 0; i--) fit(cols[i - 1], cols[i], g);
+    });
+    if (across) {
+      // That cell's width changes by s × (right's motion − left's).
+      if (b[left] <= b[right]) fit(left, right, s);
+      else fit(right, left, -s);
+    }
+  }
+}
+
+/** The field a family moves by (AngleZ 0: the roll is the head deformer's). */
+export function familyField(m: TurnModel, family: Family): Field {
+  switch (family) {
+    case "face":
+      return faceField(m);
+    case "eye_L":
+    case "eye_R":
+      return eyeField(m, m.boxes[family]!);
+    case "brow_L":
+    case "brow_R":
+      return browField(m, m.boxes[family]!);
+    case "nose":
+      return noseField(m);
+    case "mouth":
+      return mouthField(m);
+    case "hair_front":
+      return hairFrontField(m);
+    case "hair_side":
+      return hairSideField(m);
+    case "hair_back":
+      return hairField(m, m.hairBack, NOD.hairBack);
+    case "body":
+    case "arm":
+    case "forearm_pose":
+      // The torso and the arms have no turn field of their own: the body
+      // warp (`body.ts`) moves them, and the pose forearm rides its arm.
+      return () => [0, 0];
+  }
+}

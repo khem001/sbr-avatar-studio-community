@@ -1,0 +1,57 @@
+{
+  "name": "sbr-mesh-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "SBR Mesh V3 workspace based on Iki (MIT)",
+  "keywords": [
+    "live2d",
+    "inochi2d",
+    "vtuber",
+    "2d",
+    "puppet",
+    "rig",
+    "animation",
+    "avatar",
+    "webgl",
+    "typescript",
+    "ai",
+    "generative-ai",
+    "character-generation",
+    "auto-rig",
+    "claude-code",
+    "mcp"
+  ],
+  "homepage": "https://github.com/zeikar/iki#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zeikar/iki.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zeikar/iki/issues"
+  },
+  "author": {
+    "name": "Zeikar",
+    "url": "https://github.com/zeikar"
+  },
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "build": "pnpm -r --filter './packages/*' build",
+    "typecheck": "pnpm -r --parallel typecheck"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^2.27.1",
+    "@types/node": "^22.10.1",
+    "@vitest/coverage-v8": "^2.1.9",
+    "prettier": "^3.6.2",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.2",
+    "vite": "^5.4.20",
+    "vitest": "^2.1.9"
+  },
+  "engines": {
+    "node": ">=22.13.0",
+    "pnpm": ">=11.0.0"
+  }
+}
