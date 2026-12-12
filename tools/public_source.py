@@ -12,6 +12,7 @@ import zipfile
 TEXT_SUFFIXES = {".java", ".js", ".html", ".md", ".gradle", ".properties",
                  ".xml", ".svg", ".txt", ".yml", ".yaml", ".py", ".json"}
 SBR_CORE_SOURCE = {
+    "tools/sbr-mesh-core/examples/editor/src/SbrLocalSource.tsx",
     "tools/sbr-mesh-core/examples/editor/src/App.tsx",
     "tools/sbr-mesh-core/examples/editor/src/Inspector.tsx",
     "tools/sbr-mesh-core/examples/editor/src/Preview.tsx",

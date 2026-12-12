@@ -105,6 +105,14 @@ jobs:
             assert.ok(await input.isVisible());
             assert.deepEqual(errors,[]);
             console.log("Original editor import, real AddPart, export and retained document smoke passed");
+            // Test the optional local provider UI with a synthetic file bundle, not GPU inference.
+            const localPage=await browser.newPage({viewport:{width:1280,height:800},acceptDownloads:true});
+            localPage.on("pageerror",e=>errors.push(String(e)));
+            localPage.on("dialog",d=>d.accept());
+            await localPage.goto("http://127.0.0.1:8768/?local=1");
+            await localPage.getByText("Local image-to-VTuber",{exact:true}).click();
+            await localPage.getByLabel("SBR local image",{exact:true}).waitFor();
+            await localPage.close();
             const native=await browser.newPage({viewport:{width:1100,height:800}});
             native.on("pageerror",e=>errors.push(String(e)));
             await native.route("**/*",route=>route.request().url().startsWith("http://127.0.0.1:8769/")||route.request().url().startsWith("data:")||route.request().url().startsWith("blob:")?route.continue():route.abort());

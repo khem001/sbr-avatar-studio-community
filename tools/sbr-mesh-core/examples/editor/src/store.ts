@@ -225,7 +225,7 @@ interface EditorState {
    * A generation guard (importSeq) ensures a stale import never overwrites a
    * newer one when multiple imports are initiated before the first completes.
    */
-  importLayerSet: (files: File[]) => Promise<void>;
+  importLayerSet: (files: File[], bounded?: boolean) => Promise<void>;
 
   /**
    * Import the bundled sample layer set (`sample-layers.ts`) the same way a
@@ -681,8 +681,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
       await get().importLayerSet(files);
     },
 
-    importLayerSet: async (files) => {
-      if (new URLSearchParams(location.search).get("host")==="android") {
+    importLayerSet: async (files, bounded = false) => {
+      if (bounded || new URLSearchParams(location.search).get("host")==="android") {
         if(get().importing) return;
         clearCapture();
         const before=get(), seq=before.importSeq+1;

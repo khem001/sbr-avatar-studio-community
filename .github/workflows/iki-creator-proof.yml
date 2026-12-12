@@ -35,14 +35,8 @@ jobs:
           python-version: '3.12'
       - name: Verify PNG memory limits
         run: npm test
-      - name: Resolve and build Iki browser integration
-        run: |
-          npm install --ignore-scripts --no-audit --no-fund
-          npm run build
-      - name: Exercise real Iki Creator and runtime in Chromium
-        run: |
-          npx playwright install --with-deps chromium
-          npm run test:browser
+      - name: Install runtime proof dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
       - name: Verify PSD role mapping and aligned PNG conversion
         run: |
           python -m pip install -r requirements.txt
@@ -65,6 +59,10 @@ jobs:
           (cd upstream-iki && pnpm --filter @ikijs/editor-app... install --frozen-lockfile --ignore-scripts && pnpm --filter @ikijs/editor-app typecheck && pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android)
           (cd tools/iki-creator && npx --no-install vite build --mode sbr-runtime)
           node tools/iki-upstream/package-android.mjs upstream-iki
+      - name: Exercise unified SBR Creator and runtime in Chromium
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:browser
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

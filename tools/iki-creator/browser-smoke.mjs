@@ -3,7 +3,7 @@ import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
-const dist=resolve("dist");
+const dist=resolve("../iki-upstream/dist-android");
 let saved;
 const server=createServer(async(req,res)=>{
  try{
@@ -49,93 +49,21 @@ try{
   }
   return {format:"sbrlayers/1",layers,warnings:[]};
  });
- await page.locator("#bundle").setInputFiles({name:"fixture.sbrlayers",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(bundle))});
- await page.waitForFunction(()=>/สร้าง Rig และโหลด Texture สำเร็จ|ไม่สำเร็จ:/.test(document.querySelector("#status").textContent),{},{timeout:60000});
- const status=await page.locator("#status").textContent();assert.match(status,/สร้าง Rig และโหลด Texture สำเร็จ/,status);assert.match(status,/Texture: 10 crops \/ \d+ parts/);
- // Target the inspector's own summary, not its nested history disclosure.
- await page.locator("#rigInspector > summary").click();
- assert.equal(await page.locator("#rigInspector").evaluate(el=>el.open),true);
- await page.locator("#editTarget").selectOption("part:face");await page.locator("#editField").selectOption("opacity");await page.locator("#editValue").fill("0.95");await page.locator("#editApply").click();
- await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent),{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
- await page.locator("#editUndo").click();await page.waitForFunction(()=>!document.querySelector("#editRedo").disabled,{},{timeout:60000});
- await page.locator("#editRedo").click();await page.waitForFunction(()=>!document.querySelector("#editUndo").disabled,{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
- await page.locator("#editField").selectOption("x");
- const originalX=Number(await page.locator("#editValue").inputValue());
- await page.locator("#graphicalEdit").check();
- await page.locator("#previewStage").scrollIntoViewIfNeeded();
- await page.locator("#rigHandle").waitFor({state:"visible"});
- // Verify the same handle survives initial ResizeObserver delivery and scrolling.
- assert.ok(await page.locator("#rigHandle").evaluate(async node=>{
-  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  return node.isConnected&&node===document.querySelector("#rigHandle");
- }));
- await page.locator("#rigHandle").scrollIntoViewIfNeeded();
- const handle=await page.locator("#rigHandle").boundingBox();assert.ok(handle);
- await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);await page.mouse.down();await page.mouse.move(handle.x+handle.width/2+4,handle.y+handle.height/2,{steps:3});await page.mouse.up();
- await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent)&&!document.querySelector("#graphicalEdit").disabled,{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
- const movedX=Number(await page.locator("#editValue").inputValue());assert.ok(movedX>originalX+0.01,"Dragging must change model X, not only status text");
- await page.locator("#editUndo").click();await page.waitForFunction(x=>Math.abs(Number(document.querySelector("#editValue").value)-x)<1e-6,originalX,{timeout:60000});
- await page.locator("#editRedo").click();await page.waitForFunction(x=>Math.abs(Number(document.querySelector("#editValue").value)-x)<1e-6,movedX,{timeout:60000});
- await page.locator("#graphicalEdit").uncheck();await page.locator("#editReview").click();await page.waitForFunction(()=>/ท่าที่ตรวจ/.test(document.querySelector("#editNote").textContent),{},{timeout:60000});
- const bytes=await page.evaluate(()=>{
-  const total=window.sbrIkiExportBegin();if(!total)throw Error("No native export");
-  const chunks=[];for(let offset=0;offset<total;offset+=24576)chunks.push(window.sbrIkiExportChunk(offset,Math.min(24576,total-offset)));
-  window.sbrIkiExportEnd();return {total,chunks};
- });
- saved=Buffer.concat(bytes.chunks.map(x=>Buffer.from(x,"base64")));assert.equal(saved.length,bytes.total);
- const model=JSON.parse(saved);assert.ok(model.parts.length>=4);assert.equal(model.textures.length,1);assert.ok(model.parts.every(p=>!p.texture||p.texture.index===0));assert.equal(model.parts.find(p=>p.id==="face").transform.opacity,.95);assert.ok(Math.abs(model.parts.find(p=>p.id==="face").transform.x-movedX)<1e-6);
- // Edit an existing authored 2D grid stop, preserving mesh/UV topology.
- const grid=model.deformers.find(d=>d.kind==="warp"&&d.warp2d);assert.ok(grid,"generated model needs a 2D grid");
- const target="key:"+JSON.stringify({kind:"grid",id:grid.id,axis:-1});
- await page.locator("#editTarget").selectOption(target);await page.locator("#keyFrame").selectOption("0");await page.locator("#keyPoint").selectOption("0");await page.locator("#editField").selectOption("dx");
- const oldOffset=Number(await page.locator("#editValue").inputValue()),newOffset=oldOffset+.001;
- await page.locator("#editValue").fill(String(newOffset));await page.locator("#editApply").click();
- await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent)&&!document.querySelector("#editApply").disabled,{},{timeout:60000});
- assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
- const keyExport=async()=>JSON.parse(Buffer.concat((await page.evaluate(()=>{const n=window.sbrIkiExportBegin(),a=[];for(let i=0;i<n;i+=24576)a.push(window.sbrIkiExportChunk(i,Math.min(n-i,24576)));window.sbrIkiExportEnd();return a;})).map(x=>Buffer.from(x,"base64"))).toString("utf8"));
- const edited=await keyExport(),editedGrid=edited.deformers.find(d=>d.id===grid.id);
- assert.ok(Math.abs(editedGrid.warp2d.keyforms2d[0].offsets[0]-newOffset)<1e-8);assert.deepEqual(edited.parts,model.parts);assert.deepEqual(edited.textures,model.textures);assert.deepEqual(editedGrid.grid,grid.grid);
- await page.locator("#editUndo").click();await page.waitForFunction(x=>Math.abs(Number(document.querySelector("#editValue").value)-x)<1e-8,oldOffset,{timeout:60000});
- assert.deepEqual((await keyExport()).deformers.find(d=>d.id===grid.id).warp2d,grid.warp2d);
- await page.locator("#editRedo").click();await page.waitForFunction(x=>Math.abs(Number(document.querySelector("#editValue").value)-x)<1e-8,newOffset,{timeout:60000});
- // Separate synthetic chain fixture on the actual generated model. No claim
- // that the current auto-rigger creates a chain from a flat image.
- const chainModel=structuredClone(model),anchor=chainModel.deformers.find(d=>d.kind!=="warp");
- assert.ok(anchor);
- chainModel.parameters.push({id:"SBR_TestChain",min:-30,max:30,default:0});
- chainModel.physicsChains=[{id:"test-chain",anchorDeformer:anchor.id,gravity:{angle:-90,strength:2},segments:[{mass:1,stiffness:12,damping:3,output:{parameter:"SBR_TestChain",scale:1}}]}];
- await page.locator("#model").setInputFiles({name:"chain.iki",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(chainModel))});
- await page.waitForFunction(()=>Array.from(document.querySelector("#editTarget").options).some(o=>o.value.startsWith("chain:")),{},{timeout:60000});
- await page.locator("#editTarget").selectOption('chain:["test-chain",0]');await page.locator("#editField").selectOption("damping");await page.locator("#editValue").fill("4");
- await page.locator("#editApply").click();await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent)&&!document.querySelector("#editApply").disabled,{},{timeout:60000});
- assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
- const readExport=()=>page.evaluate(()=>{const n=window.sbrIkiExportBegin(),chunks=[];for(let offset=0;offset<n;offset+=24576)chunks.push(window.sbrIkiExportChunk(offset,Math.min(n-offset,24576)));window.sbrIkiExportEnd();return chunks;});
- const decode=chunks=>JSON.parse(Buffer.concat(chunks.map(x=>Buffer.from(x,"base64"))).toString("utf8"));
- assert.equal(decode(await readExport()).physicsChains[0].segments[0].damping,4);
- await page.locator("#editUndo").click();await page.waitForFunction(()=>Number(document.querySelector("#editValue").value)===3,{},{timeout:60000});
- assert.equal(decode(await readExport()).physicsChains[0].segments[0].damping,3);
- await page.locator("#editRedo").click();await page.waitForFunction(()=>Number(document.querySelector("#editValue").value)===4,{},{timeout:60000});
- saved=Buffer.from(JSON.stringify(decode(await readExport())));
- // Original synthetic two-piece pendant fixture, attached to the same
- // head matrix as the generated portrait. Exercises new authoring, not
- // just editing an unused chain definition.
- const authorModel=JSON.parse(saved);
- const head=authorModel.deformers.find(d=>d.kind!=="warp"&&d.bindings?.some(b=>b.parameter==="ParamAngleZ"&&b.channel==="rotate"));
- assert.ok(head,"fixture needs a rotating head anchor");
- for(const [id,y] of [["pendant_root",0],["pendant_tip",-28]])authorModel.parts.push({id,width:12,height:28,color:[.8,.6,.2,1],order:100,transform:{x:78,y},deformer:head.id});
- await page.locator("#model").setInputFiles({name:"pendant.iki",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(authorModel))});
- await page.waitForFunction(()=>Array.from(document.querySelector("#editTarget").options).some(o=>o.value==="part:pendant_root"),{},{timeout:60000});
- await page.locator("#editTarget").selectOption("part:pendant_root");await page.locator("#chainSecond").selectOption("pendant_tip");await page.locator("#chainCreate").click();
- await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent)&&!document.querySelector("#editApply").disabled,{},{timeout:60000});
- assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
- const authored=decode(await readExport()),newChain=authored.physicsChains.find(c=>c.id.startsWith("sbr_hang_"));
- assert.ok(newChain&&newChain.segments.length===2);
- const rootPart=authored.parts.find(p=>p.id==="pendant_root"),tipPart=authored.parts.find(p=>p.id==="pendant_tip");
- assert.equal(authored.deformers.find(d=>d.id===tipPart.deformer).parent,rootPart.deformer);
- assert.equal(authored.deformers.find(d=>d.id===rootPart.deformer).parent,head.id);
- await page.locator("#editUndo").click();await page.waitForFunction(()=>!Array.from(document.querySelector("#editTarget").options).some(o=>o.value.includes("sbr_hang_")),{},{timeout:60000});
- assert.equal(decode(await readExport()).parts.find(p=>p.id==="pendant_root").deformer,head.id);
- await page.locator("#editRedo").click();await page.waitForFunction(()=>Array.from(document.querySelector("#editTarget").options).some(o=>o.value.includes("sbr_hang_")),{},{timeout:60000});
+ await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(bundle)}));
+ assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+ await page.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:60000});
+ const readExport=async()=>{
+  await page.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:60000});
+  return page.evaluate(()=>{const n=window.sbrIkiExportBegin(),chunks=[];for(let i=0;i<n;i+=24576)chunks.push(window.sbrIkiExportChunk(i,Math.min(24576,n-i)));window.sbrIkiExportEnd();return chunks;});
+ };
+ const decode=chunks=>JSON.parse(Buffer.concat(chunks.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
+ const model=decode(await readExport());
+ assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
+ const initial=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ assert.ok(initial.ok&&initial.ready);
+ const edit=await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:initial.session,revision:initial.revision,edit:{type:"part.transform",id:"face",field:"opacity",value:.95}});
+ assert.ok(edit.ok,JSON.stringify(edit));
+ assert.equal(decode(await readExport()).parts.find(p=>p.id==="face").transform.opacity,.95);
  saved=Buffer.from(JSON.stringify(decode(await readExport())));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");

@@ -10,7 +10,7 @@ export async function preflightNativePng(files: File[]) {
     dims=key;
   }
 }
-export async function readNativeLayers(response: Response): Promise<File[]> {
+export async function readLayerBundle(response: Response): Promise<{files:File[];raw:string;warnings:string[]}> {
   const cap=44*1024*1024;
   if (!response.ok || !response.body) throw Error("Local layer bundle unavailable");
   const reader=response.body.getReader();
@@ -39,5 +39,7 @@ export async function readNativeLayers(response: Response): Promise<File[]> {
     files.push(new File([Uint8Array.from(atob(l.png),c=>c.charCodeAt(0))],l.name,{type:"image/png"}));
   }
   await preflightNativePng(files);
-  return files;
+  const warnings=Array.isArray(bundle.warnings)?bundle.warnings.filter((w:unknown):w is string=>typeof w==="string").slice(0,40).map((w:string)=>w.slice(0,240)):[];
+  return {files,raw,warnings};
 }
+export async function readNativeLayers(response: Response): Promise<File[]> {return (await readLayerBundle(response)).files;}

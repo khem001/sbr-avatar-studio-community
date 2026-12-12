@@ -109,8 +109,8 @@ def serve(args):
     if repo is not None:
         actual=subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip()
         if actual!=PIN:raise SystemExit("See-through revision mismatch; checkout "+PIN)
-    dist=Path(__file__).resolve().parent/"dist"
-    if not (dist/"index.html").is_file():raise SystemExit("Run npm install and npm run build first")
+    dist=Path(__file__).resolve().parents[2]/"upstream-iki"/"examples"/"editor"/"dist"
+    if not (dist/"index.html").is_file():raise SystemExit("Build the unified SBR Creator workspace first; see README.md")
     origin="http://127.0.0.1:"+str(args.port)
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self,*a,**kw):super().__init__(*a,directory=str(dist),**kw)
@@ -142,7 +142,7 @@ def serve(args):
             except (ValueError,RuntimeError,subprocess.TimeoutExpired,OSError) as e:
                 self.reply(422,{"error":str(e)[:300] if isinstance(e,(ValueError,RuntimeError)) else "Local inference or transfer failed"})
             finally:LOCK.release()
-    print("Local Creator: "+origin,flush=True)
+    print("Local SBR Creator: "+origin+"/?local=1",flush=True)
     ThreadingHTTPServer(("127.0.0.1",args.port),Handler).serve_forever()
 
 if __name__=="__main__":

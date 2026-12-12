@@ -7,6 +7,7 @@ import { openSbrModel } from "./sbr-model-import";
 import { androidHost } from "./sbr-native";
 import { PartsTree } from "./PartsTree";
 import { SbrRigTools } from "./SbrRigTools";
+import { SbrLocalSource } from "./SbrLocalSource";
 import { Preview } from "./Preview";
 import { sampleRequested } from "./sample-layers";
 import { useEditorStore } from "./store";
@@ -109,6 +110,7 @@ export function App() {
           overflowY: "auto",
         }}
       >
+        <SbrLocalSource />
         <Inspector />
         <SbrRigTools key={doc.getModel().name} />
         {editError && (
