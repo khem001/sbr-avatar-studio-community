@@ -9,6 +9,8 @@ final class MeshRevision {
  static String hash(String text)throws Exception{return hash(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));}
  static String hash(InputStream input)throws Exception{return hashBounded(input,MAX_BYTES);}
  static String hashCreatorTexture(InputStream input)throws Exception{return hashBounded(input,PngLayer.CREATOR_MAX_BYTES);}
+ static String hashIkiModel(InputStream input)throws Exception{return hashBounded(input,32*1024*1024);}
+ static String hashIkiSource(InputStream input)throws Exception{return hashBounded(input,44*1024*1024);}
  private static String hashBounded(InputStream input,int maxBytes)throws Exception{
   if(input==null)throw new IOException("Missing input");
   MessageDigest digest=MessageDigest.getInstance("SHA-256");

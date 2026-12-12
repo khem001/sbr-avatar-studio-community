@@ -44,14 +44,14 @@ final class IkiLayerBundle {
  static synchronized String retain(File root,File source)throws Exception{
   if(!source.isFile()||source.length()<1||source.length()>MAX)throw new IOException("Source bundle size");
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Source archive unavailable");
-  String hash=MeshRevision.hash(new FileInputStream(source));File dest=new File(root,hash+".json");
-  if(dest.isFile()){if(!hash.equals(MeshRevision.hash(new FileInputStream(dest))))throw new IOException("Stored source corrupt");return hash;}
+  String hash=MeshRevision.hashIkiSource(new FileInputStream(source));File dest=new File(root,hash+".json");
+  if(dest.isFile()){if(!hash.equals(MeshRevision.hashIkiSource(new FileInputStream(dest))))throw new IOException("Stored source corrupt");return hash;}
   long used=0;File[] files=root.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.json"));if(files!=null)for(File f:files)used+=f.length();
   if(used+source.length()>256L*1024*1024||root.getUsableSpace()<CreatorProjectStore.RESERVE+source.length())throw new IOException("Source archive budget");
   File temp=File.createTempFile("iki-source-",".tmp",root);
   try{
    Files.copy(source.toPath(),temp.toPath(),StandardCopyOption.REPLACE_EXISTING);
-   if(!hash.equals(MeshRevision.hash(new FileInputStream(temp))))throw new IOException("Source changed");
+   if(!hash.equals(MeshRevision.hashIkiSource(new FileInputStream(temp))))throw new IOException("Source changed");
    try(RandomAccessFile sync=new RandomAccessFile(temp,"rw")){sync.getFD().sync();}
    Files.move(temp.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);
    return hash;
@@ -59,7 +59,7 @@ final class IkiLayerBundle {
  }
  static File verified(File root,String hash)throws Exception{
   if(!MeshRevision.validHash(hash))throw new IOException("Source hash");
-  File f=new File(root,hash+".json");if(!f.isFile()||f.length()<1||f.length()>MAX||!hash.equals(MeshRevision.hash(new FileInputStream(f))))throw new IOException("Source archive unavailable or corrupt");
+  File f=new File(root,hash+".json");if(!f.isFile()||f.length()<1||f.length()>MAX||!hash.equals(MeshRevision.hashIkiSource(new FileInputStream(f))))throw new IOException("Source archive unavailable or corrupt");
   return f;
  }
 }

@@ -243,6 +243,37 @@ public final class HubQueueService extends ContextWrapper {
     result=HubLocalCommands.execute(lease.request,System.currentTimeMillis()/1000,images,rigs,new HubLocalCommands.Models(){
      public void patchStep(String type,String layer,int index,int total,boolean finished){if(permitted()&&credentials.creatorGranted())journal.step(monitorTicket,type,layer,index,total,finished,System.currentTimeMillis());}
      public java.util.List<String> ids(){return ModelLibrary.localMeshIds(HubQueueService.this);}
+     public JSONObject iki(String op,JSONObject args,java.util.function.BooleanSupplier allow)throws Exception{
+      if(!BuildConfig.IKI_CREATOR_ENABLED||!allow.getAsBoolean())throw new IOException("Iki creator unavailable");
+      if("iki.list".equals(op)){
+       ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model))ids.add(model);
+       int offset=args.getInt("offset");JSONArray rows=new JSONArray();for(int i=offset;i<Math.min(ids.size(),offset+16);i++){if(!allow.getAsBoolean())throw new IOException("Permission");String model=ids.get(i);rows.put(new JSONObject().put("model_id",model).put("sha256",ModelLibrary.runtimeRightsHash(HubQueueService.this,model)).put("bytes",ModelLibrary.ikiFile(HubQueueService.this,model).length()));}
+       return new JSONObject().put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL);
+      }
+      if("iki.inspect".equals(op)){
+       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);
+       if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model)))throw new IOException("Model revision conflict");
+       IkiBackupGuard.validate(file);
+       byte[] bytes=java.nio.file.Files.readAllBytes(file.toPath());
+       if(!hash.equals(MeshRevision.hashIkiModel(new ByteArrayInputStream(bytes)))||!allow.getAsBoolean())throw new IOException("Model changed or permission");
+       JSONObject m=new JSONObject(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));JSONArray parts=m.getJSONArray("parts"),rows=new JSONArray();
+       int offset=args.getInt("offset");for(int i=offset;i<Math.min(parts.length(),offset+16);i++){JSONObject part=parts.getJSONObject(i);rows.put(new JSONObject().put("id",part.getString("id")).put("width",part.getDouble("width")).put("height",part.getDouble("height")).put("order",part.getDouble("order")).put("deformer",part.optString("deformer","")));}
+       JSONObject result=new JSONObject().put("model_id",model).put("sha256",hash).put("canvas",m.getJSONObject("canvas")).put("parts",rows).put("part_count",parts.length()).put("parameter_count",m.getJSONArray("parameters").length()).put("next_offset",offset+16<parts.length()?offset+16:JSONObject.NULL);
+       String source=ModelLibrary.ikiSourceHash(HubQueueService.this,model);if(source!=null)result.put("source_sha256",source);return result;
+      }
+      if("iki.prepare_layers".equals(op)){
+       Map<String,String> manifest=new TreeMap<>();JSONArray list=args.getJSONArray("layers");for(int i=0;i<list.length();i++){JSONObject row=list.getJSONObject(i);manifest.put(row.getString("name"),row.getString("sha256"));}
+       File temp=File.createTempFile("iki-remote-",".json",getCacheDir());
+       try{
+        new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id).writeIkiBundle(temp,manifest,allow);
+        if(!allow.getAsBoolean())throw new IOException("Permission");
+        String hash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),temp);
+        if(!allow.getAsBoolean())throw new IOException("Permission");
+        return new JSONObject().put("source_sha256",hash).put("layers",manifest.size()).put("bytes",temp.length()).put("rig_created",false);
+       }finally{temp.delete();}
+      }
+      throw new IOException("Iki operation unavailable");
+     }
      public MeshImportReview inspect(String id)throws Exception{return MeshImportReview.prepare(id,ModelLibrary.editableMesh(HubQueueService.this,id));}
      public String image(String project,long revision,String entry,java.util.function.BooleanSupplier permitted)throws Exception{return HubCreatorPixels.image(images,project,revision,entry,permitted);}
      public String mask(String png,float[] xy,boolean invert,int feather,java.util.function.BooleanSupplier permitted)throws Exception{return HubCreatorPixels.polygon(png,xy,invert,feather,permitted);}

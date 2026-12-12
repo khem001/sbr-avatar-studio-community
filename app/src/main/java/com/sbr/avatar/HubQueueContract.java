@@ -25,7 +25,7 @@ final class HubQueueContract {
   if("empty".equals(reply.optString("state"))){if(reply.has("request")||reply.has("lease_id"))throw new IOException("Unexpected command");return null;}
   if(!"leased".equals(reply.optString("state")))throw new IOException("Queue state");
   Object value=reply.get("lease_id");if(!(value instanceof String)||!((String)value).matches("[A-Za-z0-9_-]{20,128}"))throw new IOException("Invalid lease");
-  HubLocalCommands.Request request=HubLocalCommands.parse(reply.getJSONObject("request").toString(),now);if(HubDraftCommands.allowed(request.op)&&!CREATOR.equals(scope))throw new IOException("Creator scope required");return new Lease((String)value,request,scope);
+  HubLocalCommands.Request request=HubLocalCommands.parse(reply.getJSONObject("request").toString(),now);if((HubDraftCommands.allowed(request.op)||HubLocalCommands.ikiOperation(request.op))&&!CREATOR.equals(scope))throw new IOException("Creator scope required");return new Lease((String)value,request,scope);
  }
  static JSONObject completion(String installation,Lease lease,JSONObject result)throws Exception{
   if(!lease.request.id.equals(result.optString("request_id"))||!lease.request.op.equals(result.optString("operation"))||!HubLocalCommands.PROTOCOL.equals(result.optString("protocol"))||!"android-local".equals(result.optString("source")))throw new IOException("Wrong result");

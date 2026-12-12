@@ -54,6 +54,8 @@ public final class HubAssetInboxTest{
   rejected=false;try{box.writeIkiBundle(bundle,manifest,()->false);}catch(Exception e){rejected=true;}check(rejected&&Arrays.equals(original,Files.readAllBytes(bundle.toPath())));
   rejected=false;try{other.writeIkiBundle(bundle,manifest,()->true);}catch(Exception e){rejected=true;}check(rejected&&Arrays.equals(original,Files.readAllBytes(bundle.toPath())));
   check(Arrays.equals(original,Files.readAllBytes(IkiLayerBundle.verified(new File(root,"retained"),sourceHash).toPath())));
+  File large=new File(root,"large-source.json");try(RandomAccessFile out=new RandomAccessFile(large,"rw")){out.setLength(5L*1024*1024);}
+  String largeHash=IkiLayerBundle.retain(new File(root,"retained"),large);check(MeshRevision.validHash(largeHash));check(IkiLayerBundle.verified(new File(root,"retained"),largeHash).length()==large.length());
   HubAssetInbox.clearAll(root);
   try(java.util.stream.Stream<Path> paths=Files.walk(root.toPath())){for(Path p:paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(p);}
   System.out.println("Bounded asset inbox: PNG integrity, chunk retry, installation isolation, permissions");

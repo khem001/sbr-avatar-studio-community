@@ -52,7 +52,7 @@ final class ModelLibrary {
         if(!BuildConfig.IKI_CREATOR_ENABLED||source.length()<1||source.length()>32L*1024*1024)throw new IOException("Iki size limit");
         LibraryStorage.require(dir(c),0);
         if(declaration==null||declaration.trim().length()<5||declaration.length()>2000)throw new IOException("Rights declaration required");
-        if(parent!=null&&(!MeshRevision.validHash(parentHash)||!parentHash.equals(runtimeRightsHash(c,parent))||!parentHash.equals(MeshRevision.hash(new FileInputStream(ikiFile(c,parent))))))throw new IOException("Iki parent changed");
+        if(parent!=null&&(!MeshRevision.validHash(parentHash)||!parentHash.equals(runtimeRightsHash(c,parent))||!parentHash.equals(MeshRevision.hashIkiModel(new FileInputStream(ikiFile(c,parent))))))throw new IOException("Iki parent changed");
         if(sourceHash!=null)IkiLayerBundle.verified(new File(c.getFilesDir(),"iki-source-v1"),sourceHash);
         String id="Iki Avatar.iki";int i=2;while(modelFile(c,id).exists())id="Iki Avatar ("+(i++)+").iki";
         File dest=modelFile(c,id);boolean ok=false;

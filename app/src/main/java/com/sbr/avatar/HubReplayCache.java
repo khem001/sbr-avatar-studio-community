@@ -12,7 +12,7 @@ import org.json.*;
 final class HubReplayCache {
  static final int MAX=256, MAX_RECEIPT=4096, MAX_RECORD=8192;
  static final long GRACE=600;
- private static final Set<String> MUTATIONS=new HashSet<>(Arrays.asList("draft.create","draft.create_image","draft.create_asset","draft.patch","draft.restore","draft.publish","asset.release"));
+ private static final Set<String> MUTATIONS=new HashSet<>(Arrays.asList("draft.create","draft.create_image","draft.create_asset","draft.patch","draft.restore","draft.publish","asset.release","iki.prepare_layers"));
  private final File root;
  HubReplayCache(File root){this.root=root;}
  static boolean tracked(String op){return MUTATIONS.contains(op);}

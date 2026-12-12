@@ -15,6 +15,7 @@ public class HubLocalCommandsTest {
   String mesh=BenchmarkFixture.model(24);HubLocalCommands.Models models=new HubLocalCommands.Models(){
    public List<String> ids(){return Collections.singletonList("QA.sbrmesh");}
    public MeshImportReview inspect(String id)throws Exception{return MeshImportReview.prepare(id,mesh);}
+   public JSONObject iki(String op,JSONObject args,java.util.function.BooleanSupplier allowed)throws Exception{check(allowed.getAsBoolean());return new JSONObject().put("operation",op);}
   };
   try{
    JSONObject empty=new JSONObject();
@@ -26,6 +27,16 @@ public class HubLocalCommandsTest {
    check(ml.getJSONObject("result").getJSONArray("models").length()==1);
    JSONObject inspect=HubLocalCommands.execute(HubLocalCommands.parse(req("model.inspect",new JSONObject().put("model_id","QA.sbrmesh"),1100),1000),1001,images,rigs,models);
    check(inspect.getJSONObject("result").getInt("layers")==24);check(inspect.getJSONObject("result").getString("normalized_sha256").length()==64);check(!inspect.toString().contains("data:image"));check(!list.toString().contains(temp.getAbsolutePath()));
+   JSONObject page=new JSONObject().put("offset",0);
+   HubLocalCommands.Request iki=HubLocalCommands.parse(req("iki.list",page,1100),1000);
+   boolean denied=false;try{HubLocalCommands.execute(iki,1001,images,rigs,models);}catch(IOException e){denied=true;}check(denied);
+   check(HubLocalCommands.execute(iki,1001,images,rigs,models,"qa",true,()->true).getJSONObject("result").getString("operation").equals("iki.list"));
+   reject(req("iki.list",new JSONObject().put("offset",-1),1100));
+   reject(req("iki.inspect",new JSONObject().put("model_id","../bad.iki").put("sha256","a".repeat(64)).put("offset",0),1100));
+   JSONObject layer=new JSONObject().put("name","face.png").put("sha256","a".repeat(64));
+   JSONObject input=new JSONObject().put("layers",new JSONArray().put(layer));
+   check(HubLocalCommands.parse(req("iki.prepare_layers",input,1100),1000).op.equals("iki.prepare_layers"));
+   reject(req("iki.prepare_layers",new JSONObject().put("layers",new JSONArray().put(layer).put(layer)),1100));
    reject(req("project.delete",empty,1100));reject(req("project.list",new JSONObject().put("path","/"),1100));reject(req("model.inspect",new JSONObject().put("model_id","../a.sbrmesh"),1100));
    reject(req("project.list",empty,1000));reject(req("project.list",empty,1601));reject("x".repeat(8193));
    HubLocalCommands.Request expired=HubLocalCommands.parse(req("project.list",empty,1100),1000);boolean rejected=false;try{HubLocalCommands.execute(expired,1100,images,rigs,models);}catch(Exception e){rejected=true;}check(rejected);

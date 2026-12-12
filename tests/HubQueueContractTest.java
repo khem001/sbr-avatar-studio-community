@@ -13,6 +13,9 @@ public class HubQueueContractTest{
   HubQueueContract.Lease lease=HubQueueContract.lease(reply,id,1000);check(lease.request.id.equals("qa-1"));reject(reply,"wrong");
   reply.put("scope","avatar.write");reject(reply,id);reply.put("scope",HubQueueContract.SCOPE);
   req.put("operation","project.delete");reject(reply,id);req.put("operation","model.list");
+  req.put("operation","iki.list").put("args",new JSONObject().put("offset",0));reject(reply,id);
+  reply.put("scope",HubQueueContract.CREATOR);check(HubQueueContract.lease(reply,id,1000,HubQueueContract.CREATOR).request.op.equals("iki.list"));
+  req.put("operation","model.list").put("args",new JSONObject());reply.put("scope",HubQueueContract.SCOPE);
   JSONObject failure=HubQueueContract.failure(lease),complete=HubQueueContract.completion(id,lease,failure);
   check(complete.getString("request_id").equals("qa-1"));check(!complete.toString().contains("token"));
   JSONObject ack=HubQueueContract.pollBody(id).put("request_id","qa-1").put("lease_id",token).put("state","completed");check(HubQueueContract.acknowledged(ack,id,lease));ack.put("lease_id","wrong");check(!HubQueueContract.acknowledged(ack,id,lease));
