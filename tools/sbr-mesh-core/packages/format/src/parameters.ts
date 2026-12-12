@@ -1,0 +1,94 @@
+/**
+ * Recommended parameter ids.
+ *
+ * Models that use these ids can be driven by any host — Charivo's render
+ * adapter, the example editor app's preview, an AI generator — without per-model wiring.
+ * The names intentionally echo Live2D's standard parameters so the mental
+ * model (and future imports) carry over.
+ *
+ * SIDE CONVENTION — `Left`/`Right` name the CHARACTER's own side, not the
+ * viewer's, matching Live2D. Since model space is +x-right as seen by the
+ * viewer, the character's left eye/brow is the one at POSITIVE x (screen
+ * right). A model that binds `EyeOpenLeft` to its screen-left eye is wired
+ * backwards: a host winking one eye would close the wrong one. Authoring
+ * tools follow the same rule — auto-rig's `*_L` role layers are the
+ * character's left.
+ */
+export const StandardParameter = {
+  /** Mouth open amount for lip-sync (0 closed .. 1 open). */
+  MouthOpen: "ParamMouthOpenY",
+  /** Mouth form / smile (-1 .. 1). */
+  MouthForm: "ParamMouthForm",
+  /** Left eye open (0 closed .. 1 open). Drive with the right eye for a blink. */
+  EyeOpenLeft: "ParamEyeLOpen",
+  /** Right eye open (0 closed .. 1 open). */
+  EyeOpenRight: "ParamEyeROpen",
+  /** Left eye's smile (0 .. 1): the shape the eye shuts into, from the
+   *  downward curve of a resting shut eye at 0 to the upward arch of a
+   *  laughing one at 1. An open eye looks the same at either. */
+  EyeSmileLeft: "ParamEyeLSmile",
+  /** Right eye's smile (0 .. 1). */
+  EyeSmileRight: "ParamEyeRSmile",
+  /** Eyeball gaze, horizontal (-1 .. 1). */
+  EyeballX: "ParamEyeBallX",
+  /** Eyeball gaze, vertical (-1 .. 1). */
+  EyeballY: "ParamEyeBallY",
+  /** Head angle, horizontal degrees. */
+  AngleX: "ParamAngleX",
+  /** Head angle, vertical degrees. */
+  AngleY: "ParamAngleY",
+  /** Head tilt / roll degrees. Positive tilts the top of the head toward the
+   *  viewer's right (clockwise on screen), matching Live2D's ParamAngleZ so a
+   *  host's head-tracking maps 1:1; note this is the opposite sense from the
+   *  CCW-positive brow angles below. */
+  AngleZ: "ParamAngleZ",
+  /** Body turn, degrees (-10 .. 10). Positive turns the body toward the
+   *  viewer's right, as AngleX does the head. */
+  BodyAngleX: "ParamBodyAngleX",
+  /** Body lean, degrees (-10 .. 10). Positive moves the upper body up, negative bows. */
+  BodyAngleY: "ParamBodyAngleY",
+  /** Body tilt, degrees (-10 .. 10). Positive tilts the top toward the viewer's
+   *  right (clockwise on screen), as AngleZ does the head. */
+  BodyAngleZ: "ParamBodyAngleZ",
+  /** Idle breath (0 .. 1), cycled by the host. */
+  Breath: "ParamBreath",
+  /** Ambient sway (-1 .. 1): a slow zero-mean drift the idle writes for physics
+   *  rigs to follow (the auto-rig's hair in idle). Not a wind: no bias. Stays
+   *  procedural under a loop, as Breath does. */
+  AmbientSway: "ParamAmbientSway",
+  /** Left brow vertical raise/lower (-1 down .. 1 up). */
+  BrowLeftY: "ParamBrowLY",
+  /** Right brow vertical raise/lower (-1 down .. 1 up). */
+  BrowRightY: "ParamBrowRY",
+  /** Left brow tilt (-1 .. 1, CCW-positive). */
+  BrowLeftAngle: "ParamBrowLAngle",
+  /** Right brow tilt (-1 .. 1, CCW-positive). */
+  BrowRightAngle: "ParamBrowRAngle",
+  /** Cheek blush strength (0 .. 1), raised by an expression. */
+  Cheek: "ParamCheek",
+  /** The front hair's horizontal sway. Physics OUTPUT — driven by the spring, not set by the host. */
+  HairSwayX: "ParamHairSwayX",
+  /** The front hair's sway behind a head tilt. Physics OUTPUT — driven by the spring, not set by the host. */
+  HairSwayZ: "ParamHairSwayZ",
+  /** The back hair's sway behind the head turn, tilt and the ambient drift, one spring slower than the front hair's so the two layers swing out of phase. Physics OUTPUT — driven by the spring, not set by the host. */
+  HairBackSway: "ParamHairBackSway",
+  /** Left shoulder, degrees. Positive raises the arm outward (mirrored on the right). */
+  ArmLeft: "ParamArmL",
+  /** Right shoulder, degrees. Positive raises the arm outward (mirrored on the left). */
+  ArmRight: "ParamArmR",
+  /** Left elbow, degrees. Positive bends the forearm toward the body (the flexion of a hanging arm), negative a little outward (mirrored on the right). */
+  ElbowLeft: "ParamElbowL",
+  /** Right elbow, degrees. Positive bends the forearm toward the body (the flexion of a hanging arm), negative a little outward (mirrored on the left). */
+  ElbowRight: "ParamElbowR",
+  /** Left pose-forearm switch (0 .. 1): 0 the hanging forearm, 1 the drawn pose forearm, between them a crossfade of the two. Declared by auto-rigged models with a pose forearm. */
+  ArmPoseLeft: "ParamArmPoseL",
+  /** Right pose-forearm switch (0 .. 1): 0 the hanging forearm, 1 the drawn pose forearm, between them a crossfade of the two. Declared by auto-rigged models with a pose forearm. */
+  ArmPoseRight: "ParamArmPoseR",
+  /** Left pose forearm's own small rotation about the elbow, degrees. Positive tips the raised hand outward, away from the body (mirrored on the right). */
+  ArmPoseAngleLeft: "ParamArmPoseAngleL",
+  /** Right pose forearm's own small rotation about the elbow, degrees. Positive tips the raised hand outward, away from the body (mirrored on the left). */
+  ArmPoseAngleRight: "ParamArmPoseAngleR",
+} as const;
+
+export type StandardParameterId =
+  (typeof StandardParameter)[keyof typeof StandardParameter];

@@ -1,0 +1,60 @@
+{
+  "name": "@ikijs/format",
+  "version": "0.15.0",
+  "description": "The open .iki 2D puppet model format — schema, TypeScript types, loader and validator. Plain JSON and MIT-licensed: the format behind Iki, the open Live2D alternative that rigs itself.",
+  "keywords": [
+    "iki",
+    "live2d",
+    "inochi2d",
+    "vtuber",
+    "2d-animation",
+    "puppet",
+    "rig",
+    "rigging",
+    "avatar",
+    "schema",
+    "validator",
+    "typescript",
+    "ai",
+    "open-format",
+    "live2d-alternative"
+  ],
+  "main": "dist/index.js",
+  "module": "dist/index.mjs",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "clean": "rm -rf dist",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.2"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zeikar/iki.git",
+    "directory": "packages/format"
+  },
+  "author": {
+    "name": "Zeikar",
+    "url": "https://github.com/zeikar"
+  },
+  "homepage": "https://github.com/zeikar/iki#readme",
+  "bugs": {
+    "url": "https://github.com/zeikar/iki/issues"
+  },
+  "private": true
+}
