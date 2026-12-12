@@ -23,12 +23,30 @@ public final class IkiCreatorActivity extends Activity {
   android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
   return !mem.lowMemory&&mem.totalMem>=8L*1024*1024*1024&&mem.availMem>=3L*1024*1024*1024&&manager.getMemoryClass()>=256&&(power==null||power.getCurrentThermalStatus()<android.os.PowerManager.THERMAL_STATUS_MODERATE);
  }
- private boolean memorySafe(){
-  android.app.ActivityManager manager=getSystemService(android.app.ActivityManager.class);
-  if(manager==null)return false;
-  android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(mem);
-  android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
-  return !mem.lowMemory&&mem.availMem>=512L*1024*1024&&(power==null||power.getCurrentThermalStatus()<android.os.PowerManager.THERMAL_STATUS_SEVERE);
+ /** Called only by the active PSD worker. Never poll a server or the idle app.
+  * Wait at a work boundary while hot, preserve the current partial bundle,
+  * and resume at the same quality. Low memory aborts rather than holding
+  * an allocation indefinitely. Closing the activity cancels the wait.
+  */
+ private boolean awaitPsdResources(){
+  long start=android.os.SystemClock.elapsedRealtime();boolean paused=false;
+  while(!cancelled&&!Thread.currentThread().isInterrupted()){
+   android.app.ActivityManager manager=getSystemService(android.app.ActivityManager.class);
+   if(manager==null)return false;
+   android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(mem);
+   android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
+   int thermal=power==null?0:power.getCurrentThermalStatus();
+   int decision=CreatorMemoryBudget.importDecision(mem.availMem,mem.threshold,mem.lowMemory,thermal,paused);
+   if(decision<0)return false;
+   if(decision>0){
+    if(paused)runOnUiThread(()->{if(!closed)status.setText("เครื่องเย็นลงแล้ว · ประมวลผล PSD ต่อ");});
+    return true;
+   }
+   if(!paused){paused=true;runOnUiThread(()->{if(!closed)status.setText("พักการแปลง PSD ชั่วคราว · รออุณหภูมิลดลง");});}
+   if(android.os.SystemClock.elapsedRealtime()-start>=15*60*1000L)return false;
+   try{Thread.sleep(2000);}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
+  }
+  return false;
  }
  private File directory(){File d=new File(getFilesDir(),"models");d.mkdirs();return d;}
  private Button button(LinearLayout row,String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->{if(!saving)action.run();});row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
@@ -116,7 +134,8 @@ public final class IkiCreatorActivity extends Activity {
  private void convertPsd(Uri uri){
   setSaving(true);status.setText("กำลังอ่าน PSD ทีละเลเยอร์ · ไม่ใช้ GPU");
   new Thread(()->{File tmp=null;String error=null;try{
-   tmp=File.createTempFile("iki-psd-",".tmp",getCacheDir());IkiPsdImport.convert(getContentResolver().openInputStream(uri),tmp,()->cancelled||!memorySafe(),home.contains("ramTier=high")&&highResources());
+   if(!awaitPsdResources())throw new IOException("หยุดนำเข้า: ยกเลิก หน่วยความจำไม่พอ หรือเครื่องร้อนนานเกินไป");
+   tmp=File.createTempFile("iki-psd-",".tmp",getCacheDir());IkiPsdImport.convert(getContentResolver().openInputStream(uri),tmp,()->!awaitPsdResources(),home.contains("ramTier=high")&&highResources());
   }catch(Exception|OutOfMemoryError e){error=e.getMessage()==null?"PSD ไม่รองรับหรือหน่วยความจำไม่พอ":e.getMessage();}
   final File file=tmp;final String failure=error;runOnUiThread(()->{
    if(closed||failure!=null){if(file!=null)file.delete();if(!closed){status.setText(failure);setSaving(false);}return;}

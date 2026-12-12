@@ -11,6 +11,12 @@ public final class CreatorMemoryBudgetTest{
   ok(!CreatorMemoryBudget.permit(2*1024*m,200*m,false,3,8000000));
   ok(!CreatorMemoryBudget.permit(2*1024*m,200*m,false,0,8000001));
   ok(!CreatorMemoryBudget.permit(100*m,200*m,false,0,1));
+  ok(CreatorMemoryBudget.importDecision(1024*m,200*m,false,0,false)==1);
+  ok(CreatorMemoryBudget.importDecision(1024*m,200*m,false,3,false)==0);
+  ok(CreatorMemoryBudget.importDecision(1024*m,200*m,false,2,true)==0);
+  ok(CreatorMemoryBudget.importDecision(1024*m,200*m,false,1,true)==1);
+  ok(CreatorMemoryBudget.importDecision(600*m,200*m,false,0,true)==-1);
+  ok(CreatorMemoryBudget.importDecision(1024*m,200*m,true,0,false)==-1);
   CreatorMemoryBudget.Gate gate=new CreatorMemoryBudget.Gate();
   ok(gate.due(100)&&!gate.allowed());
   gate.sample(100,false);ok(!gate.due(15099)&&gate.due(15100)&&!gate.allowed());
