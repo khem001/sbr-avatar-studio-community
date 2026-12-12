@@ -134,6 +134,30 @@ try{
  assert.equal(editedDescriptor.model.parts.find(p=>p.id==="face").transform.opacity,.9);
  assert.deepEqual(editedDescriptor.textures,actualDescriptor.textures);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ // Use a free affine test part to prove local refinement with authored keyforms.
+ const fixture=structuredClone(actualDescriptor);
+ const testPart={id:"refine_fixture",width:32,height:32,color:[1,1,1,1],order:100,transform:{x:0,y:0},mesh:{vertices:[-.5,-.5,.5,-.5,0,.5],uvs:[0,1,1,1,.5,0],indices:[0,1,2]}};
+ fixture.model.parts.push(testPart);saved=Buffer.from(JSON.stringify(fixture));
+ await page.goto(origin+"/index.html?host=android&storage=split");
+ await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
+ assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+ await page.waitForFunction(()=>{const x=window.sbrIkiLocalCommand({op:"inspect",offset:0});return x.ok&&x.ready&&x.parts.length>0;});
+ const command=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const refined=await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:command.session,revision:command.revision,edit:{type:"mesh.refine",id:"refine_fixture",triangle:0}});
+ assert.ok(refined.ok,JSON.stringify(refined));
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+ await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+ const refinedInfo=await page.evaluate(()=>window.sbrIkiSplitStatus());
+ assert.equal(refinedInfo.state,"ready");
+ const refinedModel=JSON.parse((await readSplit(-1,refinedInfo.descriptorBytes,refinedInfo)).toString("utf8")).model;
+ const rp=refinedModel.parts.find(p=>p.id==="refine_fixture");
+ assert.deepEqual(rp.mesh.vertices.slice(0,6),testPart.mesh.vertices);
+ assert.deepEqual(rp.mesh.uvs.slice(0,6),testPart.mesh.uvs);
+ assert.deepEqual(rp.mesh.indices,[0,1,3,1,2,3,2,0,3]);
+ assert.equal(rp.mesh.vertices.length,8);
+ assert.deepEqual(refinedModel.parts.filter(p=>p.id!=="refine_fixture"),actualDescriptor.model.parts);
+ await page.evaluate(()=>window.sbrIkiSplitEnd());
  // Actual local Android creation path: atlas starts as a document-owned PNG blob.
  await page.goto(origin+"/index.html?host=android&storage=split");
  await page.waitForFunction(()=>typeof window.sbrIkiImportNativePsd==="function");

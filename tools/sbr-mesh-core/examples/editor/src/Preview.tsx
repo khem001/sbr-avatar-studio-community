@@ -1,8 +1,10 @@
-import { IkiMotion, IkiPlayer } from "@ikijs/engine";
+import { IkiMotion, IkiPlayer, landParts } from "@ikijs/engine";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 
 import { GridOverlay } from "./GridOverlay";
-import { bindSbrPlayer, sbrIsPaused } from "./sbr-native";
+import { androidHost, bindSbrPlayer, sbrIsPaused } from "./sbr-native";
+import { applyCanvasMeshEdit, meshDropDelta } from "./local-editor-commands";
+import { modelToScreen, screenToModel } from "./overlay-math";
 import { PivotOverlay } from "./PivotOverlay";
 import { useEditorStore } from "./store";
 
@@ -32,6 +34,8 @@ export function Preview({ playerRef }: PreviewProps) {
   // directly and must leave authoring `params` untouched.
   // Motion is opt-in; the retired sample loader is no longer needed.
   const [idleOn, setIdleOn] = useState(false);
+  const [meshMode,setMeshMode]=useState<"off"|"move"|"refine">("off");
+  const selectedPartId=useEditorStore(s=>s.selectedPartId);
 
   // True when idle must be blocked: grid-edit mode OR a matrix deformer is
   // selected (matrix deformer needs stable pose for the pivot gizmo; warp does
@@ -40,7 +44,7 @@ export function Preview({ playerRef }: PreviewProps) {
     .getModel()
     .deformers?.find((x) => x.id === selectedDeformerId);
   const idleBlocked =
-    gridEditMode ||
+    gridEditMode || meshMode!=="off" ||
     (selectedDeformer !== undefined &&
       (selectedDeformer.kind === "matrix" ||
         selectedDeformer.kind === undefined));
@@ -78,7 +82,7 @@ export function Preview({ playerRef }: PreviewProps) {
   // edits don't re-arm this effect).
   useEffect(() => {
     const player = playerRef.current;
-    if (!idleOn || gridEditMode || !player) return;
+    if (!idleOn || gridEditMode || meshMode!=="off" || !player) return;
 
     const byId = new Map(player.getParameters().map((p) => [p.id, p]));
 
@@ -116,7 +120,7 @@ export function Preview({ playerRef }: PreviewProps) {
     // FixedStepClock, whose seed frame snaps both integrators back to rest.
     // The effect reads the model imperatively, so rebuilding when the reload
     // lands is both sufficient and the only moment the new descriptors exist.
-  }, [idleOn, gridEditMode, playerRef, loadGeneration]);
+  }, [idleOn, gridEditMode, meshMode, playerRef, loadGeneration]);
 
   return (
     <main
@@ -149,10 +153,13 @@ export function Preview({ playerRef }: PreviewProps) {
           <input
             type="checkbox"
             checked={gridEditMode}
-            onChange={(e) => setGridEditMode(e.currentTarget.checked)}
+            onChange={(e) => {setMeshMode("off");setGridEditMode(e.currentTarget.checked);}}
           />
           <span style={{ fontSize: 12, color: "#9a9aa5" }}>Edit grid</span>
         </label>
+        {androidHost&&<select aria-label="Mesh canvas mode" value={meshMode} onChange={e=>{setGridEditMode(false);setIdleOn(false);setMeshMode(e.currentTarget.value as typeof meshMode);}} style={{fontSize:12}}>
+          <option value="off">Mesh: off</option><option value="move">Move point</option><option value="refine">Add interior point</option>
+        </select>}
         <label
           style={{
             display: "flex",
@@ -188,7 +195,8 @@ export function Preview({ playerRef }: PreviewProps) {
             }}
           />
           {gridEditMode && <GridOverlay canvasRef={canvasRef} />}
-          {!gridEditMode && !idleOn && selectedDeformerId !== null && (
+          {meshMode!=="off"&&selectedPartId&&<MeshCanvas key={selectedPartId+":"+meshMode} canvasRef={canvasRef} partId={selectedPartId} mode={meshMode}/> }
+          {!gridEditMode && meshMode==="off" && !idleOn && selectedDeformerId !== null && (
             <PivotOverlay canvasRef={canvasRef} />
           )}
         </div>
@@ -261,4 +269,52 @@ function ParamSliders({
       })}
     </div>
   );
+}
+
+/** Touch/mouse mesh overlay using the actual posed vertex landing. A drag is
+ * only a ghost until release; all edits use the same revision/quality gate. */
+function MeshCanvas({canvasRef,partId,mode}:{canvasRef:React.RefObject<HTMLCanvasElement|null>;partId:string;mode:"move"|"refine"}){
+ const doc=useEditorStore(s=>s.doc),revision=useEditorStore(s=>s.revision),params=useEditorStore(s=>s.params),capture=useEditorStore(s=>s.capture),importing=useEditorStore(s=>s.importing);
+ const [size,setSize]=useState({w:0,h:0}),[ghost,setGhost]=useState<{sx:number;sy:number}|null>(null);
+ const svg=useRef<SVGSVGElement>(null),drag=useRef<{point:number;pointer:number;revision:number;doc:typeof doc;params:typeof params;x:number;y:number;w:number;h:number}|null>(null);
+ useEffect(()=>{const canvas=canvasRef.current;if(!canvas)return;const update=()=>setSize({w:canvas.clientWidth,h:canvas.clientHeight});update();const ro=new ResizeObserver(update);ro.observe(canvas);return()=>ro.disconnect();},[canvasRef]);
+ const model=doc.getModel(),mesh=model.parts.find(p=>p.id===partId)?.mesh;
+ if(!mesh||mesh.vertices.length>8192||mesh.indices.length>24576||!size.w||!size.h||capture||importing)return null;
+ let points:Float32Array|undefined;try{points=landParts(model,params,[partId]).get(partId);}catch{return null;}
+ if(!points||!points.every(Number.isFinite))return null;
+ const pts=Array.from({length:points.length/2},(_,i)=>modelToScreen(points![i*2],points![i*2+1],size.w,size.h,model.canvas.width,model.canvas.height));
+ const path=Array.from({length:mesh.indices.length/3},(_,i)=>{const [a,b,c]=mesh.indices.slice(i*3,i*3+3).map(j=>pts[j]);return "M"+a.sx+","+a.sy+"L"+b.sx+","+b.sy+"L"+c.sx+","+c.sy+"Z";}).join("");
+ const coords=(e:React.PointerEvent<SVGSVGElement>)=>{const r=svg.current!.getBoundingClientRect();return {sx:e.clientX-r.left,sy:e.clientY-r.top};};
+ const fail=(e:unknown)=>useEditorStore.getState().setExportError(String(e));
+ const reset=()=>{drag.current=null;setGhost(null);};
+ return <svg ref={svg} aria-label="SBR mesh canvas" viewBox={"0 0 "+size.w+" "+size.h} style={{position:"absolute",inset:0,width:"100%",height:"100%",touchAction:"none",cursor:mode==="move"?"crosshair":"cell"}}
+ onPointerDown={e=>{
+  if(drag.current||e.button!==0||sbrIsPaused())return;
+  const q=coords(e);e.preventDefault();
+  if(mode==="refine"){
+   const cross=(a:typeof q,b:typeof q)=> (b.sx-a.sx)*(q.sy-a.sy)-(b.sy-a.sy)*(q.sx-a.sx);
+   const hits:number[]=[];
+   for(let i=0;i<mesh.indices.length;i+=3){const [a,b,c]=mesh.indices.slice(i,i+3).map(j=>pts[j]);const v=[cross(a,b),cross(b,c),cross(c,a)];if(v.every(x=>x>1e-5)||v.every(x=>x< -1e-5))hits.push(i/3);}
+   if(hits.length!==1){fail("Select one unambiguous triangle interior");return;}
+   try{applyCanvasMeshEdit(partId,revision,{type:"mesh.refine",triangle:hits[0]});}catch(err){fail(err);}return;
+  }
+  let point=-1,best=12;
+  for(let i=0;i<pts.length;i++){const d=Math.hypot(pts[i].sx-q.sx,pts[i].sy-q.sy);if(d<best){point=i;best=d;}}
+  if(point<0)return;
+  drag.current={point,pointer:e.pointerId,revision,doc,params,x:q.sx,y:q.sy,w:size.w,h:size.h};
+  e.currentTarget.setPointerCapture(e.pointerId);setGhost(pts[point]);
+ }}
+ onPointerMove={e=>{const d=drag.current;if(!d||d.pointer!==e.pointerId)return;const q=coords(e);setGhost({sx:pts[d.point].sx+q.sx-d.x,sy:pts[d.point].sy+q.sy-d.y});}}
+ onPointerUp={e=>{const d=drag.current;if(!d||d.pointer!==e.pointerId)return;try{
+  const s=useEditorStore.getState();if(s.doc!==d.doc||s.revision!==d.revision||s.params!==d.params||size.w!==d.w||size.h!==d.h||s.capture||s.importing||sbrIsPaused())throw Error("Mesh pose changed during drag");
+  const q=coords(e),a=screenToModel(d.x,d.y,size.w,size.h,model.canvas.width,model.canvas.height),b=screenToModel(q.sx,q.sy,size.w,size.h,model.canvas.width,model.canvas.height);
+  if(Math.hypot(b.mx-a.mx,b.my-a.my)<.0001)return;
+  const delta=meshDropDelta(model,params,partId,d.point,b.mx-a.mx,b.my-a.my);
+  applyCanvasMeshEdit(partId,revision,{type:"mesh.point",point:d.point,...delta});
+ }catch(err){fail(err);}finally{reset();try{e.currentTarget.releasePointerCapture(e.pointerId);}catch{}}}}
+ onPointerCancel={reset} onLostPointerCapture={reset}>
+ <path d={path} fill="none" stroke="#aa82ff" strokeWidth={.8} pointerEvents="none"/>
+ {mode==="move"&&<path d={pts.map(p=>"M"+(p.sx-1)+","+p.sy+"h2").join("")} stroke="#eee6ff" strokeWidth={3} strokeLinecap="round" pointerEvents="none"/>}
+ {ghost&&<circle cx={ghost.sx} cy={ghost.sy} r={5} fill="#e0baff" pointerEvents="none"/>}
+ </svg>;
 }

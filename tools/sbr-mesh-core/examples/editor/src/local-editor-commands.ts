@@ -2,13 +2,13 @@
 import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart} from "@ikijs/format";
 import {pngSize,LIMITS} from "./sbr-limits.mjs";
-import {checkFolds} from "@ikijs/engine";
+import {checkFolds,landParts} from "@ikijs/engine";
 import {useEditorStore} from "./store";
 import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-const ops=["mesh.point","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
+const ops=["mesh.point","mesh.refine","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -74,8 +74,77 @@ export function meshPointPoses(model:IkiModel,partId:string){
  }
  return [...poses.values()];
 }
+// Add an interior vertex to one triangle, retaining every original vertex,
+// UV, boundary edge, parameter and authored offset. A directly warped grid
+// is not affine within triangles: defer that topology case until proven.
+type MeshState=Pick<IkiPart,"mesh"|"warps"|"warp2d">;
+function meshState(p:IkiPart):MeshState{return {mesh:p.mesh,warps:p.warps,warp2d:p.warp2d};}
+function installMesh(p:IkiPart,s:MeshState){p.mesh=s.mesh;if(s.warps===undefined)delete p.warps;else p.warps=s.warps;if(s.warp2d===undefined)delete p.warp2d;else p.warp2d=s.warp2d;}
+export class RefineMeshTriangle implements EditCommand{
+ readonly label="Refine one mesh triangle";
+ private before?:MeshState;private after?:MeshState;private baseBefore?:number[];private baseAfter?:number[];
+ constructor(private partId:string,private triangle:number){}
+ apply(doc:EditorDocument){
+  const p=doc.findPart(this.partId),m=doc.getModel(),mesh=p.mesh;
+  if(!mesh||mesh.vertices.length>=8192||mesh.indices.length>24570||!Number.isSafeInteger(this.triangle)||this.triangle<0||this.triangle*3+2>=mesh.indices.length)throw Error("Triangle or mesh budget");
+  if(m.deformers?.find(d=>d.id===p.deformer)?.kind==="warp")throw Error("Direct warp-grid topology refinement requires a dedicated proof");
+  if(p.clip||p.occlusion||m.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id)))throw Error("Mask/occlusion topology must remain unchanged");
+  if(this.after){installMesh(p,structuredClone(this.after));doc.restoreBaseMeshUvs(p.id,this.baseAfter?.slice());return;}
+  const at=this.triangle*3,ids=mesh.indices.slice(at,at+3),[a,b,c]=ids;
+  if(new Set(ids).size!==3)throw Error("Degenerate triangle");
+  const x=(i:number)=>mesh.vertices[i*2],y=(i:number)=>mesh.vertices[i*2+1];
+  if(Math.abs((x(b)-x(a))*(y(c)-y(a))-(y(b)-y(a))*(x(c)-x(a)))<1e-10)throw Error("Degenerate triangle");
+  const add=(array:number[])=>{
+   if(array.length!==mesh.vertices.length)throw Error("Mesh attribute count mismatch");
+   return [...array,ids.reduce((s,i)=>s+array[i*2],0)/3,ids.reduce((s,i)=>s+array[i*2+1],0)/3];
+  };
+  const n=mesh.vertices.length/2,before=structuredClone(meshState(p)),after=structuredClone(before);
+  after.mesh={vertices:add(mesh.vertices),uvs:add(mesh.uvs),indices:[...mesh.indices.slice(0,at),a,b,n,b,c,n,c,a,n,...mesh.indices.slice(at+3)]};
+  for(const warp of after.warps??[])for(const frame of warp.keyforms)frame.offsets=add(frame.offsets);
+  if(after.warp2d)for(const frame of after.warp2d.keyforms2d)frame.offsets=add(frame.offsets);
+  const base=doc.captureBaseMeshUvs(p.id);doc.restoreBaseMeshUvs(p.id,base);
+  if(!base)throw Error("Base UV history unavailable");
+  const baseAfter=add(base);
+  this.before=before;this.after=after;this.baseBefore=base.slice();this.baseAfter=baseAfter;
+  installMesh(p,structuredClone(after));doc.restoreBaseMeshUvs(p.id,baseAfter.slice());
+ }
+ invert(doc:EditorDocument){
+  if(!this.before||!this.baseBefore)throw Error("Mesh refinement history missing");
+  installMesh(doc.findPart(this.partId),structuredClone(this.before));doc.restoreBaseMeshUvs(this.partId,this.baseBefore.slice());
+ }
+}
+// Invert only a small local displacement through the actual renderer landing.
+// A finite-difference Jacobian handles matrix/warp chains without duplicating
+// their math; reject singular or non-linear drops rather than guessing.
+export function meshDropDelta(model:IkiModel,params:Record<string,number>,partId:string,point:number,dx:number,dy:number){
+ const part=model.parts.find(p=>p.id===partId),mesh=part?.mesh;
+ if(!part||!mesh||!Number.isSafeInteger(point)||point<0||point*2+1>=mesh.vertices.length||!Number.isFinite(dx)||!Number.isFinite(dy))throw Error("Invalid mesh drop");
+ const i=point*2;
+ const land=(u:number,v:number)=>{
+  const vertices=mesh.vertices.slice();vertices[i]+=u;vertices[i+1]+=v;
+  const candidate={...model,parts:model.parts.map(p=>p===part?{...p,mesh:{...mesh,vertices}}:p)};
+  const pts=landParts(candidate,params,[partId]).get(partId);
+  if(!pts||!Number.isFinite(pts[i])||!Number.isFinite(pts[i+1]))throw Error("Mesh projection unavailable");
+  return [pts[i],pts[i+1]];
+ };
+ const h=.0005,o=land(0,0),x=land(h,0),y=land(0,h);
+ const a=(x[0]-o[0])/h,b=(x[1]-o[1])/h,c=(y[0]-o[0])/h,d=(y[1]-o[1])/h,det=a*d-b*c;
+ if(!Number.isFinite(det)||Math.abs(det)<1e-6)throw Error("Mesh point cannot be moved at this pose");
+ const u=(d*dx-c*dy)/det,v=(a*dy-b*dx)/det;
+ if(Math.hypot(u,v)>.025)throw Error("Move a shorter distance per drag");
+ const next=land(u,v);
+ if(Math.hypot(next[0]-o[0]-dx,next[1]-o[1]-dy)>Math.max(.05,Math.hypot(dx,dy)*.05))throw Error("Nonlinear mesh drop; use a smaller movement or neutral pose");
+ return {dx:u,dy:v};
+}
+export function applyCanvasMeshEdit(partId:string,revision:number,edit:{type:"mesh.point";point:number;dx:number;dy:number}|{type:"mesh.refine";triangle:number}){
+ const bridge=(window as unknown as {sbrIkiLocalCommand?:(input:unknown)=>{ok:boolean;error?:string}}).sbrIkiLocalCommand;
+ if(!bridge)throw Error("Local mesh editor unavailable");
+ const result=bridge({op:"apply",session,revision,edit:{...edit,id:partId}});
+ if(!result.ok)throw Error(result.error??"Mesh edit rejected");
+}
 function build(a:Record<string,unknown>):EditCommand{
  switch(one(a.type,ops)){
+ case "mesh.refine": exact(a,["type","id","triangle"]);return new RefineMeshTriangle(id(a.id),int(a.triangle,0,8191));
  case "mesh.point": exact(a,["type","id","point","dx","dy"]);return new MoveMeshPoint(id(a.id),int(a.point,0,4095),num(a.dx,-.025,.025),num(a.dy,-.025,.025));
  case "part.transform": {exact(a,["type","id","field","value"]);const f=one<EditTransformChannel>(a.field,["x","y","rotation","scaleX","scaleY","opacity"]);return new SetPartTransform(id(a.id),f,channelValue(f,a.value));}
  case "part.width": exact(a,["type","id","value"]);return new SetPartWidth(id(a.id),num(a.value,.01,8192));
@@ -253,7 +322,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    if(q.op!=="apply"||q.session!==session||q.revision!==s.revision)throw Error("Stale editor session/revision");
    if(!ready(s))throw Error("Editor busy or preview not ready");
    const edit=obj(q.edit),command=build(edit);
-   const extra=edit.type==="mesh.point"?meshPointPoses(m,id(edit.id)):edit.type==="keyform.point"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
+   const extra=(edit.type==="mesh.point"||edit.type==="mesh.refine")?meshPointPoses(m,id(edit.id)):edit.type==="keyform.point"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
    if(!s.runCommand(new Reviewed(command,extra)))throw Error(useEditorStore.getState().editError??"Edit rejected");
    return {ok:true,session,revision:useEditorStore.getState().revision,localOnly:true};
   }catch(e){return {ok:false,error:String(e).slice(0,512)};}
