@@ -126,14 +126,17 @@ tasks.register('inventoryVoiceRuntime') {
 
 // Opt-in until real Android WebView rendering and dependency review are complete.
 if (ikiCreatorEnabled) {
-    def ikiSource = rootProject.file('tools/iki-creator')
+    def ikiSource = rootProject.file('tools/iki-upstream/dist-android')
     tasks.register('prepareIkiCreatorAssets', Sync) {
         // Do not perform implicit network/npm installation during Android build.
-        from(new File(ikiSource, 'dist')) { into 'iki' }
-        from(new File(ikiSource, 'upstream/LICENSE')) { into 'licenses'; rename { 'Iki-MIT.txt' } }
+        from(ikiSource) { include 'index.html', 'runtime.html', 'assets/*.js', 'assets/*.css'; into 'iki' }
+        from(new File(ikiSource, 'SBR-IKI-LICENSE.txt')) { into 'licenses'; rename { 'Iki-MIT.txt' } }
         into layout.buildDirectory.dir('generated/ikiAssets')
         doFirst {
-            if (!new File(ikiSource, 'dist/index.html').isFile()) throw new GradleException('Iki Creator assets missing: build tools/iki-creator with npm first')
+            ['index.html','runtime.html','SBR-IKI-LICENSE.txt','SBR-ANDROID-EDITOR.txt'].each { name ->
+                if (!new File(ikiSource,name).isFile()) throw new GradleException('Unified Iki Android assets missing: build pinned upstream editor and runtime via tools/iki-upstream/package-android.mjs ('+name+')')
+            }
+            if (new File(ikiSource,'SBR-ANDROID-EDITOR.txt').text.trim() != '8c27475ce235d71b89983daaef537e9bbd74ac64') throw new GradleException('Unexpected Iki editor pin')
         }
     }
     tasks.named('preBuild').configure { dependsOn 'prepareIkiCreatorAssets' }
