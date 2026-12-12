@@ -47,9 +47,10 @@ def prepare_layers(psd_path):
         if name.lower().strip() in {"background","bg"}:
             warnings.append("Background excluded from avatar.");continue
         r=role(name)
-        image=layer.topil()
+        image=layer.composite(viewport=layer.bbox) if layer.has_mask() else layer.topil()
         if image is None:raise ValueError("Missing PSD pixels: "+name)
         image=image.convert("RGBA")
+        if image.size!=(layer.width,layer.height):raise ValueError("Mask canvas mismatch: "+name)
         if image.width*image.height>MAX_PIXELS or layer.opacity!=255:raise ValueError("Unsupported layer size/opacity")
         if not (0<=layer.left<layer.right<=w and 0<=layer.top<layer.bottom<=h):raise ValueError("Layer extends outside canvas: "+name)
         if image.getchannel("A").getbbox() is None:continue

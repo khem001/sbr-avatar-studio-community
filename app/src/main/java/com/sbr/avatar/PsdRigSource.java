@@ -24,7 +24,7 @@ final class PsdRigSource {
  }
  static final class Channel {int id,size,offset;Channel(int id,int size){this.id=id;this.size=size;}}
  static final class Layer {
-  String name;int left,top,right,bottom,opacity;
+  String name;int left,top,right,bottom,opacity;boolean simpleMask;
   final List<Channel> channels=new ArrayList<>();
   int width(){return right-left;}int height(){return bottom-top;}
  }
@@ -33,22 +33,24 @@ final class PsdRigSource {
   Document(byte[] b,int w,int h,Map<String,Layer> l){bytes=b;width=w;height=h;layers=l;}
   int[] pixels(Layer l)throws IOException{
    int w=l.width(),h=l.height();int[] rgba=new int[w*h];Arrays.fill(rgba,0xff000000);
-   byte[] row=new byte[w];
+   byte[] row=new byte[w],maskPixels=l.simpleMask?new byte[w*h]:null;
    for(Channel channel:l.channels){
     Cursor c=new Cursor(bytes,channel.offset,channel.offset+channel.size);int mode=c.u16();
     int[] lengths=null;
     if(mode==1){lengths=new int[h];for(int y=0;y<h;y++)lengths[y]=c.u16();}
     else if(mode!=0&&mode!=2&&mode!=3)throw bad("รูปแบบ channel ไม่รองรับ");
     byte[] zip=(mode==2||mode==3)?inflate(c,w,h,mode==3):null;
-    int shift=channel.id==-1?24:(2-channel.id)*8,mask=~(255<<shift);
+    int shift=channel.id<0?24:(2-channel.id)*8,mask=~(255<<shift);
     for(int y=0;y<h;y++){
      if(mode==0){c.need(w);System.arraycopy(bytes,c.pos,row,0,w);c.skip(w);}
      else if(mode==1)unpack(c.part(lengths[y]),row);
      else System.arraycopy(zip,y*w,row,0,w);
-     for(int x=0;x<w;x++){int i=y*w+x;rgba[i]=(rgba[i]&mask)|((row[x]&255)<<shift);}
+     if(channel.id==-2)System.arraycopy(row,0,maskPixels,y*w,w);
+     else for(int x=0;x<w;x++){int i=y*w+x;rgba[i]=(rgba[i]&mask)|((row[x]&255)<<shift);}
     }
     if(c.left()!=0)throw bad("ขนาดข้อมูล channel ไม่ตรง");
    }
+   if(maskPixels!=null)for(int i=0;i<rgba.length;i++){int alpha=((rgba[i]>>>24)*(maskPixels[i]&255)+127)/255;rgba[i]=(rgba[i]&0xffffff)|(alpha<<24);}
    return rgba;
   }
  }
@@ -94,14 +96,20 @@ final class PsdRigSource {
    Layer l=new Layer();l.top=info.i32();l.left=info.i32();l.bottom=info.i32();l.right=info.i32();
    if(l.top<0||l.left<0||l.right>w||l.bottom>h||l.right<=l.left||l.bottom<=l.top)throw bad("เลเยอร์ต้องอยู่ภายในผืนภาพ");
    pixels+=(long)l.width()*l.height();if(pixels>(semantic?32_000_000L:PngLayer.MAX_PIXELS))throw bad("เลเยอร์เกินงบพิกเซล");
-   int n=info.u16();if(n<3||n>4)throw bad("รองรับ RGB/RGBA เท่านั้น");
+   int n=info.u16();if(n<3||n>(semantic?5:4))throw bad("รองรับ RGB/RGBA และ simple alpha mask เท่านั้น");
    Set<Integer> seen=new HashSet<>();
-   for(int j=0;j<n;j++){int id=info.i16(),size=info.length();if(id< -1||id>2||!seen.add(id)||size<2)throw bad("channel ไม่รองรับ");l.channels.add(new Channel(id,size));}
+   for(int j=0;j<n;j++){int id=info.i16(),size=info.length();if(id<(semantic?-2:-1)||id>2||!seen.add(id)||size<2)throw bad("channel ไม่รองรับ");l.channels.add(new Channel(id,size));}
    if(!seen.containsAll(Arrays.asList(0,1,2)))throw bad("ขาด RGB channel");
    if(!info.ascii(4).equals("8BIM")||!info.ascii(4).equals("norm"))throw bad("รองรับ Normal blend เท่านั้น");
    l.opacity=info.u8();int clipping=info.u8(),flags=info.u8();info.skip(1);
    if(clipping!=0||(flags&2)!=0||l.opacity==0)throw bad("ไม่รองรับ clipping, hidden หรือ opacity 0");
-   Cursor extra=info.part(info.length());int mask=extra.length();if(mask!=0)throw bad("กรุณา Apply layer mask ก่อนนำเข้า");
+   Cursor extra=info.part(info.length());int mask=extra.length();
+   if(mask!=0){
+    if(!semantic||mask!=20||!seen.contains(-2))throw bad("รองรับเฉพาะ simple alpha mask ที่มีขนาดตรงกับ layer");
+    Cursor m=extra.part(mask);
+    if(m.i32()!=l.top||m.i32()!=l.left||m.i32()!=l.bottom||m.i32()!=l.right||m.u8()!=0||m.u8()!=0||m.u16()!=0)throw bad("mask geometry/flags ไม่รองรับ");
+    l.simpleMask=true;
+   }else if(seen.contains(-2))throw bad("ขาด mask metadata");
    int ranges=extra.length();Cursor blend=extra.part(ranges);
    while(blend.left()>0){if(blend.left()<8||blend.i32()!=0x0000ffff||blend.i32()!=0x0000ffff)throw bad("ไม่รองรับ custom blend ranges");}
    int len=extra.u8();l.name=extra.ascii(len);extra.skip((4-(len+1)%4)%4);

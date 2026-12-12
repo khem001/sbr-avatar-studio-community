@@ -49,6 +49,7 @@ public final class PsdRigSourceTest {
    PsdRigSource.Document psd=PsdRigSource.readSemantic(in);ok(psd.width==128&&psd.height==128);
    PsdRigSource.Layer eye=psd.layers.get("eyewhite-l");ok(eye!=null&&eye.left==74&&eye.top==45);
    for(int pixel:psd.pixels(eye))ok(pixel==0xffc8643c);
+   for(int pixel:psd.pixels(psd.layers.get("mouth")))ok((pixel>>>24)==64);
   }
   System.out.println("PSD restricted raster checks passed");
  }

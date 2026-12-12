@@ -43,6 +43,7 @@ final class WorkspaceRestore {
     if(original.length()>4096||revision.length()>4096||!original.startsWith("ผู้ใช้ยืนยันเอง: ")||!original.contains("\nSHA-256 ของไฟล์ที่บันทึก: "+hash(model)+"\n"))throw new IOException("Model rights/hash mismatch");
     if(id.endsWith(".sbrv2")){LargeRigTexturePack.Info info=LargeRigTexturePack.inspect(model,stop);LargeRigTexturePack.runtimeGeometry(info,info.geometry);}
     else if(id.endsWith(".sbrmesh"))MeshPack.validate(text(model,MeshPack.MAX));
+    else if(id.endsWith(".iki")){if(!BuildConfig.IKI_CREATOR_ENABLED)throw new IOException("Iki Creator required to restore this backup");IkiBackupGuard.validate(model);}
     else if(id.endsWith(".svg"))ModelLibrary.validate(text(model,ModelLibrary.MAX));
     else if(id.endsWith(".pngt"))try(InputStream in=new FileInputStream(model)){PngTuberPack.read(in);}
     else throw new IOException("Unknown model");

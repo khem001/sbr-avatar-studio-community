@@ -33,6 +33,8 @@ public final class WorkspaceRestoreJournalTest {
    String v2="rig-texture-projects-v2/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";s=stage(root);put(s,v2+"/r-1.zip","archive");
    WorkspaceRestoreJournal.prepare(root,s,Collections.singletonList(v2));new File(root,"rig-texture-projects-v2").mkdirs();WorkspaceRestoreJournal.move(new File(s,v2),new File(root,v2));
    WorkspaceRestoreJournal.recover(root,ids->ok(ids.isEmpty()));ok(!new File(root,v2).exists()&&!s.exists());
+   String iki="models/new.iki";s=stage(root);m=put(s,iki,"iki fixture");WorkspaceRestoreJournal.prepare(root,s,Collections.singletonList(iki));WorkspaceRestoreJournal.move(m,new File(root,iki));
+   removed.clear();WorkspaceRestoreJournal.recover(root,removed::addAll);ok(!new File(root,iki).exists()&&removed.equals(Collections.singletonList("new.iki")));
    System.out.println("Restore journal: process interruption, commit, collision, retry and project rollback passed");
   }finally{WorkspaceRestoreJournal.deleteTree(root);}
  }

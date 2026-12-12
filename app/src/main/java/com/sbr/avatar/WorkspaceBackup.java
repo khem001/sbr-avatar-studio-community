@@ -11,11 +11,14 @@ import java.util.function.BooleanSupplier;
 final class WorkspaceBackup {
  static final long MIB=1048576L, MAX_TOTAL=1280*MIB, MAX_FILE=96*MIB;
  static final int MAX_ENTRIES=1024, MAX_MANIFEST=512*1024;
- static final String MANIFEST="SBR-BACKUP-SHA256.txt", HEADER="SBR-WORKSPACE-BACKUP/1\n", HEADER_V2="SBR-WORKSPACE-BACKUP/2\n";
+ static final String MANIFEST="SBR-BACKUP-SHA256.txt", HEADER="SBR-WORKSPACE-BACKUP/1\n", HEADER_V2="SBR-WORKSPACE-BACKUP/2\n", HEADER_V3="SBR-WORKSPACE-BACKUP/3\n";
+ static boolean iki(String n){return n!=null&&n.startsWith("models/")&&n.endsWith(".iki");}
+ static String header(Collection<String> names){return names.stream().anyMatch(WorkspaceBackup::iki)?HEADER_V3:names.stream().anyMatch(WorkspaceBackup::v2)?HEADER_V2:HEADER;}
+ static long fileLimit(String name){return iki(name)?32*MIB:MAX_FILE;}
  static boolean v2(String n){return n!=null&&(n.startsWith("rig-texture-projects-v2/")||n.startsWith("models/")&&n.endsWith(".sbrv2"));}
  static boolean allowed(String n){
   return n!=null&&(n.equals("workspace-settings.json")||n.equals("model-metadata.json")||
-   n.matches("models/(?!\\.)[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(svg|pngt|sbrmesh|sbrv2)")||
+   n.matches("models/(?!\\.)[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(svg|pngt|sbrmesh|sbrv2|iki)")||
    n.matches("rig-texture-projects-v2/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(r|recovery)-[1-9][0-9]{0,17}\\.zip")||
    n.matches("(creator-projects-v1|rig-drafts-v1)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/((r|recovery)-[1-9][0-9]{0,17}\\.zip|visual-[1-9][0-9]{0,17}\\.png)"));
  }
@@ -51,7 +54,7 @@ final class WorkspaceBackup {
  static long estimate(List<Item> items)throws IOException{
   long sum=0;Set<String> names=new HashSet<>();
   if(items.size()>MAX_ENTRIES)throw new IOException("Entry limit");
-  for(Item i:items){long size=i.size();if(!allowed(i.name)||!names.add(i.name)||size<1||size>MAX_FILE||sum>MAX_TOTAL-size)throw new IOException("Backup size or path limit");sum+=size;}
+  for(Item i:items){long size=i.size();if(!allowed(i.name)||!names.add(i.name)||size<1||size>fileLimit(i.name)||sum>MAX_TOTAL-size)throw new IOException("Backup size or path limit");sum+=size;}
   return sum;
  }
  private static MessageDigest digest(){try{return MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}}
@@ -59,7 +62,7 @@ final class WorkspaceBackup {
  private static void check(BooleanSupplier stop)throws IOException{if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");}
  private static String record(String name,long n,String hash){return hash+"\t"+n+"\t"+name+"\n";}
  static long write(OutputStream raw,List<Item> items,BooleanSupplier stop)throws IOException{
-  estimate(items);StringBuilder manifest=new StringBuilder(items.stream().anyMatch(i->v2(i.name))?HEADER_V2:HEADER);long total=0;
+  estimate(items);StringBuilder manifest=new StringBuilder(header(items.stream().map(i->i.name).collect(java.util.stream.Collectors.toList())));long total=0;
   try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(raw))){
    zip.setLevel(1);byte[] buf=new byte[65536];
    for(Item item:items){check(stop);long expected=item.size(),n=0;MessageDigest sha=digest();zip.putNextEntry(new ZipEntry(item.name));
@@ -81,11 +84,11 @@ final class WorkspaceBackup {
   StringBuilder actual=new StringBuilder();Set<String> seen=new HashSet<>();long total=0;boolean manifest=false;
   try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(raw))){byte[] buf=new byte[65536];ZipEntry e;
    while((e=zip.getNextEntry())!=null){check(stop);String name=e.getName();if(manifest||e.isDirectory()||!seen.add(name))throw new IOException("Unexpected entry");
-    if(MANIFEST.equals(name)){ByteArrayOutputStream out=new ByteArrayOutputStream();int count;while((count=zip.read(buf))!=-1){check(stop);if(count>MAX_MANIFEST-out.size())throw new IOException("Manifest limit");out.write(buf,0,count);}if(!Arrays.equals(out.toByteArray(),((seen.stream().anyMatch(WorkspaceBackup::v2)?HEADER_V2:HEADER)+actual).getBytes(StandardCharsets.UTF_8)))throw new IOException("Backup integrity mismatch");manifest=true;}
+    if(MANIFEST.equals(name)){ByteArrayOutputStream out=new ByteArrayOutputStream();int count;while((count=zip.read(buf))!=-1){check(stop);if(count>MAX_MANIFEST-out.size())throw new IOException("Manifest limit");out.write(buf,0,count);}if(!Arrays.equals(out.toByteArray(),(header(seen)+actual).getBytes(StandardCharsets.UTF_8)))throw new IOException("Backup integrity mismatch");manifest=true;}
     else{if(!allowed(name)||seen.size()>MAX_ENTRIES)throw new IOException("Unexpected entry");MessageDigest sha=digest();long n=0;int count;
      File dest=target==null?null:new File(target,name);if(dest!=null){if(!dest.getCanonicalFile().equals(dest.getAbsoluteFile())||(!dest.getParentFile().isDirectory()&&!dest.getParentFile().mkdirs()))throw new IOException("Unsafe staging path");}
      try(OutputStream out=dest==null?null:Files.newOutputStream(dest.toPath(),java.nio.file.StandardOpenOption.CREATE_NEW,java.nio.file.StandardOpenOption.WRITE)){
-      while((count=zip.read(buf))!=-1){check(stop);if(count>MAX_FILE-n||count>MAX_TOTAL-total)throw new IOException("Backup size limit");
+      while((count=zip.read(buf))!=-1){check(stop);if(count>fileLimit(name)-n||count>MAX_TOTAL-total)throw new IOException("Backup size limit");
        if(out!=null){if(target.getUsableSpace()<128*MIB+count)throw new IOException("Insufficient staging space");out.write(buf,0,count);}
        sha.update(buf,0,count);n+=count;total+=count;}
      }if(n==0)throw new IOException("Empty file");actual.append(record(name,n,hex(sha.digest())));}

@@ -34,6 +34,11 @@ public final class WorkspaceBackupTest {
   ByteArrayOutputStream v2out=new ByteArrayOutputStream();WorkspaceBackup.write(v2out,Arrays.asList(items.get(0),new WorkspaceBackup.Item(v2,payload)),()->false);
   ok(WorkspaceBackup.verify(new ByteArrayInputStream(v2out.toByteArray()),()->false)==2);
   try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(v2out.toByteArray()))){ZipEntry e;boolean found=false;while((e=zip.getNextEntry())!=null){if(e.getName().equals(WorkspaceBackup.MANIFEST)){found=new String(zip.readAllBytes(),StandardCharsets.UTF_8).startsWith(WorkspaceBackup.HEADER_V2);}}ok(found);}
+  ok(WorkspaceBackup.allowed("models/avatar.iki")&&WorkspaceBackup.iki("models/avatar.iki"));
+  ok(!WorkspaceBackup.allowed("models/../avatar.iki")&&WorkspaceBackup.fileLimit("models/avatar.iki")==32*WorkspaceBackup.MIB);
+  ByteArrayOutputStream ikiOut=new ByteArrayOutputStream();WorkspaceBackup.write(ikiOut,Arrays.asList(new WorkspaceBackup.Item("models/avatar.iki",payload),items.get(0)),()->false);
+  ok(WorkspaceBackup.verify(new ByteArrayInputStream(ikiOut.toByteArray()),()->false)==2);
+  try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(ikiOut.toByteArray()))){ZipEntry e;boolean found=false;while((e=zip.getNextEntry())!=null){if(e.getName().equals(WorkspaceBackup.MANIFEST))found=new String(zip.readAllBytes(),StandardCharsets.UTF_8).startsWith(WorkspaceBackup.HEADER_V3);}ok(found);}
   System.out.println("Workspace backup allowlist, integrity, duplicate, cancellation and incomplete archive passed");
  }
 }
