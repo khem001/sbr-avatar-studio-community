@@ -127,6 +127,7 @@ interface EditorState {
   atlasError: string | null;
   /** Visible banner for auto-rig import failures. */
   generatorError: string | null;
+  importProgress: string;
   /** True while importLayerSet is in flight
    *  — used to disable the import buttons. */
   importing: boolean;
@@ -410,6 +411,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     partTextures: {},
     atlasError: null,
     generatorError: null,
+    importProgress: "",
     importing: false,
     importSeq: 0,
     capture: null,
@@ -644,14 +646,18 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if(get().importing) return;
       clearCapture();
       const before=get(), seq=before.importSeq+1;
-      set({importSeq:seq,importing:true,generatorError:null});
+      set({importSeq:seq,importing:true,generatorError:null,importProgress:"Preparing source layers…"});
       try {
         const psd=files.filter(f=>f.name.toLowerCase().endsWith(".psd"));
         if(psd.length&&(files.length!==1||psd.length!==1))throw Error("Select exactly one PSD or named PNG layers");
         if(psd.length&&(import.meta.env.MODE==="sbr-android"||new URLSearchParams(location.search).get("host")==="android"))
           throw Error("Use the Android PSD toolbar");
         const pngs=psd.length?await decodePsdLayers(psd[0]):files;
-        const doc=await createBoundedDocument(pngs,()=>{});
+        const doc=await createBoundedDocument(pngs,message=>{
+          const current=get();
+          if(current.importSeq!==seq||current.doc!==before.doc||current.revision!==before.revision||current.capture)throw Error("Document changed during import");
+          set({importProgress:message});
+        });
         const current=get();
         if(current.importSeq!==seq||current.doc!==before.doc||current.revision!==before.revision||current.capture)
           throw Error("Document changed during import");
@@ -662,7 +668,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       } catch(error) {
         if(get().importSeq===seq)set({generatorError:String(error)});
       } finally {
-        if(get().importSeq===seq)set({importing:false});
+        if(get().importSeq===seq)set({importing:false,importProgress:""});
       }
     },
 

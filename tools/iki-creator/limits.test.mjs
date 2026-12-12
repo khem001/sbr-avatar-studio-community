@@ -6,6 +6,8 @@ test("decoded aggregate cap",()=>{assert.equal(checkPixels(0,1024,1024),1048576)
 test("high memory input profile does not raise GPU budget",()=>{
  assert.throws(()=>checkPixels(0,4096,4096));
  assert.equal(checkPixels(0,4096,4096,inputBudget(true)),16777216);
- assert.throws(()=>checkPixels(90_000_000,4096,4096,inputBudget(true)));
+ assert.equal(checkPixels(15*4096*4096,2048,2048,inputBudget(true)),15*4096*4096+2048*2048);
+ assert.throws(()=>checkPixels(250_000_000,4096,4096,inputBudget(true)));
+ assert.equal(inputBudget(true).pixels,256_000_000);
  assert.equal(LIMITS.pixels,32_000_000);
 });

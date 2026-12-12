@@ -187,6 +187,7 @@ export function Inspector() {
   });
   const importLayerSet = useEditorStore((s) => s.importLayerSet);
   const generatorError = useEditorStore((s) => s.generatorError);
+  const importProgress = useEditorStore((s) => s.importProgress);
   const importing = useEditorStore((s) => s.importing);
   const layerSetInputRef = useRef<HTMLInputElement>(null);
 
@@ -242,6 +243,7 @@ export function Inspector() {
         >
           {importing ? "Importing…" : "Import layer set"}
         </button>
+        {importing && importProgress && <p role="status" style={labelStyle}>{importProgress}</p>}
         {generatorError && <p style={errorStyle}>{generatorError}</p>}
       </div>
 

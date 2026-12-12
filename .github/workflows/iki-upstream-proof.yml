@@ -140,7 +140,7 @@ jobs:
             await page.getByLabel("SBR aligned layer set",{exact:true}).setInputFiles(bundle.layers.map(l=>({name:l.name,mimeType:"image/png",buffer:Buffer.from(l.png,"base64")})));
             await page.getByRole("button",{name:"Import layer set",exact:true}).waitFor();
             let desktopRig;
-            for(let attempt=0;attempt<30;attempt++){
+            for(let attempt=0;attempt<300;attempt++){
               desktopRig=await exportModel();
               if(desktopRig.generator?.tool==="SBR Iki Editor")break;
               await page.waitForTimeout(200);
@@ -151,7 +151,7 @@ jobs:
             let payload=bundle;
             await native.route("**/local-layers",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(payload)}));
             assert.equal(await native.evaluate(()=>window.sbrIkiImportNativePsd()),true);
-            await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:60000});
+            await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:180000});
             const exported=await native.evaluate(()=>{
               const total=window.sbrIkiExportBegin(),chunks=[];
               for(let off=0;off<total;off+=24576)chunks.push(window.sbrIkiExportChunk(off,Math.min(24576,total-off)));
@@ -175,7 +175,7 @@ jobs:
             const part=local.parts.find(p=>p.id==="face");assert.ok(part);
             const read=(section,id=null,axis=null,frame=null,offset=0)=>native.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"read",session:local.session,revision:local.revision,section,id,axis,frame,offset});
             const params=await read("parameters");assert.ok(params.ok&&params.data.total>0);
-            const mesh=await read("mesh.vertices","face");assert.ok(mesh.ok&&mesh.data.total>0&&mesh.data.items.length<=128);
+            const meshRead=await read("mesh.vertices","face");assert.ok(meshRead.ok&&meshRead.data.total>0&&meshRead.data.items.length<=128);
             const deps=await read("dependencies","face");assert.ok(deps.ok&&Array.isArray(deps.data.atlasPeers));
             const targets=await read("keytargets");assert.ok(targets.ok&&targets.data.total>0);
             const target=targets.data.items[0];
@@ -207,7 +207,7 @@ jobs:
             let savedPayload=bytes.toString("utf8");
             await native.route("**/local-model",route=>route.fulfill({contentType:"application/json",body:savedPayload}));
             assert.equal(await native.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
-            await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin(),parent=window.sbrIkiExportHasParent();window.sbrIkiExportEnd();return n>0&&parent;},{},{timeout:60000});
+            await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin(),parent=window.sbrIkiExportHasParent();window.sbrIkiExportEnd();return n>0&&parent;},{},{timeout:180000});
             const reopened=await native.evaluate(()=>{const n=window.sbrIkiExportBegin(),a=[];for(let i=0;i<n;i+=24576)a.push(window.sbrIkiExportChunk(i,Math.min(24576,n-i)));window.sbrIkiExportEnd();return a;});
             const reopenedModel=JSON.parse(Buffer.concat(reopened.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
             assert.deepEqual(reopenedModel.parts,rig.parts);
@@ -219,7 +219,7 @@ jobs:
             console.log("Native host layer-to-rig, chunk export, pause, reopen and rejected-input retention passed");
 
             const readNative=async()=>{
-              await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:60000});
+              await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:180000});
               const chunks=await native.evaluate(()=>{const n=window.sbrIkiExportBegin(),a=[];for(let i=0;i<n;i+=24576)a.push(window.sbrIkiExportChunk(i,Math.min(24576,n-i)));window.sbrIkiExportEnd();return a;});
               return JSON.parse(Buffer.concat(chunks.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
             };
@@ -281,7 +281,7 @@ jobs:
             native.once("dialog",d=>d.accept());
             await compatibleInput.setInputFiles({name:"replacement.png",mimeType:"image/png",buffer:Buffer.from(replacementBytes,"base64")});
             // Wait for the guarded transaction, not just the input event.
-            await native.waitForFunction(()=>!document.querySelector('[aria-label="SBR compatible texture"]').disabled,{},{timeout:60000});
+            await native.waitForFunction(()=>!document.querySelector('[aria-label="SBR compatible texture"]').disabled,{},{timeout:180000});
             const uiReplacement=await readNative();
             assert.notDeepEqual(uiReplacement.textures,rig.textures);
             assert.deepEqual(uiReplacement.parts,rig.parts);

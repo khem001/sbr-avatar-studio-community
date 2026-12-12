@@ -1,6 +1,6 @@
 export const LIMITS=Object.freeze({layers:32,side:4096,pixels:32_000_000,file:24*1024*1024,total:64*1024*1024,model:32*1024*1024,atlas:4096});
 // Input work is separate from the decoded GPU texture envelope.
-export function inputBudget(high=false){return Object.freeze(high?{side:4096,pixels:96_000_000}:{side:2048,pixels:32_000_000});}
+export function inputBudget(high=false){return Object.freeze(high?{side:4096,pixels:256_000_000}:{side:2048,pixels:32_000_000});}
 export function checkSelection(files){if(!files.length||files.length>LIMITS.layers)throw Error("Select 1–32 named PNG layers");let total=0;for(const f of files){if(!/\.png$/i.test(f.name)||f.size<=0||f.size>LIMITS.file)throw Error("Invalid PNG file: "+f.name);total+=f.size;}if(total>LIMITS.total)throw Error("Input size budget exceeded");}
 export function pngSize(bytes){const a=new Uint8Array(bytes);const sig=[137,80,78,71,13,10,26,10];if(a.length<33||sig.some((v,i)=>a[i]!==v)||new DataView(a.buffer,a.byteOffset,a.byteLength).getUint32(8)!==13||String.fromCharCode(...a.subarray(12,16))!=="IHDR")throw Error("Invalid PNG header");const d=new DataView(a.buffer,a.byteOffset,a.byteLength),w=d.getUint32(16),h=d.getUint32(20);if(!w||!h||w>LIMITS.side||h>LIMITS.side)throw Error("PNG dimensions exceed budget");return [w,h];}
 export function checkPixels(total,w,h,budget=inputBudget()){if(!Number.isSafeInteger(total)||!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||total<0||w<1||h<1||w>budget.side||h>budget.side||total+w*h>budget.pixels)throw Error("Decoded pixel budget exceeded");return total+w*h;}
