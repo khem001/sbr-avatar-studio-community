@@ -41,8 +41,11 @@ public final class PsdRigSourceTest {
   java.nio.ByteBuffer.wrap(largeCanvas).putInt(18,4097);
   try{PsdRigSource.readSemantic(new ByteArrayInputStream(largeCanvas),true);throw new AssertionError("oversize canvas accepted");}catch(IOException expected){}
   try{PsdRigSource.read(new ByteArrayInputStream(fixture(false,false,new String[]{"face","eyewhite-l","eyewhite-r","mouth"})));throw new AssertionError("legacy parser changed");}catch(IOException expected){}
-  ok(IkiPsdRoles.role("eyewhite-l").equals("eye_L")&&IkiPsdRoles.role("neck").equals("body")&&IkiPsdRoles.role("iris_R").equals("iris_R"));
-  try{IkiPsdRoles.role("eyewear");throw new AssertionError("unsupported layer accepted");}catch(IOException expected){}
+  ok(IkiPsdRoles.role("eyewhite-l").equals("eye_L")&&IkiPsdRoles.role("neck").equals("extra_body_neck")&&IkiPsdRoles.role("iris_R").equals("iris_R"));
+  ok(IkiPsdRoles.role("eyewear").equals("extra_head_eyewear"));
+  ok(IkiPsdRoles.role("topwear").equals("extra_body_topwear"));
+  ok(IkiPsdRoles.role("ears-l").equals("extra_ear_ears_L"));
+  try{IkiPsdRoles.role("unknown");throw new AssertionError("unsupported layer accepted");}catch(IOException expected){}
   for(int mode:new int[]{2,3}){
    String[] names={"face","eyewhite-l","eyewhite-r","mouth"};
    PsdRigSource.Document zip=PsdRigSource.readSemantic(new ByteArrayInputStream(fixture(mode,false,names)));
