@@ -6,6 +6,28 @@ import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 
+// Bounded independent-phase stress sweep, not a Cartesian product of every
+// authored keyform. Named hanging pieces can lag in opposite directions
+// while the head and body turn. Reuse the existing fold evaluator.
+export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
+  const byId=new Map(model.parameters.map(p=>[p.id,p]));
+  const head=[P.AngleX,P.AngleY,P.AngleZ],body=[P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ];
+  const hair=new Set<string>([P.HairSwayX,P.HairSwayZ,P.HairBackSway]);
+  const outputs=(model.physics??[]).map(r=>r.output.parameter).filter(id=>hair.has(id)||id.startsWith("SbrSway_"));
+  if(!outputs.length)return [];
+  const poses=new Map<string,Record<string,number>>();
+  for(const h of ["min","max"] as const)for(const b of ["min","max"] as const)
+    for(const sh of ["min","max"] as const)for(const sb of ["min","max"] as const){
+      const values:Record<string,number>={};
+      const add=(id:string,end:"min"|"max")=>{const p=byId.get(id);if(p&&p.min!==p.max)values[id]=p[end];};
+      for(const id of head)add(id,h);
+      for(const id of body)add(id,b);
+      for(const id of outputs)add(id,id.startsWith("SbrSway_extra_body_")?sb:sh);
+      poses.set(JSON.stringify(values),values);
+    }
+  return [...poses.values()];
+}
+
 // Use the upstream pose sweep (including angle combinations) and add all
 // authored one- and two-dimensional stops, including warp deformers.
 // Yield between small batches rather than reducing review quality.
@@ -35,6 +57,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
     for(const warp of w.warps??[])for(const frame of warp.keyforms)add({[warp.parameter]:frame.value});
     if(w.warp2d)for(const x of w.warp2d.valuesX)for(const y of w.warp2d.valuesY)add({[w.warp2d.parameter]:x,[w.warp2d.parameterY]:y});
   }
+  for(const values of secondaryMotionPoses(model))add(values);
   const poses=[...all.values()];
   const failures=new Map<string,string>();
   for(let i=0;i<poses.length;i+=8){
@@ -64,15 +87,32 @@ export function supplementalSwayFrames(part:IkiPart,root=0,strength=1){
     return value*extent*t*t;
   })}));
 }
+// A direct body-grid child may sway only when its complete generated
+// footprint stays inside the rest lattice. This prevents grid-edge clamping.
+// The subsequent multi-pose fold review checks the nonlinear landing.
+export function supplementalSwayHasRoom(model:IkiModel,part:IkiPart,frames:ReturnType<typeof supplementalSwayFrames>){
+  const parent=model.deformers?.find(d=>d.id===part.deformer);
+  if(!parent||parent.kind!=="warp")return true;
+  if(parent.id!=="bodyWarp"||!part.id.startsWith("extra_body_")||!part.mesh||part.bindings?.length||part.warp2d)return false;
+  const tr=part.transform;
+  if((tr.rotation??0)!==0||(tr.scaleX??1)!==1||(tr.scaleY??1)!==1)return false;
+  if(part.warps?.some(w=>w.parameter!=="SbrSway_"+part.id))return false;
+  const {points,cols,rows}=parent.grid;
+  const minX=points[0],maxX=points[cols*2],maxY=points[1],minY=points[rows*(cols+1)*2+1];
+  const vertices=part.mesh.vertices;
+  return frames.every(f=>vertices.every((v,i)=>{
+    const p=i%2===0?tr.x+(v+f.offsets[i])*part.width:tr.y+(v+f.offsets[i])*part.height;
+    return Number.isFinite(p)&&(i%2===0?p>=minX+.01&&p<=maxX-.01:p>=minY+.01&&p<=maxY-.01);
+  }));
+}
 function addSupplementalSway(model:IkiModel,part:IkiPart){
   const kind=/^extra_(head|ear|body)_(earring|earrings|earwear|ribbon|hair_ribbon|hair_tassel|tassel|scarf|necktie|tie)(?:_[LR])?$/.exec(part.id);
   if(!kind||!part.mesh)return;
-  // Direct nonlinear warp children need room and pose-specific proof before
-  // adding a new motion; keep those attached to the original body warp.
-  if(model.deformers?.some(d=>d.id===part.deformer&&d.kind==="warp"))return;
+  const frames=supplementalSwayFrames(part);
+  if(!supplementalSwayHasRoom(model,part,frames))return;
   if(model.parameters.length>=LIMITS.parameters)throw Error("Supplemental motion parameter budget");
   const parameter="SbrSway_"+part.id;
-  part.warps=[{parameter,keyforms:supplementalSwayFrames(part)}];
+  part.warps=[{parameter,keyforms:frames}];
   model.parameters.push({id:parameter,name:"Sway "+part.id,min:-1,max:1,default:0});
   const body=kind[1]==="body",driver=body?P.BodyAngleZ:P.AngleZ;
   if(!model.parameters.some(p=>p.id===driver))throw Error("Supplemental sway driver missing");

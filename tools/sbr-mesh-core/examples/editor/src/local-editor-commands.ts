@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {supplementalSwayFrames} from "./sbr-bounded-rig";
+import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
@@ -232,7 +232,7 @@ export function canRebuildSupplementalSway(model:IkiModel,part:IkiPart){
  const parameter="SbrSway_"+part.id,warp=part.warps?.find(w=>w.parameter===parameter);
  const p=model.parameters.find(p=>p.id===parameter);
  const spring=model.physics?.find(r=>r.id==="sbrSpring_"+part.id&&r.output.parameter===parameter);
- return !!(part.id.startsWith("extra_")&&part.mesh&&part.mesh.vertices.length<=8192&&p?.min===-1&&p.max===1&&p.default===0&&spring&&warp&&warp.keyforms.length===3&&warp.keyforms.every((f,i)=>f.value===i-1&&f.offsets.length===part.mesh!.vertices.length)&&!model.deformers?.some(d=>d.id===part.deformer&&d.kind==="warp"));
+ return !!(part.id.startsWith("extra_")&&part.mesh&&part.mesh.vertices.length<=8192&&p?.min===-1&&p.max===1&&p.default===0&&spring&&warp&&warp.keyforms.length===3&&warp.keyforms.every((f,i)=>f.value===i-1&&f.offsets.length===part.mesh!.vertices.length)&&supplementalSwayHasRoom(model,part,warp.keyforms));
 }
 export class RebuildSupplementalSway implements EditCommand{
  readonly label="Rebuild supplemental sway anchor";
@@ -243,6 +243,7 @@ export class RebuildSupplementalSway implements EditCommand{
   if(!canRebuildSupplementalSway(doc.getModel(),p))throw Error("No eligible generated sway channel");
   const warp=p.warps!.find(w=>w.parameter==="SbrSway_"+p.id)!;
   const frames=supplementalSwayFrames(p,this.root,this.strength);
+  if(!supplementalSwayHasRoom(doc.getModel(),p,frames))throw Error("Sway exceeds body warp room");
   this.before=structuredClone(warp.keyforms);
   warp.keyforms=frames;
  }
@@ -280,6 +281,7 @@ export class Reviewed implements EditCommand{
    const poses:{name:string;values:Record<string,number>}[]=[{name:"rest",values:{}}];
    for(const p of m.parameters)if(p.min!==p.max)poses.push({name:p.id+":min",values:{[p.id]:p.min}},{name:p.id+":max",values:{[p.id]:p.max}});
    for(const [i,values] of this.extra.entries())poses.push({name:"edited:"+i,values});
+   for(const [i,values] of secondaryMotionPoses(m).entries())poses.push({name:"secondary:"+i,values});
    if(poses.length>640)throw Error("Pose budget exceeded");
    const report=checkFolds(m,{poses,expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
    if(report.offenders.length)throw Error("Mesh quality gate: "+report.offenders.length);

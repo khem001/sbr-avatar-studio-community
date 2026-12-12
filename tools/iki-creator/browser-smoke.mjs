@@ -51,7 +51,8 @@ try{
    ["hair_front",128,42,65,23,"#4b3750"],
    ["extra_head_pin",180,45,8,8,"#9933dd"],
    ["extra_head_ribbon",180,65,6,17,"#7733cc"],
-   ["extra_ear_earring_R",60,127,4,13,"#ddbb33"]
+   ["extra_ear_earring_R",60,127,4,13,"#ddbb33"],
+   ["extra_body_scarf",128,202,10,21,"#5555cc"]
   ]){
    const c=document.createElement("canvas");c.width=c.height=256;
    const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
@@ -91,6 +92,18 @@ try{
   assert.ok(plus.offsets.some(v=>v>0));
  }
  assert.equal(model.parts.find(p=>p.id==="extra_head_pin").warps,undefined);
+ // A body-warp child retains its nonlinear attachment but has separate sway.
+ const scarf=model.parts.find(p=>p.id==="extra_body_scarf"),scarfParam="SbrSway_"+scarf.id;
+ assert.equal(scarf.deformer,"bodyWarp");
+ assert.equal(scarf.warps[0].parameter,scarfParam);
+ assert.equal(model.physics.find(r=>r.output.parameter===scarfParam).input.parameter,"ParamBodyAngleZ");
+ const bodyGrid=model.deformers.find(d=>d.id==="bodyWarp").grid;
+ for(const f of scarf.warps[0].keyforms)for(let i=0;i<scarf.mesh.vertices.length;i+=2){
+  const x=scarf.transform.x+(scarf.mesh.vertices[i]+f.offsets[i])*scarf.width;
+  const y=scarf.transform.y+(scarf.mesh.vertices[i+1]+f.offsets[i+1])*scarf.height;
+  assert.ok(x>bodyGrid.points[0]&&x<bodyGrid.points[bodyGrid.cols*2]);
+  assert.ok(y<bodyGrid.points[1]&&y>bodyGrid.points[bodyGrid.rows*(bodyGrid.cols+1)*2+1]);
+ }
  // Prove that a malformed prepared AI layer result cannot replace the
  // current document. Use the actual native import route, not a mock rig.
  const originalState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
