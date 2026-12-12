@@ -236,7 +236,7 @@ function gridStop(
   }
   if (X_STOPS[i] === 0 && Y_STOPS[j] === 0) {
     throw new PatchError(
-      `${name}.at ${P.AngleX}=0 ${P.AngleY}=0 is ${id}'s rest stop: ${REST_IS_ART}; patch a stop with ${P.AngleX} or ${P.AngleY} at ±30 instead`,
+      `${name}.at ${P.AngleX}=0 ${P.AngleY}=0 is ${id}'s rest stop: ${REST_IS_ART}; patch a nonzero ${P.AngleX} or ${P.AngleY} stop instead`,
     );
   }
   return keyforms[j * X_STOPS.length + i];

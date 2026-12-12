@@ -4,8 +4,9 @@
  * each feature leads it by its own amount (and the eyes foreshorten about
  * their own centres), the front hair rides it, the back hair follows it a
  * little, and the neck under the jaw does not move. A nod is the same,
- * vertically. Every field is linear in each parameter on each side of rest,
- * so the keyforms at 0 and ±30 carry it exactly, and a turn and a nod add.
+ * vertically. Most fields are piecewise linear; feature rotations can be
+ * nonlinear in X. The shared grid samples actual fields at intermediate
+ * turns; the runtime blends between the authored stops.
  */
 
 import type { Family } from "./roles";

@@ -72,6 +72,19 @@ try{
  const model=decode(await readExport());
  assert.deepEqual(await page.evaluate(()=>window.sbrIkiNativeImportStatus()),{state:"committed",source:sourceToken});
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
+ // New auto-rigs author half-turn poses in the original engine format.
+ const headGrids=model.deformers.filter(d=>d.warp2d?.parameter==="ParamAngleX"&&d.warp2d?.parameterY==="ParamAngleY");
+ assert.ok(headGrids.length>=3);
+ for(const d of headGrids){
+  const w=d.warp2d;
+  assert.deepEqual(w.valuesX,[-30,-15,0,15,30]);assert.deepEqual(w.valuesY,[-30,0,30]);
+  assert.equal(w.keyforms2d.length,15);
+  assert.ok(w.keyforms2d[7].offsets.every(v=>v===0),"Neutral pose must retain source art");
+  assert.ok(w.keyforms2d.every(k=>k.offsets.length===d.grid.points.length&&k.offsets.every(Number.isFinite)));
+ }
+ const faceTurn=model.parts.find(p=>p.id==="face").warps.find(w=>w.parameter==="ParamAngleX");
+ assert.deepEqual(faceTurn.keyforms.map(k=>k.value),[-30,-15,0,15,30]);
+ assert.ok(faceTurn.keyforms[2].offsets.every(v=>v===0));
  // Real generated output: two independent springs, neutral root, distinct
  // editable keyforms, original parent and no automatic motion for a pin.
  for(const id of ["extra_head_ribbon","extra_ear_earring_R"]){

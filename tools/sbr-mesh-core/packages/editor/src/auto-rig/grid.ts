@@ -8,10 +8,11 @@
 import type { Field } from "./fields";
 import { cellsFor, clamp, roundTo, type Box } from "./layout";
 
-/** AngleX and AngleY stops: every motion is linear in each on either side of
- *  rest, so the extremes and rest carry it exactly, and the bilinear blend
- *  between them adds a turn and a nod. */
-export const X_STOPS = [-30, 0, 30];
+/** Sample the actual turn field at the half-turns as well as rest and
+ * extremes. Most translations are linear; rotations (e.g. nose tip) are
+ * not. The extra X stops reduce interpolation error and permit independent
+ * authored corrections. Y stays at three stops; no change to the angle range. */
+export const X_STOPS = [-30, -15, 0, 15, 30];
 export const Y_STOPS = [-30, 0, 30];
 
 export interface Lattice {
