@@ -28,7 +28,7 @@ export function SbrLocalSource(){
    const current=useEditorStore.getState();
    if(current.doc!==before.doc||current.revision!==before.revision||current.importSeq!==before.importSeq||current.importing||current.capture)throw Error("Workspace changed; saved layer bundle is available, import it again.");
    setNote("Building and checking the rig…");
-   await current.importLayerSet(files,true);
+   await current.importLayerSet(files);
    const after=useEditorStore.getState();
    if(after.doc===before.doc||after.generatorError)throw Error(after.generatorError??"Rig was not committed");
    setNote("Rig created. Check the rendered model."+ (warnings.length?" "+warnings.join(" · "):""));

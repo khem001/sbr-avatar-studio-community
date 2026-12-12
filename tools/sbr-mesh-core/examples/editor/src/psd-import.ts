@@ -1,9 +1,11 @@
 // PSD layer pixels are stored at their layer bounds (top/left/right/bottom) per
 // the PSD spec — not at canvas origin. compositeLayerPixels places them onto a
-// full-document-sized canvas so buildLayerInputs' equal-canvas-size check passes
+// full-document-sized canvas so the shared equal-canvas-size check passes
 // and the layer's position is preserved in the output bitmap.
 
 import { readPsd } from "ag-psd";
+import { LIMITS, inputBudget } from "./sbr-limits.mjs";
+import { parseLayerRoles } from "@ikijs/editor";
 
 /**
  * Composites a single PSD layer's pixel data onto a blank full-document canvas.
@@ -127,26 +129,6 @@ export function parsePsdHeader(buffer: ArrayBuffer): {
 // Document validation
 // ---------------------------------------------------------------------------
 
-/**
- * 64 MP ≈ 8192×8192. Bounds transient RGBA memory during import. This is a
- * deliberate safety budget, not a format limit — ag-psd supports larger files.
- */
-export const MAX_PSD_MEGAPIXELS = 64;
-
-/**
- * 256 MP total transient-RGBA budget across all decoded layers.
- * Each selected layer allocates one full-canvas RGBA buffer (docW*docH*4),
- * so a 64 MP document with 4 layers would hit this limit. The cap prevents
- * multi-layer PSDs from exhausting browser memory before any bitmaps are
- * released. 256 MP at 4 bytes/pixel = ~1 GB peak RGBA allocation.
- *
- * Applied as a preflight before the full pixel decode: groups are rejected
- * first (fail-fast, no nested-layer memory spike), then top-level count is
- * used — accurate after group rejection — to check the budget before ag-psd
- * allocates any layer pixel data.
- */
-export const MAX_PSD_TOTAL_MEGAPIXELS = 256;
-
 // ColorMode enum names for human-readable error messages.
 const COLOR_MODE_NAMES: Record<number, string> = {
   0: "Bitmap",
@@ -193,11 +175,8 @@ export function validatePsdHeader(header: {
     );
   }
 
-  if (header.width * header.height > MAX_PSD_MEGAPIXELS * 1_000_000) {
-    throw new Error(
-      `psd import: document: ${header.width}x${header.height} exceeds the ${MAX_PSD_MEGAPIXELS} megapixel limit`,
-    );
-  }
+  const budget=inputBudget(false);
+  if (!header.width||!header.height||header.width>budget.side||header.height>budget.side)throw Error("psd import: document dimensions exceed the shared input budget");
 }
 
 // ---------------------------------------------------------------------------
@@ -374,30 +353,17 @@ export function totalDecodedPixels(
 }
 
 // ---------------------------------------------------------------------------
-// DOM wrapper — requires createImageBitmap (browser/worker only, not Node)
+// DOM wrapper — aligned PNG encoding (browser only)
 // ---------------------------------------------------------------------------
 
-/**
- * Decodes a PSD File into an array of {fileName, bitmap} entries, one per
- * importable raster layer. The return shape is the same as the PNG path so
- * the caller (buildLayerInputs) can treat both sources identically.
- *
- * Two try/catch layers:
- *   INNER (per-layer loop) — closes any bitmaps already accumulated in `out`
- *     before rethrowing, so a failure on layer N never leaks bitmaps 1..N-1.
- *   OUTER (whole body) — adds the "psd import: " prefix to any raw throw from
- *     readPsd / new ImageData / createImageBitmap / file.arrayBuffer() that
- *     didn't originate inside this file. Already-prefixed messages pass through
- *     unchanged (inner rethrows and header-guard errors both carry the prefix).
- *
- * No bitmap is ever returned to the caller on a partial failure; the caller
- * takes ownership of the array only if the function resolves successfully.
+/** Decode supported raster PSD into aligned PNG files for the one rig pipeline.
+ * ag-psd still owns decoded source rasters, bounded before full decode.
+ * Composite and encode only one full-canvas layer at a time.
  */
-export async function decodePsdLayers(
-  file: File,
-): Promise<{ fileName: string; bitmap: ImageBitmap }[]> {
+export async function decodePsdLayers(file:File):Promise<File[]> {
   try {
-    const buffer = await file.arrayBuffer();
+    if(file.size<26||file.size>LIMITS.file)throw Error("psd import: file exceeds size budget");
+    const buffer=await file.arrayBuffer();
 
     // Header guard runs BEFORE ag-psd decodes any layer pixels; this rejects
     // bad signature / PSB / non-RGB / non-8-bit / oversize cheaply upfront.
@@ -435,10 +401,16 @@ export async function decodePsdLayers(
       meta.height,
       conservativeLayerCount,
     );
-    if (preflightPixels > MAX_PSD_TOTAL_MEGAPIXELS * 1_000_000) {
-      throw new Error(
-        `psd import: document: ${meta.width}x${meta.height} with ${conservativeLayerCount} layers (${preflightPixels / 1_000_000} MP total) exceeds the ${MAX_PSD_TOTAL_MEGAPIXELS} megapixel total budget`,
-      );
+    const budget=inputBudget(false);
+    if(meta.width!==header.width||meta.height!==header.height||conservativeLayerCount<1||conservativeLayerCount>LIMITS.layers||preflightPixels>budget.pixels)
+      throw Error("psd import: layer count or pixel budget exceeded");
+    const pngName=(name:string)=>/\.png$/i.test(name)?name:name+".png";
+    parseLayerRoles((meta.children??[]).map(layer=>pngName(layer.name??"")));
+    let rasterPixels=0;
+    for(const layer of meta.children??[]){
+      const w=(layer.right??0)-(layer.left??0),h=(layer.bottom??0)-(layer.top??0);
+      if(!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||w<1||h<1||w>budget.side||h>budget.side||(rasterPixels+=w*h)>budget.pixels)
+        throw Error("psd import: raster bounds exceed shared budget");
     }
 
     const psd = readPsd(buffer, {
@@ -453,67 +425,25 @@ export async function decodePsdLayers(
       throw new Error("psd import: no importable raster layers found");
     }
 
-    const out: { fileName: string; bitmap: ImageBitmap }[] = [];
-
-    try {
-      for (const { name, layer } of selected) {
-        const { data, width, height } = layer.imageData!;
-        const left = layer.left ?? 0;
-        const top = layer.top ?? 0;
-
-        // Narrow to 8-bit pixel arrays. The header guard already rejected
-        // non-8-bit documents, but ag-psd's type for imageData.data is a
-        // 4-member union; this explicit check keeps Uint16Array/Float32Array
-        // out of the compositor and acts as the narrowing TypeScript needs.
-        if (
-          !(data instanceof Uint8ClampedArray) &&
-          !(data instanceof Uint8Array)
-        ) {
-          throw new Error(
-            `psd import: layer "${name}": unsupported pixel data type`,
-          );
-        }
-
-        const full = compositeLayerPixels(
-          data,
-          width,
-          height,
-          left,
-          top,
-          psd.width,
-          psd.height,
-        );
-        // compositeLayerPixels always allocates with new Uint8ClampedArray(), so
-        // its buffer is always a plain ArrayBuffer. Cast away SharedArrayBuffer
-        // from the union so the ImageData constructor overload resolves. The
-        // re-wrap (not just the cast) is required because compositeLayerPixels
-        // returns Uint8ClampedArray<ArrayBufferLike>, while ImageData's array
-        // overload needs Uint8ClampedArray<ArrayBuffer> — do NOT simplify this to
-        // `new ImageData(full, …)` or the typecheck breaks.
-        const imageData = new ImageData(
-          new Uint8ClampedArray(
-            full.buffer as ArrayBuffer,
-            full.byteOffset,
-            full.length,
-          ),
-          psd.width,
-          psd.height,
-        );
-        const bitmap = await createImageBitmap(imageData, {
-          premultiplyAlpha: "none",
-          imageOrientation: "none",
-        });
-        out.push({ fileName: name, bitmap });
-      }
-    } catch (e) {
-      // Inner catch: close all bitmaps accumulated so far before rethrowing.
-      // The outer catch will handle prefix-preservation.
-      for (const r of out) {
-        r.bitmap.close();
-      }
-      throw e;
+    if(psd.width!==header.width||psd.height!==header.height||selected.length!==conservativeLayerCount)
+      throw Error("psd import: decoded structure changed");
+    const out:File[]=[];
+    let encoded=0;
+    for(const {name,layer} of selected){
+      const {data,width,height}=layer.imageData!;
+      if(!(data instanceof Uint8ClampedArray||data instanceof Uint8Array)||width<1||height<1||width>budget.side||height>budget.side||data.length!==width*height*4)
+        throw Error("psd import: invalid 8-bit raster "+name);
+      const full=compositeLayerPixels(data,width,height,layer.left??0,layer.top??0,psd.width,psd.height);
+      const canvas=document.createElement("canvas");canvas.width=psd.width;canvas.height=psd.height;
+      try{
+        const ctx=canvas.getContext("2d");
+        if(!ctx)throw Error("psd import: canvas unavailable");
+        ctx.putImageData(new ImageData(new Uint8ClampedArray(full.buffer as ArrayBuffer,full.byteOffset,full.length),psd.width,psd.height),0,0);
+        const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("PSD PNG encoding failed")),"image/png"));
+        if(blob.size<1||blob.size>LIMITS.file||(encoded+=blob.size)>LIMITS.total)throw Error("psd import: encoded layers exceed budget");
+        out.push(new File([blob],pngName(name),{type:"image/png"}));
+      }finally{canvas.width=canvas.height=0;}
     }
-
     return out;
   } catch (e) {
     // Outer catch: add "psd import: " prefix to raw third-party throws.

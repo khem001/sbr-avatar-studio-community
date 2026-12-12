@@ -227,6 +227,7 @@ export function Inspector() {
         </p>
         <input
           ref={layerSetInputRef}
+          aria-label="SBR aligned layer set"
           type="file"
           multiple
           accept={androidHost?"image/png":"image/png,.psd"}

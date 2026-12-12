@@ -135,6 +135,19 @@ jobs:
               }
               return {format:"sbrlayers/1",layers};
             });
+            // The desktop PNG picker must now produce the same bounded atlas and rig.
+            await page.setViewportSize({width:1280,height:800});
+            await page.getByLabel("SBR aligned layer set",{exact:true}).setInputFiles(bundle.layers.map(l=>({name:l.name,mimeType:"image/png",buffer:Buffer.from(l.png,"base64")})));
+            await page.getByRole("button",{name:"Import layer set",exact:true}).waitFor();
+            let desktopRig;
+            for(let attempt=0;attempt<30;attempt++){
+              desktopRig=await exportModel();
+              if(desktopRig.generator?.tool==="SBR Iki Editor")break;
+              await page.waitForTimeout(200);
+            }
+            assert.equal(desktopRig.generator?.tool,"SBR Iki Editor");
+            assert.equal(desktopRig.textures.length,1);
+            assert.ok(desktopRig.parts.some(p=>p.id==="face"));
             let payload=bundle;
             await native.route("**/local-layers",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(payload)}));
             assert.equal(await native.evaluate(()=>window.sbrIkiImportNativePsd()),true);
@@ -154,6 +167,8 @@ jobs:
             assert.ok(rig.textures.length>0 && rig.textures.every(t=>t.source.startsWith("data:image/png;base64,")));
             assert.equal(rig.textures.length,1,"Shared source atlas must remain single page");
             assert.equal(rig.generator.tool,"SBR Iki Editor","Native path must use bounded shared pipeline");
+            assert.deepEqual(desktopRig.parts,rig.parts,"Desktop and Android must use the same generated rig");
+            assert.deepEqual(desktopRig.deformers,rig.deformers);
             assert.ok(rig.parts.every(p=>!p.texture||p.texture.index===0));
             const local=await native.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
             assert.ok(local.ok&&local.ready);

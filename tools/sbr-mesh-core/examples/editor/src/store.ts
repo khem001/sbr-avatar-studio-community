@@ -5,7 +5,6 @@ import {
   DeleteDeformer,
   DeletePart,
   SetPartBindings,
-  EDITOR_VERSION,
   SetDeformerBindings,
   SetPartMesh,
   captureBindingEndpoint,
@@ -13,12 +12,8 @@ import {
   createDefaultPart,
   createDefaultWarpDeformer,
   createGridMesh,
-  generateIkiFromLayerSet,
   packAtlas,
-  parseLayerRoles,
-  partIdsOfRole,
   uvRectFor,
-  type AtlasPlacement,
   type AtlasSource,
   type AtlasAssignment,
   type EditCommand,
@@ -33,22 +28,12 @@ import type {
   IkiDeformerBinding,
 } from "@ikijs/format";
 import { create } from "zustand";
-import { preflightNativePng } from "./sbr-import-policy";
-import { validateSbrModel } from "./sbr-model-import";
 import { createBoundedDocument } from "./sbr-bounded-rig";
 
 import {
-  decodeImageFile,
   renderAtlas,
   type DecodedSource,
 } from "./atlas-image";
-import {
-  buildLayerInputs,
-  cropBitmap,
-  MAX_PNG_LAYERS,
-  MAX_PNG_LAYER_DIM,
-  MAX_PNG_TOTAL_MEGAPIXELS,
-} from "./auto-rig-image";
 import { decodePsdLayers } from "./psd-import";
 import { sampleModel } from "./sample-model";
 
@@ -224,7 +209,7 @@ interface EditorState {
    * A generation guard (importSeq) ensures a stale import never overwrites a
    * newer one when multiple imports are initiated before the first completes.
    */
-  importLayerSet: (files: File[], bounded?: boolean) => Promise<void>;
+  importLayerSet: (files: File[]) => Promise<void>;
 
   /** Abandon any active capture session, restoring the ephemeral base. */
   abandonCapture: () => void;
@@ -653,283 +638,31 @@ export const useEditorStore = create<EditorState>((set, get) => {
       }
     },
 
-    importLayerSet: async (files, bounded = false) => {
-      if (bounded || new URLSearchParams(location.search).get("host")==="android") {
-        if(get().importing) return;
-        clearCapture();
-        const before=get(), seq=before.importSeq+1;
-        set({importSeq:seq,importing:true,generatorError:null});
-        try {
-          const doc=await createBoundedDocument(files,()=>{});
-          const current=get();
-          if(current.importSeq!==seq || current.doc!==before.doc || current.revision!==before.revision || current.capture)
-            throw Error("Document changed during import");
-          const old=current.partTextures;
-          set({doc,partTextures:{},params:{},selectedPartId:null,selectedDeformerId:null,gridEditMode:false,capture:null,
-            atlasError:null,generatorError:null,editError:null,exportError:null,revision:current.revision+1});
-          for(const t of Object.values(old)) t.bitmap.close();
-        } catch(error) {
-          if(get().importSeq===seq) set({generatorError:String(error)});
-        } finally {
-          if(get().importSeq===seq) set({importing:false});
-        }
-        return;
-      }
-      // Fail-fast: boundary checks before any decode.
-      if (files.length === 0) {
-        set({
-          generatorError: "auto-rig: select at least one PNG layer",
-          atlasError: null,
-          editError: null,
-        });
-        return;
-      }
-      // Detect PSD by EXTENSION — file.type is unreliable for .psd. A single
-      // .psd routes through decodePsdLayers; any PNG count (0 .psd) takes the
-      // existing PNG path. Anything else (mixed, or >1 .psd) is rejected.
-      const psdFiles = files.filter((f) =>
-        f.name.toLowerCase().endsWith(".psd"),
-      );
-      const isPsd = psdFiles.length === files.length && files.length === 1;
-      if (!isPsd && psdFiles.length > 0) {
-        set({
-          generatorError:
-            "psd import: select exactly one .psd file or one or more PNG files (mixed input is not supported)",
-          atlasError: null,
-          editError: null,
-        });
-        return;
-      }
-      // PNG type check applies ONLY to the PNG path so a .psd never hits it.
-      if (!isPsd) {
-        for (const file of files) {
-          if (file.type !== "image/png") {
-            set({
-              generatorError: `auto-rig: "${file.name}" is not a PNG`,
-              atlasError: null,
-              editError: null,
-            });
-            return;
-          }
-        }
-      }
-
-      // Claim a new sequence number and mark the import as in-flight so the UI
-      // can disable the import button while work is pending.
-      const seq = get().importSeq + 1;
-      set({ importSeq: seq, importing: true });
-
-      // Abandon any in-flight capture before swapping the whole document — a
-      // capture session pointing at an OLD-document part/deformer would corrupt
-      // later capture cleanup.
-      if (get().capture !== null) clearCapture();
-
-      // Bitmap ownership: decoded source bitmaps are ALWAYS closed in finally
-      // (they are NEVER transferred to partTextures). Crop bitmaps are closed
-      // only on failure (committed === false); on success they transfer to the
-      // side-table. committed is set to true immediately after the atomic set,
-      // BEFORE old-bitmap cleanup, so finally never double-closes live crops.
-      const decodedBitmaps: ImageBitmap[] = [];
-      const cropBitmaps: ImageBitmap[] = [];
-      let committed = false;
-
+    // Every source uses the same bounded rig transaction. PSD is an input
+    // decoder only; it cannot bypass the shared atlas and pose validation.
+    importLayerSet: async (files) => {
+      if(get().importing) return;
+      clearCapture();
+      const before=get(), seq=before.importSeq+1;
+      set({importSeq:seq,importing:true,generatorError:null});
       try {
-        if (new URLSearchParams(location.search).get("host")==="android") await preflightNativePng(files);
-        // Decode into a flat ARRAY (not a Map) so duplicate top-level names
-        // survive to parseLayerRoles, which fail-fasts on collisions. Building
-        // a name→bitmap Map here would silently collapse duplicates.
-        const decodedList: { fileName: string; bitmap: ImageBitmap }[] = [];
-        if (isPsd) {
-          // decodePsdLayers returns a fully-owned array (it freed partials on
-          // throw); every returned bitmap enters decodedBitmaps so the shared
-          // finally owns it, exactly like the PNG decodes.
-          const decoded = await decodePsdLayers(psdFiles[0]);
-          for (const d of decoded) decodedBitmaps.push(d.bitmap);
-          decodedList.push(...decoded);
-        } else {
-          if (files.length > MAX_PNG_LAYERS) {
-            throw new Error(
-              `auto-rig: ${files.length} layers selected, over the ${MAX_PNG_LAYERS}-layer limit`,
-            );
-          }
-          // Role-check the FILENAMES before decoding anything: an unknown,
-          // duplicate, or missing role should cost zero memory. buildLayerInputs
-          // re-runs the same pure check on the decoded set; this is purely the
-          // fail-fast gate in front of it.
-          parseLayerRoles(files.map((f) => f.name));
-
-          let totalPixels = 0;
-          for (const file of files) {
-            const decoded = await decodeImageFile(file, {
-              premultiplyAlpha: "none",
-              imageOrientation: "none",
-            });
-            // Push BEFORE validating so the shared `finally` owns (and frees)
-            // this bitmap even when the checks below reject it.
-            decodedBitmaps.push(decoded.bitmap);
-
-            const { width, height } = decoded.bitmap;
-            if (width > MAX_PNG_LAYER_DIM || height > MAX_PNG_LAYER_DIM) {
-              throw new Error(
-                `auto-rig: "${file.name}" is ${width}x${height}, over the ${MAX_PNG_LAYER_DIM}px per-side limit`,
-              );
-            }
-            totalPixels += width * height;
-            if (totalPixels > MAX_PNG_TOTAL_MEGAPIXELS * 1_000_000) {
-              throw new Error(
-                `auto-rig: selection exceeds the ${MAX_PNG_TOTAL_MEGAPIXELS} MP decode budget`,
-              );
-            }
-
-            decodedList.push({ fileName: file.name, bitmap: decoded.bitmap });
-          }
-        }
-
-        // Measure the layers as auto_rig_from_layers does — reads pixels only,
-        // creates NO ImageBitmaps. parseLayerRoles throws on duplicate names
-        // BEFORE we build the Map.
-        const { layers, turnOptions } = buildLayerInputs(decodedList);
-
-        // Now that duplicates have been rejected, the name→bitmap Map is
-        // collision-free for the crop loop's decodedByName.get lookups.
-        const decodedByName = new Map(
-          decodedList.map((d) => [d.fileName, d.bitmap]),
-        );
-
-        // Crop each layer; push to cropBitmaps BEFORE the next await so a
-        // throw on a later layer leaves prior crops in finally's reach.
-        const crops: DecodedSource[] = [];
-        for (const layer of layers) {
-          // Unreachable: layers were derived from decodedByName entries; TS requires the guard.
-          const src = decodedByName.get(layer.fileName);
-          if (src === undefined) {
-            throw new Error(
-              `auto-rig: no decoded bitmap for "${layer.fileName}"`,
-            );
-          }
-          // One crop per part the layer becomes: the side table owns one
-          // bitmap per part (see partTextures), so parts never share one.
-          for (const partId of partIdsOfRole(layer.role)) {
-            const cropped = await cropBitmap(src, layer.bbox);
-            cropBitmaps.push(cropped);
-            crops.push({
-              id: partId,
-              name: layer.fileName,
-              bitmap: cropped,
-              width: layer.cropW,
-              height: layer.cropH,
-            });
-          }
-        }
-
-        // Generate model and create a fresh document. The app passes no turn
-        // targets of its own, so the measured turnOptions go in as they are.
-        const model = generateIkiFromLayerSet(
-          layers,
-          { width: layers[0].canvasW, height: layers[0].canvasH },
-          turnOptions,
-        );
-        // Kept through every later edit and export: which rigger built it.
-        model.generator = {
-          tool: "@ikijs/editor-app",
-          rigger: `@ikijs/editor@${EDITOR_VERSION}`,
-        };
-        const doc = new EditorDocument(model);
-
-        // Pack + render atlas from crops.
-        const layout = packAtlas(crops.map(toAtlasSource));
-        const dataUri = renderAtlas(crops, layout);
-
-        // Build UV assignments — guard Array.find (strict TS: returns
-        // AtlasPlacement | undefined).
-        const partTextureAssignments: AtlasAssignment[] = [];
-        for (const crop of crops) {
-          const placement: AtlasPlacement | undefined = layout.placements.find(
-            (p) => p.id === crop.id,
-          );
-          if (placement === undefined) {
-            throw new Error(`auto-rig: no atlas placement for "${crop.id}"`);
-          }
-          partTextureAssignments.push({
-            partId: crop.id,
-            uv: uvRectFor(placement, {
-              width: layout.pageWidth,
-              height: layout.pageHeight,
-            }),
-          });
-        }
-
-        // Apply to the fresh LOCAL doc — not the live store doc; import isn't committed yet.
-        doc.applyAtlas({
-          textures: [{ source: dataUri }],
-          partTextureAssignments,
-        });
-
-        // Build new side-table keyed by generated part id (subset invariant).
-        const nextPartTextures: Record<string, DecodedSource> = {};
-        for (const crop of crops) {
-          nextPartTextures[crop.id] = crop;
-        }
-
-        // Close any capture session started during the async work — awaits above
-        // create a window where UI actions could start a new session; re-running
-        // clearCapture() here ensures the ephemeral base is restored before swap.
-        if (get().capture !== null) clearCapture();
-
-        // Generation guard: if a newer import started while we were awaiting,
-        // this result is stale — abandon without committing. The finally block
-        // still frees all bitmaps (committed stays false).
-        if (get().importSeq !== seq) return;
-
-        if (new URLSearchParams(location.search).get("host")==="android") validateSbrModel(doc.serialize(),true);
-        // Atomic commit: snapshot old side-table bitmaps before overwriting.
-        const oldPartTextures = get().partTextures;
-        set((s) => ({
-          doc,
-          partTextures: nextPartTextures,
-          generatorError: null,
-          atlasError: null,
-          editError: null,
-          selectedPartId: null,
-          selectedDeformerId: null,
-          capture: null,
-          params: Object.fromEntries(
-            model.parameters.map((p) => [p.id, p.default]),
-          ),
-          revision: s.revision + 1,
-        }));
-
-        // Mark success immediately after the swap — BEFORE closing old bitmaps.
-        // If bitmap.close() ever threw, committed must already be true so that
-        // finally does not double-close the crop bitmaps now live in partTextures.
-        committed = true;
-
-        // Close old side-table bitmaps now that the new ones are committed.
-        for (const t of Object.values(oldPartTextures)) {
-          t.bitmap.close();
-        }
-      } catch (e) {
-        // Only surface the error if this import is still the current one; a
-        // superseded import should not overwrite a newer result or its error.
-        if (get().importSeq === seq) {
-          set({
-            generatorError: e instanceof Error ? e.message : String(e),
-          });
-        }
-        // committed stays false → finally closes decoded (i) + crops (ii).
+        const psd=files.filter(f=>f.name.toLowerCase().endsWith(".psd"));
+        if(psd.length&&(files.length!==1||psd.length!==1))throw Error("Select exactly one PSD or named PNG layers");
+        if(psd.length&&(import.meta.env.MODE==="sbr-android"||new URLSearchParams(location.search).get("host")==="android"))
+          throw Error("Use the Android PSD toolbar");
+        const pngs=psd.length?await decodePsdLayers(psd[0]):files;
+        const doc=await createBoundedDocument(pngs,()=>{});
+        const current=get();
+        if(current.importSeq!==seq||current.doc!==before.doc||current.revision!==before.revision||current.capture)
+          throw Error("Document changed during import");
+        const old=current.partTextures;
+        set({doc,partTextures:{},params:{},selectedPartId:null,selectedDeformerId:null,gridEditMode:false,capture:null,
+          atlasError:null,generatorError:null,editError:null,exportError:null,revision:current.revision+1});
+        for(const t of Object.values(old))t.bitmap.close();
+      } catch(error) {
+        if(get().importSeq===seq)set({generatorError:String(error)});
       } finally {
-        // (i) ALWAYS close source decode bitmaps — never transferred anywhere.
-        for (const b of decodedBitmaps) b.close();
-        // (ii) Close crop bitmaps ONLY on failure — on success they transferred
-        // to partTextures and must NOT be closed here.
-        if (!committed) {
-          for (const b of cropBitmaps) b.close();
-        }
-        // Clear the in-flight flag only if this import is still the current one.
-        // A superseded import must not clear the flag set by the newer import.
-        if (get().importSeq === seq) {
-          set({ importing: false });
-        }
+        if(get().importSeq===seq)set({importing:false});
       }
     },
 
