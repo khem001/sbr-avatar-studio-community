@@ -61,7 +61,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     if(q.session!==session||q.revision!==s.revision)throw Error("Stale editor session/revision");
     if(!available()||s.importing||s.capture)throw Error("Editor busy");
     const offset=int(q.offset,0,1000000);
-    const section=one(q.section,["parameters","deformers","chains",keytargets","part","dependencies","mesh.vertices","mesh.uvs","mesh.indices","keyform.part","keyform.grid"]);
+    const section=one(q.section,["parameters","deformers","chains","keytargets","part","dependencies","mesh.vertices","mesh.uvs","mesh.indices","keyform.part","keyform.grid"]);
     const page=(values:readonly unknown[],size=16)=>({total:values.length,items:values.slice(offset,offset+size),next:offset+size<values.length?offset+size:null});
     let data:unknown;
     if(section==="parameters")data=page(m.parameters);
