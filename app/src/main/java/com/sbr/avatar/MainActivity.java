@@ -65,7 +65,7 @@ public class MainActivity extends Activity {
     private void add(LinearLayout l,View v,int gap){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(gap);l.addView(v,p);}
     private void space(LinearLayout l,int h){l.addView(new View(this),new LinearLayout.LayoutParams(1,dp(h)));}
     private LinearLayout card(LinearLayout host){LinearLayout l=column();l.setPadding(dp(16),dp(16),dp(16),dp(16));l.setBackground(shape(WHITE,16,LINE));add(host,l,16);return l;}
-    private void heading(LinearLayout l,String title,String sub){add(l,text(title,23,INK,true),4);add(l,text(sub,14,MUTED,false),16);}
+    private void heading(LinearLayout l,String title,String sub){add(l,text(title,23,INK,true),4);if(!sub.isEmpty())add(l,text(sub,14,MUTED,false),16);else space(l,12);}
     private Button button(String label,boolean primary,Runnable action){
         Button b=new Button(this);b.setText(label);StudioStyle.button(b,primary);b.setOnClickListener(v->action.run());return b;
     }
@@ -153,7 +153,7 @@ public class MainActivity extends Activity {
     }
     private String selectedModel(){String id=prefs.getString("model",ModelLibrary.MESH);return ModelLibrary.ids(this).contains(id)?id:ModelLibrary.DEFAULT;}
     private void home(){
-        heading(content,"พื้นที่ทำงาน","สร้างตัวละคร · เปิด Studio · บันทึกวิดีโอ");
+        heading(content,"พื้นที่ทำงาน","");
         LinearLayout left=content,right=content;
         if(StudioLayout.split(workspaceWidth())){
             LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);left=column();right=column();
@@ -176,11 +176,10 @@ public class MainActivity extends Activity {
         homeConnection=text("",14,MUTED,false);add(connection,homeConnection,12);
         if(HubBootstrap.enabled())action(connection,"Connect Hub",false,this::openHub);
         action(connection,"จัดการเสียง AI",false,this::openVoiceStudio);
-        add(connection,text("การตั้งค่าและข้อมูลสำรองอยู่ในหน้า ตั้งค่า",12,MUTED,false),0);
     }
     private void studio(){
         studioWithOverlay=AvatarService.running;previewReleased=false;
-        heading(content,"Studio","เปิดตัวละคร กล้อง และเสียง AI");
+        heading(content,"Studio","");
 
         LinearLayout stage=content,controls=content;
         if(fixedStudio){LinearLayout split=row();split.setGravity(Gravity.TOP);content.addView(split,new LinearLayout.LayoutParams(-1,0,1));stage=column();controls=column();LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-1,1.7f);left.rightMargin=dp(16);split.addView(stage,left);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(controls,new ScrollView.LayoutParams(-1,-2));split.addView(scroll,new LinearLayout.LayoutParams(0,-1,1));}
@@ -240,7 +239,7 @@ public class MainActivity extends Activity {
         LinearLayout voiceOptions=advanced(panel,"ปรับเสียงและประสิทธิภาพ");
         slider(voiceOptions,"Pitch สำหรับครั้งถัดไป","streamVoicePitch",-12,12,0,-12," semitones");
         selector(voiceOptions,"โปรไฟล์ AI สำหรับครั้งถัดไป","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · 3 threads","เร็ว · 4 threads"},1,false);
-        add(panel,text("เสียง AI ต่อเนื่องผ่านหูฟังสาย/USB",13,MUTED,false),8);
+        add(panel,text("ต้องใช้หูฟังสาย/USB",13,MUTED,false),8);
         startBoth=button("เริ่มตัวละคร + เสียง AI",true,()->startGamingVoice(true));add(panel,startBoth,8);
         voiceStop=button("หยุดเฉพาะเสียง AI",false,this::stopGamingVoice);add(panel,voiceStop,8);
         LinearLayout standalone=advanced(panel,"เสียงอย่างเดียว / จัดการเสียง");
@@ -313,7 +312,7 @@ public class MainActivity extends Activity {
     private void refreshPreview(){
         if(previewHost==null)return;disposePreview();previewHost.removeAllViews();if(previewTools!=null&&previewTools!=previewHost)previewTools.removeAllViews();previewStatus=null;test=null;expressionButtons.clear();
         studioWithOverlay=AvatarService.running;previewReleased=false;LinearLayout scene=previewHost;
-        if(studioWithOverlay){add(scene,text("กำลังใช้ตัวละครลอย · หยุด Preview เพื่อประหยัด RAM และ GPU",15,INK,true),8);add(scene,text("หยุดตัวละครลอยเพื่อจัดเฟรมด้วยนิ้วอีกครั้ง",13,MUTED,false),8);}else{
+        if(studioWithOverlay){add(scene,text("กำลังใช้ตัวละครลอย",15,INK,true),8);add(scene,text("หยุดตัวละครเพื่อจัดเฟรม",13,MUTED,false),8);}else{
         previewStatus=text("กำลังโหลดโมเดล…",13,MUTED,false);add(scene,previewStatus,6);
         previewStarted=android.os.SystemClock.uptimeMillis();preview=RendererHost.create(this);preview.setBackgroundColor(0xffeae7f0);preview.setContentDescription("ตัวอย่างตัวละคร");preview.setWebViewClient(new RendererResourceGuard.Client(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,android.webkit.WebResourceRequest request){return true;}
@@ -401,7 +400,7 @@ public class MainActivity extends Activity {
     }
     private void openVoiceStudio(){if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนจัดการโมเดลเสียง");return;}startActivityForResult(new Intent(this,VoiceStudioActivity.class),65);}
     private void creator(){
-        heading(content,"Creator","เลือกเครื่องมือตามชนิดโมเดลที่ต้องการสร้างหรือแก้ไข");
+        heading(content,"Creator","");
         LinearLayout work=content,live=content;
         if(StudioLayout.split(workspaceWidth())){
             LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);work=column();live=column();
@@ -410,17 +409,17 @@ public class MainActivity extends Activity {
         if(BuildConfig.IKI_CREATOR_ENABLED){
             LinearLayout automatic=card(work);
             add(automatic,text("Iki Creator",20,INK,true),6);
-            add(automatic,text("นำเข้า PSD / PNG Layers · Auto Rig · แก้ Keyform และ Physics",14,MUTED,false),12);
+            add(automatic,text("PSD / PNG Layers · Auto Rig",14,MUTED,false),12);
             action(automatic,"เปิด Iki Creator",true,this::openIkiCreator);
             add(automatic,text("แยกภาพเดียวด้วย AI ผ่านบริการภายนอกใน Creator โดยสมัครใจ",12,MUTED,false),0);
         }
         LinearLayout image=card(work);
         add(image,text("Image Editor",18,INK,true),6);
-        add(image,text("แยกภาพและเตรียมเลเยอร์โปร่งใส · Polygon / Mask / Brush",14,MUTED,false),12);
+        add(image,text("Polygon / Mask / Brush",14,MUTED,false),12);
         action(image,"เปิด Image Editor",true,this::openImageCutout);
         LinearLayout model=card(work);
         add(model,text("SBR Mesh Editor",18,INK,true),6);
-        add(model,text("สร้างและแก้ Layers, Mesh, Rig, Physics และทดสอบการเคลื่อนไหว",14,MUTED,false),12);
+        add(model,text("Layers · Mesh · Rig · Physics",14,MUTED,false),12);
         String selected=selectedModel();
         if(ModelLibrary.mesh(selected)&&ModelLibrary.custom(selected)){
             add(model,text("โมเดลที่เลือก: "+ModelLibrary.label(selected),13,MUTED,false),8);
@@ -432,13 +431,12 @@ public class MainActivity extends Activity {
         action(textureTools,"เปิด Texture V2 Editor",false,this::openLargeCreator);
         LinearLayout monitor=card(live);
         add(monitor,text("ประวัติงานและ Connect",18,INK,true),6);
-        add(monitor,text("ดูคำสั่ง ผลงานที่บันทึกจริง และสถานะยืนยันจาก Hub",14,MUTED,false),8);
+        add(monitor,text("งานล่าสุดและประวัติ",14,MUTED,false),8);
         add(monitor,text(HubQueueService.running?"Connect กำลังทำงาน":"Connect ยังไม่ได้เปิด",13,MUTED,false),12);
         if(HubBootstrap.enabled()){studioTask=text("",13,MUTED,false);add(monitor,studioTask,8);action(monitor,"เปิด Live Monitor",false,()->openHub(true));}
         action(monitor,"Replay / ส่งออก Time-lapse",false,this::openReplay);
         LinearLayout more=advanced(live,"ข้อมูลไฟล์และเครื่องมือเพิ่มเติม");
         add(more,text("PSD: Raster RGB 8-bit / RAW-RLE / Normal · ZIP: PNG โปร่งใสบนผืนภาพเดียวกัน · ไม่ดาวน์โหลด AI เพิ่ม",12,MUTED,false),8);
-        add(more,text("นำเข้าโมเดลเป็นสำเนาใหม่ผ่านการตรวจสอบและยืนยันสิทธิ์เดิม",12,MUTED,false),0);
     }
     private void openLibraryProject(String id,boolean rig){
         if(!ProjectSelection.valid(id)){toast("รหัสโปรเจกต์ไม่ถูกต้อง");return;}
@@ -496,7 +494,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(ModelLibrary.label(model)).setView(scroll).setNeutralButton("คืนค่า",(d,b)->{SharedPreferences.Editor e=prefs.edit();for(boolean o:new boolean[]{false,true})for(String f:new String[]{"frame","zoom","x","y","dpr","fps","arms"})e.remove(ModelDisplay.key(model,o)+f);e.apply();showTab(0);}).setPositiveButton("ใช้ค่า / เปิด Studio",(d,b)->{showTab(0);if(AvatarService.running)toast("กดเริ่มใหม่เพื่อใช้ค่ากับหน้าต่างลอย");}).show();
     }
     private void streamPage(){
-        heading(content,"Stream Studio","บันทึกภาพหน้าจอและตัวละคร · ตั้งค่าเสียงได้ในหน้านี้");
+        heading(content,"Recording","");
         LinearLayout session=card(content);add(session,text("การบันทึก",18,INK,true),8);
         streamInfo=text(AvatarService.streamStatus,14,INK,true);add(session,streamInfo,10);
         streamToggle=button("เริ่มบันทึก",true,()->{if(AvatarService.streamActive)sendControl("STOP");else requestStream();});add(session,streamToggle,10);
@@ -506,7 +504,7 @@ public class MainActivity extends Activity {
         LinearLayout scene=card(content);add(scene,text("Game Capture + Avatar",17,INK,true),10);
         add(scene,text("โมเดล: "+ModelLibrary.label(selectedModel()),15,INK,false),8);
         action(scene,"เลือกตัวละคร",false,()->showTab(1));
-        add(scene,text("Output: H.264 · 30 FPS เป้าหมาย · MP4 · บันทึกต่อเนื่องตามพื้นที่และทรัพยากร",14,MUTED,false),12);
+        add(scene,text("MP4 · H.264 · เป้าหมาย 30 FPS",14,MUTED,false),12);
         LinearLayout video=advanced(scene,"คุณภาพและการจัดฉาก");
         selector(video,"สัดส่วนภาพ","streamAspect",new String[]{"อัตโนมัติตามจอ (แนะนำ)","16:9 · รักษาสัดส่วนภาพเกม"},0,false);
         selector(video,"คุณภาพ Output","streamQuality",new String[]{"720p · 4.5 Mbps · ประหยัด","960p · 6.5 Mbps · สมดุล","1080p · 10 Mbps · คมชัด"},0,false);
@@ -526,12 +524,10 @@ public class MainActivity extends Activity {
         int choice=0;for(int n=0;n<packs.length;n++)if(packs[n].getName().equals(prefs.getString("streamVoicePack","")))choice=n+1;voiceSelect.setSelection(choice);
         voiceSelect.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int index,long id){prefs.edit().putString("streamVoicePack",index>0&&index<=packs.length?packs[index-1].getName():"").apply();}});add(sound,voiceSelect,8);
         selector(sound,"การประมวลผล AI","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · สูงสุด 3 threads","เร็ว · สูงสุด 4 threads"},1,false);
-        add(sound,text("บันทึกต่อเนื่องจนหยุดเอง · ระบบกันพื้นที่สำหรับรวมเสียงและปิด MP4 · เสียง AI แปลงหลังหยุดบันทึก",13,MUTED,false),8);
-        add(sound,text("คลิปยาวขึ้นใช้เวลาแปลงเสียงและพื้นที่เพิ่ม · ยังไม่ใช่การแปลงเสียงสด",13,MUTED,false),8);
         slider(sound,"Pitch เสียง AI","streamVoicePitch",-12,12,0,-12," semitones");
         action(sound,"จัดการและทดสอบโมเดลเสียง",false,this::openVoiceStudio);
         slider(sound,"ระดับเสียงไมค์ (เมื่อเปิดไมค์)","streamMicGain",0,200,100,0,"%");toggle(sound,"ลดเสียงรบกวน (หากเครื่องรองรับ)","streamNoise",true);
-        add(sound,text("เสียง AI จะแปลงหลังหยุดบันทึกเท่านั้น · หากแปลงล้มเหลวจะเก็บวิดีโอไม่มีเสียง ไม่ใช้เสียงจริงแทน · ไม่บันทึกเสียงภายในเกม",13,MUTED,false),8);
+        add(sound,text("แปลง AI หลังหยุดบันทึก · หากไม่สำเร็จ เก็บวิดีโอไม่มีเสียง · ไม่บันทึกเสียงเกม",13,MUTED,false),8);
         LinearLayout notes=advanced(scene,"ข้อมูลและข้อจำกัด");
         add(notes,text("Android จะถามสิทธิ์จับภาพทุกครั้ง เลือกเกมที่ต้องการเมื่อระบบรองรับ รุ่นนี้บันทึกเฉพาะในเครื่อง ยังไม่ส่งภาพเข้า Discord และไม่ใช่ไมโครโฟนเสมือน",13,MUTED,false),8);
         add(notes,text("การจัดเฟรมจะจำกัดความกว้างเพื่อป้องกันหมวกถูกตัด · PNGTuber ใช้เฟรมเต็มเพื่อรักษาขอบ · สีที่ตรงกับ Chroma Key อาจถูกตัดร่วมด้วย · หมุนจอหรือจับแอปที่สัดส่วนต่างกันอาจมีขอบดำ",13,MUTED,false),0);
@@ -556,26 +552,25 @@ public class MainActivity extends Activity {
         startActivityForResult(i,EXPORT_STREAM);
     }
     private void settings(){
-        heading(content,"ตั้งค่า","บันทึกอัตโนมัติ · เริ่มตัวละครใหม่เมื่อเปลี่ยนค่า Tracking");
+        heading(content,"ตั้งค่า","บันทึกอัตโนมัติ · เริ่มใหม่เพื่อใช้ค่า Tracking");
         LinearLayout sections=content;
         if(StudioLayout.split(workspaceWidth())){LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);sections=column();LinearLayout quick=column();LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1);left.rightMargin=dp(16);split.addView(quick,left);split.addView(sections,new LinearLayout.LayoutParams(0,-2,1));quick.setTag("settingsQuick");}
         LinearLayout quick=sections;
         if(sections!=content){LinearLayout split=(LinearLayout)sections.getParent();quick=(LinearLayout)split.getChildAt(0);}
         LinearLayout preset=card(quick);add(preset,text("ใช้งานทั่วไป",18,INK,true),8);
         action(preset,"โปรไฟล์: "+PerformanceBudget.NAMES[Math.max(0,Math.min(PerformanceBudget.NAMES.length-1,prefs.getInt("performanceProfile",2)))],false,()->new AlertDialog.Builder(this).setTitle("เลือกโปรไฟล์ประสิทธิภาพ").setSingleChoiceItems(PerformanceBudget.NAMES,Math.max(0,Math.min(PerformanceBudget.NAMES.length-1,prefs.getInt("performanceProfile",2))),(d,n)->{d.dismiss();applyPreset(n);}).setNegativeButton("ยกเลิก",null).show());
-        add(preset,text("เลือกตามงานที่ใช้ · โปรไฟล์เปลี่ยนเพดาน Tracking / Render และค่า Physics กับแขนมือ",13,MUTED,false),12);
+        add(preset,text("เปลี่ยน Tracking / Render / Physics / แขนและมือ",12,MUTED,false),8);
         LinearLayout track=preset;
         toggle(track,"การเคลื่อนไหวเส้นผม","physics",true);
         toggle(track,"ค้างท่าเมื่อไม่พบใบหน้า",TrackingContinuity.KEY,true);
-        add(track,text("ค้างท่าจนกว่าจะกลับเข้ากล้อง",13,MUTED,false),0);
         LinearLayout categories=card(sections);add(categories,text("ตั้งค่าเพิ่มเติม",18,INK,true),10);
         if(HubBootstrap.enabled())action(categories,"Connect Hub · อุปกรณ์และสิทธิ์",false,this::openHub);
         action(categories,"คลังเสียง AI",false,this::openVoiceStudio);
         LinearLayout trackingAdvanced=advanced(categories,"การจับใบหน้าและประสิทธิภาพ");
         toggle(trackingAdvanced,"ปรับ FPS / Tracking อัตโนมัติ",PerformanceBudget.ADAPTIVE_KEY,false);
-        add(trackingAdvanced,text("ปิดเป็นค่าเริ่มต้น · เปิดเมื่อยอมให้ลด FPS หรือความถี่ Tracking ตามภาระและความร้อน · เริ่มเซสชันใหม่เพื่อใช้ค่า",13,MUTED,false),8);
+        add(trackingAdvanced,text("ลด FPS / Tracking เมื่อเครื่องทำงานหนัก · เริ่มใหม่เพื่อใช้ค่า",13,MUTED,false),8);
         toggle(trackingAdvanced,"ลดความละเอียด Mesh อัตโนมัติ (Adaptive Mesh)","adaptiveMeshV3",false);
-        add(trackingAdvanced,text("แยกจาก FPS / Tracking · ลด Grid เมื่อเครื่องร้อนหรือใช้เสียง AI เฉพาะ Overlay · ไม่แตะ Keyform, Mask, Physics · เริ่มเซสชันใหม่เพื่อใช้ค่า",13,MUTED,false),8);
+        add(trackingAdvanced,text("ลด Grid เฉพาะ Overlay เมื่อเครื่องทำงานหนัก · เริ่มใหม่เพื่อใช้ค่า",13,MUTED,false),8);
         toggle(trackingAdvanced,"จับไหล่และแขน","body",false);toggle(trackingAdvanced,"จับมือ / กำมือ","hands",false);
         slider(trackingAdvanced,"ความไวปาก","lipSensitivity",50,400,200,50,"%");
         add(trackingAdvanced,text("ใช้ค่าร่วมกันทั้งสองโหมด · ปรับเทียบโดยปิดปากตามธรรมชาติ · เริ่มเซสชันใหม่หลังเปลี่ยนค่า",13,MUTED,false),8);
@@ -583,7 +578,7 @@ public class MainActivity extends Activity {
         slider(trackingAdvanced,"ความไวของการกลอกตา","eye",50,150,100,50,"%");
         selector(trackingAdvanced,"โหมดประมวลผล","trackingQualityRC9",new String[]{"10 FPS","15 FPS","22 FPS","30 FPS","45 FPS (ทดลอง)","60 FPS (ทดลอง)"},3,false);
         action(trackingAdvanced,"ปรับ FPS ภาพและเฟรมรายโมเดล",false,this::customizeModel);
-        add(trackingAdvanced,text("ขณะเล่นเกมแนะนำปิดไหล่และมือก่อน · FPS เป็นเพดานการวิเคราะห์ ไม่ใช่เฟรมจริงที่รับประกัน",13,MUTED,false),0);
+        add(trackingAdvanced,text("FPS เป็นเพดาน ไม่ใช่ความเร็วที่รับประกัน",13,MUTED,false),0);
         LinearLayout overlay=advanced(categories,"หน้าต่างลอย");
         slider(overlay,"ขนาดตัวละคร","size",20,40,30,20,"%");
         selector(overlay,"ตำแหน่งเริ่มต้น","corner",new String[]{"ล่างขวา","ล่างซ้าย","บนขวา","บนซ้าย"},0,true);
@@ -594,7 +589,6 @@ public class MainActivity extends Activity {
         action(overlay,"จัดกลางหน้าจอ",false,()->sendControl("CENTER_POSITION"));
         action(overlay,"คืนตำแหน่งเริ่มต้น",false,()->{SharedPreferences.Editor e=prefs.edit().remove("posX").remove("posY");for(String k:prefs.getAll().keySet())if(k.startsWith("overlay93:"+selectedModel()+":"))e.remove(k);e.apply();if(AvatarService.running)sendControl("RESET_POSITION");else toast("คืนตำแหน่งเริ่มต้นแล้ว");});
         LinearLayout other=advanced(categories,"สิทธิ์และการดูแลแอป");
-        add(other,text("จัดการสิทธิ์ การสำรอง และตรวจสอบแอป",14,MUTED,false),10);
         action(other,"การตั้งค่าแอป Android",false,()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
         LinearLayout backupSection=advanced(categories,"ข้อมูลและไฟล์สำรอง");
         action(backupSection,"พื้นที่จัดเก็บ / สำรอง / กู้คืน",false,()->{if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดงานและเซสชันก่อนสำรอง");return;}startActivity(new Intent(this,WorkspaceBackupActivity.class));});

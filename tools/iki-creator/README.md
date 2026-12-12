@@ -91,3 +91,6 @@ Add a lightweight native Home without a model renderer. Six main destinations (H
 
 ## Connect Hub UI alignment
 Native Connect keeps its secure-window flag, existing pairing, persistent permission grants, FCM/event-driven queue, manual receipt recovery, and Live Creator monitor. Only presentation changes: a single top Back control, clear connection overview, primary Live Monitor action, two-column landscape grouping for pairing/status versus permissions/advanced, compact stacked portrait layout, and matching Studio palette. Technical version and capability move to advanced; destructive unpair remains explicit. No transport, device identity, service credentials, or polling changes. Physical device layout and delivery tests remain required.
+
+## Concise UI copy
+Remove redundant introductory labels and repeated status explanations from Home, Studio, Creator, Recording, Settings and Connect. Preserve live status, actionable error text, actual capability/format constraints, permission consent dialogs, destructive confirmations, private audio and external GPU disclosures. Keep advanced technical controls and connection recovery instructions; no runtime or protocol changes. Shorten visible labels, not implementation behavior. No APK built.

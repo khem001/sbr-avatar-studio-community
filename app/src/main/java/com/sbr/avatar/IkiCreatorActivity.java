@@ -25,7 +25,7 @@ public final class IkiCreatorActivity extends Activity {
   LinearLayout tools=new LinearLayout(this);root.addView(tools);
   button(tools,"กลับ",this::finish);save=button(tools,"บันทึก",this::confirmSave);psdButton=button(tools,"นำเข้า PSD",this::pickPsd);
   LinearLayout aiTools=new LinearLayout(this);root.addView(aiTools);button(aiTools,"สร้าง Layer ด้วย AI ภายนอก",this::openSeparationGuide);
-  status=new TextView(this);status.setText("Iki · นำเข้า PSD / Layer และสร้าง Rig ในเครื่อง · AI แยกภาพใช้บริการภายนอกโดยสมัครใจ");root.addView(status);
+  status=new TextView(this);status.setText("พร้อมนำเข้า");root.addView(status);
   web=RendererHost.create(this);web.getSettings().setAllowContentAccess(true);web.getSettings().setBlockNetworkLoads(false);
   if(getIntent().getBooleanExtra("local_iki_handoff",false)){File handoff=new File(getCacheDir(),"iki-aligned-handoff.json");if(handoff.isFile()&&handoff.length()<=IkiPsdImport.MAX_BUNDLE)stagedBundle=handoff;}
   web.setWebViewClient(new WebViewClient(){
