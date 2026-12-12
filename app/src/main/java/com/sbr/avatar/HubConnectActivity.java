@@ -121,7 +121,7 @@ public final class HubConnectActivity extends Activity {
   android.view.ViewGroup parent=(android.view.ViewGroup)previewHost.getParent();if(parent!=null)parent.removeView(previewHost);root.removeAllViews();
   root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(show?StudioLayout.DARK_BG:StudioLayout.BG);
   if(!show){monitorPanel=null;LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(280),dp(355));size.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,size);root.addView(settingsScroll,new LinearLayout.LayoutParams(-1,0,1));refresh();return;}
-  monitorShell=new LiveCreatorShell(this,previewHost,()->showMonitor(false),()->{stopService(new Intent(this,HubQueueService.class));show("ปิด Connect แล้ว");},()->{if(HubQueueService.running||!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();return;}startActivity(new Intent(this,ReplayActivity.class));});
+  monitorShell=new LiveCreatorShell(this,previewHost,()->showMonitor(false),()->{HubQueueService.stop(this);show("ปิด Connect แล้ว");},()->{if(HubQueueService.running||!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();return;}startActivity(new Intent(this,ReplayActivity.class));});
   revisionWorkspace=monitorShell.revision;if(selectedProject!=null){revisionWorkspace.selectProject(selectedProject);monitorShell.selectedProject();}monitorPanel=monitorShell.panel;root.addView(monitorShell,new LinearLayout.LayoutParams(-1,0,1));refresh();
  }
  @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);layoutConnect(c);if(monitorShell!=null)monitorShell.layout(c);}
@@ -129,11 +129,11 @@ public final class HubConnectActivity extends Activity {
  private static void changed(TextView view,String value){if(!value.contentEquals(view.getText()))view.setText(value);}
  private static void visible(android.view.View view,boolean value){int next=value?android.view.View.VISIBLE:android.view.View.GONE;if(view.getVisibility()!=next)view.setVisibility(next);}
  private void toggleSession(){
-  if(HubQueueService.running){stopService(new Intent(this,HubQueueService.class));show("กำลังหยุด Connect");return;}
+  if(HubQueueService.running){HubQueueService.stop(this);show("กำลังหยุด Connect");return;}
   if(!credentials.exists()){makeRequest();return;}
   if(!credentials.readGranted()){toggleGrant();return;}
   if(!idle())return;
-  try{startForegroundService(new Intent(this,HubQueueService.class).setAction("START"));show("กำลังเปิด Connect");}catch(Exception e){show("เริ่ม Connect ไม่สำเร็จ");}
+  try{show(HubQueueService.start(this)?"กำลังเปิด Connect":"เริ่ม Connect ไม่สำเร็จ");}catch(Exception e){show("เริ่ม Connect ไม่สำเร็จ");}
  }
  private void refresh(){if(closed||status==null)return;
   boolean paired=credentials.exists(),allowed=credentials.readGranted(),creator=credentials.creatorGranted(),running=HubQueueService.running;
@@ -186,7 +186,7 @@ public final class HubConnectActivity extends Activity {
   new AlertDialog.Builder(this).setTitle("ให้สิทธิ์สร้างและแก้ไขโมเดล").setMessage("ให้ ChatGPT ผ่าน Hub ที่จับคู่ไว้รับและส่งภาพ PNG สร้างและแก้ Rig Draft ในเครื่อง ส่งภาพเลเยอร์และข้อมูล Mesh ออกตามคำสั่ง และย้อนรุ่นที่ยังเก็บไว้ได้ ไม่แก้ทับโมเดลที่เล่นอยู่ ไม่มีการลบโปรเจกต์ ยกเลิกได้หลังปิด Connect").setNegativeButton("ยกเลิก",null).setPositiveButton("อนุญาต",(x,y)->{try{credentials.grantCreator(true);show("อนุญาต Creator แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}}).show();
  }
  private void toggleGrant(){
-  if(credentials.readGranted()){try{credentials.grantRead(false);HubReconnectNotice.clear(this);HubQueueService.clearMonitor();stopService(new Intent(this,HubQueueService.class));show("ยกเลิกสิทธิ์อ่านแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
+  if(credentials.readGranted()){try{credentials.grantRead(false);HubReconnectNotice.clear(this);HubQueueService.clearMonitor();HubQueueService.stop(this);show("ยกเลิกสิทธิ์อ่านแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
   new AlertDialog.Builder(this).setTitle("อนุญาต Connect อ่านข้อมูลในเครื่อง").setMessage("อนุญาตครั้งเดียวสำหรับรายชื่อโปรเจกต์ รุ่น รายชื่อโมเดล และสรุป Mesh ส่งผ่าน Hub ที่จับคู่ไว้โดยอัตโนมัติเมื่อเปิด Connect สามารถยกเลิกได้ ไม่รวมภาพ เสียง หรือแก้ไขไฟล์").setNegativeButton("ยกเลิก",null).setPositiveButton("อนุญาต",(x,y)->{try{credentials.grantRead(true);show("บันทึกสิทธิ์แล้ว · เปิด Connect ได้");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}}).show();
  }
  private void setBusy(boolean b,String s){busy=b;show(s);}
@@ -233,7 +233,7 @@ public final class HubConnectActivity extends Activity {
   }catch(Exception e){message=publicError(e,"Health ไม่ผ่าน · ตรวจอินเทอร์เน็ต สิทธิ์และการยืนยันบน Hub");}
    final String msg=message;runOnUiThread(()->{if(!closed)setBusy(false,msg);});});
  }
- private void forgetDialog(){new AlertDialog.Builder(this).setTitle("ลืมการจับคู่ในเครื่อง?").setMessage("ล้างไฟล์รับส่งชั่วคราว ไม่ลบโมเดลหรือ Draft ไม่ revoke อุปกรณ์บนเว็บโดยอัตโนมัติ กรุณา revoke installation เดิมจาก Device Manager ด้วย").setNegativeButton("ยกเลิก",null).setPositiveButton("ลืม",(d,w)->{pending=null;stopService(new Intent(this,HubQueueService.class));try{credentials.forget();HubReconnectNotice.clear(this);HubQueueService.clearMonitor();setBusy(true,"กำลังล้างไฟล์รับส่งชั่วคราว");worker.execute(()->{String msg;try{HubAssetInbox.clearAll(new File(getFilesDir(),"connect-assets-v1"));msg="ล้างการจับคู่และไฟล์รับส่งแล้ว";}catch(Exception e){msg="ล้างการจับคู่แล้ว แต่ไฟล์ชั่วคราวล้างไม่ครบ";}final String result=msg;runOnUiThread(()->{if(!closed)setBusy(false,result);});});}catch(Exception e){show("ล้างข้อมูลไม่สำเร็จ");}}).show();}
+ private void forgetDialog(){new AlertDialog.Builder(this).setTitle("ลืมการจับคู่ในเครื่อง?").setMessage("ล้างไฟล์รับส่งชั่วคราว ไม่ลบโมเดลหรือ Draft ไม่ revoke อุปกรณ์บนเว็บโดยอัตโนมัติ กรุณา revoke installation เดิมจาก Device Manager ด้วย").setNegativeButton("ยกเลิก",null).setPositiveButton("ลืม",(d,w)->{pending=null;HubQueueService.stop(this);try{credentials.forget();HubReconnectNotice.clear(this);HubQueueService.clearMonitor();setBusy(true,"กำลังล้างไฟล์รับส่งชั่วคราว");worker.execute(()->{String msg;try{HubAssetInbox.clearAll(new File(getFilesDir(),"connect-assets-v1"));msg="ล้างการจับคู่และไฟล์รับส่งแล้ว";}catch(Exception e){msg="ล้างการจับคู่แล้ว แต่ไฟล์ชั่วคราวล้างไม่ครบ";}final String result=msg;runOnUiThread(()->{if(!closed)setBusy(false,result);});});}catch(Exception e){show("ล้างข้อมูลไม่สำเร็จ");}}).show();}
  @Override public void onBackPressed(){if(busy)return;if(monitorMode){showMonitor(false);return;}super.onBackPressed();}
  @Override protected void onDestroy(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.close();closed=true;pending=null;ui.removeCallbacks(tick);worker.shutdown();super.onDestroy();}
 }

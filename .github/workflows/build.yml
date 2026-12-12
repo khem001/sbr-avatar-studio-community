@@ -167,6 +167,8 @@ jobs:
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/WorkspaceBackup.java app/src/main/java/com/sbr/avatar/LibraryStorage.java app/src/main/java/com/sbr/avatar/LibraryQuery.java app/src/main/java/com/sbr/avatar/WorkspaceRestoreJournal.java tests/WorkspaceBackupTest.java tests/WorkspaceRestoreJournalTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.WorkspaceBackupTest
           java -cp /tmp/sbr-tests com.sbr.avatar.WorkspaceRestoreJournalTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubEventWake.java tests/HubEventWakeTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.HubEventWakeTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StudioLayout.java tests/StudioLayoutTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.StudioLayoutTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LibraryQuery.java tests/LibraryQueryTest.java

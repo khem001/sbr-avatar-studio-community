@@ -1,0 +1,13 @@
+package com.sbr.avatar;
+public final class HubEventWakeTest {
+ static void ok(boolean b){if(!b)throw new AssertionError();}
+ public static void main(String[] args){
+  for(String k:new String[]{HubEventWake.START,HubEventWake.PUSH,HubEventWake.MANUAL,HubEventWake.RECOVER,HubEventWake.REFRESH}){
+   ok(HubEventWake.allowed("session","session",k));ok(!HubEventWake.allowed("other","session",k));ok(!HubEventWake.allowed("","",k));ok(!HubEventWake.allowed(null,"session",k));
+  }
+  ok(!HubEventWake.allowed("session","session","draft.publish"));ok(!HubEventWake.allowed("session","session",null));
+  ok(HubEventWake.manual(HubEventWake.RECOVER)==2&&HubEventWake.manual(HubEventWake.PUSH)==0);
+  ok(!HubEventWake.refresh(HubEventWake.PUSH)&&HubEventWake.refresh(HubEventWake.REFRESH));
+  System.out.println("Event wake generation, revoke, kind allowlist and explicit recovery passed");
+ }
+}

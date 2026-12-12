@@ -1,27 +1,93 @@
 package com.sbr.avatar;
-import android.app.*;
+import android.app.job.*;
 import android.content.*;
-import android.content.pm.ServiceInfo;
 import android.os.*;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
 import java.io.*;
 import java.util.concurrent.*;
 import org.json.JSONObject;
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.android.gms.tasks.Tasks;
 
-/** Explicit user-started scoped foreground data-sync session. No auto restart. */
-public final class HubQueueService extends Service {
+/** Owner-enabled event session. No resident Android service or idle network poll.
+ * A serial JobScheduler worker is the sole executor. Keep the existing local-editor
+ * exclusion flag until both authorization and any cancelled worker are gone.
+ */
+public final class HubQueueService extends ContextWrapper {
  static volatile boolean running=false;
  private static volatile HubQueueService active;
+ private static Context application;
+ private static int jobs;
+ private static final int JOB_ID=7391;
+ private static final ExecutorService SERIAL=Executors.newSingleThreadExecutor();
  static volatile HubWakePolicy.Delivery delivery=HubWakePolicy.Delivery.OFF;
  static volatile boolean receivedFcm=false;
- static void signal(){HubQueueService service=active;if(service!=null){service.manualWake.compareAndSet(0,1);service.refreshHealth.set(true);service.wake();}}
- static void signalReceiptRecovery(){HubQueueService service=active;if(service!=null){service.manualWake.set(2);service.refreshHealth.set(true);service.wake();}}
- static void refreshConnection(){HubQueueService service=active;if(service!=null){service.refreshHealth.set(true);service.wake();}}
- static boolean pushSignal(){HubQueueService service=active;if(service!=null&&running&&!service.stopped){receivedFcm=true;service.wake();return true;}return false;}
+ private final String generation;
+ private volatile boolean stopped;
+ private volatile java.util.function.BooleanSupplier jobAllowed=()->false;
+ private HubQueueService(Context c,String generation){super(c.getApplicationContext());this.generation=generation;credentials=new HubCredentials(this);replay=new HubReplayCache(new File(getNoBackupFilesDir(),"hub-mutation-receipts-v1"));visibleJournal=journal;}
+ private static void state(){running=active!=null||jobs>0;}
+ static synchronized void initialize(Context context){
+  application=context.getApplicationContext();
+  if(!HubBootstrap.enabled()||active!=null)return;
+  String token=new HubCredentials(application).connectSession();
+  if(!token.isEmpty()){active=new HubQueueService(application,token);delivery=HubWakePolicy.Delivery.CHECKING;status="Connect พร้อม · รอเหตุการณ์";state();}
+ }
+ static synchronized boolean start(Context context)throws IOException{
+  initialize(context);if(running||!HubBootstrap.enabled())return false;
+  HubCredentials credentials=new HubCredentials(application);String token=credentials.enableConnect();
+  active=new HubQueueService(application,token);clearRevision();delivery=HubWakePolicy.Delivery.CHECKING;receivedFcm=false;status="Connect · รอ Android เริ่มงาน";state();
+  if(enqueue(HubEventWake.START))return true;
+  stop(application);return false;
+ }
+ static synchronized void stop(Context context){
+  Context c=context.getApplicationContext();HubQueueService old=active;
+  if(old!=null)old.stopped=true;
+  // Deny all work in this process immediately, even if disk revocation fails.
+  active=null;state();delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;clearRevision();status="Connect ปิดอยู่";
+  try{new HubCredentials(c).disableConnect();}finally{
+   HubReconnectNotice.clear(c);
+   JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null)js.cancel(JOB_ID);
+  }
+ }
+ private static synchronized boolean enqueue(String kind){
+  HubQueueService s=active;if(s==null||s.stopped||!HubEventWake.allowed(s.credentials.connectSession(),s.generation,kind))return false;
+  try{
+   JobScheduler js=application.getSystemService(JobScheduler.class);
+   JobInfo info=new JobInfo.Builder(JOB_ID,new ComponentName(application,HubQueueJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setBackoffCriteria(10000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build();
+   Intent hint=new Intent().putExtra("generation",s.generation).putExtra("kind",kind);
+   if(js!=null&&js.enqueue(info,new JobWorkItem(hint))==JobScheduler.RESULT_SUCCESS)return true;
+  }catch(RuntimeException ignored){}
+  status="Connect · Android ยังไม่รับงาน · กดรับคำสั่งใหม่";delivery=HubWakePolicy.Delivery.ERROR;return false;
+ }
+ static void signal(){enqueue(HubEventWake.MANUAL);}
+ static void signalReceiptRecovery(){enqueue(HubEventWake.RECOVER);}
+ static void refreshConnection(){enqueue(HubEventWake.REFRESH);}
+ static boolean pushSignal(){boolean accepted=enqueue(HubEventWake.PUSH);if(accepted)receivedFcm=true;return accepted;}
+ static synchronized boolean enabled(){HubQueueService s=active;return s!=null&&!s.stopped&&s.generation.equals(s.credentials.connectSession());}
+ static synchronized boolean execute(HubQueueJob.Task task){
+  HubQueueService s=active;if(s==null||!enabled())return false;
+  jobs++;state();
+  SERIAL.execute(()->{try{task.run(s);}finally{synchronized(HubQueueService.class){jobs--;state();}}});
+  return true;
+ }
+ void drain(Intent hint,java.util.function.BooleanSupplier allowed)throws InterruptedException{
+  if(hint==null||!HubEventWake.allowed(generation,hint.getStringExtra("generation"),hint.getStringExtra("kind")))return;
+  String kind=hint.getStringExtra("kind");jobAllowed=allowed;
+  try{
+   if(!permitted())return;
+   if(HubEventWake.refresh(kind))refreshHealth.set(true);
+   manualWake.set(HubEventWake.manual(kind));
+   long delay;
+   do{
+    if(!permitted())return;
+    try{delay=cycle();}finally{HubDiagnosticTrace.clear();journal.interrupt(System.currentTimeMillis());}
+    if(delay>=0&&permitted())Thread.sleep(delay*1000L);
+   }while(delay>=0&&permitted());
+  }finally{
+   jobAllowed=()->false;
+   if(stopped){remoteDiagnostics.clear();previewCache.clear();if(!credentials.readGranted())journal.clear();}
+  }
+ }
  private final java.util.concurrent.atomic.AtomicBoolean refreshHealth=new java.util.concurrent.atomic.AtomicBoolean(false);
  private final java.util.concurrent.atomic.AtomicInteger manualWake=new java.util.concurrent.atomic.AtomicInteger(0);
  private JSONObject directHealth;
@@ -45,35 +111,6 @@ public final class HubQueueService extends Service {
   if(ref!=null&&permitted()&&credentials.creatorGranted()&&active==this){if(!visibleReview.matches(ref.project,ref.revision))visibleReview=LiveCreatorReview.empty();visibleRevision=ref;}
  }
  static volatile String status="Connect ปิดอยู่";
- private static final int NOTIFICATION=31;
- private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
- private final Handler main=new Handler(Looper.getMainLooper());
- private final HubWakePolicy.NetworkRecovery networkRecovery=new HubWakePolicy.NetworkRecovery();
- private ConnectivityManager connectivity;
- private ConnectivityManager.NetworkCallback networkCallback;
- private void observeNetwork(){
-  try{
-   connectivity=getSystemService(ConnectivityManager.class);if(connectivity==null)return;
-   networkCallback=new ConnectivityManager.NetworkCallback(){
-    @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities capabilities){
-     boolean ready=capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-     if(networkRecovery.changed(network,ready)&&active==HubQueueService.this&&running&&!stopped){
-      diag(DiagnosticLog.Event.HUB_NETWORK_RECOVERED,DiagnosticLog.Outcome.OK);
-      refreshHealth.set(true);wake();
-     }
-    }
-    @Override public void onLost(Network network){networkRecovery.lost(network);}
-   };
-   connectivity.registerDefaultNetworkCallback(networkCallback);
-  }catch(RuntimeException e){networkCallback=null;diag(DiagnosticLog.Event.HUB_NETWORK_MONITOR_ERROR,DiagnosticLog.Outcome.ERROR);}
- }
- private void stopObservingNetwork(){
-  ConnectivityManager.NetworkCallback callback=networkCallback;networkCallback=null;
-  if(connectivity!=null&&callback!=null)try{connectivity.unregisterNetworkCallback(callback);}catch(RuntimeException ignored){}
-  connectivity=null;
- }
- private volatile boolean stopped=false;
- private boolean timedOut=false;
  private HubCredentials credentials;
  private final HubPreviewContract.Cache previewCache=new HubPreviewContract.Cache();
  private HubReplayCache replay;
@@ -81,45 +118,10 @@ public final class HubQueueService extends Service {
  private String registeredScope="";
  private String installation="",registeredToken="";
  private int failures=0;
- private ScheduledFuture<?> scheduled;
- private boolean inFlight=false,wakePending=false;
- private long scheduleEpoch=0;
- @Override public IBinder onBind(Intent intent){return null;}
- private Notification notification(){
-  NotificationManager nm=getSystemService(NotificationManager.class);
-  nm.createNotificationChannel(new NotificationChannel("avatar-connect","SBR Connect",NotificationManager.IMPORTANCE_LOW));
-  PendingIntent stop=PendingIntent.getService(this,31,new Intent(this,HubQueueService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
-  PendingIntent open=PendingIntent.getActivity(this,32,new Intent(this,HubConnectActivity.class),PendingIntent.FLAG_IMMUTABLE);
-  return new Notification.Builder(this,"avatar-connect").setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("SBR Connect").setContentText(status).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุด Connect",stop).build()).build();
- }
- @Override public int onStartCommand(Intent intent,int flags,int id){
-  if(intent==null||"STOP".equals(intent.getAction())){new HubCredentials(this).setTimedOut(false);HubReconnectNotice.clear(this);end("Connect ปิดอยู่");return START_NOT_STICKY;}
-  if(!HubBootstrap.enabled()){end("Connect ยังไม่ได้ตั้งค่า");return START_NOT_STICKY;}
-  if(running||stopped)return START_NOT_STICKY;
-  credentials=new HubCredentials(this);replay=new HubReplayCache(new File(getNoBackupFilesDir(),"hub-mutation-receipts-v1"));status="กำลังตรวจสิทธิ์และ Hub";delivery=HubWakePolicy.Delivery.CHECKING;receivedFcm=false;
-  try{startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}catch(Exception e){end("เริ่ม Connect ไม่สำเร็จ");return START_NOT_STICKY;}
-  if(!credentials.readGranted()){end("ยังไม่ได้อนุญาตสิทธิ์อ่าน");return START_NOT_STICKY;}
-  credentials.setTimedOut(false);HubReconnectNotice.clear(this);visibleJournal=journal;clearRevision();running=true;active=this;diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.START);observeNetwork();wake();return START_NOT_STICKY;
- }
  private void diag(DiagnosticLog.Event event,DiagnosticLog.Outcome outcome){DiagnosticLog.get(this).event(event,outcome);}
- private boolean permitted(){return !stopped&&credentials!=null&&credentials.readGranted();}
+ private boolean permitted(){return !stopped&&active==this&&jobAllowed.getAsBoolean()&&!Thread.currentThread().isInterrupted()&&generation.equals(credentials.connectSession());}
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
- private void update(String message){if(stopped)return;status=message;main.post(()->{if(!stopped)try{getSystemService(NotificationManager.class).notify(NOTIFICATION,notification());}catch(Exception ignored){}});}
- private synchronized void wake(){
-  if(stopped||!running)return;
-  if(inFlight){wakePending=true;return;}
-  schedule(1);
- }
- private synchronized void schedule(long seconds){
-  if(stopped||seconds<0)return;
-  long epoch=++scheduleEpoch;if(scheduled!=null)scheduled.cancel(false);
-  try{scheduled=worker.schedule(()->runCycle(epoch),seconds,TimeUnit.SECONDS);}catch(RejectedExecutionException ignored){}
- }
- private void runCycle(long epoch){
-  synchronized(this){if(stopped||epoch!=scheduleEpoch)return;scheduled=null;inFlight=true;}
-  long delay=HubWakePolicy.WAIT;
-  try{delay=cycle();}finally{HubDiagnosticTrace.clear();journal.interrupt(System.currentTimeMillis());if(stopped&&credentials!=null&&!credentials.readGranted())journal.clear();synchronized(this){inFlight=false;if(wakePending){wakePending=false;delay=delay<0?2:Math.min(delay,2);}schedule(delay);}}
- }
+ private void update(String message){if(!stopped&&active==this)status=message;}
  private long cycle(){
   if(!permitted()){end("Connect ปิด · สิทธิ์ถูกยกเลิก");return HubWakePolicy.WAIT;}
   // Local timer only; no network while Studio is busy.
@@ -297,8 +299,6 @@ public final class HubQueueService extends Service {
    return retry;
   }
  }
- private void end(String message){stopped=true;delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();status=message;main.post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});}
- @Override public void onTimeout(int startId,int fgsType){timedOut=true;new HubCredentials(this).setTimedOut(true);diag(DiagnosticLog.Event.HUB_FGS_TIMEOUT,DiagnosticLog.Outcome.ERROR);end("Connect ถูกพักโดย Android · เปิดใหม่ด้วยสิทธิ์เดิม");HubReconnectNotice.show(this);}
+ private void end(String message){synchronized(HubQueueService.class){if(active!=this)return;try{stop(this);}finally{status=message;}}}
 
- @Override public void onDestroy(){if(!timedOut){new HubCredentials(this).setTimedOut(false);HubReconnectNotice.clear(this);}diag(DiagnosticLog.Event.HUB_SESSION,DiagnosticLog.Outcome.CANCELLED);stopped=true;stopObservingNetwork();delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;if(active==this)clearRevision();journal.interrupt(System.currentTimeMillis());if(credentials!=null&&!credentials.readGranted())journal.clear();previewCache.clear();if(active==this)active=null;worker.shutdownNow();running=false;if(status.startsWith("Connect ·")||status.startsWith("Connect พร้อม")||status.startsWith("Connect ทำงาน")||status.startsWith("พักรับ")||status.startsWith("กำลังตรวจ")||status.startsWith("Connect รอ"))status="Connect ปิดอยู่";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }
