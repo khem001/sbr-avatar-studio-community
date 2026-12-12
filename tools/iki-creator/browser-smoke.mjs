@@ -71,7 +71,42 @@ try{
  const edit=await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:initial.session,revision:initial.revision,edit:{type:"part.transform",id:"face",field:"opacity",value:.95}});
  assert.ok(edit.ok,JSON.stringify(edit));
  assert.equal(decode(await readExport()).parts.find(p=>p.id==="face").transform.opacity,.95);
- saved=Buffer.from(JSON.stringify(decode(await readExport())));
+ const savedModel=decode(await readExport());
+ saved=Buffer.from(JSON.stringify(savedModel));
+ // Real Creator split-export snapshot: same geometry and original PNG bytes.
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+ await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+ const splitInfo=await page.evaluate(()=>window.sbrIkiSplitStatus());
+ assert.equal(splitInfo.state,"ready",JSON.stringify(splitInfo));
+ assert.equal(await page.evaluate(()=>window.sbrIkiExportBegin()),0);
+ const readSplit=async(index,size)=>{
+  const chunks=[];
+  for(let offset=0;offset<size;offset+=24576){
+   const length=Math.min(24576,size-offset);
+   assert.equal(await page.evaluate(({token,index,offset,length})=>window.sbrIkiSplitChunk(token,index,offset,length),{token:splitInfo.token,index,offset,length}),true);
+   await page.waitForFunction(()=>window.sbrIkiSplitChunkResult().state!=="pending");
+   const result=await page.evaluate(()=>window.sbrIkiSplitChunkResult());
+   assert.equal(result.state,"ready");assert.equal(result.token,splitInfo.token);assert.equal(result.index,index);assert.equal(result.offset,offset);
+   const bytes=Buffer.from(result.data,"base64");assert.equal(bytes.length,length);chunks.push(bytes);
+  }return Buffer.concat(chunks);
+ };
+ const actualDescriptor=JSON.parse((await readSplit(-1,splitInfo.descriptorBytes)).toString("utf8"));
+ assert.equal(actualDescriptor.format,"sbr-texture-model/1");
+ assert.deepEqual(actualDescriptor.model.parts,savedModel.parts);
+ assert.deepEqual(actualDescriptor.model.deformers,savedModel.deformers);
+ assert.deepEqual(actualDescriptor.model.parameters,savedModel.parameters);
+ for(const [i,p] of splitInfo.pages.entries()){
+  const bytes=await readSplit(i,p.bytes);assert.deepEqual(bytes,Buffer.from(savedModel.textures[i].source.split(",")[1],"base64"));
+  assert.equal(createHash("sha256").update(bytes).digest("hex"),p.sha256);
+  assert.equal(actualDescriptor.model.textures[i].source,"sbr-texture:"+p.sha256);
+ }
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitChunk("wrong",-1,0,1)),null);
+ await page.evaluate(()=>window.sbrIkiSplitEnd());
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitStatus().state),"idle");
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+ await page.evaluate(()=>window.sbrIkiSplitEnd());
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitStatus().state),"idle");
+ assert.deepEqual(decode(await readExport()),savedModel);
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});

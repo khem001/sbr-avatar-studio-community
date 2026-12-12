@@ -2,7 +2,8 @@ import { useEditorStore } from "./store";
 import { installLocalEditorCommands } from "./local-editor-commands";
 import { validateSbrModel, adoptSbrModel } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
-import { readBoundedUtf8 } from "./sbr-limits.mjs";
+import { LIMITS, pngSize, readBoundedUtf8, validateModelEnvelope } from "./sbr-limits.mjs";
+import { parseIkiModelWithLocalTextures } from "@ikijs/format";
 import type { IkiPlayer } from "@ikijs/engine";
 
 export const androidHost = import.meta.env.MODE === "sbr-android" || new URLSearchParams(location.search).get("host") === "android";
@@ -19,6 +20,39 @@ let previewBytes: Uint8Array | undefined;
 let paused = false;
 let readyRevision = -1;
 let nativeImportBusy = false;
+// Split export is staged independently of the legacy JSON save protocol.
+type SplitPage={sha256:string;bytes:number;width:number;height:number};
+type SplitSnapshot={token:string;doc:NonNullable<typeof snapshotDoc>;revision:number;parent:boolean;source:string|null;descriptor:Blob;pages:Blob[];entries:SplitPage[]};
+let splitSnapshot:SplitSnapshot|undefined;
+let splitPending=false,splitEpoch=0,splitError:string|null=null;
+let splitChunkPending=false,splitChunkResult:{token:string;index:number;offset:number;data:string}|null=null;
+const splitBusy=()=>splitPending||!!splitSnapshot;
+function clearSplit(){splitEpoch++;splitPending=false;splitSnapshot=undefined;splitError=null;splitChunkPending=false;splitChunkResult=null;}
+function sameSplit(s:SplitSnapshot){const now=useEditorStore.getState();return !paused&&!now.importing&&!now.capture&&now.doc===s.doc&&now.revision===s.revision&&readyRevision===s.revision;}
+async function buildSplit(epoch:number,before:ReturnType<typeof useEditorStore.getState>){
+ const model=before.doc.toIkiModel();
+ validateModelEnvelope(model,true);
+ const pages:Blob[]=[],entries:SplitPage[]=[];
+ let total=0;const seen=new Set<string>();
+ const check=()=>{const now=useEditorStore.getState();if(epoch!==splitEpoch||paused||now.doc!==before.doc||now.revision!==before.revision||now.importing||now.capture||readyRevision!==before.revision)throw Error("Split export changed or cancelled");};
+ try{
+  for(const texture of model.textures??[]){
+   check();
+   const blob=await (await fetch(texture.source)).blob();
+   if(blob.type!=="image/png"||blob.size<45||blob.size>68*1024*1024||(total+=blob.size)>256*1024*1024)throw Error("Split PNG budget");
+   const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
+   const digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+   const sha256=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+   check();if(seen.has(sha256))throw Error("Duplicate texture page requires deduplication");
+   seen.add(sha256);pages.push(blob);entries.push({sha256,bytes:blob.size,width,height});texture.source="sbr-texture:"+sha256;
+  }
+  const descriptor=new Blob([JSON.stringify({format:"sbr-texture-model/1",model:parseIkiModelWithLocalTextures(model),textures:entries})],{type:"application/json"});
+  if(descriptor.size>LIMITS.model||descriptor.size+total>256*1024*1024)throw Error("Split archive budget");
+  check();
+  splitSnapshot={token:crypto.randomUUID(),doc:before.doc,revision:before.revision,parent:parentDoc===before.doc,source:sourceDoc===before.doc?sourceToken:null,descriptor,pages,entries};
+ }catch(error){if(epoch===splitEpoch)splitError=String(error);}
+ finally{if(epoch===splitEpoch)splitPending=false;}
+}
 export function bindSbrPlayer(value: IkiPlayer | null, canvas: HTMLCanvasElement | null = null) {
   player = value; previewCanvas=canvas;previewBytes=undefined;
   readyRevision = -1;
@@ -27,12 +61,12 @@ export function bindSbrPlayer(value: IkiPlayer | null, canvas: HTMLCanvasElement
 export function markSbrPreview(revision: number) { readyRevision = revision; }
 export function sbrIsPaused() { return paused; }
 if (androidHost) {
-  installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot,rev=>rev===readyRevision);
+  installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot&&!splitBusy(),rev=>rev===readyRevision);
   Object.assign(window, {
     sbrIkiPreviewBegin: (input:unknown) => {
       previewBytes=undefined;
       const state=useEditorStore.getState(),active=player,canvas=previewCanvas;
-      if(!active||!canvas||paused||nativeImportBusy||snapshot||state.importing||state.capture||state.revision!==readyRevision||!state.doc.getModel().parts.length)return 0;
+      if(!active||!canvas||paused||nativeImportBusy||snapshot||splitBusy()||state.importing||state.capture||state.revision!==readyRevision||!state.doc.getModel().parts.length)return 0;
       if(!input||typeof input!=="object"||Array.isArray(input))return 0;
       const pose=input as Record<string,unknown>,entries=Object.entries(pose);
       if(entries.length>32)return 0;
@@ -69,7 +103,39 @@ if (androidHost) {
       return btoa(String.fromCharCode(...previewBytes.subarray(offset,offset+length)));
     },
     sbrIkiPreviewEnd:()=>{previewBytes=undefined;},
+    // Host starts, checks status, requests one bounded chunk at a time.
+    // No production save switches to this protocol until native staging is wired.
+    sbrIkiSplitBegin:()=>{
+      const state=useEditorStore.getState();
+      if(paused||nativeImportBusy||snapshot||splitBusy()||state.importing||state.capture||state.revision!==readyRevision)return false;
+      splitError=null;splitPending=true;const epoch=++splitEpoch;
+      void buildSplit(epoch,state).catch(e=>{if(epoch===splitEpoch){splitError=String(e);splitPending=false;}});
+      return true;
+    },
+    sbrIkiSplitStatus:()=>{
+      if(splitPending)return {state:"pending"};
+      const s=splitSnapshot;
+      if(!s)return {state:splitError?"error":"idle",error:splitError};
+      if(!sameSplit(s)){clearSplit();return {state:"error",error:"Split snapshot stale"};}
+      return {state:"ready",token:s.token,descriptorBytes:s.descriptor.size,pages:s.entries,parent:s.parent,source:s.source};
+    },
+    sbrIkiSplitChunk:(token:string,index:number,offset:number,length:number)=>{
+      const s=splitSnapshot;
+      if(!s||s.token!==token||!sameSplit(s)||!Number.isSafeInteger(index)||index< -1||index>=s.pages.length||!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<1||length>24576)return null;
+      const blob=index===-1?s.descriptor:s.pages[index];
+      if(offset+length>blob.size)return null;
+      // evaluateJavascript cannot await a Promise. Host polls the one chunk result.
+      if(splitChunkPending)return null;
+      splitChunkResult=null;splitChunkPending=true;const epoch=splitEpoch;
+      void blob.slice(offset,offset+length).arrayBuffer().then(bytes=>{
+        if(epoch===splitEpoch&&splitSnapshot===s&&sameSplit(s))splitChunkResult={token,index,offset,data:btoa(String.fromCharCode(...new Uint8Array(bytes)))};
+      }).catch(()=>{if(epoch===splitEpoch)splitError="Split chunk read failed";}).finally(()=>{if(epoch===splitEpoch)splitChunkPending=false;});
+      return true;
+    },
+    sbrIkiSplitChunkResult:()=>splitChunkPending?{state:"pending"}:splitChunkResult?{state:"ready",...splitChunkResult}:{state:"error"},
+    sbrIkiSplitEnd:()=>{clearSplit();splitChunkPending=false;splitChunkResult=null;},
     sbrIkiExportBegin: () => {
+      if(splitBusy())return 0;
       snapshot = undefined; snapshotDoc=undefined; snapshotHasParent=false;snapshotSourceToken=null;
       const state = useEditorStore.getState();
       if (paused || nativeImportBusy || state.importing || state.revision !== readyRevision || state.capture) return 0;
@@ -93,7 +159,7 @@ if (androidHost) {
     sbrIkiMarkSaved:()=>{if(snapshot&&snapshotDoc)parentDoc=snapshotDoc;},
     sbrIkiExportEnd: () => { snapshot = undefined;snapshotDoc=undefined;snapshotHasParent=false;snapshotSourceToken=null; },
     sbrIkiOpenNativeModel:()=>{
-      if(nativeImportBusy||snapshot||useEditorStore.getState().importing)return false;
+      if(nativeImportBusy||snapshot||splitBusy()||useEditorStore.getState().importing)return false;
       nativeImportBusy=true;
       const before=useEditorStore.getState();
       void(async()=>{
@@ -108,7 +174,7 @@ if (androidHost) {
       return true;
     },
     sbrIkiImportNativePsd: () => {
-      if (nativeImportBusy || useEditorStore.getState().importing) return false;
+      if (nativeImportBusy || snapshot || splitBusy() || useEditorStore.getState().importing) return false;
       nativeImportBusy=true;
       const before=useEditorStore.getState();
       void (async()=>{
@@ -130,5 +196,5 @@ if (androidHost) {
       if (value) player?.stop(); else player?.start();
     },
   });
-  window.addEventListener("pagehide", () => { previewBytes=undefined;snapshot = undefined; paused = true; player?.stop(); });
+  window.addEventListener("pagehide", () => { previewBytes=undefined;snapshot = undefined; clearSplit();paused = true; player?.stop(); });
 }
