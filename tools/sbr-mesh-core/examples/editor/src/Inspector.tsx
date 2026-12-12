@@ -1415,6 +1415,7 @@ function TextureField({ partId }: { partId: string }) {
   const [allowShape,setAllowShape]=useState(false);
   const [refineShape,setRefineShape]=useState(false);
   const [trimShape,setTrimShape]=useState(false);
+  const [resizeShape,setResizeShape]=useState(false);
   const revision = useEditorStore((s) => s.revision);
   const compatible = androidHost && hasModelTexture && !currentImage ? compatibleTextureInfo(partId,revision) : null;
   // Monotonically increasing counter; each handleFile call captures a snapshot
@@ -1475,15 +1476,16 @@ function TextureField({ partId }: { partId: string }) {
       {compatible ? <>
         <small>Replace PNG {compatible.width}×{compatible.height}. Preserves mesh, keyforms and physics. Shared parts: {compatible.owners.join(", ")}</small>
         {compatible.allowShape&&<label><input type="checkbox" checked={allowShape} disabled={replacing} onChange={e=>setAllowShape(e.currentTarget.checked)}/> Allow shape change inside existing crop</label>}
-        {compatible.allowTrim&&allowShape&&<label><input type="checkbox" checked={trimShape} disabled={replacing} onChange={e=>setTrimShape(e.currentTarget.checked)}/> Rebuild mesh around visible pixels (undo to restore full-grid coverage)</label>}
-        {compatible.allowShape&&allowShape&&!(compatible.allowTrim&&trimShape)&&<label><input type="checkbox" checked={compatible.requiresRefinement||refineShape} disabled={replacing||compatible.requiresRefinement} onChange={e=>setRefineShape(e.currentTarget.checked)}/> Refine changed mesh region (up to 16 triangles; required for authored keyforms)</label>}
+        {compatible.allowResize&&allowShape&&<label><input type="checkbox" checked={resizeShape} disabled={replacing} onChange={e=>setResizeShape(e.currentTarget.checked)}/> Resize layer from new PNG (isolated atlas page)</label>}
+        {compatible.allowTrim&&allowShape&&!(compatible.allowResize&&resizeShape)&&<label><input type="checkbox" checked={trimShape} disabled={replacing} onChange={e=>setTrimShape(e.currentTarget.checked)}/> Rebuild mesh around visible pixels (undo to restore full-grid coverage)</label>}
+        {compatible.allowShape&&allowShape&&!(compatible.allowTrim&&trimShape)&&!(compatible.allowResize&&resizeShape)&&<label><input type="checkbox" checked={compatible.requiresRefinement||refineShape} disabled={replacing||compatible.requiresRefinement} onChange={e=>setRefineShape(e.currentTarget.checked)}/> Refine changed mesh region (up to 16 triangles; required for authored keyforms)</label>}
         <label>Replace compatible texture<input aria-label="SBR compatible texture" type="file" accept="image/png" disabled={replacing} onChange={async event=>{
           const file=event.currentTarget.files?.[0];event.currentTarget.value="";
           if(!file||replacing)return;
-          const changeShape=compatible.allowShape&&allowShape,trim=changeShape&&compatible.allowTrim&&trimShape,refine=changeShape&&!trim&&(compatible.requiresRefinement||refineShape);
-          if(!window.confirm("Replace texture for "+compatible.owners.join(", ")+"? "+(trim?"Visible mesh will be rebuilt with existing keyforms. Future silhouette expansion requires restoring full-grid coverage.":refine?"Changed region will be refined without replacing the entire rig.":changeShape?"Shape may change within the existing mesh.":"Rig and shape remain unchanged.")))return;
+          const changeShape=compatible.allowShape&&allowShape,resize=changeShape&&compatible.allowResize&&resizeShape,trim=changeShape&&!resize&&compatible.allowTrim&&trimShape,refine=changeShape&&!resize&&!trim&&(compatible.requiresRefinement||refineShape);
+          if(!window.confirm("Replace texture for "+compatible.owners.join(", ")+"? "+(resize?"Layer dimensions will follow the new PNG; other atlas pages stay unchanged.":trim?"Visible mesh will be rebuilt with existing keyforms. Future silhouette expansion requires restoring full-grid coverage.":refine?"Changed region will be refined without replacing the entire rig.":changeShape?"Shape may change within the existing mesh.":"Rig and shape remain unchanged.")))return;
           setReplacing(true);setDecodeError(null);
-          try{await replaceCompatibleTexture(partId,revision,compatible.owners,file,changeShape,refine,trim);}
+          try{await replaceCompatibleTexture(partId,revision,compatible.owners,file,changeShape,refine,trim,resize);}
           catch(error){setDecodeError(String(error));}
           finally{setReplacing(false);}
         }}/></label>

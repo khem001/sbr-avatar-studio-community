@@ -377,6 +377,43 @@ try{
   assert.deepEqual(trimmed.model.physicsChains,fixture.model.physicsChains);
   assert.deepEqual(trimmed.model.parameters,fixture.model.parameters);
   await page.evaluate(()=>window.sbrIkiSplitEnd());
+  if(mode==="1d"){
+   // Reopen the original full grid and move the accessory to its own padded page.
+   saved=Buffer.from(JSON.stringify(fixture));
+   await page.goto(origin+"/index.html?host=android&storage=split");
+   await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
+   assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+   await page.waitForFunction(()=>{const x=window.sbrIkiLocalCommand({op:"inspect",offset:0});return x.ok&&x.ready&&x.parts.length>0;});
+   const resizeState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+   const resized=await page.evaluate(async ({state,region})=>{
+    const c=document.createElement("canvas");c.width=region.rect.w*2;c.height=region.rect.h;
+    const ctx=c.getContext("2d");ctx.fillStyle="#4499ee";ctx.fillRect(0,0,c.width,c.height);
+    const blob=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
+    return window.sbrIkiLocalReplaceTexture({session:state.session,revision:state.revision,id:"extra_head_pin",owners:region.owners,allowShape:true,resizeShape:true},new File([blob],"wide.png",{type:"image/png"}));
+   },{state:resizeState,region:region.data});
+   assert.ok(resized.ok,JSON.stringify(resized));assert.equal(resized.resized,true);
+   await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+   assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+   await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+   const resizeInfo=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(resizeInfo.state,"ready");
+   const wide=JSON.parse((await readSplit(-1,resizeInfo.descriptorBytes,resizeInfo)).toString("utf8"));
+   const wp=wide.model.parts.find(p=>p.id===part.id);
+   assert.equal(wp.width,part.width*2);assert.equal(wp.height,part.height);
+   assert.deepEqual(wp.mesh.vertices,part.mesh.vertices);assert.deepEqual(wp.mesh.indices,part.mesh.indices);
+   assert.deepEqual(wp.warps,part.warps);
+   assert.deepEqual(wide.model.parts.filter(p=>p.id!==part.id),fixture.model.parts.filter(p=>p.id!==part.id));
+   assert.deepEqual(wide.model.deformers,fixture.model.deformers);assert.deepEqual(wide.model.physicsChains,fixture.model.physicsChains);
+   assert.deepEqual(wide.textures.slice(0,fixture.textures.length),fixture.textures);
+   assert.equal(wp.texture.index,fixture.textures.length);assert.equal(wide.textures.length,fixture.textures.length+1);
+   assert.equal(wide.textures[wp.texture.index].width,region.data.rect.w*2+2);
+   assert.equal(wide.textures[wp.texture.index].height,region.data.rect.h+2);
+   for(let i=0;i<wp.mesh.uvs.length;i++){
+    const a=part.texture.uv,b=wp.texture.uv;
+    const expected=i%2===0?b.x+(part.mesh.uvs[i]-a.x)/a.width*b.width:b.y+(part.mesh.uvs[i]-a.y)/a.height*b.height;
+    assert.ok(Math.abs(wp.mesh.uvs[i]-expected)<1e-10);
+   }
+   await page.evaluate(()=>window.sbrIkiSplitEnd());
+  }
  }
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.

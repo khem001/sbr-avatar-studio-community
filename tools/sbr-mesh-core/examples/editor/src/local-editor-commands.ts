@@ -1,7 +1,7 @@
 // Local editor proof only. Never advertise as a remotely callable Hub operation.
 import {EditorDocument,createGridMesh,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart} from "@ikijs/format";
-import {pngSize,LIMITS} from "./sbr-limits.mjs";
+import {pngSize,LIMITS,splitTextureBudget} from "./sbr-limits.mjs";
 import {checkFolds,foldPoses,landParts} from "@ikijs/engine";
 import {useEditorStore} from "./store";
 import {validateSbrDocument} from "./sbr-model-import";
@@ -313,17 +313,97 @@ function shapeReplacementAllowed(doc:EditorDocument,plan:ReturnType<typeof textu
 function trimAllowed(doc:EditorDocument,plan:ReturnType<typeof texturePlan>){
  return shapeReplacementAllowed(doc,plan)&&!doc.getModel().deformers?.some(d=>d.id===doc.findPart(plan.owners[0]).deformer&&d.kind==="warp");
 }
+// Independent full-grid, affine parts can receive a new isolated padded page.
+// Legacy embedded interchange is left untouched.
+function resizeAllowed(doc:EditorDocument,plan:ReturnType<typeof texturePlan>){
+ return trimAllowed(doc,plan)&&!!doc.getModel().textures?.every(t=>doc.localTexture(t.source));
+}
 // The UI and local command bridge use the exact same atlas plan and edit transaction.
 export function compatibleTextureInfo(partId:string,revision:number){
  const s=useEditorStore.getState();
  if(s.revision!==revision||s.importing||s.capture||Object.keys(s.partTextures).length)return null;
- try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowShape:shapeReplacementAllowed(s.doc,p),allowTrim:trimAllowed(s.doc,p),requiresRefinement:!!(s.doc.findPart(partId).warps?.length||s.doc.findPart(partId).warp2d)};}catch{return null;}
+ try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowShape:shapeReplacementAllowed(s.doc,p),allowTrim:trimAllowed(s.doc,p),allowResize:resizeAllowed(s.doc,p),requiresRefinement:!!(s.doc.findPart(partId).warps?.length||s.doc.findPart(partId).warp2d)};}catch{return null;}
 }
-export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File,allowShape=false,refineShape=false,trimShape=false){
+export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File,allowShape=false,refineShape=false,trimShape=false,resizeShape=false){
  const bridge=(window as unknown as {sbrIkiLocalReplaceTexture?:(input:unknown,file:File)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalReplaceTexture;
  if(!bridge)throw Error("Editor bridge unavailable");
- const result=await bridge({session,revision,id:partId,owners,allowShape,refineShape,trimShape},file);
+ const result=await bridge({session,revision,id:partId,owners,allowShape,refineShape,trimShape,resizeShape},file);
  if(!result.ok)throw Error(result.error??"Texture replacement rejected");
+}
+// Replace the existing page if exclusively owned; otherwise append a new one.
+// Preserve all other texture indices and bytes, including the old shared page.
+async function prepareResize(doc:EditorDocument,plan:ReturnType<typeof texturePlan>,file:File){
+ if(!resizeAllowed(doc,plan))throw Error("Resize requires an independent affine full-grid accessory in split storage");
+ if(file.type!=="image/png"||file.size<1||file.size>LIMITS.file)throw Error("PNG input required");
+ const [w,h]=pngSize(await file.slice(0,33).arrayBuffer());
+ if(w<2||h<2||w+2>LIMITS.atlas||h+2>LIMITS.atlas)throw Error("Padded PNG dimensions exceed atlas budget");
+ const sx=w/plan.rect.w,sy=h/plan.rect.h;
+ if(sx<.25||sy<.25||sx>4||sy>4)throw Error("Resize scale must be between 0.25 and 4 per axis");
+ if(sx===1&&sy===1)throw Error("Use the existing shape replacement for matching dimensions");
+ const model=doc.getModel(),textures=model.textures??[];
+ const exclusive=model.parts.every(p=>p.texture?.index!==plan.index||p.id===plan.owners[0]);
+ const index=exclusive?plan.index:textures.length;
+ const budget=splitTextureBudget(new URLSearchParams(location.search).get("ramTier")==="high");
+ let total=(w+2)*(h+2);
+ for(let i=0;i<textures.length;i++)if(!exclusive||i!==index){
+  const asset=doc.localTexture(textures[i].source);
+  if(!asset)throw Error("Split texture missing");
+  total+=asset.width*asset.height;
+ }
+ if(total>budget.pixels||textures.length+(exclusive?0:1)>budget.pages)throw Error("New page exceeds texture budget");
+ const canvas=document.createElement("canvas");let bitmap:ImageBitmap|undefined;
+ try{
+  bitmap=await createImageBitmap(file,{premultiplyAlpha:"none"});
+  if(bitmap.width!==w||bitmap.height!==h)throw Error("Decoded dimensions differ");
+  canvas.width=w+2;canvas.height=h+2;
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});
+  if(!ctx)throw Error("Canvas unavailable");
+  ctx.drawImage(bitmap,0,0);
+  const rgba=ctx.getImageData(0,0,w,h).data;
+  let visible=false;for(let i=3;i<rgba.length;i+=4)if(rgba[i]){visible=true;break;}
+  if(!visible)throw Error("Replacement layer is empty");
+  ctx.drawImage(bitmap,w-1,0,1,h,w,0,2,h);
+  ctx.drawImage(bitmap,0,h-1,w,1,0,h,w,2);
+  ctx.drawImage(bitmap,w-1,h-1,1,1,w,h,2,2);
+  const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("PNG encode")),"image/png"));
+  const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
+  const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
+  if(textures.some((t,i)=>t.source==="sbr-texture:"+sha256&&(!exclusive||i!==index)))throw Error("Duplicate texture page; use compatible replacement");
+  return {index,exclusive,sx,sy,source:doc.retainLocalTexture({sha256,width,height,blob}),uv:{x:.5/width,y:.5/height,width:(w-1)/width,height:(h-1)/height}};
+ }finally{bitmap?.close();canvas.width=canvas.height=0;}
+}
+class ResizeAccessory implements EditCommand{
+ readonly label="Resize accessory on isolated atlas page";
+ private before?:{width:number;height:number;texture:NonNullable<IkiPart["texture"]>;uvs:number[];base:number[]};
+ constructor(private partId:string,private oldIndex:number,private oldSource:string,private next:Awaited<ReturnType<typeof prepareResize>>){}
+ apply(doc:EditorDocument){
+  const p=doc.findPart(this.partId),table=doc.getModel().textures;
+  if(!p.mesh||!p.texture||!table||p.texture.index!==this.oldIndex||table[this.oldIndex]?.source!==this.oldSource)throw Error("Resize source changed");
+  if(this.next.exclusive?table[this.next.index]?.source!==this.oldSource:table.length!==this.next.index)throw Error("Texture table changed");
+  const base=doc.captureBaseMeshUvs(p.id);doc.restoreBaseMeshUvs(p.id,base);
+  if(!base||base.length!==p.mesh.uvs.length)throw Error("Base UV history unavailable");
+  const uv=p.texture.uv,n=this.next.uv;
+  const remap=(arr:number[])=>arr.map((v,i)=>i%2===0?n.x+(v-uv.x)/uv.width*n.width:n.y+(v-uv.y)/uv.height*n.height);
+  const sameUv=base.every((v,i)=>Math.abs(v-p.mesh!.uvs[i])<1e-8);
+  // A newly generated editor can have normalized base UVs instead of atlas UVs.
+  const normalized=base.every((v,i)=>Math.abs(v-(i%2===0?(p.mesh!.uvs[i]-uv.x)/uv.width:(p.mesh!.uvs[i]-uv.y)/uv.height))<1e-8);
+  if(!sameUv&&!normalized)throw Error("Unsupported base UV mapping");
+  const uvs=remap(p.mesh.uvs),baseAfter=sameUv?remap(base):base.slice();
+  this.before={width:p.width,height:p.height,texture:structuredClone(p.texture),uvs:p.mesh.uvs.slice(),base:base.slice()};
+  if(this.next.exclusive)table[this.next.index]={source:this.next.source};else table.push({source:this.next.source});
+  p.width*=this.next.sx;p.height*=this.next.sy;
+  p.texture={...p.texture,index:this.next.index,uv:structuredClone(n)};
+  p.mesh.uvs=uvs;doc.restoreBaseMeshUvs(p.id,baseAfter);
+ }
+ invert(doc:EditorDocument){
+  const p=doc.findPart(this.partId),table=doc.getModel().textures,b=this.before;
+  if(!b||!p.mesh||!table||table[this.next.index]?.source!==this.next.source)throw Error("Resize history unavailable");
+  if(this.next.exclusive)table[this.next.index]={source:this.oldSource};else{
+   if(table.length!==this.next.index+1)throw Error("Texture history changed");
+   table.pop();
+  }
+  p.width=b.width;p.height=b.height;p.texture=structuredClone(b.texture);p.mesh.uvs=b.uvs.slice();doc.restoreBaseMeshUvs(p.id,b.base.slice());
+ }
 }
 class ReplaceAtlas implements EditCommand{
  readonly label="Replace compatible texture region";
@@ -483,7 +563,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
  Object.assign(window,{sbrIkiLocalReplaceTexture:async(input:unknown,file:File)=>{
   if(replacing)return {ok:false,error:"Editor busy"};
   try{
-   const q=obj(input);if(!("allowShape" in q))q.allowShape=false;if(!("refineShape" in q))q.refineShape=false;if(!("trimShape" in q))q.trimShape=false;exact(q,["session","revision","id","owners","allowShape","refineShape","trimShape"]);if(typeof q.allowShape!=="boolean"||typeof q.refineShape!=="boolean"||typeof q.trimShape!=="boolean"||((q.refineShape||q.trimShape)&&!q.allowShape)||(q.refineShape&&q.trimShape))throw Error("Invalid shape option");const s=useEditorStore.getState();
+   const q=obj(input);if(!("allowShape" in q))q.allowShape=false;if(!("refineShape" in q))q.refineShape=false;if(!("trimShape" in q))q.trimShape=false;if(!("resizeShape" in q))q.resizeShape=false;exact(q,["session","revision","id","owners","allowShape","refineShape","trimShape","resizeShape"]);if(typeof q.allowShape!=="boolean"||typeof q.refineShape!=="boolean"||typeof q.trimShape!=="boolean"||typeof q.resizeShape!=="boolean"||((q.refineShape||q.trimShape||q.resizeShape)&&!q.allowShape)||[q.refineShape,q.trimShape,q.resizeShape].filter(Boolean).length>1)throw Error("Invalid shape option");const s=useEditorStore.getState();
    if(q.session!==session||q.revision!==s.revision||!ready(s))throw Error("Stale or busy editor");
    if(Object.keys(s.partTextures).length)throw Error("Uncommitted source texture table");
    const plan=texturePlan(s.doc,id(q.id));
@@ -491,12 +571,18 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    if(q.allowShape&&!shapeReplacementAllowed(s.doc,plan))throw Error("Shape change requires an independent full-grid accessory");
    const part=s.doc.findPart(id(q.id));
    if(q.trimShape&&!trimAllowed(s.doc,plan))throw Error("Silhouette trim requires an independent affine full-grid accessory");
-   if(q.allowShape&&(part.warps?.length||part.warp2d)&&!q.refineShape&&!q.trimShape)throw Error("Authored keyforms require shape refinement");
+   if(q.allowShape&&(part.warps?.length||part.warp2d)&&!q.refineShape&&!q.trimShape&&!q.resizeShape)throw Error("Authored keyforms require shape refinement");
    // Preflight authored target sizes before allocating any replacement image.
    const poses=q.allowShape?meshPointPoses(s.doc.getModel(),part.id):[];
    if(1+2*s.doc.getModel().parameters.filter(p=>p.min!==p.max).length+poses.length>640)throw Error("Pose budget exceeded");
    replacing=true;
    try{
+    if(q.resizeShape){
+     const next=await prepareResize(s.doc,plan,file),current=useEditorStore.getState();
+     if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
+     if(!current.runCommand(new Reviewed(new ResizeAccessory(part.id,plan.index,plan.source,next),poses)))throw Error(useEditorStore.getState().editError??"Resize rejected");
+     return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,resized:true,textureIndex:next.index,localOnly:true};
+    }
     const after=await replacePixels(plan,file,s.doc,q.allowShape,q.refineShape,q.trimShape),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
     const texture=new ReplaceAtlas(plan.index,plan.source,after.source);
