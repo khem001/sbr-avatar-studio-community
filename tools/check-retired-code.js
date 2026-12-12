@@ -21,9 +21,6 @@ for(const p of java){
  }
 }
 for(const p of java){const s=fs.readFileSync(p,'utf8');assert(!/\b(?:fallbackPolling|fallbackSwitch|FALLBACK_SECONDS|inspectLargeTexturePack|inspectLargeTextureUri)\b/.test(s),'retired polling or duplicate inspector in '+path.relative(root,p));}
-const creator=fs.readFileSync(path.join(root,'java/com/sbr/avatar/LargeTexturePreviewActivity.java'),'utf8');
-assert(!/\b(?:projectList|fallbackSwitch)\s*\.setText\s*\(/.test(creator),'old Creator toolbar returned');
-assert(!/if\s*\(saved\)\s*\{\s*dirty\s*=\s*false/.test(creator),'ZIP export must not clear revision state');
 const model=fs.readFileSync(path.join(root,'java/com/sbr/avatar/ModelLibrary.java'),'utf8');
 for(const n of ['reviewMesh','storeReviewedMesh','storeMesh'])assert(new RegExp('\\b'+n+'\\s*\\(').test(model),'required import path: '+n);
 console.log('Retired-code regression guard passed across '+java.length+' Java files');
@@ -38,3 +35,8 @@ assert(!/\bopenModelEditor\s*\(/.test(image),'legacy image handoff returned');
 const runtime=model.slice(model.indexOf('private static void loadOptions('));
 assert(runtime.includes('IkiRuntimeRenderer.load(')&&!/(LargeRuntimeRenderer\.load|RendererHost\.load|PngTuberPack\.html)\s*\(/.test(runtime),'legacy live renderer returned');
 assert(!model.includes('new ArrayList<>(Arrays.asList(MESH,DEFAULT,VIOLET,BLUE))'),'legacy built-in catalog returned');
+
+// Retired screens are physically absent, not hidden by UI flags.
+const retiredScreens=/\b(?:MeshEditorActivity|LargeTexturePreviewActivity|StudioInspector|ExpressionGallery|LargeMeshCanvas)\b/;
+for(const p of java)assert(!retiredScreens.test(fs.readFileSync(p,'utf8')),'retired screen reference: '+path.relative(root,p));
+assert(!retiredScreens.test(fs.readFileSync(path.join(root,'AndroidManifest.xml'),'utf8')),'retired screen in manifest');

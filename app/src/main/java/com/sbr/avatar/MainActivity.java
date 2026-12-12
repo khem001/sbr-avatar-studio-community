@@ -31,13 +31,13 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     private static final int BG=StudioLayout.BG, INK=StudioLayout.INK, MUTED=StudioLayout.MUTED, WHITE=StudioLayout.WHITE, PURPLE=StudioLayout.PURPLE, PALE=StudioLayout.PALE, LINE=StudioLayout.LINE;
     private SharedPreferences prefs;
-    private StudioInspector inspector;private ModelLibraryView catalog;private String libraryQuery="";private int libraryFilter,librarySort;private LinearLayout root, content, nav, shell;private ScrollView railScroll,pageScroll;private FrameLayout pageHost;private LinearLayout previewTools;private boolean fixedStudio;private TextView hubBadge,studioTask;private boolean wideRail,railCollapsed;private Button railToggle;
+    private ModelLibraryView catalog;private String libraryQuery="";private int libraryFilter,librarySort;private LinearLayout root, content, nav, shell;private ScrollView railScroll,pageScroll;private FrameLayout pageHost;private LinearLayout previewTools;private boolean fixedStudio;private TextView hubBadge,studioTask;private boolean wideRail,railCollapsed;private Button railToggle;
     private TextView state, modelTitle, permissions, streamInfo;private Button streamToggle;private static final int CAPTURE_REQUEST=61, EXPORT_STREAM=62;
     private Button start, stop, test, calibration, lockControl, hideControl, discordOpen, voiceStart, voiceStop, startBoth;
     private TextView gamingVoiceStatus;
     private Spinner gamingVoicePack;
     private WebView preview;private boolean studioWithOverlay=false,previewReleased=false;private LinearLayout previewHost;private TextView previewStatus;private long previewStarted;
-    private ExpressionGallery expressionGallery;private int pendingExpression=-1;private final ArrayList<Button> expressionButtons=new ArrayList<>();private boolean demoPose=false, previewReady=false, resumed=false, previewBusy=false, previewProbePending=false; private float[] renderedPose=null;
+    private final ArrayList<Button> expressionButtons=new ArrayList<>();private boolean demoPose=false, previewReady=false, resumed=false, previewBusy=false, previewProbePending=false; private float[] renderedPose=null;
     private int tab=StudioLayout.HOME;
     private TextView homeSession,homeConnection,homeVoice;
     private String previewModel="";
@@ -99,7 +99,7 @@ public class MainActivity extends Activity {
         setContentView(root);root.requestApplyInsets();showTab(tab);
     }
     private void showTab(int index){
-        closeExpressionGallery();pendingExpression=-1;tab=StudioLayout.tab(index);homeSession=null;homeConnection=null;homeVoice=null;if(inspector!=null){inspector.close();inspector=null;}if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();expressionButtons.clear();previewHost=null;previewTools=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;streamToggle=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
+        tab=StudioLayout.tab(index);homeSession=null;homeConnection=null;homeVoice=null;if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();expressionButtons.clear();previewHost=null;previewTools=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;streamToggle=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
         fixedStudio=wideRail&&tab==0&&!prefs.getBoolean("studioStream",false);
         if(fixedStudio&&content.getParent()!=pageHost){pageScroll.removeView(content);pageHost.removeView(pageScroll);pageHost.addView(content,new FrameLayout.LayoutParams(-1,-1));}
         else if(!fixedStudio&&content.getParent()!=pageScroll){pageHost.removeView(content);pageScroll.addView(content,new ScrollView.LayoutParams(-1,-2));pageHost.addView(pageScroll,new FrameLayout.LayoutParams(-1,-1));}
@@ -331,33 +331,9 @@ public class MainActivity extends Activity {
         action(tools,"ตั้งค่าขั้นสูง",false,this::customizeModel);
         try{previewModel=selectedModel();ModelLibrary.load(this,preview,previewModel,prefs.getBoolean("physics",true),false);}catch(Exception e){toast("เปิดตัวอย่างไม่ได้");}}
     }
-    private void showRigLab(LinearLayout host){
-        if(!previewReady||preview==null||AvatarService.running){toast("รอ Preview พร้อมและหยุดเซสชันก่อน");return;}
-        View old=host.findViewWithTag("rigLab");if(old!=null){host.removeView(old);preview.evaluateJavascript("window.setPose()",null);return;}
-        LinearLayout lab=column();lab.setTag("rigLab");add(host,lab,8);add(lab,text("Rig Lab · ทดลองกับตัวละครจริง (ไม่ใช้กล้อง)",15,INK,true),8);
-        final int[] data={0,0,0,0,0,0,0,0,0,0,0,0,0};final SeekBar[] bars=new SeekBar[13];final TextView[] values=new TextView[13];
-        final int[] min={-30,-25,-25,0,0,0,0,-100,-100,-100,-100,0,0},max={30,25,25,100,100,100,100,100,100,100,100,100,100};
-        String[] names={"หันซ้าย–ขวา","ก้ม–เงย","เอียงศีรษะ","ปิดตาซ้าย","ปิดตาขวา","เปิดปาก","ยิ้ม","มองแนวนอน","มองแนวตั้ง","คิ้วซ้าย","คิ้วขวา","ห่อปาก","ปากกลม"};
-        Runnable apply=()->{if(preview==null||!previewReady||AvatarService.running)return;StringBuilder js=new StringBuilder("window.setPose(");for(int i=0;i<13;i++){if(i>0)js.append(',');js.append(i<3?Integer.toString(data[i]):String.format(Locale.US,"%.3f",data[i]/100f));}preview.evaluateJavascript(js.append(')').toString(),null);};
-        for(int i=0;i<13;i++){final int q=i;values[i]=text(names[i]+"  0",13,INK,true);add(lab,values[i],0);SeekBar bar=new SeekBar(this);bars[i]=bar;bar.setMax(max[i]-min[i]);bar.setProgress(-min[i]);bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int v,boolean user){data[q]=v+min[q];values[q].setText(names[q]+"  "+data[q]);if(user)apply.run();}});add(lab,bar,4);}
-        String[] presets={"ปกติ","ยิ้ม","ประหลาดใจ","พูดเบา","หลับตา"};
-        int[][] poses={{},{0,0,0,0,0,12,85},{0,0,0,0,0,85,0,0,0,80,80,0,70},{0,0,0,0,0,8},{0,0,0,100,100}};
-        for(int k=0;k<presets.length;k++){final int index=k;action(lab,presets[k],false,()->{for(int q=0;q<data.length;q++){data[q]=q<poses[index].length?poses[index][q]:0;bars[q].setProgress(data[q]-min[q]);}apply.run();});}
-        add(lab,text("ใช้ทดสอบการตอบสนองเท่านั้น ยังไม่ใช่เครื่องมือแก้ Vertex หรือบันทึก Keyform",12,MUTED,false),0);
-    }
     private void applyExpression(int index){
         if(!previewReady||preview==null||AvatarService.running)return;
         demoPose=index!=0;preview.evaluateJavascript(ExpressionPresets.javascript(index),null);for(int n=0;n<expressionButtons.size();n++)StudioStyle.button(expressionButtons.get(n),n==index);
-    }
-    private void closeExpressionGallery(){ExpressionGallery old=expressionGallery;expressionGallery=null;if(old!=null)old.close();}
-    private void showExpressionGallery(){
-        if(expressionGallery!=null||!resumed||fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนสร้างภาพสีหน้า");return;}
-        String id=selectedModel();if(!ModelLibrary.custom(id)||!ModelLibrary.mesh(id))return;
-        disposePreview();previewReleased=true;if(previewStatus!=null)previewStatus.setText("พัก Preview ระหว่างสร้างภาพสีหน้า");
-        expressionGallery=new ExpressionGallery(this,id,new ExpressionGallery.Callbacks(){
-            public void finished(){boolean restore=expressionGallery!=null;expressionGallery=null;if(restore&&resumed&&!closed&&tab==0)refreshPreview();}
-            public void select(int index){if(!closed&&resumed&&tab==0){pendingExpression=index;if(previewReady){applyExpression(index);pendingExpression=-1;}}}
-        });expressionGallery.show();
     }
     private void previewFailure(String message){disposePreview();if(previewStatus!=null)previewStatus.setText(message+" · ลองเปิดใหม่");if(previewHost!=null)action(previewHost,"ลองเปิด Preview ใหม่",true,()->{if(resumed)refreshPreview();});}
     private void pollPreview(WebView target){
@@ -365,7 +341,7 @@ public class MainActivity extends Activity {
         if(RendererGate.expired(previewStarted,android.os.SystemClock.uptimeMillis())){previewFailure("หมดเวลาโหลดโมเดล");return;}
         previewProbePending=true;target.evaluateJavascript(RendererGate.READY_PROBE,value->{
             if(target!=preview)return;previewProbePending=false;if(closed||!resumed||previewReady)return;int code=RendererGate.parse(value);
-            if(RendererGate.ready(code)){previewReady=true;if(previewStatus!=null)previewStatus.setText("พร้อมจัดเฟรม");ModelDisplay.apply(this,target,selectedModel(),false);if(pendingExpression>=0){applyExpression(pendingExpression);pendingExpression=-1;}ui.removeCallbacks(animation);ui.post(animation);}
+            if(RendererGate.ready(code)){previewReady=true;if(previewStatus!=null)previewStatus.setText("พร้อมจัดเฟรม");ModelDisplay.apply(this,target,selectedModel(),false);ui.removeCallbacks(animation);ui.post(animation);}
             else if(code==-2||code==-3){previewFailure("โหลดตัวละครไม่สำเร็จ");}
             else ui.postDelayed(()->pollPreview(target),250);
         });
@@ -478,7 +454,7 @@ public class MainActivity extends Activity {
         selector(video,"สีตัดพื้นหลัง (เลือกสีที่ไม่ตรงกับโมเดล)","streamKey",new String[]{"เขียว","ม่วงแดง","น้ำเงิน"},0,false);
         selector(video,"ตำแหน่งในวิดีโอ","streamCorner",new String[]{"ล่างขวา","ล่างซ้าย","บนขวา","บนซ้าย"},0,false);
         slider(video,"ขนาดตัวละครในวิดีโอ","streamSize",12,35,20,12,"%");
-        action(video,"จัดตำแหน่งตัวละครใน Scene",false,()->{if(AvatarService.running||AvatarService.streamFinalizing){toast("หยุด Stream หรือตัวละครลอยก่อน");return;}startActivityForResult(new Intent(this,StreamSceneActivity.class).putExtra("model",selectedModel()),63);});
+        action(video,"จัดตำแหน่งตัวละครใน Scene",false,()->{if(selectedModel().isEmpty()){toast("สร้างหรือเลือกโมเดล SBR Mesh V3 ก่อน");return;}if(AvatarService.running||AvatarService.streamFinalizing){toast("หยุด Stream หรือตัวละครลอยก่อน");return;}startActivityForResult(new Intent(this,StreamSceneActivity.class).putExtra("model",selectedModel()),63);});
         action(video,"คืนตำแหน่งตามมุมที่เลือก",false,()->{prefs.edit().remove("streamX").remove("streamY").apply();toast("คืนตำแหน่งแล้ว");});
         toggle(video,"ทดสอบแบบไม่เปิดกล้อง","streamDemo",false);
         selector(scene,"เสียงในวิดีโอ","streamAudioMode",new String[]{"ไม่มีเสียง","เสียงไมโครโฟน","เสียง AI · แปลงหลังบันทึก"},0,false);
@@ -602,7 +578,7 @@ public class MainActivity extends Activity {
     }
     private static void updateText(TextView view,String value){if(!value.contentEquals(view.getText()))view.setText(value);}
     private void updateStatus(){
-        if(inspector!=null)inspector.syncDisplay();
+        
         if(homeSession!=null)updateText(homeSession,AvatarService.streamFinalizing?"กำลังปิดไฟล์วิดีโอ":AvatarService.streamActive?"กำลังบันทึก":AvatarService.running?"กำลังใช้งานตัวละคร":"พร้อมเลือกงาน");
         if(homeConnection!=null)updateText(homeConnection,HubBootstrap.enabled()?(HubQueueService.running?"Connect · เปิดอยู่":"Connect · ปิดอยู่"):"ทำงานออฟไลน์ในเครื่อง");
         if(homeVoice!=null)updateText(homeVoice,BackgroundVoiceService.busy?"เสียง AI · กำลังทำงาน":voicePackSelected()?"เสียง AI · เลือกโมเดลแล้ว":"เสียง AI · ยังไม่ได้เลือกโมเดล");
@@ -611,10 +587,10 @@ public class MainActivity extends Activity {
         if(streamToggle!=null){String next=AvatarService.streamFinalizing?"กำลังบันทึกไฟล์":AvatarService.streamActive?"หยุดและบันทึก":"เริ่มบันทึก";if(!next.contentEquals(streamToggle.getText()))streamToggle.setText(next);streamToggle.setEnabled(!AvatarService.streamFinalizing);}
         if(streamInfo!=null)updateText(streamInfo,AvatarService.streamStatus+(AvatarService.streamFinalizing?" · กำลังปิดไฟล์":"")+(AvatarService.streamActive&&AvatarService.faceSession?String.format(Locale.US,"\nTracking %.1f FPS · ปาก %.0f%%",AvatarService.actualFps,AvatarService.mouthOutput*100):"")+(AvatarService.calibrationStatus.isEmpty()?"":"\n"+AvatarService.calibrationStatus));
 
-        if(tab==0&&previewHost!=null&&expressionGallery==null&&studioWithOverlay!=AvatarService.running){refreshPreview();}
+        if(tab==0&&previewHost!=null&&studioWithOverlay!=AvatarService.running){refreshPreview();}
         if(state!=null){String statusValue=AvatarService.status+(AvatarService.calibrationStatus.isEmpty()?"":"\n"+AvatarService.calibrationStatus)+(AvatarService.overlayHidden?(AvatarService.faceSession?"\nซ่อนตัวละคร · กล้องยังเปิด แต่พักการวิเคราะห์":"\nซ่อนตัวละคร · โหมดไม่ใช้กล้อง"):"")+(AvatarService.running&&AvatarService.actualFps>0?String.format(Locale.US,"\nTracking %.1f FPS · %.0f ms/เฟรม%s",AvatarService.actualFps,AvatarService.inferenceMs,AvatarService.heatLimited?" · จำกัดความร้อน":""):"")+(AvatarService.running&&!selectedModel().equals(AvatarService.activeModel)?"\nโมเดลที่เลือกเปลี่ยนแล้ว · กดเริ่มใหม่":"");if(AvatarService.running)statusValue+=("\n"+(AvatarService.renderFps<0?"Render: ยังไม่มีค่าที่วัดได้":String.format(Locale.US,"Render: %.1f updates/s",AvatarService.renderFps))+" · เพดาน "+AvatarService.renderCap+" FPS\nRAM กระบวนการหลัก "+AvatarService.appPssMb+" MB · Thermal "+AvatarService.thermalState+"\n"+(AvatarService.overlayHidden?"ซ่อน · พักการวิเคราะห์":"Renderer หลัก 1 ชุด"));updateText(state,statusValue);state.setTextColor(AvatarService.running?PURPLE:MUTED);}
         if(permissions!=null)updateText(permissions,"หน้าต่างลอย: "+(Settings.canDrawOverlays(this)?"อนุญาต":"ยังไม่อนุญาต")+"  ·  กล้อง: "+(cameraAllowed()?"อนุญาต":"ยังไม่อนุญาต")+"\nแจ้งเตือน: "+(notificationsAllowed()?"อนุญาต":"ยังไม่อนุญาต"));
-        if(start!=null){start.setEnabled(expressionGallery==null&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(AvatarService.running||previewReady));updateText(start,AvatarService.running?(BackgroundVoiceService.linked()?"หยุดตัวละคร + เสียง AI":"หยุดตัวละคร / ปิดกล้อง"):"เริ่มตัวละครลอย + กล้อง");}
+        if(start!=null){start.setEnabled(!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(AvatarService.running||previewReady));updateText(start,AvatarService.running?(BackgroundVoiceService.linked()?"หยุดตัวละคร + เสียง AI":"หยุดตัวละคร / ปิดกล้อง"):"เริ่มตัวละครลอย + กล้อง");}
         if(stop!=null)stop.setEnabled(AvatarService.running&&!AvatarService.streamActive&&!AvatarService.streamFinalizing);
         if(discordOpen!=null)discordOpen.setEnabled(discordReady());
         boolean voiceBusy=BackgroundVoiceService.busy, recording=AvatarService.streamActive||AvatarService.streamFinalizing;
@@ -649,6 +625,6 @@ public class MainActivity extends Activity {
     private void disposePreview(){ui.removeCallbacks(animation);previewProbePending=false;previewReady=false;demoPose=false;previewBusy=false;renderedPose=null;if(preview!=null){WebView old=preview;preview=null;RendererHost.release(old);}}
     @Override protected void onSaveInstanceState(Bundle b){b.putInt("tab",tab);b.putString("pendingRights",pendingRights);b.putString("libraryQuery",catalog!=null?catalog.query():libraryQuery);b.putInt("libraryFilter",catalog!=null?catalog.selectedFilter():libraryFilter);b.putInt("librarySort",catalog!=null?catalog.selectedSort():librarySort);super.onSaveInstanceState(b);}
     @Override protected void onResume(){super.onResume();DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_RESUME,DiagnosticLog.Outcome.OK);resumed=true;if(catalog!=null)catalog.resume();if(tab==0&&previewHost!=null&&(previewReleased||studioWithOverlay!=AvatarService.running))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
-    @Override protected void onPause(){DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_PAUSE,DiagnosticLog.Outcome.OK);resumed=false;closeExpressionGallery();if(catalog!=null)catalog.pause();if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}
-    @Override protected void onDestroy(){closed=true;closeExpressionGallery();if(inspector!=null){inspector.close();inspector=null;}if(catalog!=null){catalog.close();catalog=null;}ui.removeCallbacksAndMessages(null);disposePreview();files.shutdown();super.onDestroy();}
+    @Override protected void onPause(){DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_PAUSE,DiagnosticLog.Outcome.OK);resumed=false;if(catalog!=null)catalog.pause();if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}
+    @Override protected void onDestroy(){closed=true;if(catalog!=null){catalog.close();catalog=null;}ui.removeCallbacksAndMessages(null);disposePreview();files.shutdown();super.onDestroy();}
 }
