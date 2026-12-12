@@ -33,12 +33,16 @@ export async function readBoundedUtf8(response,cap=LIMITS.model){
  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 /** Shared policy after upstream format validation. No image decoding here. */
-export function validateModelEnvelope(model,native=false){
+export function validateGeometryEnvelope(model,native=false){
  const textures=model.textures??[];
  if(model.canvas.width>LIMITS.side||model.canvas.height>LIMITS.side||
     model.parameters.length>LIMITS.parameters||!model.parts.length||
     model.parts.length>LIMITS.parts||textures.length>LIMITS.texturePages||
     (native&&!textures.length))throw Error("Model complexity exceeds SBR limits");
+}
+export function validateModelEnvelope(model,native=false){
+ validateGeometryEnvelope(model,native);
+ const textures=model.textures??[];
  let pixels=0;
  const prefix="data:image/png;base64,";
  for(const texture of textures){

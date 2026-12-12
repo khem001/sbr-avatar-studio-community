@@ -207,13 +207,13 @@ export class IkiPlayer {
    * empty for the rest of the tick; `getParameters` reports that case rather
    * than letting a host conclude the model drives nothing.
    */
-  async load(model: IkiModel): Promise<IkiLoadResult> {
+  async load(model: IkiModel, resolveLocalTexture?: (source: string, index: number) => Promise<Blob>): Promise<IkiLoadResult> {
     // `finally` rather than a reset before each `return`: a fatal mesh-buffer
     // throw must not latch this on and make every later getParameters() a
     // false alarm.
     this.loadPending = true;
     try {
-      return await this.adoptModel(model);
+      return await this.adoptModel(model, resolveLocalTexture);
     } finally {
       this.loadPending = false;
     }
@@ -230,24 +230,13 @@ export class IkiPlayer {
     ++this.loadGeneration;
   }
 
-  private async adoptModel(model: IkiModel): Promise<IkiLoadResult> {
+  private async adoptModel(model: IkiModel, resolveLocalTexture?: (source: string, index: number) => Promise<Blob>): Promise<IkiLoadResult> {
     const { gl } = this;
     const generation = ++this.loadGeneration;
 
-    // v1 decodes `data:` URIs only; external sources are skipped (resolver TBD).
     const sources = model.textures ?? [];
-    const decoded = await Promise.allSettled(
-      sources.map((tex) => decodeTexture(tex.source)),
-    );
-
-    // A newer load(), cancelLoad() or destroy() superseded us while decoding —
-    // bail without creating GL textures or swapping any state.
-    if (generation !== this.loadGeneration || this.destroyed) {
-      for (const result of decoded) {
-        if (result.status === "fulfilled" && result.value) result.value.close();
-      }
-      return { failedTextures: [], superseded: true };
-    }
+    const uploaded: (WebGLTexture | null)[] = [];
+    const superseded = () => generation !== this.loadGeneration || this.destroyed;
 
     // Queried once per load, not per texture: a GL parameter read is a driver
     // round-trip and this bound is constant for the context's lifetime.
@@ -272,15 +261,9 @@ export class IkiPlayer {
     // await would be pinned on the first texture. Start from a clean slate.
     drainGlErrors(gl);
 
-    const uploaded: (WebGLTexture | null)[] = decoded.map((result, i) => {
-      if (result.status === "rejected") {
-        console.error(`Iki: failed to decode textures[${i}]`, result.reason);
-        return null;
-      }
-      const bitmap = result.value;
-      // External source was skipped during decode.
-      if (!bitmap) return null;
-
+    // Upload one decoded page at a time, then close its bitmap before the
+    // next decode. Preserve index alignment and atomic adoption.
+    const upload = (bitmap: ImageBitmap, i: number): WebGLTexture | null => {
       // An atlas wider than the driver's limit uploads as a GL error and leaves
       // a non-null but unsamplable texture, which would then render as black
       // rather than being reported. Reject it up front instead.
@@ -301,6 +284,7 @@ export class IkiPlayer {
         console.error(`Iki: failed to allocate GL texture for textures[${i}]`);
         return null;
       }
+      try {
       gl.bindTexture(gl.TEXTURE_2D, texture);
       // Upload PREMULTIPLIED so LINEAR filtering happens on premultiplied
       // texels. Sampled straight, a texel at an alpha edge blends its rgb with
@@ -321,7 +305,6 @@ export class IkiPlayer {
         gl.UNSIGNED_BYTE,
         bitmap,
       );
-      bitmap.close();
       // Out-of-memory and other upload failures surface only here; without the
       // check the slot stays non-null and is reported as a successful load.
       const uploadError = gl.getError();
@@ -337,7 +320,29 @@ export class IkiPlayer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       return texture;
-    });
+      } catch (error) { gl.deleteTexture(texture); throw error; }
+      finally { bitmap.close(); }
+    };
+    try {
+      for (let i = 0; i < sources.length; i++) {
+        if (superseded()) break;
+        let bitmap: ImageBitmap | null = null;
+        try {
+          bitmap = await decodeTexture(sources[i].source, i, resolveLocalTexture);
+        } catch (error) {
+          if (!superseded()) console.error(`Iki: failed to decode textures[${i}]`, error);
+        }
+        if (superseded()) { bitmap?.close(); break; }
+        uploaded.push(bitmap ? upload(bitmap, i) : null);
+      }
+    } catch (error) {
+      deleteUploadedTextures(gl, uploaded);
+      throw error;
+    }
+    if (superseded()) {
+      deleteUploadedTextures(gl, uploaded);
+      return { failedTextures: [], superseded: true };
+    }
 
     // Build the new model's render state into LOCAL variables BEFORE adopting
     // anything. Do NOT read this.parts here — it still points at the PREVIOUS
@@ -1013,15 +1018,16 @@ void main() {
  * Decode a texture source into an ImageBitmap, or `null` for an unsupported
  * (non-`data:`) source. v1 fetches `data:` URIs only — never arbitrary URLs.
  */
-async function decodeTexture(source: string): Promise<ImageBitmap | null> {
-  if (!source.startsWith("data:")) {
+async function decodeTexture(source: string, index: number, resolveLocalTexture?: (source: string, index: number) => Promise<Blob>): Promise<ImageBitmap | null> {
+  const local = /^sbr-texture:[a-f0-9]{64}$/.test(source);
+  if (!source.startsWith("data:") && !(local && resolveLocalTexture)) {
     console.warn(
       "Iki: external texture sources are unsupported in v1; skipping",
       source.slice(0, 32),
     );
     return null;
   }
-  const blob = await (await fetch(source)).blob();
+  const blob = local && resolveLocalTexture ? await resolveLocalTexture(source, index) : await (await fetch(source)).blob();
   // Premultiplied HERE, not (only) at upload: for an ImageBitmap source the
   // bitmap's own premultiplication is what texImage2D takes, and the
   // UNPACK_PREMULTIPLY_ALPHA_WEBGL flag alone left the texels straight — with

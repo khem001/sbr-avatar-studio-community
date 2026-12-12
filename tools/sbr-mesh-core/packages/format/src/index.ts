@@ -44,4 +44,4 @@ export {
 export { StandardParameter, type StandardParameterId } from "./parameters";
 export { physicsInputs } from "./physics";
 export { IkiFormatError } from "./validate-primitives";
-export { loadIkiModel, parseIkiGenerator, parseIkiModel } from "./validate";
+export { loadIkiModel, parseIkiGenerator, parseIkiModel, parseIkiModelWithLocalTextures } from "./validate";

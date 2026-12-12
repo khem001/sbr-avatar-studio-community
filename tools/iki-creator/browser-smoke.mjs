@@ -3,14 +3,21 @@ import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
+import {createHash} from "node:crypto";
 const dist=resolve("../iki-upstream/dist-android");
 let saved;
+const separateTextures=new Map();let corruptTexture=false;
 const server=createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,"http://127.0.0.1");
   if(url.pathname==="/local-model"){
    if(!saved){res.writeHead(404).end();return;}
    res.writeHead(200,{"Content-Type":"application/json"}).end(saved);return;
+  }
+  const match=/^\/local-texture\/([a-f0-9]{64})\.png$/.exec(url.pathname);
+  if(match){const bytes=separateTextures.get(match[1]);if(!bytes){res.writeHead(404).end();return;}
+   const data=Buffer.from(bytes);if(corruptTexture)data[data.length-1]^=1;
+   res.writeHead(200,{"Content-Type":"image/png"}).end(data);return;
   }
   const path=url.pathname==="/"?"index.html":url.pathname.slice(1);
   if(!/^(index\.html|runtime\.html|assets\/[A-Za-z0-9_.-]+\.(js|css))$/.test(path)){res.writeHead(404).end();return;}
@@ -84,6 +91,30 @@ try{
  await page.waitForTimeout(150);assert.equal(await page.evaluate(()=>window.sbrFrames),pausedCount);
  await page.evaluate(()=>{window.sbrRenderCap=60;window.sbrSetPaused(false);});
  await page.waitForFunction(n=>window.sbrFrames>n,pausedCount,{timeout:10000});
+ // Proof of the split runtime descriptor using exact original PNG bytes.
+ const split=JSON.parse(saved.toString("utf8"));
+ const entries=split.textures.map(t=>{
+  const png=Buffer.from(t.source.split(",")[1],"base64"),sha256=createHash("sha256").update(png).digest("hex");
+  separateTextures.set(sha256,png);t.source="sbr-texture:"+sha256;
+  return {sha256,bytes:png.length,width:png.readUInt32BE(16),height:png.readUInt32BE(20)};
+ });
+ // Include a second distinct valid PNG to exercise sequential decoding.
+ const second=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=c.height=4;c.getContext("2d").fillRect(0,0,4,4);return c.toDataURL("image/png").split(",")[1];});
+ const image=Buffer.from(second,"base64"),sha=createHash("sha256").update(image).digest("hex");
+ separateTextures.set(sha,image);entries.push({sha256:sha,bytes:image.length,width:4,height:4});split.textures.push({source:"sbr-texture:"+sha});
+ saved=Buffer.from(JSON.stringify({format:"sbr-texture-model/1",model:split,textures:entries}));
+ await page.addInitScript(()=>{const original=window.createImageBitmap.bind(window);let active=0,max=0,closed=0;
+  window.sbrDecodeStats=()=>({active,max,closed});
+  window.createImageBitmap=async(...args)=>{active++;max=Math.max(max,active);try{const b=await original(...args),close=b.close.bind(b);b.close=()=>{active--;closed++;close();};return b;}catch(e){active--;throw e;}};
+ });
+ await page.goto(origin+"/runtime.html?view=1&physics=0");
+ await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
+ assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
+ assert.deepEqual(await page.evaluate(()=>window.sbrDecodeStats()),{active:0,max:1,closed:2});
+ corruptTexture=true;
+ await page.goto(origin+"/runtime.html?view=1&physics=0");
+ await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
+ assert.equal(await page.evaluate(()=>window.sbrState),"error","Corrupt separate PNG must fail closed");
  assert.deepEqual(errors,[]);
- console.log("Synthetic aligned layers -> actual Iki auto-rig -> native export -> WebGL2 runtime/pose passed");
+ console.log("Synthetic aligned layers, embedded and split runtime, sequential texture decode and hash rejection passed");
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

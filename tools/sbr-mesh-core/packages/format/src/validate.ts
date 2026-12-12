@@ -527,10 +527,10 @@ function parseUvRect(value: unknown, path: string): IkiUvRect {
   return { x, y, width, height };
 }
 
-function parseTexture(value: unknown, path: string): IkiTexture {
+function parseTexture(value: unknown, path: string, local = false): IkiTexture {
   if (!isObject(value)) throw new IkiFormatError(`${path} must be an object`);
   const source = str(value.source, `${path}.source`);
-  if (!source.startsWith("data:image/")) {
+  if (!source.startsWith("data:image/") && !(local && /^sbr-texture:[a-f0-9]{64}$/.test(source))) {
     throw new IkiFormatError(
       `${path}.source must be a data:image/ URI (external sources are not supported yet)`,
     );
@@ -1096,7 +1096,10 @@ export function parseIkiGenerator(
  * Validate and normalize arbitrary input into an {@link IkiModel}.
  * Throws {@link IkiFormatError} with a path-qualified message on bad input.
  */
-export function parseIkiModel(input: unknown): IkiModel {
+export function parseIkiModel(input: unknown): IkiModel { return parseModel(input, false); }
+/** Explicit host-owned content-addressed texture descriptors only. */
+export function parseIkiModelWithLocalTextures(input: unknown): IkiModel { return parseModel(input, true); }
+function parseModel(input: unknown, local: boolean): IkiModel {
   if (!isObject(input)) throw new IkiFormatError("model must be an object");
 
   const version = num(input.version, "version");
@@ -1145,7 +1148,7 @@ export function parseIkiModel(input: unknown): IkiModel {
     if (!Array.isArray(input.textures)) {
       throw new IkiFormatError("textures must be an array");
     }
-    textures = input.textures.map((t, i) => parseTexture(t, `textures[${i}]`));
+    textures = input.textures.map((t, i) => parseTexture(t, `textures[${i}]`, local));
   }
   const texturesCount = textures?.length ?? 0;
 
