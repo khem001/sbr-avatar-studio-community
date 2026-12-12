@@ -52,13 +52,19 @@ try{
  await page.locator("#bundle").setInputFiles({name:"fixture.sbrlayers",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(bundle))});
  await page.waitForFunction(()=>/สร้าง Rig และโหลด Texture สำเร็จ|ไม่สำเร็จ:/.test(document.querySelector("#status").textContent),{},{timeout:60000});
  const status=await page.locator("#status").textContent();assert.match(status,/สร้าง Rig และโหลด Texture สำเร็จ/,status);
+ await page.locator("#rigInspector summary").click();
+ await page.locator("#editTarget").selectOption("part:face");await page.locator("#editField").selectOption("opacity");await page.locator("#editValue").fill("0.95");await page.locator("#editApply").click();
+ await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent),{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
+ await page.locator("#editUndo").click();await page.waitForFunction(()=>!document.querySelector("#editRedo").disabled,{},{timeout:60000});
+ await page.locator("#editRedo").click();await page.waitForFunction(()=>!document.querySelector("#editUndo").disabled,{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
+ await page.locator("#editReview").click();await page.waitForFunction(()=>/ท่าที่ตรวจ/.test(document.querySelector("#editNote").textContent),{},{timeout:60000});
  const bytes=await page.evaluate(()=>{
   const total=window.sbrIkiExportBegin();if(!total)throw Error("No native export");
   const chunks=[];for(let offset=0;offset<total;offset+=24576)chunks.push(window.sbrIkiExportChunk(offset,Math.min(24576,total-offset)));
   window.sbrIkiExportEnd();return {total,chunks};
  });
  saved=Buffer.concat(bytes.chunks.map(x=>Buffer.from(x,"base64")));assert.equal(saved.length,bytes.total);
- const model=JSON.parse(saved);assert.ok(model.parts.length>=4);assert.ok(model.textures.length>=1);
+ const model=JSON.parse(saved);assert.ok(model.parts.length>=4);assert.ok(model.textures.length>=1);assert.equal(model.parts.find(p=>p.id==="face").transform.opacity,.95);
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});

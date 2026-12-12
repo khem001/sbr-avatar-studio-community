@@ -1,4 +1,4 @@
-import {IkiPlayer,PhysicsMotion,HairChainMotion} from "@ikijs/engine";
+import {IkiPlayer,PhysicsMotion,HairChainMotion,IdleMotion} from "@ikijs/engine";
 import {loadIkiModel,StandardParameter as P,type IkiModel} from "@ikijs/format";
 import {PoseMotion} from "./avatar-motion.mjs";
 import {measureFraming,frameView,overlayBounds} from "./avatar-framing.mjs";
@@ -8,6 +8,7 @@ const MAX=32*1024*1024;
 let player:IkiPlayer|undefined,physics:PhysicsMotion|undefined,chains:HairChainMotion|undefined,model:IkiModel|undefined,raf=0,paused=false,dead=false;
 w.sbrState="loading";
 const pose=new PoseMotion();
+let idle:IdleMotion|undefined;
 let framing:ReturnType<typeof measureFraming>|undefined,currentView:ReturnType<typeof frameView>|undefined;
 let requestedView={z:Number(q.get("zoom")??100),x:Number(q.get("x")??0),y:Number(q.get("y")??0),frame:q.get("frame")??"full"};
 function view(z:number,x:number,y:number,frame:string){
@@ -28,7 +29,7 @@ function tick(now:number){
  if(!pose.held){
   for(let i=0;i<ids.length;i++)player.setParameter(ids[i],i===1||i===8?-v[i]:i===3||i===4?1-v[i]:v[i]);
   // Virtual active clock: no catch-up spring jump after hide/hold.
-  physics?.update(pose.time);chains?.update(pose.time);
+  idle?.update(pose.time);physics?.update(pose.time);chains?.update(pose.time);
  }
  if(w.sbrState==="loading")w.sbrState="loaded";raf=requestAnimationFrame(tick);
 }
@@ -47,7 +48,10 @@ function validate(model:IkiModel){if(model.parts.length>128||(model.textures??[]
  const bytes=await response.arrayBuffer();if(!bytes.byteLength||bytes.byteLength>MAX)throw Error("Model size");
  model=loadIkiModel(new TextDecoder("utf-8",{fatal:true}).decode(bytes));validate(model);framing=measureFraming(model);
  if(dead)return;player=new IkiPlayer(canvas);const result=await player.load(model);if(dead)return;if(result.superseded||result.failedTextures.length)throw Error("Texture failure");
- if(q.get("physics")!=="0"){const read=(id:string)=>player!.getParameter(id),sink=(id:string,value:number)=>player!.setParameter(id,value);physics=new PhysicsMotion(model.physics??[],model.parameters,read,sink);chains=new HairChainMotion(model.physicsChains??[],model.parameters,model.deformers??[],read,sink);}
+ if(q.get("physics")!=="0"){
+  // Only breath and subtle ambient drift: never override tracked head, eyes or mouth.
+  idle=new IdleMotion((id,value)=>{if(id===P.Breath||id===P.AmbientSway)player?.setParameter(id,value*.35);},{parameters:model.parameters});
+  const read=(id:string)=>player!.getParameter(id),sink=(id:string,value:number)=>player!.setParameter(id,value);physics=new PhysicsMotion(model.physics??[],model.parameters,read,sink);chains=new HairChainMotion(model.physicsChains??[],model.parameters,model.deformers??[],read,sink);}
  view(requestedView.z,requestedView.x,requestedView.y,requestedView.frame);
  if(!paused){raf=requestAnimationFrame(tick);player.start();}else w.sbrState="loaded";
  }catch(e){console.error("Iki runtime",e);shutdown();w.sbrState="error";}})();
