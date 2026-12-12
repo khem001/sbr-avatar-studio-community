@@ -313,10 +313,10 @@ export function compatibleTextureInfo(partId:string,revision:number){
  if(s.revision!==revision||s.importing||s.capture||Object.keys(s.partTextures).length)return null;
  try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowShape:shapeReplacementAllowed(s.doc,p)};}catch{return null;}
 }
-export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File,allowShape=false){
+export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File,allowShape=false,refineShape=false){
  const bridge=(window as unknown as {sbrIkiLocalReplaceTexture?:(input:unknown,file:File)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalReplaceTexture;
  if(!bridge)throw Error("Editor bridge unavailable");
- const result=await bridge({session,revision,id:partId,owners,allowShape},file);
+ const result=await bridge({session,revision,id:partId,owners,allowShape,refineShape},file);
  if(!result.ok)throw Error(result.error??"Texture replacement rejected");
 }
 class ReplaceAtlas implements EditCommand{
@@ -325,7 +325,36 @@ class ReplaceAtlas implements EditCommand{
  apply(doc:EditorDocument){const t=doc.getModel().textures?.[this.index];if(!t||t.source!==this.before)throw Error("Atlas changed");t.source=this.after;}
  invert(doc:EditorDocument){const t=doc.getModel().textures?.[this.index];if(!t||t.source!==this.after)throw Error("Atlas changed");t.source=this.before;}
 }
-async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:EditorDocument,allowShape=false){
+// Atlas and topology changes are one undoable transaction.
+class ReplaceAndRefine implements EditCommand{
+ readonly label="Replace shape and refine affected mesh";
+ constructor(private steps:EditCommand[]){}
+ apply(doc:EditorDocument){
+  const done:EditCommand[]=[];
+  try{for(const step of this.steps){step.apply(doc);done.push(step);}}
+  catch(error){for(const step of done.reverse())step.invert(doc);throw error;}
+ }
+ invert(doc:EditorDocument){for(let i=this.steps.length-1;i>=0;i--)this.steps[i].invert(doc);}
+}
+type PixelBounds={left:number;top:number;right:number;bottom:number};
+// Conservative UV bounds intersection. Reverse order preserves earlier triangle indices.
+function changedShapeTriangles(doc:EditorDocument,plan:ReturnType<typeof texturePlan>,bounds:PixelBounds|undefined){
+ if(!bounds)throw Error("No alpha footprint changes to refine");
+ const mesh=doc.findPart(plan.owners[0]).mesh;
+ if(!mesh)throw Error("Mesh unavailable");
+ const selected:number[]=[];
+ const r=plan.rect;
+ for(let k=0;k<mesh.indices.length;k+=3){
+  const ids=mesh.indices.slice(k,k+3);
+  const xs=ids.map(i=>mesh.uvs[i*2]*plan.w-r.x);
+  const ys=ids.map(i=>mesh.uvs[i*2+1]*plan.h-r.y);
+  if(Math.min(...xs)<=bounds.right&&Math.max(...xs)>=bounds.left&&Math.min(...ys)<=bounds.bottom&&Math.max(...ys)>=bounds.top)selected.push(k/3);
+ }
+ if(!selected.length)throw Error("Changed footprint does not intersect mesh");
+ if(selected.length>16||mesh.vertices.length+selected.length*2>8192||mesh.indices.length+selected.length*6>24576)throw Error("Shape refinement exceeds local mesh budget; replace shape without refinement or edit a smaller region");
+ return selected.reverse();
+}
+async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:EditorDocument,allowShape=false,refineShape=false){
  if(file.type!=="image/png"||file.size<1||file.size>LIMITS.file)throw Error("PNG input required");
  const [w,h]=pngSize(await file.slice(0,33).arrayBuffer()),r=plan.rect;
  if(w!==r.w||h!==r.h)throw Error("Replacement dimensions must match source crop");
@@ -340,15 +369,17 @@ async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:E
   if(!ctx||!pc)throw Error("Canvas unavailable");
   ctx.drawImage(atlas,0,0);pc.drawImage(replacement,0,0);
   const old=ctx.getImageData(r.x,r.y,w,h),next=pc.getImageData(0,0,w,h);
-  let changed=false,visible=false;
+  let changed=false,visible=false;let bounds:PixelBounds|undefined;
   for(let i=0;i<old.data.length;i+=4){
    const alphaChanged=old.data[i+3]!==next.data[i+3];
    if(alphaChanged&&!allowShape)throw Error("Alpha footprint changed; requires partial rig");
+   if(alphaChanged&&refineShape){const x=(i/4)%w,y=Math.floor(i/4/w);if(!bounds)bounds={left:x,top:y,right:x+1,bottom:y+1};else{bounds.left=Math.min(bounds.left,x);bounds.top=Math.min(bounds.top,y);bounds.right=Math.max(bounds.right,x+1);bounds.bottom=Math.max(bounds.bottom,y+1);}}
    if(next.data[i+3]>0)visible=true;
    if(alphaChanged||old.data[i]!==next.data[i]||old.data[i+1]!==next.data[i+1]||old.data[i+2]!==next.data[i+2])changed=true;
   }
   if(!visible)throw Error("Replacement layer is empty");
   if(!changed)throw Error("No pixel changes");
+  const triangles=refineShape?changedShapeTriangles(doc,plan,bounds):[];
   ctx.clearRect(r.x,r.y,w+2,h+2);ctx.putImageData(next,r.x,r.y);
   ctx.drawImage(patch,w-1,0,1,h,r.x+w,r.y,2,h);
   ctx.drawImage(patch,0,h-1,w,1,r.x,r.y+h,w,2);
@@ -357,11 +388,11 @@ async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:E
    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("PNG encode")),"image/png"));
    const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
-   return doc.retainLocalTexture({sha256,width,height,blob});
+   return {source:doc.retainLocalTexture({sha256,width,height,blob}),triangles};
   }
   const source=canvas.toDataURL("image/png");
   if(!source.startsWith("data:image/png;base64,")||source.length>LIMITS.model)throw Error("Replacement exceeds budget");
-  return source;
+  return {source,triangles};
  }finally{atlas?.close();replacement?.close();canvas.width=canvas.height=patch.width=patch.height=0;}
 }
 export function installLocalEditorCommands(available:()=>boolean,previewReady:(revision:number)=>boolean){
@@ -370,7 +401,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
  Object.assign(window,{sbrIkiLocalReplaceTexture:async(input:unknown,file:File)=>{
   if(replacing)return {ok:false,error:"Editor busy"};
   try{
-   const q=obj(input);if(!("allowShape" in q))q.allowShape=false;exact(q,["session","revision","id","owners","allowShape"]);if(typeof q.allowShape!=="boolean")throw Error("Invalid shape option");const s=useEditorStore.getState();
+   const q=obj(input);if(!("allowShape" in q))q.allowShape=false;if(!("refineShape" in q))q.refineShape=false;exact(q,["session","revision","id","owners","allowShape","refineShape"]);if(typeof q.allowShape!=="boolean"||typeof q.refineShape!=="boolean"||(q.refineShape&&!q.allowShape))throw Error("Invalid shape option");const s=useEditorStore.getState();
    if(q.session!==session||q.revision!==s.revision||!ready(s))throw Error("Stale or busy editor");
    if(Object.keys(s.partTextures).length)throw Error("Uncommitted source texture table");
    const plan=texturePlan(s.doc,id(q.id));
@@ -378,10 +409,12 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    if(q.allowShape&&!shapeReplacementAllowed(s.doc,plan))throw Error("Shape change requires an independent full-grid accessory");
    replacing=true;
    try{
-    const after=await replacePixels(plan,file,s.doc,q.allowShape),current=useEditorStore.getState();
+    const after=await replacePixels(plan,file,s.doc,q.allowShape,q.refineShape),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
-    if(!current.runCommand(new Reviewed(new ReplaceAtlas(plan.index,plan.source,after),q.allowShape?meshPointPoses(s.doc.getModel(),plan.owners[0]):[])))throw Error(useEditorStore.getState().editError??"Replacement rejected");
-    return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,localOnly:true};
+    const texture=new ReplaceAtlas(plan.index,plan.source,after.source);
+    const edit=after.triangles.length?new ReplaceAndRefine([texture,...after.triangles.map(t=>new RefineMeshTriangle(plan.owners[0],t))]):texture;
+    if(!current.runCommand(new Reviewed(edit,q.allowShape?meshPointPoses(s.doc.getModel(),plan.owners[0]):[])))throw Error(useEditorStore.getState().editError??"Replacement rejected");
+    return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,refinedTriangles:after.triangles.length,localOnly:true};
    }finally{replacing=false;}
   }catch(e){return {ok:false,error:String(e).slice(0,512)};}
  }});

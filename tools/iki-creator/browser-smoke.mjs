@@ -254,6 +254,32 @@ try{
  assert.deepEqual({...changedModel.model,textures:[]},{...generatedDescriptor.model,textures:[]});
  assert.notEqual(changedModel.textures[region.data.index].sha256,generatedDescriptor.textures[region.data.index].sha256);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ // Source-aware local subdivision on the same blob-backed model.
+ const refineState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const partial=await page.evaluate(async ({state,region})=>{
+  const c=document.createElement("canvas");c.width=region.rect.w;c.height=region.rect.h;
+  const ctx=c.getContext("2d");ctx.fillStyle="#7733ee";ctx.fillRect(1,1,c.width-2,c.height-2);
+  const blob=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
+  const file=new File([blob],"pin-refined.png",{type:"image/png"});
+  return window.sbrIkiLocalReplaceTexture({session:state.session,revision:state.revision,id:"extra_head_pin",owners:region.owners,allowShape:true,refineShape:true},file);
+ },{state:refineState,region:region.data});
+ assert.ok(partial.ok,JSON.stringify(partial));assert.ok(partial.refinedTriangles>0&&partial.refinedTriangles<=16);
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+ await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+ const partialInfo=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(partialInfo.state,"ready");
+ const partialModel=JSON.parse((await readSplit(-1,partialInfo.descriptorBytes,partialInfo)).toString("utf8"));
+ const beforePart=changedModel.model.parts.find(p=>p.id==="extra_head_pin"),afterPart=partialModel.model.parts.find(p=>p.id==="extra_head_pin");
+ assert.deepEqual(afterPart.mesh.vertices.slice(0,beforePart.mesh.vertices.length),beforePart.mesh.vertices);
+ assert.deepEqual(afterPart.mesh.uvs.slice(0,beforePart.mesh.uvs.length),beforePart.mesh.uvs);
+ assert.equal(afterPart.mesh.vertices.length,beforePart.mesh.vertices.length+partial.refinedTriangles*2);
+ assert.equal(afterPart.mesh.indices.length,beforePart.mesh.indices.length+partial.refinedTriangles*6);
+ assert.deepEqual({...afterPart,mesh:null},{...beforePart,mesh:null});
+ assert.deepEqual(partialModel.model.parts.filter(p=>p.id!==afterPart.id),changedModel.model.parts.filter(p=>p.id!==beforePart.id));
+ assert.deepEqual(partialModel.model.deformers,changedModel.model.deformers);
+ assert.deepEqual(partialModel.model.physicsChains,changedModel.model.physicsChains);
+ assert.notEqual(partialModel.textures[region.data.index].sha256,changedModel.textures[region.data.index].sha256);
+ await page.evaluate(()=>window.sbrIkiSplitEnd());
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");

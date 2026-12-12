@@ -1413,6 +1413,7 @@ function TextureField({ partId }: { partId: string }) {
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
   const [allowShape,setAllowShape]=useState(false);
+  const [refineShape,setRefineShape]=useState(false);
   const revision = useEditorStore((s) => s.revision);
   const compatible = androidHost && hasModelTexture && !currentImage ? compatibleTextureInfo(partId,revision) : null;
   // Monotonically increasing counter; each handleFile call captures a snapshot
@@ -1473,13 +1474,14 @@ function TextureField({ partId }: { partId: string }) {
       {compatible ? <>
         <small>Replace PNG {compatible.width}×{compatible.height}. Preserves mesh, keyforms and physics. Shared parts: {compatible.owners.join(", ")}</small>
         {compatible.allowShape&&<label><input type="checkbox" checked={allowShape} disabled={replacing} onChange={e=>setAllowShape(e.currentTarget.checked)}/> Allow shape change inside existing crop</label>}
+        {compatible.allowShape&&allowShape&&<label><input type="checkbox" checked={refineShape} disabled={replacing} onChange={e=>setRefineShape(e.currentTarget.checked)}/> Refine changed mesh region (up to 16 triangles)</label>}
         <label>Replace compatible texture<input aria-label="SBR compatible texture" type="file" accept="image/png" disabled={replacing} onChange={async event=>{
           const file=event.currentTarget.files?.[0];event.currentTarget.value="";
           if(!file||replacing)return;
-          const changeShape=compatible.allowShape&&allowShape;
-          if(!window.confirm("Replace texture for "+compatible.owners.join(", ")+"? "+(changeShape?"Shape may change within the existing mesh.":"Rig and shape remain unchanged.")))return;
+          const changeShape=compatible.allowShape&&allowShape,refine=changeShape&&refineShape;
+          if(!window.confirm("Replace texture for "+compatible.owners.join(", ")+"? "+(refine?"Changed region will be refined without replacing the entire rig.":changeShape?"Shape may change within the existing mesh.":"Rig and shape remain unchanged.")))return;
           setReplacing(true);setDecodeError(null);
-          try{await replaceCompatibleTexture(partId,revision,compatible.owners,file,changeShape);}
+          try{await replaceCompatibleTexture(partId,revision,compatible.owners,file,changeShape,refine);}
           catch(error){setDecodeError(String(error));}
           finally{setReplacing(false);}
         }}/></label>
