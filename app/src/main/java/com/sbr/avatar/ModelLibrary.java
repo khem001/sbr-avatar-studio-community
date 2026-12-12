@@ -29,8 +29,8 @@ final class ModelLibrary {
     private static String asset(Context c,String name)throws IOException{return read(c.getAssets().open(name),ASSET_MAX);}
     private static File dir(Context c){File f=new File(c.getFilesDir(),"models");f.mkdirs();return f;}
     static List<String> ids(Context c){
-        List<String> out=new ArrayList<>(Arrays.asList(MESH,DEFAULT,VIOLET,BLUE));File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2|iki|sbrmesh3)"));
-        if(files!=null){Arrays.sort(files,Comparator.comparing(File::getName));for(File f:files)if(f.isFile()&&(!iki(f.getName())||BuildConfig.IKI_CREATOR_ENABLED)&&!rights(c,f.getName()).isEmpty())out.add(f.getName());}return out;
+        List<String> out=new ArrayList<>();File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2|iki|sbrmesh3)"));
+        if(files!=null){Arrays.sort(files,Comparator.comparing(File::getName));for(File f:files)if(f.isFile()&&iki(f.getName())&&BuildConfig.IKI_CREATOR_ENABLED&&!rights(c,f.getName()).isEmpty())out.add(f.getName());}return out;
     }
     static String rights(Context c,String id){return c.getSharedPreferences("assetRights",0).getString(id,"");}
     private static void recordRights(Context c,String id,String declaration,File f)throws Exception{
@@ -40,11 +40,24 @@ final class ModelLibrary {
         StringBuilder hash=new StringBuilder();for(byte b:digest.digest())hash.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
         if(!c.getSharedPreferences("assetRights",0).edit().putString(id,"ผู้ใช้ยืนยันเอง: "+declaration.trim()+"\nSHA-256 ของไฟล์ที่บันทึก: "+hash+"\nวันที่บันทึก: "+System.currentTimeMillis()).commit()){f.delete();throw new IOException("บันทึกสิทธิ์ไม่ได้");}
     }
-    static String label(String id){if(MESH.equals(id))return "SBR Mesh · Rig Test";if(iki(id))return id.substring(0,id.lastIndexOf('.'))+" · SBR Mesh V3";if(largeMesh(id))return id.substring(0,id.length()-6)+" · Texture V2";if(mesh(id))return id.substring(0,id.length()-8)+" · SBR Mesh";if(DEFAULT.equals(id))return "Original · Black";if(VIOLET.equals(id))return "Original · Violet";if(BLUE.equals(id))return "Original · Blue";return id.endsWith(".pngt")?id.substring(0,id.length()-5)+" · PNGTuber":id.endsWith(".svg")?id.substring(0,id.length()-4):id;}
+    static String label(String id){if(id==null||id.isEmpty())return "ยังไม่ได้เลือกโมเดล";if(MESH.equals(id))return "SBR Mesh · Rig Test";if(iki(id))return id.substring(0,id.lastIndexOf('.'))+" · SBR Mesh V3";if(largeMesh(id))return id.substring(0,id.length()-6)+" · Texture V2";if(mesh(id))return id.substring(0,id.length()-8)+" · SBR Mesh";if(DEFAULT.equals(id))return "Original · Black";if(VIOLET.equals(id))return "Original · Violet";if(BLUE.equals(id))return "Original · Blue";return id.endsWith(".pngt")?id.substring(0,id.length()-5)+" · PNGTuber":id.endsWith(".svg")?id.substring(0,id.length()-4):id;}
     static boolean iki(String id){return id!=null&&(id.endsWith(".iki")||id.endsWith(".sbrmesh3"));}
     static File ikiFile(Context c,String id)throws IOException{
         if(!BuildConfig.IKI_CREATOR_ENABLED||!iki(id)||!ids(c).contains(id))throw new IOException("Iki model unavailable");
         File f=modelFile(c,id);if(f.length()<1||f.length()>(id.endsWith(".sbrmesh3")&&IkiSplitModel.isArchive(f)?IkiSplitArchive.MAX_ARCHIVE:IkiBackupGuard.MAX))throw new IOException("Iki size limit");return f;
+    }
+    static String importIki(Context c,Uri uri,String declaration)throws Exception{
+        LibraryStorage.require(dir(c),IkiSplitArchive.MAX_ARCHIVE);
+        File temp=File.createTempFile("iki-import-",".tmp",dir(c));
+        try{
+            try(InputStream in=c.getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(temp)){
+                if(in==null)throw new IOException("เปิดไฟล์ไม่ได้");
+                byte[] b=new byte[65536];long total=0;int n;
+                while((n=in.read(b))!=-1){if((total+=n)>IkiSplitArchive.MAX_ARCHIVE)throw new IOException("Model archive budget");out.write(b,0,n);}
+                out.getFD().sync();
+            }
+            return storeIki(c,temp,declaration);
+        }finally{temp.delete();}
     }
     static synchronized String storeIki(Context c,File source,String declaration)throws Exception{return storeIki(c,source,declaration,null,null);}
     static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash)throws Exception{return storeIki(c,source,declaration,parent,parentHash,null);}
@@ -88,7 +101,7 @@ final class ModelLibrary {
         }finally{temp.delete();if(published&&!success){delete(c,id);c.getSharedPreferences("assetRights",0).edit().remove(id).commit();}}
     }
     static boolean pngt(String id){return id!=null&&id.endsWith(".pngt");}
-    static boolean custom(String id){return id!=null&&!id.startsWith("builtin:");}
+    static boolean custom(String id){return id!=null&&!id.isEmpty()&&!id.startsWith("builtin:");}
     private static File modelFile(Context c,String id)throws IOException{
         if(!custom(id)||!id.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2|iki|sbrmesh3)")||id.startsWith("."))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");
         File f=new File(dir(c),id);if(!f.getCanonicalFile().getParentFile().equals(dir(c).getCanonicalFile()))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");return f;
@@ -231,26 +244,8 @@ final class ModelLibrary {
         loadOptions(c,view,id,"&stream=1&frame="+ModelDisplay.FRAMES[StreamGeometry.clamp(frame,0,3)]+"&zoom=100&x=0&y=0&fps="+(preview?15:30)+"&dpr="+(preview?1:1.5f)+"&arms=0&physics="+(c.getSharedPreferences("avatar",0).getBoolean("physics",true)?"1":"0"));
     }
     private static void loadOptions(Context c,WebView view,String id,String options)throws Exception{
-        if(!ids(c).contains(id))throw new IOException("โมเดลไม่อยู่ในคลัง Foundation หรือไม่มีบันทึกสิทธิ์");
-        LargeRuntimeRenderer.release(view);IkiRuntimeRenderer.release(view);view.getSettings().setBlockNetworkLoads(true);
-        if(iki(id)){IkiRuntimeRenderer.load(c,view,id,ikiFile(c,id),options);return;}
-        if(largeMesh(id)){LargeRuntimeRenderer.load(c,view,modelFile(c,id),runtimeRightsHash(c,id),options);return;}
-        if(mesh(id)){
-            options+="&meshQuality="+ModelDisplay.get(c,"meshQuality",1,0,2)+"&adaptiveMesh="+(c.getSharedPreferences("avatar",0).getBoolean("adaptiveMeshV3",false)?"1":"0");
-            String data=MESH.equals(id)?"null":MeshPack.validate(read(new FileInputStream(modelFile(c,id)),MeshPack.MAX));
-            String html=meshPage(c,data);
-            RendererHost.load(view,"https://sbr.invalid/mesh?view=1"+options,html);return;
-        }
-        if(pngt(id)){String html=PngTuberPack.html(PngTuberPack.read(new FileInputStream(modelFile(c,id))));RendererHost.load(view,"https://sbr.invalid/pngt?view=1"+options,frameSprite(html,options));return;}
-        String html=asset(c,"avatar.html");
-        boolean external=custom(id);
-        if(external){String svg=validate(read(new FileInputStream(modelFile(c,id)),MAX));html=html.replace(svgFrom(html),svg);}
-        else if(VIOLET.equals(id))html=html.replace("#353644","#57456e").replace("#14151d","#252039").replace("#353844","#67547f").replace("#353b57","#6d4b9b");
-        else if(BLUE.equals(id))html=html.replace("#353644","#264a60").replace("#14151d","#132b39").replace("#353844","#365e76").replace("#353b57","#285c85");
-        html=html.replace("<meta charset=\"utf-8\">","<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">");
-        String js=asset(c,"rig.js");
-        html=html.replace("<script src=\"rig.js\"></script>","<script>"+js+"</script>");
-        if(external)html=html.replace("AvatarRig.mount(document,window);","AvatarRig.mount(document,window,true);");
-        RendererHost.load(view,"https://sbr.invalid/avatar?view=1"+options,html);
+        if(!iki(id)||!ids(c).contains(id))throw new IOException("เลือกโมเดล SBR Mesh V3 ก่อน");
+        IkiRuntimeRenderer.release(view);view.getSettings().setBlockNetworkLoads(true);
+        IkiRuntimeRenderer.load(c,view,id,ikiFile(c,id),options);
     }
 }

@@ -29,3 +29,12 @@ for(const n of ['reviewMesh','storeReviewedMesh','storeMesh'])assert(new RegExp(
 console.log('Retired-code regression guard passed across '+java.length+' Java files');
 
 for(const name of ['starter-sora.svg','starter-ren.svg'])assert(!fs.existsSync(path.join(root,'assets',name)),'retired demo asset '+name);
+
+// Single-engine production boundary. Older helpers still serve the pending Hub migration.
+const main=fs.readFileSync(path.join(root,'java/com/sbr/avatar/MainActivity.java'),'utf8');
+assert(!/\b(?:openMeshEditor|openLargeCreator|reviewMeshImport|importPngTuber)\s*\(/.test(main),'legacy Studio entry returned');
+const image=fs.readFileSync(path.join(root,'java/com/sbr/avatar/ImageCutoutActivity.java'),'utf8');
+assert(!/\bopenModelEditor\s*\(/.test(image),'legacy image handoff returned');
+const runtime=model.slice(model.indexOf('private static void loadOptions('));
+assert(runtime.includes('IkiRuntimeRenderer.load(')&&!/(LargeRuntimeRenderer\.load|RendererHost\.load|PngTuberPack\.html)\s*\(/.test(runtime),'legacy live renderer returned');
+assert(!model.includes('new ArrayList<>(Arrays.asList(MESH,DEFAULT,VIOLET,BLUE))'),'legacy built-in catalog returned');

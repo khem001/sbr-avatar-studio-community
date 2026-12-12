@@ -135,7 +135,7 @@ public class MainActivity extends Activity {
             case 1:if(tab!=1)showTab(1);break;
             case 2:if(tab!=3)showTab(3);break;
             case 3:if(tab!=2)showTab(2);break;
-            case 4:openSelectedEditor(EditorWorkspace.Tab.LAYERS);break;
+            case 4:openIkiCreator(ModelLibrary.iki(selectedModel())?selectedModel():null);break;
             case 5:openImageCutout();break;
             case 6:openHub(true);break;
             case 7:switchStudio(true);break;
@@ -148,10 +148,7 @@ public class MainActivity extends Activity {
         boolean changed=prefs.getBoolean("studioStream",false)!=stream;if(changed){if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดตัวละครและเสียง AI ก่อนเปลี่ยนโหมด");return;}prefs.edit().putBoolean("studioStream",stream).apply();}
         if(changed||tab!=0)showTab(0);
     }
-    private void openSelectedEditor(EditorWorkspace.Tab target){
-        String id=selectedModel();openMeshEditor(ModelLibrary.custom(id)&&ModelLibrary.mesh(id)?id:null,target);
-    }
-    private String selectedModel(){String id=prefs.getString("model",ModelLibrary.MESH);return ModelLibrary.ids(this).contains(id)?id:ModelLibrary.DEFAULT;}
+    private String selectedModel(){String id=prefs.getString("model","");return ModelLibrary.ids(this).contains(id)?id:"";}
     private void home(){
         heading(content,"พื้นที่ทำงาน","");
         LinearLayout left=content,right=content;
@@ -206,7 +203,6 @@ public class MainActivity extends Activity {
         // Model authoring and saved visual history belong to Creator/Library,
         // not the everyday live session controls.
         LinearLayout properties=advanced(controls,"รายละเอียดโมเดล");
-        if(!ModelLibrary.iki(selectedModel())){inspector=new StudioInspector(this,selectedModel(),new StudioInspector.Actions(){public void applyDisplay(){if(previewReady&&preview!=null)ModelDisplay.apply(MainActivity.this,preview,selectedModel(),false);}public void edit(int layer){String id=selectedModel();if(ModelLibrary.custom(id)&&ModelLibrary.mesh(id))openMeshEditor(id,EditorWorkspace.Tab.LAYERS,layer);}public void replay(String id){openReplay(id);}});add(properties,inspector,8);}
         else add(properties,text("แก้ Layer, Keyform และ Physics ของ Iki ใน Creator",13,MUTED,false),8);
         action(properties,"เปิด Creator",false,()->showTab(3));
         LinearLayout setup=advanced(controls,"สิทธิ์และความเป็นส่วนตัว");permissions=text("",13,MUTED,false);add(setup,permissions,8);
@@ -312,6 +308,7 @@ public class MainActivity extends Activity {
     private void refreshPreview(){
         if(previewHost==null)return;disposePreview();previewHost.removeAllViews();if(previewTools!=null&&previewTools!=previewHost)previewTools.removeAllViews();previewStatus=null;test=null;expressionButtons.clear();
         studioWithOverlay=AvatarService.running;previewReleased=false;LinearLayout scene=previewHost;
+        if(!studioWithOverlay&&selectedModel().isEmpty()){add(scene,text("ยังไม่มีโมเดล SBR Mesh V3",15,INK,true),8);action(scene,"สร้างโมเดล",true,this::openIkiCreator);action(scene,"เปิดคลังโมเดล",false,()->showTab(1));return;}
         if(studioWithOverlay){add(scene,text("กำลังใช้ตัวละครลอย",15,INK,true),8);add(scene,text("หยุดตัวละครเพื่อจัดเฟรม",13,MUTED,false),8);}else{
         previewStatus=text("กำลังโหลดโมเดล…",13,MUTED,false);add(scene,previewStatus,6);
         previewStarted=android.os.SystemClock.uptimeMillis();preview=RendererHost.create(this);preview.setBackgroundColor(0xffeae7f0);preview.setContentDescription("ตัวอย่างตัวละคร");preview.setWebViewClient(new RendererResourceGuard.Client(){
@@ -331,8 +328,6 @@ public class MainActivity extends Activity {
         add(tools,text("อารมณ์ / ทดสอบสีหน้า",15,INK,true),4);
         HorizontalScrollView expressionScroll=new HorizontalScrollView(this);expressionScroll.setHorizontalScrollBarEnabled(false);LinearLayout expressions=row();expressionScroll.addView(expressions,new HorizontalScrollView.LayoutParams(-2,-2));
         for(int i=0;i<ExpressionPresets.count();i++){final int index=i;Button b=button(ExpressionPresets.LABELS[i],i==0,()->applyExpression(index));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.rightMargin=dp(4);expressions.addView(b,lp);expressionButtons.add(b);b.setEnabled(previewReady);if(i==0)test=b;}add(tools,expressionScroll,6);add(tools,text("ทดสอบพารามิเตอร์จริง · การตอบสนองขึ้นกับ Rig ของโมเดล",12,MUTED,false),8);
-        if(ModelLibrary.custom(selectedModel())&&ModelLibrary.mesh(selectedModel()))action(tools,"สร้างภาพตัวอย่างสีหน้าจริง",false,this::showExpressionGallery);
-        if(ModelLibrary.mesh(selectedModel())||ModelLibrary.largeMesh(selectedModel()))action(tools,"Rig Lab · ทดสอบพารามิเตอร์",false,()->showRigLab(tools));
         action(tools,"ตั้งค่าขั้นสูง",false,this::customizeModel);
         try{previewModel=selectedModel();ModelLibrary.load(this,preview,previewModel,prefs.getBoolean("physics",true),false);}catch(Exception e){toast("เปิดตัวอย่างไม่ได้");}}
     }
@@ -384,21 +379,12 @@ public class MainActivity extends Activity {
         String selected=selectedModel();LinearLayout library=advanced(content,"จัดการโมเดลที่เลือก · "+ModelLibrary.label(selected));
 
         if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.iki(selected))action(library,"แก้ไขโมเดล SBR Mesh V3",true,()->openIkiCreator(selected));
-        if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.custom(selected)&&ModelLibrary.mesh(selected))action(library,"แก้ไขโมเดลรุ่นเดิม (Compatibility)",false,()->openMeshEditor(selected));
-        if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.largeMesh(selected))action(library,"เปิดโปรเจกต์ Texture V2 เดิม",false,this::openLargeCreator);
 
         if(ModelLibrary.custom(selected)&&(ModelLibrary.mesh(selected)||ModelLibrary.iki(selected)))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
         if(ModelLibrary.custom(selected))action(library,"ลบโมเดลที่เลือก",false,()->confirmDelete(selected));
         LinearLayout manage=advanced(content,"เครื่องมือนำเข้า / ส่งออกและข้อมูลไฟล์");
-        action(manage,"นำเข้า SVG ของเรา",false,()->pickOwned(41));
-        add(manage,text("SBR Mesh V1–V15 · PNG แยกชิ้นส่วน, Keyform, Mask และ Physics · ไม่มีสคริปต์จากโมเดล",13,MUTED,false),8);
-        action(manage,"นำเข้า PNGTuber ของเรา",false,()->pickOwned(44));
-        action(manage,"คู่มือจัดไฟล์ PNGTuber",false,()->new AlertDialog.Builder(this).setTitle("PNGTuber · 4 สีหน้า").setMessage("ตั้งชื่อภาพ PNG ให้ตรงตามนี้ แล้วบีบอัดเป็น ZIP:\n\nmouth_close_eyes_open.png\nmouth_close_eyes_close.png\nmouth_open_eyes_open.png\nmouth_open_eyes_close.png\n\nทุกภาพขนาดเท่ากัน สูงสุด 2048×2048, 2 MB ต่อภาพ และ 8 ล้านพิกเซลรวม ใช้ภาพโปร่งใสที่คุณมีสิทธิ์ใช้").setPositiveButton("ตกลง",null).show());
-        action(manage,"ส่งออกแม่แบบ SVG",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("image/svg+xml");i.putExtra(Intent.EXTRA_TITLE,"SBR-model.svg");startActivityForResult(i,42);});
-        if(ModelLibrary.custom(selected))action(manage,"สำรองโมเดลที่เลือก",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType((ModelLibrary.mesh(selected)||ModelLibrary.iki(selected))?"application/json":(ModelLibrary.pngt(selected)||ModelLibrary.largeMesh(selected))?"application/zip":"image/svg+xml");i.putExtra(Intent.EXTRA_TITLE,ModelLibrary.pngt(selected)?selected.substring(0,selected.length()-5)+".zip":selected);startActivityForResult(i,43);});
-        add(manage,text("ภาพ PNG โปร่งใสต้องฝัง Base64 ในกลุ่มชิ้นส่วนที่ขยับได้ · สูงสุด 32 ภาพ / 2048×2048 ต่อภาพ / 8 ล้านพิกเซลรวม",13,MUTED,false),8);
-        add(manage,text("รองรับ SVG ตามแม่แบบ SBR และภาพ PNG ฝังใน SVG (สูงสุด 5 MB ต่อโมเดล) ยังไม่รองรับ .moc3, .model3.json · Iki ใช้งานผ่าน Creator",13,MUTED,false),8);
-        add(manage,text("Foundation ไม่บรรจุ Cubism หรือโมเดลตัวอย่างบุคคลอื่น · นำเข้าเฉพาะงานที่มีสิทธิ์ใช้และดัดแปลงเชิงพาณิชย์",13,MUTED,false),8);
+        add(manage,text("SBR Mesh V3 / Iki · นำเข้าจากไฟล์โมเดลหรือสร้างจาก PSD / PNG Layers",13,MUTED,false),8);
+        if(ModelLibrary.iki(selected))action(manage,"สำรองโมเดลที่เลือก",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/octet-stream");i.putExtra(Intent.EXTRA_TITLE,selected);startActivityForResult(i,43);});
         if(ModelLibrary.custom(selected))action(manage,"ดูบันทึกสิทธิ์ของโมเดล",false,()->new AlertDialog.Builder(this).setTitle("บันทึกผู้ใช้ · ไม่ใช่การรับรองทางกฎหมาย").setMessage(ModelLibrary.rights(this,selected)).setPositiveButton("ปิด",null).show());
         add(manage,text("หลังเปลี่ยนโมเดล ให้กลับ Studio แล้วเริ่มตัวละครใหม่เพื่อใช้กับหน้าต่างลอย",13,MUTED,false),0);
     }
@@ -423,16 +409,6 @@ public class MainActivity extends Activity {
         add(image,text("Image Editor",18,INK,true),6);
         add(image,text("Polygon / Mask / Brush",14,MUTED,false),12);
         action(image,"เปิด Image Editor",true,this::openImageCutout);
-        if(!BuildConfig.IKI_CREATOR_ENABLED){
-            LinearLayout model=card(work);
-            add(model,text("SBR Mesh Editor",18,INK,true),6);
-            add(model,text("Layers · Mesh · Rig · Physics",14,MUTED,false),12);
-            if(ModelLibrary.mesh(selected)&&ModelLibrary.custom(selected)){
-                action(model,"แก้ไขโมเดลที่เลือก",true,()->openMeshEditor(selected));
-            }
-            action(model,"สร้างโปรเจกต์ / นำเข้าเลเยอร์",true,()->openMeshEditor(null));
-            action(model,"เปิด Texture V2 Editor",false,this::openLargeCreator);
-        }
         LinearLayout monitor=card(live);
         add(monitor,text("ประวัติงานและ Connect",18,INK,true),6);
         add(monitor,text("งานล่าสุดและประวัติ",14,MUTED,false),8);
@@ -443,30 +419,18 @@ public class MainActivity extends Activity {
         add(more,text("PSD: Raster RGB 8-bit / RAW-RLE / Normal · ZIP: PNG โปร่งใสบนผืนภาพเดียวกัน · ไม่ดาวน์โหลด AI เพิ่ม",12,MUTED,false),8);
     }
     private void openLibraryProject(String id,boolean rig){
+        if(rig){toast("โปรเจกต์ Rig รุ่นทดลองเลิกใช้งานแล้ว · สร้างผ่าน SBR Creator");return;}
         if(!ProjectSelection.valid(id)){toast("รหัสโปรเจกต์ไม่ถูกต้อง");return;}
-        if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุด Studio ก่อนเปิดโปรเจกต์");return;}
-        if(HubQueueService.running){
-            if(!rig){toast("Image Editor ยังต้องหยุด Connect ก่อนแก้ไข");return;}
-            if(!new HubCredentials(this).creatorGranted()){toast("ต้องมีสิทธิ์ Creator เพื่อดู Draft ระหว่าง Connect");return;}
-            startActivity(new Intent(this,HubConnectActivity.class).putExtra("live_monitor",true).putExtra("live_project_id",id));return;
-        }
-        Intent intent=new Intent(this,rig?MeshEditorActivity.class:ImageCutoutActivity.class).putExtra("project_id",id);
-        startActivityForResult(intent,rig?64:66);
+        if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy||HubQueueService.running){toast("หยุด Studio และ Connect ก่อนเปิด Image Editor");return;}
+        startActivityForResult(new Intent(this,ImageCutoutActivity.class).putExtra("project_id",id),66);
     }
     private void openIkiCreator(){openIkiCreator(null);}
     private void openIkiCreator(String model){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุด Connect และเซสชันก่อนเปิด SBR Creator");return;}Intent intent=new Intent(this,IkiCreatorActivity.class);if(model!=null)intent.putExtra("iki_model_id",model);startActivityForResult(intent,64);}
-    private void openLargeCreator(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Creator V2");return;}startActivity(new Intent(this,LargeTexturePreviewActivity.class));}
     private void openImageCutout(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Image Editor");return;}startActivityForResult(new Intent(this,ImageCutoutActivity.class),67);}
     private void openReplay(){openReplay(null);}
     private void openReplay(String project){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และ Studio ก่อนเปิด Replay");return;}Intent intent=new Intent(this,ReplayActivity.class);if(ProjectSelection.valid(project))intent.putExtra("project_id",project);startActivity(intent);}
     private void openHub(){openHub(false);}
     private void openHub(boolean monitor){if(!HubBootstrap.enabled()){toast("Connect ยังไม่ได้ตั้งค่าใน Build นี้ · Studio ออฟไลน์ใช้ได้ตามปกติ");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Connect Hub");return;}startActivity(new Intent(this,HubConnectActivity.class).putExtra("live_monitor",monitor));}
-    private void openMeshEditor(String id){openMeshEditor(id,EditorWorkspace.Tab.LAYERS);}
-    private void openMeshEditor(String id,EditorWorkspace.Tab target){openMeshEditor(id,target,-1);}
-    private void openMeshEditor(String id,EditorWorkspace.Tab target,int layer){
-        if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดตัวละคร การบันทึก และเสียง AI ก่อนเปิด Creator");return;}
-        Intent i=new Intent(this,MeshEditorActivity.class).putExtra("editor_tab",target.name()).putExtra("editor_layer",layer);if(id!=null)i.putExtra("model",id);startActivityForResult(i,64);
-    }
     private String pendingRights="";
     private void pickOwned(int req){
         if(fileBusy||AvatarService.running){toast("หยุดเซสชันก่อนนำเข้า");return;}
@@ -483,17 +447,13 @@ public class MainActivity extends Activity {
     }
     private void customizeModel(){
         String model=selectedModel();LinearLayout form=column();form.setPadding(dp(16),dp(4),dp(16),dp(8));ScrollView scroll=new ScrollView(this);scroll.addView(form);
-        if(ModelLibrary.mesh(model)){selector(form,"ความละเอียดตาข่ายอัตโนมัติ","meshQuality",new String[]{"ประหยัด · 4×4","สมดุล · 4/8×8","ละเอียด · 6/12×12"},1,false);add(form,text("ใช้กับตัวทดสอบและแพ็ก V1 · V2/V3 ใช้ตาข่ายที่ผู้สร้างกำหนด",12,MUTED,false),8);}
         for(boolean overlay:new boolean[]{false,true}){
             String key=ModelDisplay.key(model,overlay);
             add(form,text(overlay?"หน้าต่างลอย":"ตัวอย่าง Studio",17,INK,true),12);
             
             
-            if(!ModelLibrary.iki(model)){
-                selector(form,"ความละเอียด Renderer",key+"dpr",ModelDisplay.QUALITY,2,false);
-            }else add(form,text("Iki ใช้ความละเอียดตามจอของ Engine · ยังไม่รองรับการปรับ DPR",12,MUTED,false),8);
+            add(form,text("Iki ใช้ความละเอียดตามจอของ Engine",12,MUTED,false),8);
             selector(form,"เพดาน Render FPS",key+"fps",ModelDisplay.FPS_LABELS,1,false);
-            if(!ModelLibrary.pngt(model)&&!ModelLibrary.mesh(model)&&!ModelLibrary.largeMesh(model)&&!ModelLibrary.iki(model))toggle(form,"ขยับแขนจาก Tracking (SVG)",key+"arms",false);
         }
         add(form,text("ปรับค่ารายโมเดล · FPS คือเพดาน ไม่รับประกันความเร็วจริง · โมเดลครึ่งตัวจะไม่สร้างส่วนขาที่ไม่มีอยู่",13,MUTED,false),8);
         new AlertDialog.Builder(this).setTitle(ModelLibrary.label(model)).setView(scroll).setNeutralButton("คืนค่า",(d,b)->{SharedPreferences.Editor e=prefs.edit();for(boolean o:new boolean[]{false,true})for(String f:new String[]{"frame","zoom","x","y","dpr","fps","arms"})e.remove(ModelDisplay.key(model,o)+f);e.apply();showTab(0);}).setPositiveButton("ใช้ค่า / เปิด Studio",(d,b)->{showTab(0);if(AvatarService.running)toast("กดเริ่มใหม่เพื่อใช้ค่ากับหน้าต่างลอย");}).show();
@@ -538,6 +498,7 @@ public class MainActivity extends Activity {
         add(notes,text("การจัดเฟรมจะจำกัดความกว้างเพื่อป้องกันหมวกถูกตัด · PNGTuber ใช้เฟรมเต็มเพื่อรักษาขอบ · สีที่ตรงกับ Chroma Key อาจถูกตัดร่วมด้วย · หมุนจอหรือจับแอปที่สัดส่วนต่างกันอาจมีขอบดำ",13,MUTED,false),0);
     }
     private void requestStream(){
+        if(selectedModel().isEmpty()){toast("สร้างหรือเลือกโมเดล SBR Mesh V3 ก่อน");return;}
         if(BackgroundVoiceService.busy){toast("หยุดเสียง AI เบื้องหลังก่อนบันทึก");return;}
         if(AvatarService.running||AvatarService.streamFinalizing){toast("หยุดตัวละครลอยหรือ Stream เดิมก่อน");return;}
         if(!prefs.getBoolean("streamDemo",false)&&!cameraAllowed()){cameraPermission();toast("อนุญาตกล้องแล้วเริ่มใหม่");return;}
@@ -669,7 +630,7 @@ public class MainActivity extends Activity {
     }
     private void confirmDelete(String id){
         if(AvatarService.running&&id.equals(AvatarService.activeModel)){toast("หยุดตัวละครก่อนลบโมเดลที่กำลังใช้งาน");return;}
-        new AlertDialog.Builder(this).setTitle("ลบ "+ModelLibrary.label(id)+"?").setMessage("ลบเฉพาะสำเนาในแอป").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->{try{if(!ModelLibrary.delete(this,id))throw new java.io.IOException("ลบไม่ได้");prefs.edit().putString("model",ModelLibrary.DEFAULT).apply();showTab(1);}catch(Exception e){toast(e.getMessage());}}).show();
+        new AlertDialog.Builder(this).setTitle("ลบ "+ModelLibrary.label(id)+"?").setMessage("ลบเฉพาะสำเนาในแอป").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->{try{if(!ModelLibrary.delete(this,id))throw new java.io.IOException("ลบไม่ได้");prefs.edit().remove("model").apply();showTab(1);}catch(Exception e){toast(e.getMessage());}}).show();
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);
@@ -678,64 +639,11 @@ public class MainActivity extends Activity {
         if(req==64){boolean published=false;if(result==RESULT_OK&&data!=null){String id=data.getStringExtra("model");if(id!=null&&ModelLibrary.ids(this).contains(id)){prefs.edit().putString("model",id).apply();published=true;}}showTab(published?1:tab);return;}
         if(req==CAPTURE_REQUEST){if(BackgroundVoiceService.busy){toast("หยุดเสียง AI เบื้องหลังก่อนบันทึก");return;}if(result==RESULT_OK&&data!=null&&!AvatarService.running&&!AvatarService.streamFinalizing){Intent i=new Intent(this,AvatarService.class).setAction("START_STREAM").putExtra("projectionData",data).putExtra("projectionResult",result).putExtra("model",selectedModel()).putExtra("demo",prefs.getBoolean("streamDemo",false)).putExtra("streamCorner",prefs.getInt("streamCorner",0)).putExtra("streamSize",prefs.getInt("streamSize",20)).putExtra("streamQuality",prefs.getInt("streamQuality",0)).putExtra("streamAspect",prefs.getInt("streamAspect",0)).putExtra("streamFrame",prefs.getInt("streamFrame",1)).putExtra("streamKey",prefs.getInt("streamKey",0)).putExtra("streamX",prefs.getInt("streamX",-1)).putExtra("streamY",prefs.getInt("streamY",-1)).putExtra("streamAudioMode",prefs.getInt("streamAudioMode",0)).putExtra("streamVoicePack",prefs.getInt("streamAudioMode",0)==2?prefs.getString("streamVoicePack",""):"").putExtra("streamVoicePitch",prefs.getInt("streamVoicePitch",0)).putExtra("streamMicGain",prefs.getInt("streamMicGain",100)).putExtra("streamNoise",prefs.getBoolean("streamNoise",true)).putExtra("lipGain",prefs.getInt("lipSensitivity",200)/100f).putExtra("interval",new int[]{67,45,33}[StreamGeometry.clamp(prefs.getInt("streamTracking",1),0,2)]);try{startForegroundService(i);}catch(Exception e){toast("เริ่ม Stream ไม่ได้: "+e.getMessage());}}return;}
         if(req==EXPORT_STREAM){if(result==RESULT_OK&&data!=null&&data.getData()!=null){java.io.File src=lastStream();Uri dest=data.getData();if(src!=null)files.execute(()->{String message="ส่งออก MP4 สำเร็จ";try(java.io.InputStream in=new java.io.FileInputStream(src);java.io.OutputStream out=getContentResolver().openOutputStream(dest,"w")){if(out==null)throw new java.io.IOException();byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}catch(Exception e){message="ส่งออกไม่สำเร็จ";}final String resultText=message;runOnUiThread(()->{if(!closed)toast(resultText);});});}return;}
-        if(result!=RESULT_OK||data==null||data.getData()==null||(req!=41&&req!=42&&req!=43&&req!=44&&req!=47)||fileBusy)return;Uri uri=data.getData();String exporting=selectedModel();fileBusy=true;toast("กำลังอ่านไฟล์");
+        if(result!=RESULT_OK||data==null||data.getData()==null||(req!=43&&req!=47)||fileBusy)return;Uri uri=data.getData();String exporting=selectedModel();fileBusy=true;toast("กำลังอ่านไฟล์");
         final String declaration=pendingRights;pendingRights="";
-        if((req==41||req==44||req==47)&&(declaration.length()<5||declaration.length()>2000)){fileBusy=false;toast("ต้องบันทึกสิทธิ์ก่อนนำเข้า");return;}
-        if(req==47){reviewMeshImport(uri,declaration);return;}
-        files.execute(()->{String selected=null,error=null;try{if(req==44)selected=ModelLibrary.importPngTuber(this,uri,declaration);else if(req==41)selected=ModelLibrary.importModel(this,uri,declaration);else if(req==43)ModelLibrary.exportModel(this,exporting,uri);else ModelLibrary.exportTemplate(this,uri);}catch(Exception e){error=e.getMessage();if(error==null)error="ไม่สามารถเปิดไฟล์";}
-            final String id=selected,msg=error;runOnUiThread(()->{fileBusy=false;if(closed)return;if(msg!=null){new AlertDialog.Builder(this).setTitle("ดำเนินการไม่สำเร็จ").setMessage(msg).setPositiveButton("ตกลง",null).show();return;}if(id!=null){prefs.edit().putString("model",id).apply();showTab(1);}toast((req==41||req==44||req==47)?"นำเข้าโมเดลแล้ว":req==43?"สำรองโมเดลแล้ว":"บันทึกแม่แบบแล้ว");});});
-    }
-    private boolean meshImportIdle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
-    private void reviewMeshImport(Uri uri,String declaration){
-        if(!meshImportIdle()){fileBusy=false;toast("หยุดเซสชันก่อนนำเข้า");return;}
-        files.execute(()->{
-            MeshImportReview review=null;String error=null,duplicate=null;
-            try{review=ModelLibrary.reviewMesh(this,uri);duplicate=ModelLibrary.duplicateMesh(this,review);}catch(Exception e){error=e.getMessage()==null?"ไฟล์ Mesh ไม่ผ่านการตรวจสอบ":e.getMessage();}
-            final MeshImportReview result=review;final String message=error,existing=duplicate;
-            runOnUiThread(()->{
-                if(closed||isFinishing()){fileBusy=false;return;}
-                if(result==null||message!=null){fileBusy=false;new AlertDialog.Builder(this).setTitle("ไฟล์ไม่ผ่านการตรวจสอบ").setMessage(message).setPositiveButton("ตกลง",null).show();return;}
-                if(!meshImportIdle()){fileBusy=false;toast("หยุดเซสชันก่อนนำเข้า");return;}
-                if(existing!=null){
-                    AlertDialog duplicateDialog=new AlertDialog.Builder(this).setTitle("มีโมเดลเนื้อหาเดียวกันแล้ว")
-                        .setMessage(ModelLibrary.label(existing)+"\nSHA-256 ตรงกับไฟล์ที่ตรวจสอบ · ไม่ต้องสร้างสำเนาซ้ำ")
-                        .setNegativeButton("ยกเลิก",(dialog,which)->fileBusy=false)
-                        .setPositiveButton("เลือกโมเดลเดิม",(dialog,which)->{fileBusy=false;if(meshImportIdle()&&ModelLibrary.ids(this).contains(existing)){prefs.edit().putString("model",existing).apply();showTab(1);}else toast("ไม่สามารถเลือกโมเดลได้");}).create();
-                    duplicateDialog.setOnCancelListener(dialog->fileBusy=false);duplicateDialog.show();return;
-                }
-                AlertDialog reviewDialog=new AlertDialog.Builder(this).setTitle("ตรวจสอบ SBR Mesh ก่อนนำเข้า")
-                    .setMessage(result.summary()+"\n\nผ่านการตรวจโครงสร้างข้อมูล · ยังไม่ได้ทดสอบการแสดงผลจริง\nบันทึกเป็นโมเดลใหม่ ไม่เขียนทับของเดิม")
-                    .setNegativeButton("ยกเลิก",(dialog,which)->fileBusy=false)
-                    .setNeutralButton("ระบุรุ่นก่อนหน้า",(dialog,which)->chooseMeshParent(result,declaration))
-                    .setPositiveButton("นำเข้าสำเนา",(dialog,which)->commitMeshImport(result,declaration,null)).create();
-                reviewDialog.setOnCancelListener(dialog->fileBusy=false);reviewDialog.show();
-            });
-        });
-    }
-    private void chooseMeshParent(MeshImportReview review,String declaration){
-        List<String> parents=ModelLibrary.localMeshIds(this);
-        if(parents.isEmpty()){fileBusy=false;toast("ยังไม่มีโมเดลรุ่นก่อนหน้า · นำเข้าใหม่โดยไม่ระบุรุ่น");return;}
-        String[] labels=new String[parents.size()];for(int i=0;i<labels.length;i++)labels[i]=ModelLibrary.label(parents.get(i));
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("เลือกโมเดลรุ่นก่อนหน้าในเครื่อง")
-            .setItems(labels,(dlg,index)->confirmMeshParent(review,declaration,parents.get(index)))
-            .setNegativeButton("ยกเลิก",(dlg,which)->fileBusy=false).create();
-        dialog.setOnCancelListener(dlg->fileBusy=false);dialog.show();
-    }
-    private void confirmMeshParent(MeshImportReview review,String declaration,String parent){
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ยืนยันบันทึกรุ่นใหม่")
-            .setMessage("รุ่นก่อนหน้า: "+ModelLibrary.label(parent)+"\nรุ่นใหม่: "+review.name+"\nไม่แก้หรือเขียนทับรุ่นก่อนหน้า · ประวัตินี้ระบุโดยผู้ใช้ ไม่ใช่ Revision จาก Hub")
-            .setNegativeButton("ยกเลิก",(dlg,which)->fileBusy=false)
-            .setPositiveButton("บันทึกรุ่นใหม่",(dlg,which)->commitMeshImport(review,declaration,parent)).create();
-        dialog.setOnCancelListener(dlg->fileBusy=false);dialog.show();
-    }
-    private void commitMeshImport(MeshImportReview review,String declaration,String parent){
-        if(closed||!meshImportIdle()){fileBusy=false;toast("หยุดเซสชันก่อนนำเข้า");return;}
-        files.execute(()->{
-            String selected=null,error=null;
-            try{selected=ModelLibrary.storeReviewedMesh(this,review,declaration,parent);}catch(Exception e){error=e.getMessage()==null?"บันทึกโมเดลไม่ได้":e.getMessage();}
-            final String id=selected,msg=error;
-            runOnUiThread(()->{fileBusy=false;if(closed)return;if(msg!=null){new AlertDialog.Builder(this).setTitle("นำเข้าไม่สำเร็จ").setMessage(msg).setPositiveButton("ตกลง",null).show();return;}prefs.edit().putString("model",id).apply();showTab(1);toast("นำเข้าสำเนาโมเดลแล้ว");});
-        });
+        if(req==47&&(declaration.length()<5||declaration.length()>2000)){fileBusy=false;toast("ต้องบันทึกสิทธิ์ก่อนนำเข้า");return;}
+        files.execute(()->{String selected=null,error=null;try{if(req==47)selected=ModelLibrary.importIki(this,uri,declaration);else ModelLibrary.exportModel(this,exporting,uri);}catch(Exception e){error=e.getMessage()==null?"ไม่สามารถเปิดไฟล์":e.getMessage();}
+            final String id=selected,msg=error;runOnUiThread(()->{fileBusy=false;if(closed)return;if(msg!=null){new AlertDialog.Builder(this).setTitle("ดำเนินการไม่สำเร็จ").setMessage(msg).setPositiveButton("ตกลง",null).show();return;}if(id!=null){prefs.edit().putString("model",id).apply();showTab(1);}toast(req==47?"นำเข้าโมเดลแล้ว":"สำรองโมเดลแล้ว");});});
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private void disposePreview(){ui.removeCallbacks(animation);previewProbePending=false;previewReady=false;demoPose=false;previewBusy=false;renderedPose=null;if(preview!=null){WebView old=preview;preview=null;RendererHost.release(old);}}

@@ -159,13 +159,15 @@ public class AvatarService extends LifecycleService {
             else if(faceSession&&ready){calibrationStatus="มองตรง ปิดปากตามธรรมชาติ และอยู่นิ่งประมาณ 1 วินาที";calibrationRequest=SystemClock.uptimeMillis();}
             return START_NOT_STICKY;
         }
+        activeModel=getSharedPreferences("avatar",MODE_PRIVATE).getString("model","");
+        if(!ModelLibrary.iki(activeModel)||!ModelLibrary.ids(this).contains(activeModel)){status="เลือกโมเดล SBR Mesh V3 ก่อน";stopSelf();return START_NOT_STICKY;}
         boolean demo=intent.getBooleanExtra("demo",false);demoMode=demo;hidden=false;overlayHidden=false;locked=intent.getBooleanExtra("locked",false);overlayLocked=locked;faceSession=!demo;calibrationRequest=0;calibrationEpoch++;calibrationStatus="";
         try{
             int type=demo?(Build.VERSION.SDK_INT>=34?ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE:0):ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
             startForeground(11,notification(notificationBody()),type);
         }catch(Exception e){status="เริ่มบริการกล้องไม่ได้";stopSelf();return START_NOT_STICKY;}
         String requestedToken=intent.getStringExtra("overlay_voice_token");overlayVoiceToken=demo?"":(requestedToken!=null&&requestedToken.matches("[0-9a-f-]{36}")?requestedToken:java.util.UUID.randomUUID().toString());
-        running=true;diagSample=0;DiagnosticLog.get(this).event(DiagnosticLog.Event.OVERLAY_START,DiagnosticLog.Outcome.START);rendererRetries=0;activeModel=getSharedPreferences("avatar",MODE_PRIVATE).getString("model",ModelLibrary.MESH);latestPose=null;
+        running=true;diagSample=0;DiagnosticLog.get(this).event(DiagnosticLog.Event.OVERLAY_START,DiagnosticLog.Outcome.START);rendererRetries=0;latestPose=null;
         main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();lastFrame=0;lastRenderCap=-1;lastRenderCount=-1;lastRenderSample=0;renderFps=-1;metricsBusy=false;actualFps=0;inferenceMs=0;heatLimited=false;readAdaptiveSettings();
         percent=intent.getIntExtra("size",30);corner=intent.getIntExtra("corner",0);locked=intent.getBooleanExtra("locked",false);
         interval=intent.getIntExtra("interval",45);lipGain=LipTracking.clamp(intent.getFloatExtra("lipGain",2f),.5f,4f);headGain=getSharedPreferences("avatar",MODE_PRIVATE).getInt("head",100)/100f;eyeGain=getSharedPreferences("avatar",MODE_PRIVATE).getInt("eye",100)/100f;status="กำลังโหลดโมเดล";
@@ -175,8 +177,9 @@ public class AvatarService extends LifecycleService {
     private Notification notification(String body){NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("avatar","Floating Avatar",NotificationManager.IMPORTANCE_LOW));PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,AvatarService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);PendingIntent lock=PendingIntent.getService(this,2,new Intent(this,AvatarService.class).setAction("TOGGLE_LOCK"),PendingIntent.FLAG_IMMUTABLE);PendingIntent hide=PendingIntent.getService(this,3,new Intent(this,AvatarService.class).setAction("TOGGLE_VISIBILITY"),PendingIntent.FLAG_IMMUTABLE);if(streamMode)return new Notification.Builder(this,"avatar").setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("SBR Stream Lab").setContentText(body).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุด / บันทึกไฟล์",stop).build()).build();return new Notification.Builder(this,"avatar").setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("SBR Avatar Studio").setContentText(body).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_lock_lock,locked?"ปลดล็อก":"ล็อก",lock).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_view,hidden?"แสดง":"ซ่อน",hide).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุด / ปิดกล้อง",stop).build()).build();}
     private void startStream(Intent intent){
         streamMode=true;streamActive=true;streamStatus="กำลังเตรียม GPU และโมเดล";demoMode=intent.getBooleanExtra("demo",false);faceSession=!demoMode;hidden=false;overlayHidden=false;overlayLocked=false;
-        activeModel=intent.getStringExtra("model");if(activeModel==null||!ModelLibrary.ids(this).contains(activeModel)){activeModel=ModelLibrary.DEFAULT;}
+        activeModel=intent.getStringExtra("model");
         try{
+            if(!ModelLibrary.iki(activeModel)||!ModelLibrary.ids(this).contains(activeModel))throw new java.io.IOException("เลือกโมเดล SBR Mesh V3 ก่อน");
             final int audioMode=intent.getIntExtra("streamAudioMode",0);if(audioMode<0||audioMode>2)throw new IllegalArgumentException("โหมดเสียงไม่ถูกต้อง");final java.io.File voicePack=audioMode==2?StreamVoice.resolve(getFilesDir(),intent.getStringExtra("streamVoicePack")):null;
             streamMic=audioMode!=0;if(streamMic&&checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)throw new SecurityException("ไม่ได้รับสิทธิ์ไมค์");
             int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION|(demoMode?0:ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)|(streamMic?ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE:0);

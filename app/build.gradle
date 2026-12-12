@@ -1,6 +1,8 @@
 plugins { id 'com.android.application' }
 if (providers.gradleProperty('sbrLegacyImageAi').isPresent()) throw new GradleException('Legacy image inference was retired; remove sbrLegacyImageAi from build options')
-def ikiCreatorEnabled = providers.gradleProperty('sbrIkiCreator').orElse('false').get() == 'true'
+// SBR Creator is the sole supported model engine in this source line.
+def ikiCreatorEnabled = true
+if (providers.gradleProperty('sbrIkiCreator').orElse('true').get() != 'true') throw new GradleException('Legacy Creator build retired')
 def personalBuild = providers.gradleProperty('sbrPersonal').orElse('false').get() == 'true'
 def firebaseEnabled = providers.gradleProperty('sbrFirebase').orElse('false').get() == 'true'
 def hubOrigin = providers.gradleProperty('sbrHubOrigin').orElse('').get()
@@ -124,7 +126,7 @@ tasks.register('inventoryVoiceRuntime') {
     }
 }
 
-// Opt-in until real Android WebView rendering and dependency review are complete.
+// Required pinned assets; real-device release qualification remains separate.
 if (ikiCreatorEnabled) {
     def ikiSource = rootProject.file('tools/iki-upstream/dist-android')
     tasks.register('prepareIkiCreatorAssets', Sync) {
