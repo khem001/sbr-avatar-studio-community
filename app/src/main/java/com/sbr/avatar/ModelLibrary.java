@@ -40,7 +40,7 @@ final class ModelLibrary {
         StringBuilder hash=new StringBuilder();for(byte b:digest.digest())hash.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
         if(!c.getSharedPreferences("assetRights",0).edit().putString(id,"ผู้ใช้ยืนยันเอง: "+declaration.trim()+"\nSHA-256 ของไฟล์ที่บันทึก: "+hash+"\nวันที่บันทึก: "+System.currentTimeMillis()).commit()){f.delete();throw new IOException("บันทึกสิทธิ์ไม่ได้");}
     }
-    static String label(String id){if(MESH.equals(id))return "SBR Mesh · Rig Test";if(iki(id))return id.substring(0,id.length()-4)+" · Iki";if(largeMesh(id))return id.substring(0,id.length()-6)+" · Texture V2";if(mesh(id))return id.substring(0,id.length()-8)+" · SBR Mesh";if(DEFAULT.equals(id))return "Original · Black";if(VIOLET.equals(id))return "Original · Violet";if(BLUE.equals(id))return "Original · Blue";return id.endsWith(".pngt")?id.substring(0,id.length()-5)+" · PNGTuber":id.endsWith(".svg")?id.substring(0,id.length()-4):id;}
+    static String label(String id){if(MESH.equals(id))return "SBR Mesh · Rig Test";if(iki(id))return id.substring(0,id.length()-4)+" · SBR Mesh V3";if(largeMesh(id))return id.substring(0,id.length()-6)+" · Texture V2";if(mesh(id))return id.substring(0,id.length()-8)+" · SBR Mesh";if(DEFAULT.equals(id))return "Original · Black";if(VIOLET.equals(id))return "Original · Violet";if(BLUE.equals(id))return "Original · Blue";return id.endsWith(".pngt")?id.substring(0,id.length()-5)+" · PNGTuber":id.endsWith(".svg")?id.substring(0,id.length()-4):id;}
     static boolean iki(String id){return id!=null&&id.endsWith(".iki");}
     static File ikiFile(Context c,String id)throws IOException{
         if(!BuildConfig.IKI_CREATOR_ENABLED||!iki(id)||!ids(c).contains(id))throw new IOException("Iki model unavailable");
@@ -55,7 +55,7 @@ final class ModelLibrary {
         if(declaration==null||declaration.trim().length()<5||declaration.length()>2000)throw new IOException("Rights declaration required");
         if(parent!=null&&(!MeshRevision.validHash(parentHash)||!parentHash.equals(runtimeRightsHash(c,parent))||!parentHash.equals(MeshRevision.hashIkiModel(new FileInputStream(ikiFile(c,parent))))))throw new IOException("Iki parent changed");
         if(sourceHash!=null)IkiLayerBundle.verified(new File(c.getFilesDir(),"iki-source-v1"),sourceHash);
-        String id="Iki Avatar.iki";int i=2;while(modelFile(c,id).exists())id="Iki Avatar ("+(i++)+").iki";
+        String id="SBR Avatar.iki";int i=2;while(modelFile(c,id).exists())id="SBR Avatar ("+(i++)+").iki";
         File dest=modelFile(c,id);boolean ok=false;
         try{if(!permitted.getAsBoolean())throw new IOException("Publication permission");java.nio.file.Files.move(source.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);recordRights(c,id,declaration,dest);String info="Iki · immutable saved copy\nSHA-256: "+runtimeRightsHash(c,id);if(parent!=null)info+="\nParent: "+parent+"\nParent SHA-256: "+parentHash;if(sourceHash!=null)info+="\nSource bundle SHA-256: "+sourceHash;if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,info).commit())throw new IOException("Revision metadata");if(!permitted.getAsBoolean())throw new IOException("Publication permission");ok=true;return id;}
         finally{if(!ok){dest.delete();c.getSharedPreferences("assetRights",0).edit().remove(id).commit();c.getSharedPreferences("meshRevisions",0).edit().remove(id).commit();}}

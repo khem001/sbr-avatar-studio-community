@@ -383,7 +383,7 @@ public class MainActivity extends Activity {
         });catalog.restoreQuery(libraryQuery,libraryFilter,librarySort);if(resumed)catalog.resume();add(content,catalog,12);
         String selected=selectedModel();LinearLayout library=advanced(content,"จัดการโมเดลที่เลือก · "+ModelLibrary.label(selected));
 
-        if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.iki(selected))action(library,"แก้ไขโมเดล Iki",true,()->openIkiCreator(selected));
+        if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.iki(selected))action(library,"แก้ไขโมเดล SBR Mesh V3",true,()->openIkiCreator(selected));
         if(ModelLibrary.custom(selected)&&(ModelLibrary.mesh(selected)||ModelLibrary.iki(selected)))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
         if(ModelLibrary.custom(selected))action(library,"ลบโมเดลที่เลือก",false,()->confirmDelete(selected));
         LinearLayout manage=advanced(content,"เครื่องมือนำเข้า / ส่งออกและข้อมูลไฟล์");
@@ -409,9 +409,9 @@ public class MainActivity extends Activity {
         }
         if(BuildConfig.IKI_CREATOR_ENABLED){
             LinearLayout automatic=card(work);
-            add(automatic,text("Iki Creator",20,INK,true),6);
+            add(automatic,text("SBR Creator",20,INK,true),6);
             add(automatic,text("PSD / PNG Layers · Auto Rig",14,MUTED,false),12);
-            action(automatic,"เปิด Iki Creator",true,this::openIkiCreator);
+            action(automatic,"เปิด SBR Creator",true,this::openIkiCreator);
             add(automatic,text("แยกภาพเดียวด้วย AI ผ่านบริการภายนอกใน Creator โดยสมัครใจ",12,MUTED,false),0);
         }
         LinearLayout image=card(work);
@@ -451,7 +451,7 @@ public class MainActivity extends Activity {
         startActivityForResult(intent,rig?64:66);
     }
     private void openIkiCreator(){openIkiCreator(null);}
-    private void openIkiCreator(String model){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุด Connect และเซสชันก่อนเปิด Iki Creator");return;}Intent intent=new Intent(this,IkiCreatorActivity.class);if(model!=null)intent.putExtra("iki_model_id",model);startActivityForResult(intent,64);}
+    private void openIkiCreator(String model){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุด Connect และเซสชันก่อนเปิด SBR Creator");return;}Intent intent=new Intent(this,IkiCreatorActivity.class);if(model!=null)intent.putExtra("iki_model_id",model);startActivityForResult(intent,64);}
     private void openLargeCreator(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Creator V2");return;}startActivity(new Intent(this,LargeTexturePreviewActivity.class));}
     private void openImageCutout(){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และหยุดเซสชันก่อนเปิด Image Editor");return;}startActivityForResult(new Intent(this,ImageCutoutActivity.class),67);}
     private void openReplay(){openReplay(null);}

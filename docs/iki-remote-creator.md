@@ -41,3 +41,5 @@ The existing Iki canvas provides a synchronous render-and-copy preview, bounded 
 ## SBR Creator source ownership (SBR Mesh V3 direction)
 
 The modified editor application files are now checked in as editable source under `tools/iki-upstream/editor-source/` rather than rewritten by string patches. Core packages remain the exact pinned Iki MIT dependencies; no core fork, duplicate renderer or rewritten rig engine. The upstream license is retained beside the derived files and packaged with the application. The build copies the explicit source list into the clean pinned checkout. Existing `.iki`, `.sbrmesh` and `.sbrv2` formats and internal names remain unchanged; SBR Mesh V3 is the product direction, not a new serialization format yet. No Site/plugin changes.
+
+Android displays the SBR Creator / SBR Mesh V3 product names; newly saved compatible files use SBR Avatar.iki. Existing model IDs, engine identifiers, backup format, serialization and protocol remain compatible. No extension migration yet.
