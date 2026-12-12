@@ -350,7 +350,7 @@ async function prepareResize(doc:EditorDocument,plan:ReturnType<typeof texturePl
   if(!asset)throw Error("Split texture missing");
   total+=asset.width*asset.height;
  }
- if(total>budget.pixels||textures.length+(exclusive?0:1)>budget.pages)throw Error("New page exceeds texture budget");
+ if(total>budget.pixels||textures.length+(exclusive?0:1)>budget.texturePages)throw Error("New page exceeds texture budget");
  const canvas=document.createElement("canvas");let bitmap:ImageBitmap|undefined;
  try{
   bitmap=await createImageBitmap(file,{premultiplyAlpha:"none"});
