@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, meshPointPoses } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
@@ -27,12 +27,32 @@ export function SbrRigTools(){
  const anchor=candidates.find(p=>p.id===root);
  const siblings=candidates.filter(p=>p.deformer===anchor?.deformer&&p.id!==root);
  const [message,setMessage]=useState("");
+ const meshParts=model.parts.filter(p=>p.mesh&&p.mesh.vertices.length<=8192);
+ const [meshId,setMeshId]=useState(""),[vertex,setVertex]=useState(0),[dx,setDx]=useState(""),[dy,setDy]=useState("");
+ const meshPart=meshParts.find(p=>p.id===meshId),mesh=meshPart?.mesh;
+ const vi=Math.min(vertex,Math.max(0,(mesh?.vertices.length??2)/2-1));
+ function movePoint(){
+  if(!mesh||!meshPart||busy)return;
+  try{
+   apply(new MoveMeshPoint(meshPart.id,vi,dx.trim()?Number(dx):0,dy.trim()?Number(dy):0),meshPointPoses(model,meshPart.id));
+  }catch(e){setMessage(String(e));}
+  setDx("");setDy("");
+ }
  function apply(command:EditCommand,extra:Record<string,number>[]=[]){
   if(busy)return;
   setMessage(run(new Reviewed(command,extra,false))?"Applied — use the editor Undo / Redo":"Edit rejected — see editor error");
  }
  function number(value:string){return value.trim()?Number(value):NaN;}
  return <details className="sbr-rig-tools"><summary>Advanced rig tools</summary>
+  <fieldset disabled={busy}><legend>Mesh rest point (preserve rig)</legend>
+   <small>Move an existing vertex by a small amount, not regenerate the mesh. UVs, triangle indices and authored keyforms remain unchanged.</small>
+   <label>Part<select aria-label="SBR mesh part" value={meshPart?meshId:""} onChange={e=>{setMeshId(e.target.value);setVertex(0);setDx("");setDy("");}}><option value="">Select mesh</option>{meshParts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
+   {mesh&&<><label>Vertex<input aria-label="SBR mesh vertex" type="number" min={0} max={mesh.vertices.length/2-1} value={vi} onChange={e=>{setVertex(Math.max(0,Math.floor(Number(e.target.value)||0)));setDx("");setDy("");}}/></label>
+   <small>Current X {mesh.vertices[vi*2].toFixed(5)} / Y {mesh.vertices[vi*2+1].toFixed(5)}</small>
+   <label>Delta X<input aria-label="SBR mesh dx" type="number" step="0.001" value={dx} onChange={e=>setDx(e.target.value)}/></label>
+   <label>Delta Y<input aria-label="SBR mesh dy" type="number" step="0.001" value={dy} onChange={e=>setDy(e.target.value)}/></label>
+   <button type="button" disabled={!dx.trim()&&!dy.trim()} onClick={movePoint}>Move mesh point</button></>}
+  </fieldset>
   <fieldset disabled={busy}><legend>Existing keyform points</legend>
    <label>Keyform<select aria-label="SBR keyform" value={target?targetKey:""} onChange={e=>{setTarget(e.target.value);setFrame(0);setPoint(0);setKeyValue("");}}>
     <option value="">Select authored keyform</option>{targets.map(t=><option key={JSON.stringify(t)} value={JSON.stringify(t)}>{t.id} / {t.axis===-1?"2D":t.axis}</option>)}

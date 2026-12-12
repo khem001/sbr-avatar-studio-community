@@ -8,7 +8,7 @@ import {validateSbrModel} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-const ops=["part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
+const ops=["mesh.point","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -17,8 +17,66 @@ function num(v:unknown,min:number,max:number){if(typeof v!=="number"||!Number.is
 function int(v:unknown,min:number,max:number){const n=num(v,min,max);if(!Number.isSafeInteger(n))throw Error("Expected integer");return n;}
 function one<T extends string>(v:unknown,values:readonly T[]):T{if(typeof v!=="string"||!values.includes(v as T))throw Error("Unknown field");return v as T;}
 function channelValue(field:string,v:unknown){return field==="opacity"?num(v,0,1):field==="scaleX"||field==="scaleY"?num(v,.05,20):field==="rotation"?num(v,-360,360):num(v,-16384,16384);}
+// A rest-point edit preserves vertex order, all UVs and every authored offset.
+// Never use SetPartMesh to replace topology beneath existing keyforms.
+export class MoveMeshPoint implements EditCommand{
+ readonly label="Move existing mesh point";
+ private before?:[number,number];private after?:[number,number];
+ constructor(private partId:string,private point:number,private dx:number,private dy:number){}
+ apply(doc:EditorDocument){
+  const mesh=doc.findPart(this.partId).mesh;
+  if(!mesh||mesh.vertices.length>8192||!Number.isSafeInteger(this.point)||this.point<0||this.point*2+1>=mesh.vertices.length||!Number.isFinite(this.dx)||!Number.isFinite(this.dy)||Math.hypot(this.dx,this.dy)>.025||(!this.dx&&!this.dy))throw Error("Invalid or excessive mesh movement");
+  const i=this.point*2,vertices=mesh.vertices;
+  const before:[number,number]=[vertices[i],vertices[i+1]];
+  const after:[number,number]=[before[0]+this.dx,before[1]+this.dy];
+  if(!after.every(Number.isFinite)||after.every((v,k)=>v===before[k]))throw Error("No mesh movement");
+  if(this.before&&(before[0]!==this.before[0]||before[1]!==this.before[1]))throw Error("Mesh point changed");
+  const area=(a:number,b:number,c:number,changed:boolean)=>{
+   const x=(v:number)=>changed&&v===this.point?after[0]:vertices[v*2];
+   const y=(v:number)=>changed&&v===this.point?after[1]:vertices[v*2+1];
+   return (x(b)-x(a))*(y(c)-y(a))-(y(b)-y(a))*(x(c)-x(a));
+  };
+  let touched=0;
+  for(let k=0;k<mesh.indices.length;k+=3){
+   const a=mesh.indices[k],b=mesh.indices[k+1],c=mesh.indices[k+2];
+   if(a!==this.point&&b!==this.point&&c!==this.point)continue;
+   touched++;
+   const old=area(a,b,c,false),next=area(a,b,c,true);
+   if(!Number.isFinite(old)||!Number.isFinite(next)||Math.abs(old)<1e-10||next/old<.25)throw Error("Mesh triangle would flip or collapse");
+  }
+  if(!touched)throw Error("Unused vertex");
+  this.before??=before;this.after=after;
+  vertices[i]=after[0];vertices[i+1]=after[1];
+ }
+ invert(doc:EditorDocument){
+  const mesh=doc.findPart(this.partId).mesh,i=this.point*2;
+  if(!mesh||!this.before||!this.after||mesh.vertices[i]!==this.after[0]||mesh.vertices[i+1]!==this.after[1])throw Error("Mesh undo target changed");
+  mesh.vertices[i]=this.before[0];mesh.vertices[i+1]=this.before[1];
+ }
+}
+export function meshPointPoses(model:IkiModel,partId:string){
+ const part=model.parts.find(p=>p.id===partId);
+ if(!part?.mesh)throw Error("Mesh not found");
+ const parents=new Set<string>();let parent=part.deformer;
+ while(parent){if(parents.has(parent))throw Error("Deformer cycle");parents.add(parent);parent=model.deformers?.find(d=>d.id===parent)?.parent;}
+ const poses=new Map<string,Record<string,number>>();
+ const targets=keyTargets(model).filter(t=>t.kind==="part"?t.id===partId:parents.has(t.id));
+ // Do not skip large authored targets that keyInfo cannot represent.
+ const nodes=[part,...(model.deformers??[]).filter(d=>d.kind==="warp"&&parents.has(d.id))];
+ let expected=0;
+ for(const node of nodes)if("warps" in node||"warp2d" in node){
+  const n=node as {warps?:unknown[];warp2d?:unknown};expected+=(n.warps?.length??0)+(n.warp2d?1:0);
+ }
+ if(targets.length!==expected)throw Error("Authored mesh exceeds safe review budget");
+ for(const t of targets){
+  const info=keyInfo(model,t);if(!info)throw Error("Authored keyform exceeds safe review budget");
+  for(const pose of info.poses)poses.set(JSON.stringify(Object.entries(pose).sort()),pose);
+ }
+ return [...poses.values()];
+}
 function build(a:Record<string,unknown>):EditCommand{
  switch(one(a.type,ops)){
+ case "mesh.point": exact(a,["type","id","point","dx","dy"]);return new MoveMeshPoint(id(a.id),int(a.point,0,4095),num(a.dx,-.025,.025),num(a.dy,-.025,.025));
  case "part.transform": {exact(a,["type","id","field","value"]);const f=one<EditTransformChannel>(a.field,["x","y","rotation","scaleX","scaleY","opacity"]);return new SetPartTransform(id(a.id),f,channelValue(f,a.value));}
  case "part.width": exact(a,["type","id","value"]);return new SetPartWidth(id(a.id),num(a.value,.01,8192));
  case "part.height": exact(a,["type","id","value"]);return new SetPartHeight(id(a.id),num(a.value,.01,8192));
@@ -183,7 +241,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    if(q.op!=="apply"||q.session!==session||q.revision!==s.revision)throw Error("Stale editor session/revision");
    if(!ready(s))throw Error("Editor busy or preview not ready");
    const edit=obj(q.edit),command=build(edit);
-   const extra=edit.type==="keyform.point"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
+   const extra=edit.type==="mesh.point"?meshPointPoses(m,id(edit.id)):edit.type==="keyform.point"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
    if(!s.runCommand(new Reviewed(command,extra)))throw Error(useEditorStore.getState().editError??"Edit rejected");
    return {ok:true,session,revision:useEditorStore.getState().revision,localOnly:true};
   }catch(e){return {ok:false,error:String(e).slice(0,512)};}
