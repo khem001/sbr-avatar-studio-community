@@ -203,7 +203,7 @@ public class MainActivity extends Activity {
         // Model authoring and saved visual history belong to Creator/Library,
         // not the everyday live session controls.
         LinearLayout properties=advanced(controls,"รายละเอียดโมเดล");
-        else add(properties,text("แก้ Layer, Keyform และ Physics ของ Iki ใน Creator",13,MUTED,false),8);
+        add(properties,text("แก้ Layer, Keyform และ Physics ของ Iki ใน Creator",13,MUTED,false),8);
         action(properties,"เปิด Creator",false,()->showTab(3));
         LinearLayout setup=advanced(controls,"สิทธิ์และความเป็นส่วนตัว");permissions=text("",13,MUTED,false);add(setup,permissions,8);
         action(setup,"อนุญาตหน้าต่างลอย",false,this::overlayPermission);action(setup,"อนุญาตกล้อง",false,()->requestPermissions(new String[]{Manifest.permission.CAMERA},11));
