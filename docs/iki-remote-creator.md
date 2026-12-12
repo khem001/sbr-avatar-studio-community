@@ -83,3 +83,7 @@ The native PSD converter encodes one role into a size-bounded temporary PNG, the
 ## Remove Creator thermal policy
 
 Supersedes the thermal-pause behavior described above. Android handles thermal throttling; local PSD conversion, high-resource admission, private remote editor and legacy texture preview/load no longer use temperature to pause, reject or reduce creation quality. Removed the pause/resume loop and thermal test cases, keeping memory admission, cancellation, disk reserve, streamed PNG encoding and existing remote deadline. Live-stream optional adaptive FPS/tracking and emergency protection are separate runtime features and are unchanged. No Hub deployment or protocol changes. Device verification remains pending.
+
+## Fix remaining legacy preview caller and live preference refresh
+
+Removed the remaining thermal-only renderer/capture guards in LiveRevisionWorkspace and updated its memory admission signature. The active AvatarService monitor refreshes the existing opt-in adaptive FPS/tracking and mesh preferences, resets recovery state only when a value changes, and applies the resulting caps using the existing render update path (normally every two seconds when ready). No new polling task, no change to persisted defaults, no restart of camera/encoder, no changes to MP4 output frame rate, emergency thermal shutdown or Hub. Adaptive mesh still applies only to overlay. Physical live toggle verification pending.

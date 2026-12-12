@@ -573,9 +573,9 @@ public class MainActivity extends Activity {
         action(categories,"คลังเสียง AI",false,this::openVoiceStudio);
         LinearLayout trackingAdvanced=advanced(categories,"การจับใบหน้าและประสิทธิภาพ");
         toggle(trackingAdvanced,"ปรับ FPS / Tracking อัตโนมัติ",PerformanceBudget.ADAPTIVE_KEY,false);
-        add(trackingAdvanced,text("ลด FPS / Tracking เมื่อเครื่องทำงานหนัก · เริ่มใหม่เพื่อใช้ค่า",13,MUTED,false),8);
+        add(trackingAdvanced,text("ลด FPS / Tracking เมื่อเครื่องทำงานหนัก · เปิดหรือปิดได้ขณะใช้งาน มีผลในรอบตรวจถัดไป",13,MUTED,false),8);
         toggle(trackingAdvanced,"ลดความละเอียด Mesh อัตโนมัติ (Adaptive Mesh)","adaptiveMeshV3",false);
-        add(trackingAdvanced,text("ลด Grid เฉพาะ Overlay เมื่อเครื่องทำงานหนัก · เริ่มใหม่เพื่อใช้ค่า",13,MUTED,false),8);
+        add(trackingAdvanced,text("ลด Grid เฉพาะ Overlay เมื่อเครื่องทำงานหนัก · เปิดหรือปิดได้ขณะใช้งาน",13,MUTED,false),8);
         toggle(trackingAdvanced,"จับไหล่และแขน","body",false);toggle(trackingAdvanced,"จับมือ / กำมือ","hands",false);
         slider(trackingAdvanced,"ความไวปาก","lipSensitivity",50,400,200,50,"%");
         add(trackingAdvanced,text("ใช้ค่าร่วมกันทั้งสองโหมด · ปรับเทียบโดยปิดปากตามธรรมชาติ · เริ่มเซสชันใหม่หลังเปลี่ยนค่า",13,MUTED,false),8);
