@@ -82,6 +82,24 @@ try{
  });
  saved=Buffer.concat(bytes.chunks.map(x=>Buffer.from(x,"base64")));assert.equal(saved.length,bytes.total);
  const model=JSON.parse(saved);assert.ok(model.parts.length>=4);assert.ok(model.textures.length>=1);assert.equal(model.parts.find(p=>p.id==="face").transform.opacity,.95);assert.ok(Math.abs(model.parts.find(p=>p.id==="face").transform.x-movedX)<1e-6);
+ // Separate synthetic chain fixture on the actual generated model. No claim
+ // that the current auto-rigger creates a chain from a flat image.
+ const chainModel=structuredClone(model),anchor=chainModel.deformers.find(d=>d.kind!=="warp");
+ assert.ok(anchor);
+ chainModel.parameters.push({id:"SBR_TestChain",min:-30,max:30,default:0});
+ chainModel.physicsChains=[{id:"test-chain",anchorDeformer:anchor.id,gravity:{angle:-90,strength:2},segments:[{mass:1,stiffness:12,damping:3,output:{parameter:"SBR_TestChain",scale:1}}]}];
+ await page.locator("#model").setInputFiles({name:"chain.iki",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(chainModel))});
+ await page.waitForFunction(()=>Array.from(document.querySelector("#editTarget").options).some(o=>o.value.startsWith("chain:")),{},{timeout:60000});
+ await page.locator("#editTarget").selectOption('chain:["test-chain",0]');await page.locator("#editField").selectOption("damping");await page.locator("#editValue").fill("4");
+ await page.locator("#editApply").click();await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent)&&!document.querySelector("#editApply").disabled,{},{timeout:60000});
+ assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
+ const readExport=()=>page.evaluate(()=>{const n=window.sbrIkiExportBegin(),chunks=[];for(let offset=0;offset<n;offset+=24576)chunks.push(window.sbrIkiExportChunk(offset,Math.min(n-offset,24576)));window.sbrIkiExportEnd();return chunks;});
+ const decode=chunks=>JSON.parse(Buffer.concat(chunks.map(x=>Buffer.from(x,"base64"))).toString("utf8"));
+ assert.equal(decode(await readExport()).physicsChains[0].segments[0].damping,4);
+ await page.locator("#editUndo").click();await page.waitForFunction(()=>Number(document.querySelector("#editValue").value)===3,{},{timeout:60000});
+ assert.equal(decode(await readExport()).physicsChains[0].segments[0].damping,3);
+ await page.locator("#editRedo").click();await page.waitForFunction(()=>Number(document.querySelector("#editValue").value)===4,{},{timeout:60000});
+ saved=Buffer.from(JSON.stringify(decode(await readExport())));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
@@ -89,7 +107,7 @@ try{
  await page.evaluate(()=>{window.setPose(20,-10,8,1,0,.8,.5,.4,-.4,.3,-.3);window.sbrSetView(120,0,0,"bust");});
  await page.waitForTimeout(250);
  assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
- const motion=await page.evaluate(()=>window.sbrIkiMotionState());assert.ok(motion.current[0]>10&&motion.current[0]<=20);assert.ok(motion.current[5]>.7);assert.ok(motion.view.width>0&&motion.view.height>0);
+ const motion=await page.evaluate(()=>window.sbrIkiMotionState());assert.ok(motion.current[0]>10&&motion.current[0]<=20);assert.ok(motion.current[5]>.7);assert.ok(motion.view.width>0&&motion.view.height>0);assert.equal(motion.framing,"sampled-posed-geometry");assert.ok(motion.samples>=8);
  const bounds=await page.evaluate(()=>window.sbrOverlayBounds());assert.ok(bounds.length===2&&bounds[0]>0&&bounds[1]>=.45&&bounds[1]<=1);
  await page.evaluate(()=>window.sbrSetTrackingHold(true));const held=await page.evaluate(()=>window.sbrIkiMotionState());await page.evaluate(()=>window.setPose(-30,0,0,0,0,0));await page.waitForTimeout(100);assert.deepEqual((await page.evaluate(()=>window.sbrIkiMotionState())).current,held.current);await page.evaluate(()=>{window.sbrSetTrackingHold(false);window.setPose(0,0,0,0,0,0);});
  const png=await page.locator("canvas").screenshot();assert.ok(png.length>1000,"Canvas screenshot is unexpectedly small");

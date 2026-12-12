@@ -50,7 +50,7 @@ export function frameView(metrics,mode="full",zoom=100,panX=0,panY=0){
  const scale=finite(zoom,50,350,100)/100,w=width(safe)/scale,h=height(safe)/scale;
  const x=(safe.x0+safe.x1)/2-finite(panX,-100,100)*w/100;
  const y=(safe.y0+safe.y1)/2+finite(panY,-100,100)*h/100;
- return {x,y,width:w,height:h,anchorBottom:b.y0,mode};
+ return {x,y,width:w,height:h,anchorBottom:mode==="full"&&metrics.rest?metrics.rest.y0:b.y0,mode};
 }
 export function overlayBounds(view,pixelW,pixelH){
  if(!view||!(pixelW>0)||!(pixelH>0))return null;

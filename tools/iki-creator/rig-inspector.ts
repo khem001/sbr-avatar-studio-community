@@ -3,6 +3,8 @@ import {checkFolds} from "@ikijs/engine";
 import {StandardParameter as P,type IkiModel} from "@ikijs/format";
 import {LIMITS} from "./limits.mjs";
 import {RigHandles,dragCommand} from "./rig-handles";
+import {SetChainSegment} from "./chain-edit";
+import {measurePosedFraming} from "./posed-framing.mjs";
 type Field={key:string,label:string,value:number,min:number,max:number};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const option=(value:string,label:string)=>new Option(label,value);
@@ -55,6 +57,7 @@ export class RigInspector {
    for(const p of model.parts)this.target.add(option("part:"+p.id,"Layer · "+p.id));
    for(const d of model.deformers??[])if(d.kind!=="warp")this.target.add(option("pivot:"+d.id,"Pivot · "+d.id));
    for(const p of model.physics??[])this.target.add(option("spring:"+p.id,"Physics · "+p.id));
+   for(const c of model.physicsChains??[])for(let j=0;j<c.segments.length;j++)this.target.add(option("chain:"+JSON.stringify([c.id,j]),"Chain · "+c.id+" · "+(j+1)));
   }
   this.refreshFields();
  }
@@ -74,6 +77,9 @@ export class RigInspector {
    }else if(kind==="spring"){
     const p=doc.findPhysicsRig(id);
     this.fields=[field("mass","มวล",p.mass,.1,10),field("stiffness","ความแข็ง",p.stiffness,.1,200),field("damping","แรงหน่วง",p.damping,0,40),field("scale","ขนาดการแกว่ง",p.output.scale,-60,60)];
+   }else if(kind==="chain"){
+    const [cid,j]=JSON.parse(id),p=m.physicsChains?.find(c=>c.id===cid)?.segments[j];
+    if(p)this.fields=[field("mass","มวลช่วงผม",p.mass,.1,10),field("stiffness","ความแข็ง",p.stiffness,0,200),field("damping","แรงหน่วง",p.damping,0,40),field("scale","ตัวคูณองศาการแกว่ง",p.output.scale,-4,4),field("restAngle","องศาพัก",p.restAngle??0,-180,180)];
    }
   }
   const prev=this.field.value;this.field.replaceChildren(...this.fields.map(f=>option(f.key,f.label)));
@@ -104,6 +110,7 @@ export class RigInspector {
    if(f.key==="scale")rig.output.scale=n;else if(f.key==="mass"||f.key==="stiffness"||f.key==="damping")rig[f.key]=n;else throw Error("Unknown spring field");
    return new SetPhysicsRig(id,rig);
   }
+  if(kind==="chain"){const [cid,j]=JSON.parse(id);return new SetChainSegment(cid,j,f.key,n);}
   throw Error("Unknown field");
  }
  private async change(action:"apply"|"undo"|"redo"|"review",supplied?:EditCommand){
@@ -113,8 +120,8 @@ export class RigInspector {
    // Let the status render before a bounded geometry review.
    this.note.textContent="กำลังตรวจโมเดล";await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
    if(action==="review"){
-    const report=qualityReport(doc.toIkiModel(),true);
-    this.note.textContent=report.poses+" ท่าที่ตรวจ · "+report.offenders.length+" จุดผิดปกติ"+report.offenders.slice(0,8).map(o=>"\n"+o.target.id+" · "+o.kind+" · "+(o.worst?.pose.name??"")).join("")+"\nตรวจภาพและ Physics จริงเพิ่มเติม";
+    const candidate=doc.toIkiModel(),report=qualityReport(candidate,true),framing=measurePosedFraming(candidate);
+    this.note.textContent=report.poses+" ท่าที่ตรวจ · "+report.offenders.length+" จุดผิดปกติ"+report.offenders.slice(0,8).map(o=>"\n"+o.target.id+" · "+o.kind+" · "+(o.worst?.pose.name??"")).join("")+"\nกรอบการเคลื่อนไหว: "+framing.samples+" ท่า"+(framing.reason?" · "+framing.reason:"")+"\nตรวจภาพและ Physics จริงเพิ่มเติม";
     return;
    }
    if(action==="apply"){if(this.count>=32){doc=new EditorDocument(doc.toIkiModel());this.doc=doc;this.count=0;this.redoBlocked=false;}doc.execute(supplied??this.command());changed=true;this.redoBlocked=false;}

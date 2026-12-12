@@ -1,7 +1,8 @@
 import {IkiPlayer,PhysicsMotion,HairChainMotion,IdleMotion} from "@ikijs/engine";
 import {loadIkiModel,StandardParameter as P,type IkiModel} from "@ikijs/format";
 import {PoseMotion} from "./avatar-motion.mjs";
-import {measureFraming,frameView,overlayBounds} from "./avatar-framing.mjs";
+import {frameView,overlayBounds} from "./avatar-framing.mjs";
+import {measurePosedFraming} from "./posed-framing.mjs";
 const canvas=document.querySelector<HTMLCanvasElement>("#avatar")!;
 const w=window as any,q=new URLSearchParams(location.search);
 const MAX=32*1024*1024;
@@ -9,7 +10,7 @@ let player:IkiPlayer|undefined,physics:PhysicsMotion|undefined,chains:HairChainM
 w.sbrState="loading";
 const pose=new PoseMotion();
 let idle:IdleMotion|undefined;
-let framing:ReturnType<typeof measureFraming>|undefined,currentView:ReturnType<typeof frameView>|undefined;
+let framing:ReturnType<typeof measurePosedFraming>|undefined,currentView:ReturnType<typeof frameView>|undefined;
 let requestedView={z:Number(q.get("zoom")??100),x:Number(q.get("x")??0),y:Number(q.get("y")??0),frame:q.get("frame")??"full"};
 function view(z:number,x:number,y:number,frame:string){
  requestedView={z,x,y,frame};if(!player||!framing)return;
@@ -38,7 +39,7 @@ w.sbrSetPaused=(value:boolean)=>{
  if(!player)return;if(value)player.stop();else{raf=requestAnimationFrame(tick);player.start();}
 };
 // Reports actual pose state, not claimed render FPS. Used by local diagnostics/tests.
-w.sbrIkiMotionState=()=>({current:pose.current.slice(),held:pose.held,activeMs:pose.time,framing:framing?.source,view:currentView});
+w.sbrIkiMotionState=()=>({current:pose.current.slice(),held:pose.held,activeMs:pose.time,framing:framing?.source,samples:framing?.samples??0,framingReason:framing?.reason,view:currentView});
 function shutdown(){dead=true;cancelAnimationFrame(raf);player?.destroy();player=undefined;}
 canvas.addEventListener("webglcontextlost",e=>{e.preventDefault();w.sbrState="contextlost";shutdown();});
 window.addEventListener("pagehide",shutdown);
@@ -46,7 +47,7 @@ function validate(model:IkiModel){if(model.parts.length>128||(model.textures??[]
 (async()=>{try{
  const response=await fetch("./local-model",{cache:"no-store"});if(!response.ok)throw Error("Local model unavailable");
  const bytes=await response.arrayBuffer();if(!bytes.byteLength||bytes.byteLength>MAX)throw Error("Model size");
- model=loadIkiModel(new TextDecoder("utf-8",{fatal:true}).decode(bytes));validate(model);framing=measureFraming(model);
+ model=loadIkiModel(new TextDecoder("utf-8",{fatal:true}).decode(bytes));validate(model);framing=measurePosedFraming(model);
  if(dead)return;player=new IkiPlayer(canvas);const result=await player.load(model);if(dead)return;if(result.superseded||result.failedTextures.length)throw Error("Texture failure");
  if(q.get("physics")!=="0"){
   // Only breath and subtle ambient drift: never override tracked head, eyes or mouth.
