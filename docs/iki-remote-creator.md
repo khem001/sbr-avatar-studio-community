@@ -1,0 +1,7 @@
+# Iki remote creator integration — staged, not live
+
+Local proof: the original editor's own runCommand, shared undo/redo and existing checked keyform/physics commands now have a bounded local-only command adapter. Session and revision prevent stale editor writes; no network endpoint, remote permission, durable receipt or installed APK capability is claimed.
+
+Required next: authenticated Hub queue -> single native editor owner -> bounded adapter -> durable exact project/revision/hash receipt. Save editable .iki project with original aligned PNGs/PSD, source manifest, atlas metadata and immutable revisions. Reopen a saved project and apply changes without rerigging unchanged parts; verify asset replacement preserves unrelated texture references, keyforms and physics. Never overwrite published library version or activate it automatically. One Click and chat-guided edits must use the same editor. Preview at exact revision and inspect actual rendered PNGs, including pose and physics. Do not advertise unsupported operations.
+
+Still missing: persistent reopen/edit and asset replacement, full part/mesh/rig/parameter APIs, image segmentation and reconstruction, native authenticated dispatcher, Hub Site validation/capability negotiation, publication and real device tests. Existing legacy Hub commands and FCM remain untouched. No new services or secrets.

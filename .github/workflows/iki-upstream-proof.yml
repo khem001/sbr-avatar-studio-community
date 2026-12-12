@@ -152,6 +152,15 @@ jobs:
             assert.equal(rig.textures.length,1,"Shared source atlas must remain single page");
             assert.equal(rig.generator.tool,"SBR Iki Editor","Native path must use bounded shared pipeline");
             assert.ok(rig.parts.every(p=>!p.texture||p.texture.index===0));
+            const local=await native.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+            assert.ok(local.ok&&local.ready);
+            const part=local.parts.find(p=>p.id==="face");assert.ok(part);
+            const req={op:"apply",session:local.session,revision:local.revision,edit:{type:"part.order",id:part.id,value:part.order+1}};
+            const edited=await native.evaluate(q=>window.sbrIkiLocalCommand(q),req);assert.ok(edited.ok,JSON.stringify(edited));
+            assert.equal((await native.evaluate(q=>window.sbrIkiLocalCommand(q),req)).ok,false,"stale edits rejected");
+            await native.getByRole("button",{name:"Undo",exact:true}).click();
+            const restored=await native.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));assert.equal(restored.parts.find(p=>p.id==="face").order,part.order);
+            await native.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
             const swapped=structuredClone(bundle);
             const left=swapped.layers.find(l=>l.name==="eye_L.png"),right=swapped.layers.find(l=>l.name==="eye_R.png");
             [left.png,right.png]=[right.png,left.png];

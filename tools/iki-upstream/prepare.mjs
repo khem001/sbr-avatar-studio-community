@@ -95,7 +95,9 @@ export function adoptSbrModel(model: ReturnType<typeof loadIkiModel>, before: Re
 `);
 
 writeFileSync(resolve(base,"src/sbr-import-policy.ts"),"import { LIMITS, checkSelection, pngSize, checkPixels } from \"./sbr-limits.mjs\";\nexport async function preflightNativePng(files: File[]) {\n  checkSelection(files);\n  let pixels=0, dims=\"\";\n  for (const f of files) {\n    const [w,h]=pngSize(await f.slice(0,33).arrayBuffer());\n    pixels=checkPixels(pixels,w,h);\n    const key=w+\"x\"+h;\n    if (dims && key!==dims) throw Error(\"Layer canvas dimensions differ\");\n    dims=key;\n  }\n}\nexport async function readNativeLayers(response: Response): Promise<File[]> {\n  const cap=44*1024*1024;\n  if (!response.ok || !response.body) throw Error(\"Local layer bundle unavailable\");\n  const reader=response.body.getReader();\n  const decoder=new TextDecoder(\"utf-8\",{fatal:true});\n  let raw=\"\", total=0;\n  try {\n    while (true) {\n      const {value,done}=await reader.read();\n      if (done) break;\n      total+=value.byteLength;\n      if (total>cap) throw Error(\"Layer bundle exceeds budget\");\n      raw+=decoder.decode(value,{stream:true});\n    }\n    raw+=decoder.decode();\n  } finally { await reader.cancel().catch(()=>{}); reader.releaseLock(); }\n  const bundle=JSON.parse(raw);\n  if (bundle?.format!==\"sbrlayers/1\" || !Array.isArray(bundle.layers) ||\n      !bundle.layers.length || bundle.layers.length>LIMITS.layers) throw Error(\"Invalid layer bundle\");\n  let encoded=0;\n  const names=new Set<string>(), files:File[]=[];\n  for (const l of bundle.layers) {\n    if (typeof l?.name!==\"string\" || !/^[A-Za-z0-9_]+[.]png$/.test(l.name) ||\n        names.has(l.name) || typeof l.png!==\"string\" || l.png.length>LIMITS.file*1.4 ||\n        (encoded+=l.png.length)>cap) throw Error(\"Invalid layer payload\");\n    names.add(l.name);\n    files.push(new File([Uint8Array.from(atob(l.png),c=>c.charCodeAt(0))],l.name,{type:\"image/png\"}));\n  }\n  await preflightNativePng(files);\n  return files;\n}\n");
+copyFileSync(fileURLToPath(new URL("./local-editor-commands.ts",import.meta.url)),resolve(base,"src/local-editor-commands.ts"));
 writeFileSync(resolve(base,"src/sbr-native.ts"),`import { useEditorStore } from "./store";
+import { installLocalEditorCommands } from "./local-editor-commands";
 import { validateSbrModel } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
 import type { IkiPlayer } from "@ikijs/engine";
@@ -114,6 +116,7 @@ export function bindSbrPlayer(value: IkiPlayer | null) {
 export function markSbrPreview(revision: number) { readyRevision = revision; }
 export function sbrIsPaused() { return paused; }
 if (androidHost) {
+  installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot,rev=>rev===readyRevision);
   Object.assign(window, {
     sbrIkiExportBegin: () => {
       snapshot = undefined;
