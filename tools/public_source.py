@@ -18,6 +18,7 @@ SBR_CORE_SOURCE = {
     "tools/sbr-mesh-core/examples/editor/src/Preview.tsx",
     "tools/sbr-mesh-core/examples/editor/src/SbrRigTools.tsx",
     "tools/sbr-mesh-core/examples/editor/src/atlas-plan.d.mts",
+    "tools/sbr-mesh-core/examples/editor/src/rig-quality.d.mts",
     "tools/sbr-mesh-core/examples/editor/src/local-editor-commands.ts",
     "tools/sbr-mesh-core/examples/editor/src/sbr-bounded-rig.ts",
     "tools/sbr-mesh-core/examples/editor/src/sbr-import-policy.ts",

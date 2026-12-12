@@ -39,6 +39,12 @@ class PublicSourceTest(unittest.TestCase):
         self.assertTrue(self.inspect({"tools/iki-upstream/unreviewed.ts": "export {}"}))
         self.assertTrue(self.inspect({path: "https://owner." + "chatgpt.site"}))
 
+    def test_rig_quality_declaration_exact_path(self):
+        path = "tools/sbr-mesh-core/examples/editor/src/rig-quality.d.mts"
+        self.assertEqual(self.inspect({path: "export function sample(): void;"}), [])
+        self.assertTrue(self.inspect({path.replace("rig-quality", "unreviewed"): "export {}"}))
+        self.assertTrue(self.inspect({path: "https://owner." + "chatgpt.site"}))
+
     def test_retired_editor_overlay(self):
         self.assertTrue(self.inspect({"tools/iki-upstream/editor-source/src/sbr-native.ts": "export {}"}))
         self.assertTrue(self.inspect({"tools/iki-upstream/local-editor-commands.ts": "export {}"}))
