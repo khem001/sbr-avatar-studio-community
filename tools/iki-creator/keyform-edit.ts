@@ -1,4 +1,4 @@
-import type {IkiModel} from "@ikijs/format";
+import type {IkiModel,IkiWarpDeformer} from "@ikijs/format";
 import type {EditorDocument,EditCommand} from "@ikijs/editor";
 export type KeyTarget={kind:"part"|"grid",id:string,axis:number}; // -1 = authored 2D lattice
 export function keyTargets(model:IkiModel):KeyTarget[]{
@@ -14,7 +14,7 @@ export function keyTargets(model:IkiModel):KeyTarget[]{
  return out;
 }
 export function keyInfo(model:IkiModel,t:KeyTarget){
- const node=t.kind==="part"?model.parts.find(p=>p.id===t.id):(model.deformers??[]).find(d=>d.kind==="warp"&&d.id===t.id);
+ const node=t.kind==="part"?model.parts.find(p=>p.id===t.id):(model.deformers??[]).find((d):d is IkiWarpDeformer=>d.kind==="warp"&&d.id===t.id);
  if(!node)return;
  const points="grid" in node?node.grid.points:node.mesh?.vertices;
  if(!points||points.length>8192)return;
@@ -22,7 +22,7 @@ export function keyInfo(model:IkiModel,t:KeyTarget){
  if(!warp)return;
  const frames="keyforms2d" in warp?warp.keyforms2d:warp.keyforms;
  if(!frames.length||frames.length>128)return;
- const poses="keyforms2d" in warp?frames.map((_,k)=>({[warp.parameter]:warp.valuesX[k%warp.valuesX.length],[warp.parameterY]:warp.valuesY[Math.floor(k/warp.valuesX.length)]})):warp.keyforms.map(k=>({[warp.parameter]:k.value}));
+ const poses="keyforms2d" in warp?warp.keyforms2d.map((_,k)=>({[warp.parameter]:warp.valuesX[k%warp.valuesX.length],[warp.parameterY]:warp.valuesY[Math.floor(k/warp.valuesX.length)]})):warp.keyforms.map(k=>({[warp.parameter]:k.value}));
  return {points,frames,poses,label: "keyforms2d" in warp?warp.parameter+" / "+warp.parameterY:warp.parameter};
 }
 export class SetKeyPoint implements EditCommand{
