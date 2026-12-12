@@ -16,9 +16,9 @@ final class StudioStyle {
  static Drawable ripple(Context c,int color,int radius,int stroke){return new RippleDrawable(ColorStateList.valueOf(0x226545bd),shape(c,color,radius,stroke),shape(c,0xffffffff,radius,0));}
  static void button(Button b,boolean primary){
   Context c=b.getContext();b.setAllCaps(false);b.setTextSize(14);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setGravity(Gravity.CENTER);
-  b.setMinHeight(dp(c,56));b.setMinimumHeight(dp(c,56));b.setPadding(dp(c,10),dp(c,8),dp(c,10),dp(c,8));b.setBackgroundTintList(null);
+  b.setMinHeight(dp(c,48));b.setMinimumHeight(dp(c,48));b.setPadding(dp(c,10),dp(c,8),dp(c,10),dp(c,8));b.setBackgroundTintList(null);
   b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{primary?0xffddd5ef:0xff898393,primary?StudioLayout.WHITE:StudioLayout.PURPLE}));
-  b.setBackground(new InsetDrawable(ripple(c,primary?StudioLayout.PURPLE:StudioLayout.PALE,10,0),dp(c,4)));
+  b.setBackground(new InsetDrawable(ripple(c,primary?StudioLayout.PURPLE:StudioLayout.WHITE,10,primary?0:StudioLayout.LINE),dp(c,2)));
  }
  static void darkButton(Button b,boolean primary){button(b,primary);Context c=b.getContext();b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff898393,0xfff8f4ff}));b.setBackground(new InsetDrawable(ripple(c,primary?StudioLayout.PURPLE:0xff302840,10,StudioLayout.DARK_LINE),dp(c,4)));}
  static void dangerButton(Button b){darkButton(b,false);b.setBackground(new InsetDrawable(ripple(b.getContext(),0xff8e304b,10,0xffbd536c),dp(b.getContext(),4)));}

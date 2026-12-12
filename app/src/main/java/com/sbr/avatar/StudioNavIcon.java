@@ -10,7 +10,8 @@ final class StudioNavIcon extends Drawable {
  @Override public void draw(Canvas c){c.save();c.translate(getBounds().left,getBounds().top);c.scale(getBounds().width()/24f,getBounds().height()/24f);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.7f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
   Path x=new Path();
   switch(kind){
-   case 0:x.moveTo(3,11);x.lineTo(12,3);x.lineTo(21,11);x.moveTo(5,10);x.lineTo(5,21);x.lineTo(10,21);x.lineTo(10,15);x.lineTo(14,15);x.lineTo(14,21);x.lineTo(19,21);x.lineTo(19,10);c.drawPath(x,p);break;
+   case 0:c.drawCircle(12,8,4,p);c.drawRoundRect(4,14,20,21,3,3,p);break;
+   case 10:x.moveTo(3,11);x.lineTo(12,3);x.lineTo(21,11);x.moveTo(5,10);x.lineTo(5,21);x.lineTo(10,21);x.lineTo(10,15);x.lineTo(14,15);x.lineTo(14,21);x.lineTo(19,21);x.lineTo(19,10);c.drawPath(x,p);break;
    case 1:x.moveTo(12,3);x.lineTo(21,8);x.lineTo(12,13);x.lineTo(3,8);x.close();x.moveTo(3,12);x.lineTo(12,17);x.lineTo(21,12);x.moveTo(3,16);x.lineTo(12,21);x.lineTo(21,16);c.drawPath(x,p);break;
    case 2:c.drawLine(5,20,19,6,p);c.drawLine(4,18,6,20,p);c.drawLine(14,5,19,10,p);c.drawLine(6,3,6,9,p);c.drawLine(3,6,9,6,p);c.drawLine(19,14,19,20,p);c.drawLine(16,17,22,17,p);break;
    case 4:c.drawCircle(6,6,2,p);c.drawCircle(18,6,2,p);c.drawCircle(12,18,2,p);c.drawLine(8,7,16,7,p);c.drawLine(7,8,11,16,p);c.drawLine(17,8,13,16,p);break;

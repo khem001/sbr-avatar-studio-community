@@ -14,6 +14,9 @@ public final class StudioLayoutTest{
   ok(StudioLayout.creatorSplit(900,360)&&StudioLayout.creatorSplit(1024,600)&&StudioLayout.creatorSplit(1280,800));
   ok(StudioLayout.creatorInspectorWidth(900)==225&&StudioLayout.creatorInspectorWidth(1024)==256&&StudioLayout.creatorInspectorWidth(1600)==260);
   for(int width:new int[]{900,1024,1280,1600})ok(width-StudioLayout.layerWidth(width)-StudioLayout.creatorInspectorWidth(width)-28>=400);
+  ok(StudioLayout.tab(4)==StudioLayout.HOME&&StudioLayout.tab(99)==StudioLayout.HOME&&StudioLayout.tab(-1)==0);
+  ok(StudioLayout.activeNav(4,false)==10&&StudioLayout.activeNav(0,false)==0&&StudioLayout.activeNav(0,true)==7&&StudioLayout.activeNav(1,false)==1&&StudioLayout.activeNav(3,false)==2&&StudioLayout.activeNav(2,false)==3);
+  for(int w:new int[]{320,360,400,600})ok(StudioLayout.mobileNavWidth(w)>=48&&StudioLayout.mobileNavWidth(w)*6+40<=Math.max(328,w));
   System.out.println("Studio layout breakpoints, Creator canvas budget, rail budget, columns and preview height passed");
  }
 }
