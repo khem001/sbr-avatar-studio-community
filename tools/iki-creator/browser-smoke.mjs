@@ -113,6 +113,32 @@ try{
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
  await page.waitForFunction(rev=>{const s=window.sbrIkiLocalCommand({op:"inspect",offset:0});return s.ready&&s.revision>rev;},originalState.revision,{timeout:60000});
  assert.deepEqual(decode(await readExport()),model);
+ // Tune one generated sway preset through the real Advanced rig UI.
+ const swayId="extra_head_ribbon";
+ await page.locator("summary").filter({hasText:"Advanced rig tools"}).click();
+ await page.getByLabel("SBR sway layer",{exact:true}).selectOption(swayId);
+ await page.getByLabel("SBR sway root",{exact:true}).fill("90");
+ assert.equal(await page.getByRole("button",{name:"Rebuild sway anchor"}).isDisabled(),true);
+ await page.getByLabel("SBR sway root",{exact:true}).fill("40");
+ await page.getByLabel("SBR sway strength",{exact:true}).fill("50");
+ page.once("dialog",d=>d.accept());
+ await page.getByRole("button",{name:"Rebuild sway anchor"}).click();
+ await page.waitForFunction(()=>document.body.textContent.includes("Applied — use the editor Undo / Redo"));
+ const tuned=decode(await readExport()),beforeSway=model.parts.find(p=>p.id===swayId),afterSway=tuned.parts.find(p=>p.id===swayId);
+ const plus=afterSway.warps[0].keyforms[2].offsets;
+ for(let i=0;i<plus.length;i+=2){
+  const t=Math.max(0,Math.min(1,(.5-afterSway.mesh.vertices[i+1]-.4)/.6));
+  assert.ok(Math.abs(plus[i]-Math.min(.08,afterSway.height*.07/afterSway.width)*.5*t*t)<1e-10);
+  assert.equal(plus[i+1],0);
+ }
+ assert.notDeepEqual(afterSway.warps,beforeSway.warps);
+ const expectedTuned=structuredClone(model);expectedTuned.parts.find(p=>p.id===swayId).warps=afterSway.warps;
+ assert.deepEqual(tuned,expectedTuned,"Only the selected sway channel may change");
+ // Restore the original source for all existing mesh/atlas regressions.
+ const tunedState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+ await page.waitForFunction(rev=>{const s=window.sbrIkiLocalCommand({op:"inspect",offset:0});return s.ready&&s.revision>rev;},tunedState.revision,{timeout:60000});
+ assert.deepEqual(decode(await readExport()),model);
  await page.unroute("**/local-layers");
  await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(bundle)}));
  const initial=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));

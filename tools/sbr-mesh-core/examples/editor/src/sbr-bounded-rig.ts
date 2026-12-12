@@ -52,6 +52,18 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
 // Explicit dangling-piece roles only: an ear, hat, pin or fitted garment is
 // not automatically a flexible object. Keep the original attachment and rest
 // art. Reuse Iki's spring and 1D mesh keyforms, not a second physics engine.
+// Shared preset math for generation and explicit local re-authoring.
+// Root is a fixed band measured from the original top (normalized y=.5).
+export function supplementalSwayFrames(part:IkiPart,root=0,strength=1){
+  if(!part.mesh||!Number.isFinite(root)||root<0||root>.8||!Number.isFinite(strength)||strength<0||strength>1)throw Error("Invalid sway anchor or strength");
+  const extent=Math.min(.08,part.height*.07/part.width)*strength;
+  const mesh=part.mesh;
+  return [-1,0,1].map(value=>({value,offsets:mesh.vertices.map((_,i)=>{
+    if(i%2!==0||value===0)return 0;
+    const t=Math.max(0,Math.min(1,(.5-mesh.vertices[i+1]-root)/(1-root)));
+    return value*extent*t*t;
+  })}));
+}
 function addSupplementalSway(model:IkiModel,part:IkiPart){
   const kind=/^extra_(head|ear|body)_(earring|earrings|earwear|ribbon|hair_ribbon|hair_tassel|tassel|scarf|necktie|tie)(?:_[LR])?$/.exec(part.id);
   if(!kind||!part.mesh)return;
@@ -60,9 +72,7 @@ function addSupplementalSway(model:IkiModel,part:IkiPart){
   if(model.deformers?.some(d=>d.id===part.deformer&&d.kind==="warp"))return;
   if(model.parameters.length>=LIMITS.parameters)throw Error("Supplemental motion parameter budget");
   const parameter="SbrSway_"+part.id;
-  const extent=Math.min(.08,part.height*.07/part.width);
-  const mesh=part.mesh;
-  part.warps=[{parameter,keyforms:[-1,0,1].map(value=>({value,offsets:mesh.vertices.map((_,i)=>i%2===0?value*extent*Math.pow(.5-mesh.vertices[i+1],2):0)}))}];
+  part.warps=[{parameter,keyforms:supplementalSwayFrames(part)}];
   model.parameters.push({id:parameter,name:"Sway "+part.id,min:-1,max:1,default:0});
   const body=kind[1]==="body",driver=body?P.BodyAngleZ:P.AngleZ;
   if(!model.parameters.some(p=>p.id===driver))throw Error("Supplemental sway driver missing");

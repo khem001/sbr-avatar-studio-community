@@ -8,6 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
+import {supplementalSwayFrames} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
@@ -224,6 +225,32 @@ export function applyCanvasMeshEdit(partId:string,revision:number,edit:{type:"me
  if(!bridge)throw Error("Local mesh editor unavailable");
  const result=bridge({op:"apply",session,revision,edit:{...edit,id:partId}});
  if(!result.ok)throw Error(result.error??"Mesh edit rejected");
+}
+// Explicitly replace ONLY the generated sway channel. Other hand-authored
+// channels, springs, topology, UVs and the rest transform remain unchanged.
+export function canRebuildSupplementalSway(model:IkiModel,part:IkiPart){
+ const parameter="SbrSway_"+part.id,warp=part.warps?.find(w=>w.parameter===parameter);
+ const p=model.parameters.find(p=>p.id===parameter);
+ const spring=model.physics?.find(r=>r.id==="sbrSpring_"+part.id&&r.output.parameter===parameter);
+ return !!(part.id.startsWith("extra_")&&part.mesh&&part.mesh.vertices.length<=8192&&p?.min===-1&&p.max===1&&p.default===0&&spring&&warp&&warp.keyforms.length===3&&warp.keyforms.every((f,i)=>f.value===i-1&&f.offsets.length===part.mesh!.vertices.length)&&!model.deformers?.some(d=>d.id===part.deformer&&d.kind==="warp"));
+}
+export class RebuildSupplementalSway implements EditCommand{
+ readonly label="Rebuild supplemental sway anchor";
+ private before?:NonNullable<IkiPart["warps"]>[number]["keyforms"];
+ constructor(private partId:string,private root:number,private strength:number){}
+ apply(doc:EditorDocument){
+  const p=doc.findPart(this.partId);
+  if(!canRebuildSupplementalSway(doc.getModel(),p))throw Error("No eligible generated sway channel");
+  const warp=p.warps!.find(w=>w.parameter==="SbrSway_"+p.id)!;
+  const frames=supplementalSwayFrames(p,this.root,this.strength);
+  this.before=structuredClone(warp.keyforms);
+  warp.keyforms=frames;
+ }
+ invert(doc:EditorDocument){
+  const warp=doc.findPart(this.partId).warps?.find(w=>w.parameter==="SbrSway_"+this.partId);
+  if(!warp||!this.before)throw Error("Sway history unavailable");
+  warp.keyforms=structuredClone(this.before);
+ }
 }
 function build(a:Record<string,unknown>):EditCommand{
  switch(one(a.type,ops)){

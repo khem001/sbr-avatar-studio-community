@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, meshPointPoses } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
@@ -27,6 +27,11 @@ export function SbrRigTools(){
  const anchor=candidates.find(p=>p.id===root);
  const siblings=candidates.filter(p=>p.deformer===anchor?.deformer&&p.id!==root);
  const [message,setMessage]=useState("");
+ const swayParts=model.parts.filter(p=>canRebuildSupplementalSway(model,p));
+ const [swayId,setSwayId]=useState(""),[swayRoot,setSwayRoot]=useState("0"),[swayStrength,setSwayStrength]=useState("100");
+ const swayPart=swayParts.find(p=>p.id===swayId);
+ const rootPercent=number(swayRoot),strengthPercent=number(swayStrength);
+ const validSway=!!swayPart&&Number.isFinite(rootPercent)&&rootPercent>=0&&rootPercent<=80&&Number.isFinite(strengthPercent)&&strengthPercent>=0&&strengthPercent<=100;
  const meshParts=model.parts.filter(p=>p.mesh&&p.mesh.vertices.length<=8192);
  const [meshId,setMeshId]=useState(""),[vertex,setVertex]=useState(0),[dx,setDx]=useState(""),[dy,setDy]=useState("");
  const meshPart=meshParts.find(p=>p.id===meshId),mesh=meshPart?.mesh;
@@ -63,6 +68,16 @@ export function SbrRigTools(){
    <label>Offset (current {current?.toFixed(5)})<input aria-label="SBR key offset" type="number" step="any" value={keyValue} onChange={e=>setKeyValue(e.target.value)}/></label>
    <button type="button" disabled={!Number.isFinite(number(keyValue))} onClick={()=>{apply(new SetKeyPoint(target,fi,pi*2+axis,number(keyValue)),info.poses);setKeyValue("");}}>Apply keyform point</button></>}
   </fieldset>
+  {swayParts.length>0&&<fieldset disabled={busy}><legend>Generated accessory sway</legend>
+   <small>Rebuild only the selected sway keyform. Other keyforms and the spring are preserved. Use the existing Physics Rigs panel for spring coefficients.</small>
+   <label>Layer<select aria-label="SBR sway layer" value={swayPart?swayId:""} onChange={e=>{setSwayId(e.target.value);setSwayRoot("0");setSwayStrength("100");}}><option value="">Select accessory</option>{swayParts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
+   {swayPart&&<><label>Fixed band from top (%)<input aria-label="SBR sway root" type="number" min={0} max={80} value={swayRoot} onChange={e=>setSwayRoot(e.target.value)}/></label>
+   <label>Preset strength (%)<input aria-label="SBR sway strength" type="number" min={0} max={100} value={swayStrength} onChange={e=>setSwayStrength(e.target.value)}/></label>
+   <button type="button" disabled={!validSway} onClick={()=>{
+    if(!validSway||!window.confirm("Replace only this accessory's sway keyforms? Undo restores the previous authored offsets."))return;
+    try{apply(new RebuildSupplementalSway(swayPart.id,rootPercent/100,strengthPercent/100),meshPointPoses(model,swayPart.id));}catch(e){setMessage(String(e));}
+   }}>Rebuild sway anchor</button></>}
+  </fieldset>}
   <fieldset disabled={busy}><legend>Physics chain tuning</legend>
    <label>Chain<select aria-label="SBR chain" value={chain?chainId:""} onChange={e=>{setChain(e.target.value);setSegment(0);setChainValue("");}}><option value="">Select chain</option>{chains.map(c=><option key={c.id} value={c.id}>{c.id}</option>)}</select></label>
    {seg&&chain&&<><label>Segment<select value={si} onChange={e=>{setSegment(Number(e.target.value));setChainValue("");}}>{chain.segments.map((_,i)=><option key={i} value={i}>{i+1}</option>)}</select></label>
