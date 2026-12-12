@@ -87,3 +87,7 @@ Supersedes the thermal-pause behavior described above. Android handles thermal t
 ## Fix remaining legacy preview caller and live preference refresh
 
 Removed the remaining thermal-only renderer/capture guards in LiveRevisionWorkspace and updated its memory admission signature. The active AvatarService monitor refreshes the existing opt-in adaptive FPS/tracking and mesh preferences, resets recovery state only when a value changes, and applies the resulting caps using the existing render update path (normally every two seconds when ready). No new polling task, no change to persisted defaults, no restart of camera/encoder, no changes to MP4 output frame rate, emergency thermal shutdown or Hub. Adaptive mesh still applies only to overlay. Physical live toggle verification pending.
+
+## Delegate live thermal protection to Android
+
+Removed the app-level unconditional critical-temperature stop from AvatarService at the owner's request. Android/device thermal protection is unchanged. The optional FPS/tracking and overlay mesh adaptation, local thermal telemetry, normal stop/finalization, renderer failure and camera watchdog remain intact. If the OS terminates the process, an in-progress recording may not finalize; no guarantee of uninterrupted recording under thermal pressure. No Hub, Creator quality or model format changes.

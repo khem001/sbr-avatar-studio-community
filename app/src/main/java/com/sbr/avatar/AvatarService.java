@@ -103,7 +103,7 @@ public class AvatarService extends LifecycleService {
         if(!streamMode&&web!=null&&params!=null)reconcileOverlayViewport();
         refreshAdaptiveSettings();
         thermalState=thermal;thermalLevel=budget.update(thermal,adaptive);int meshLevel=meshBudget.update(thermal,adaptiveMesh&&!streamMode);heatLimited=thermalLevel>0||meshLevel>0;
-        if(thermal>=PowerManager.THERMAL_STATUS_CRITICAL){fail(generation,streamMode?"เครื่องร้อนมาก · หยุดและบันทึกวิดีโอ":"เครื่องร้อนระดับวิกฤต · หยุด Studio เพื่อป้องกันเครื่อง");return;}
+        // Android owns thermal protection. Only opt-in adaptive runtime budgets use thermal status.
         if(streamMode&&stream!=null){if(ready)streamStatus=stream.description()+"\n"+(stream.measuredFps()>0?String.format(Locale.US,"Output %.1f FPS (วัดจากการส่งเฟรม)",stream.measuredFps()):"Output: กำลังวัด FPS")+" · RAM "+appPssMb+" MB (PSS แอปหลัก) · Thermal "+thermal+(heatLimited?" · ลดภาระ Renderer":"");}
         int wanted=PerformanceBudget.sharedRender(streamMode?30:ModelDisplay.fps(AvatarService.this,activeModel,true),thermalLevel,adaptive,!streamMode&&BackgroundVoiceService.busy);if(ModelLibrary.largeMesh(activeModel))wanted=Math.min(wanted,15);renderCap=wanted;
         if(web!=null&&pageFinished&&!hidden){
