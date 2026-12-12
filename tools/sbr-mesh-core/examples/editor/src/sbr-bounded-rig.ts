@@ -61,6 +61,31 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     for(const eye of [left,right]) if(center(eye)<face.x-face.w*.2 || center(eye)>face.x+face.w*1.2 ||
         eye.y+eye.h/2<face.y-face.h*.2 || eye.y+eye.h/2>face.y+face.h*1.2) throw Error("Eye outside face");
   }
+  // A completely disjoint clipped part cannot be rendered at rest. Check
+  // only obvious placement failures; partially overlapping/oversized art is
+  // intentional in many rigs and must not be resized or rejected here.
+  status("Checking source layer alignment…");
+  const intersects=(a:{x:number;y:number;w:number;h:number},b:{x:number;y:number;w:number;h:number})=>
+    a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+  for(const side of ["L","R"]){
+    const eye=byRole.get("eye_"+side);
+    if(!eye)continue; // required-role parser reports missing eyes.
+    for(const name of ["iris","pupil","highlight"]){
+      const role=name+"_"+side,b=byRole.get(role);
+      if(b&&!intersects(b,eye))throw Error("Source alignment: "+role+" does not overlap eye_"+side);
+    }
+  }
+  const inner=byRole.get("mouth_inner");
+  if(inner)for(const role of ["mouth_tongue","mouth_teeth"]){
+    const b=byRole.get(role);
+    if(b&&!intersects(b,inner))throw Error("Source alignment: "+role+" does not overlap mouth_inner");
+  }
+  if(face)for(const role of ["mouth","mouth_open","mouth_inner","lip_upper","lip_lower"]){
+    const b=byRole.get(role);
+    // A generous face margin permits stylized mouths and separate jaw art.
+    const expanded={x:face.x-face.w*.2,y:face.y-face.h*.2,w:face.w*1.4,h:face.h*1.4};
+    if(b&&!intersects(b,expanded))throw Error("Source alignment: "+role+" is outside face");
+  }
   const model=generateIkiFromLayerSet(measured.layers,{width:w,height:h},measured.turnOptions);
   // Keep supplemental art as independent mesh/texture parts. The existing
   // Iki head/body hierarchy drives them; do not invent semantic keyforms.

@@ -68,6 +68,31 @@ try{
  const decode=chunks=>JSON.parse(Buffer.concat(chunks.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
  const model=decode(await readExport());
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
+ // Prove that a malformed prepared AI layer result cannot replace the
+ // current document. Use the actual native import route, not a mock rig.
+ const originalState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const detached=await page.evaluate(()=>{
+  const c=document.createElement("canvas");c.width=c.height=256;
+  const ctx=c.getContext("2d");ctx.fillStyle="#3300cc";ctx.fillRect(12,12,8,8);
+  return c.toDataURL("image/png").split(",")[1];
+ });
+ let selectedBundle=structuredClone(bundle);
+ selectedBundle.layers.find(l=>l.name==="iris_L.png").png=detached;
+ await page.unroute("**/local-layers");
+ await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(selectedBundle)}));
+ assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+ await page.waitForFunction(()=>document.body.textContent.includes("Source alignment: iris_L does not overlap eye_L"),{},{timeout:60000});
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.equal((await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision,originalState.revision);
+ assert.deepEqual(decode(await readExport()),model,"Rejected source must preserve the previous rig");
+ // Retry with the original valid bundle, proving the failed import did not
+ // poison the shared importer or replace its existing provenance.
+ selectedBundle=bundle;
+ assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+ await page.waitForFunction(rev=>{const s=window.sbrIkiLocalCommand({op:"inspect",offset:0});return s.ready&&s.revision>rev;},originalState.revision,{timeout:60000});
+ assert.deepEqual(decode(await readExport()),model);
+ await page.unroute("**/local-layers");
+ await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(bundle)}));
  const initial=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
  assert.ok(initial.ok&&initial.ready);
  const edit=await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:initial.session,revision:initial.revision,edit:{type:"part.transform",id:"face",field:"opacity",value:.95}});
