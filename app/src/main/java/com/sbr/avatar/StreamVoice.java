@@ -16,9 +16,9 @@ final class StreamVoice {
   File[] f=new File(files,"voicePacks").listFiles(x->{try{resolve(files,x.getName());return true;}catch(IOException e){return false;}});
   if(f==null)return new File[0];Arrays.sort(f,Comparator.comparing(File::getName));return f;
  }
- static void convert(Context context,File raw,File dest,File pack,int pitch,int profile,int seconds,RvcPreview.Progress progress)throws Exception{
+ static void convert(Context context,File raw,File dest,File pack,int pitch,int profile,RvcPreview.Progress progress)throws Exception{
   int rate=StreamVoiceMath.RATE;long bytes=raw.length();
-  if(!StreamVoiceMath.validPcm(bytes,seconds))throw new IOException("AI Stream รองรับเสียง 0.5–"+seconds+" วินาที");
+  if(!StreamVoiceMath.validPcm(bytes))throw new IOException("PCM สั้นเกินไปหรือเกินช่วงตำแหน่งตัวอย่างเสียง");
   int total=(int)(bytes/2);
   boolean success=false;
   // Keep only the current window and its unfinished crossfade in memory.

@@ -491,7 +491,7 @@ public class MainActivity extends Activity {
         int choice=0;for(int n=0;n<packs.length;n++)if(packs[n].getName().equals(prefs.getString("streamVoicePack","")))choice=n+1;voiceSelect.setSelection(choice);
         voiceSelect.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int index,long id){prefs.edit().putString("streamVoicePack",index>0&&index<=packs.length?packs[index-1].getName():"").apply();}});add(sound,voiceSelect,8);
         selector(sound,"การประมวลผล AI","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · สูงสุด 3 threads","เร็ว · สูงสุด 4 threads"},1,false);
-        selector(sound,"ระยะเวลาสูงสุดเมื่อใช้เสียง AI","streamVoiceDuration",new String[]{"30 วินาที · แนะนำ","1 นาที · ทดลอง","2 นาที · ทดลอง"},0,false);
+        add(sound,text("บันทึกต่อเนื่องจนหยุดเอง · ระบบกันพื้นที่สำหรับรวมเสียงและปิด MP4 · เสียง AI แปลงหลังหยุดบันทึก",13,MUTED,false),8);
         add(sound,text("คลิปยาวขึ้นใช้เวลาแปลงเสียงและพื้นที่เพิ่ม · ยังไม่ใช่การแปลงเสียงสด",13,MUTED,false),8);
         slider(sound,"Pitch เสียง AI","streamVoicePitch",-12,12,0,-12," semitones");
         action(sound,"จัดการและทดสอบโมเดลเสียง",false,this::openVoiceStudio);

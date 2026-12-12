@@ -8,7 +8,7 @@ import java.nio.*;
 final class StreamAudioMux {
  private static final int RATE=StreamAudioMath.RATE;
  static boolean combine(File video,File pcm,long offset,File audio,File combined)throws Exception{
-  long duration=duration(video);if(duration<100_000||duration>301_000_000L)throw new IOException("ระยะเวลาวิดีโอไม่รองรับ");
+  long duration=duration(video);if(!StreamVoiceMath.durationSupported(duration))throw new IOException("ระยะเวลาวิดีโอไม่รองรับ");
   encode(pcm,offset,duration,audio);merge(video,audio,combined,duration);
   if(!validVideo(combined,true))throw new IOException("MP4 รวมเสียงไม่ผ่านการตรวจสอบ");
   return true;

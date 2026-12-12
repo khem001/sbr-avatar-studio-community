@@ -6,11 +6,11 @@ import android.media.audiofx.NoiseSuppressor;
 import java.io.*;
 /** Captures a bounded PCM sidecar, independent of the GL thread. Mic is never replayed live. */
 final class StreamMic {
- private final File raw;private final int gain,maxSeconds;private final boolean suppress;private final long videoEpoch;
+ private final File raw;private final int gain;private final boolean suppress;private final long videoEpoch;
  private volatile boolean stop=false;private volatile String failure=null;
  private volatile long firstSampleNs=Long.MIN_VALUE,frames=0;
  private Thread worker;
- StreamMic(File raw,int maxSeconds,int gain,boolean suppress,long epoch){this.raw=raw;this.maxSeconds=maxSeconds;this.gain=gain;this.suppress=suppress;videoEpoch=epoch;}
+ StreamMic(File raw,int gain,boolean suppress,long epoch){this.raw=raw;this.gain=gain;this.suppress=suppress;videoEpoch=epoch;}
  void start(){worker=new Thread(this::capture,"SBR-Mic");worker.start();}
  void requestStop(){stop=true;}
  boolean finish() throws InterruptedException {requestStop();if(worker==null)return false;worker.join(3500);return !worker.isAlive()&&frames>0&&failure==null&&firstSampleNs!=Long.MIN_VALUE;}
@@ -29,9 +29,10 @@ final class StreamMic {
    ar.startRecording();if(ar.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("เริ่มไมค์ไม่ได้");
    short[] pcm=new short[960];byte[] bytes=new byte[1920];
    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(raw))){
-    long lastData=System.nanoTime();while(!stop&&frames<rate*(long)maxSeconds){
-     int count=ar.read(pcm,0,(int)Math.min(pcm.length,rate*(long)maxSeconds-frames),AudioRecord.READ_NON_BLOCKING);long now=System.nanoTime();
+    long lastData=System.nanoTime();while(!stop&&frames<rate*(long)StreamVoiceMath.MAX_SECONDS){
+     int count=ar.read(pcm,0,(int)Math.min(pcm.length,rate*(long)StreamVoiceMath.MAX_SECONDS-frames),AudioRecord.READ_NON_BLOCKING);long now=System.nanoTime();
      if(count<0)throw new IOException("อ่านไมค์ไม่ได้");if(count==0){if(now-lastData>2_000_000_000L)throw new IOException("ไมค์ไม่มีข้อมูล");Thread.sleep(5);continue;}lastData=now;
+     AudioRecordingConfiguration config=ar.getActiveRecordingConfiguration();if(config!=null&&config.isClientSilenced())throw new IOException("Android ระงับไมค์");
      if(firstSampleNs==Long.MIN_VALUE){
       AudioTimestamp ts=new AudioTimestamp();
       // AudioRecord frame position refers to the recording start; use monotonic clock if provided.

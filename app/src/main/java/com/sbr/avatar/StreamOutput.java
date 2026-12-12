@@ -26,17 +26,16 @@ import java.nio.FloatBuffer;
 /** Experimental local-only GPU composition. No network or second overlay. Optional mic sidecar; AAC remux after recording. */
 final class StreamOutput {
  interface Listener { void prepared(Presentation presentation); void failed(String message); void finished(File file,String audioStatus);void processing(String status); }
- static final int FPS=30, MAX_SECONDS=300;
- static final long MIN_FREE=300L*1024*1024;
+ static final int FPS=30;
  private final Context context; private final Listener listener; private final Handler main=new Handler(Looper.getMainLooper());
  private final HandlerThread thread=new HandlerThread("SBR-Stream-GL"); private Handler gl;
- private final int width,height,dpi,corner,avatarPercent,avW,avH,bitrate,key,nx,ny;private final String encoderName; private final File file,videoTemp;private final boolean micEnabled,micSuppress;private final int micGain;private volatile StreamMic mic;private final File raw,aac,combined,aiPcm,voicePack;private final int voicePitch,maxSeconds,voiceProfile;
+ private final int width,height,dpi,corner,avatarPercent,avW,avH,bitrate,key,nx,ny;private final String encoderName; private final File file,videoTemp;private final boolean micEnabled,micSuppress;private final int micGain;private volatile StreamMic mic;private final File raw,aac,combined,aiPcm,voicePack;private final int voicePitch,voiceProfile;
  private MediaProjection projection;private VirtualDisplay gameDisplay,avatarDisplay;private Presentation presentation;
  private EGLDisplay display=EGL14.EGL_NO_DISPLAY;private EGLContext egl=EGL14.EGL_NO_CONTEXT;private EGLSurface target=EGL14.EGL_NO_SURFACE;
  private MediaCodec codec;private MediaMuxer mux;private Surface encoder,gameSurface,avatarSurface;
  private SurfaceTexture game,avatar;private int gameTex,avatarTex,program,track=-1;private int attrPosition,attrUv,uniformTransform,uniformKey,uniformImage;private boolean muxStarted=false,codecStarted=false;
  private volatile boolean closing=false,enabled=false;private final StreamCompletion completion=new StreamCompletion();private long startedMs;private boolean gameNew=false,avatarNew=false,gameSeen=false,avatarSeen=false;
- private volatile int gameW,gameH;private long startNs=0,nextMs=0,frames=0;private volatile float outputFps=0;private long metricStart=0,metricFrames=0;private final float[] gameMatrix=new float[16],avatarMatrix=new float[16];
+ private volatile int gameW,gameH;private long startNs=0,nextMs=0,frames=0,lastStorageCheck=0;private volatile float outputFps=0;private long metricStart=0,metricFrames=0;private final float[] gameMatrix=new float[16],avatarMatrix=new float[16];
  private final FloatBuffer quad=ByteBuffer.allocateDirect(16*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
  {quad.put(new float[]{-1,-1,0,0,1,-1,1,0,-1,1,0,1,1,1,1,1});quad.position(0);}
  private final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo(); private volatile boolean validOutput=false;
@@ -63,12 +62,12 @@ final class StreamOutput {
  String description(){return width+" × "+height+" · "+FPS+" FPS เป้าหมาย · "+(bitrate/1000000f)+" Mbps"+(micEnabled?" · "+(mic==null?"เตรียมไมค์":mic.status()):" · ไม่มีเสียง");}
  float measuredFps(){return outputFps;}
  StreamOutput(Context c,Config config,int sw,int sh,int density,int corner,int avatarPercent,int frame,int key,int nx,int ny,boolean micEnabled,int micGain,boolean micSuppress,File voicePack,int voicePitch,File out,Listener l){
-  context=c;listener=l;width=config.w;height=config.h;encoderName=config.codec;bitrate=StreamGeometry.BITRATE[config.profile];dpi=density;this.corner=corner;this.avatarPercent=avatarPercent;this.key=StreamGeometry.clamp(key,0,2);this.nx=nx;this.ny=ny;file=out;videoTemp=new File(out.getParentFile(),out.getName()+".video.tmp");this.micEnabled=micEnabled;this.micGain=micGain;this.micSuppress=micSuppress;this.voicePack=voicePack;this.voicePitch=voicePitch;voiceProfile=VoiceMath.profile(c.getSharedPreferences("avatar",Context.MODE_PRIVATE).getInt("voiceComputeProfile",1));maxSeconds=voicePack==null?MAX_SECONDS:StreamVoiceMath.duration(c.getSharedPreferences("avatar",Context.MODE_PRIVATE).getInt("streamVoiceDuration",0));aiPcm=new File(out.getParentFile(),out.getName()+".ai.tmp");raw=new File(out.getParentFile(),out.getName()+".pcm.tmp");aac=new File(out.getParentFile(),out.getName()+".aac.tmp");combined=new File(out.getParentFile(),out.getName()+".mix.tmp");
+  context=c;listener=l;width=config.w;height=config.h;encoderName=config.codec;bitrate=StreamGeometry.BITRATE[config.profile];dpi=density;this.corner=corner;this.avatarPercent=avatarPercent;this.key=StreamGeometry.clamp(key,0,2);this.nx=nx;this.ny=ny;file=out;videoTemp=new File(out.getParentFile(),out.getName()+".video.tmp");this.micEnabled=micEnabled;this.micGain=micGain;this.micSuppress=micSuppress;this.voicePack=voicePack;this.voicePitch=voicePitch;voiceProfile=VoiceMath.profile(c.getSharedPreferences("avatar",Context.MODE_PRIVATE).getInt("voiceComputeProfile",1));aiPcm=new File(out.getParentFile(),out.getName()+".ai.tmp");raw=new File(out.getParentFile(),out.getName()+".pcm.tmp");aac=new File(out.getParentFile(),out.getName()+".aac.tmp");combined=new File(out.getParentFile(),out.getName()+".mix.tmp");
   int[] b=StreamGeometry.buffer(config.profile,frame);avW=b[0];avH=b[1];int[] d=StreamGeometry.fit(sw,sh,width,height);gameW=d[0];gameH=d[1];
  }
  void start(int result,Intent data){
   if(file.exists()||videoTemp.exists())throw new IllegalStateException("ชื่อไฟล์บันทึกซ้ำ");startedMs=SystemClock.uptimeMillis();
-  if(file.getParentFile().getUsableSpace()<StreamVoiceMath.storageBytes(bitrate,maxSeconds,micEnabled,voicePack!=null))throw new IllegalStateException("พื้นที่ว่างไม่พอสำหรับบันทึก");
+  if(file.getParentFile().getUsableSpace()<StreamVoiceMath.remainingBytes(bitrate,0,0,micEnabled,voicePack!=null))throw new IllegalStateException("พื้นที่ว่างไม่พอสำหรับบันทึก");
   MediaProjectionManager pm=context.getSystemService(MediaProjectionManager.class);projection=pm.getMediaProjection(result,data);
   if(projection==null)throw new IllegalStateException("ไม่ได้รับสิทธิ์จับภาพ");
   projection.registerCallback(callback,main);
@@ -132,8 +131,15 @@ final class StreamOutput {
    if(avatarNew){avatarNew=false;avatar.updateTexImage();avatar.getTransformMatrix(avatarMatrix);avatarSeen=true;}
    if(startNs==0&&StreamCompletion.startExpired(startedMs,SystemClock.uptimeMillis())){error("ไม่ได้รับภาพเกมและตัวละครภายในเวลาที่กำหนด");return;}
    if(enabled&&gameSeen&&avatarSeen){
-    long now=System.nanoTime();if(startNs==0){startNs=now;if(micEnabled&&!closing){mic=new StreamMic(raw,maxSeconds,micGain,micSuppress,startNs);mic.start();if(closing)mic.requestStop();}}
-    if(now-startNs>=maxSeconds*1_000_000_000L){main.post(()->{if(!closing)listener.failed("ครบเวลาบันทึก "+maxSeconds+" วินาที · กำลังบันทึกไฟล์");});return;}
+    long now=System.nanoTime();if(startNs==0){startNs=now;if(micEnabled&&!closing){mic=new StreamMic(raw,micGain,micSuppress,startNs);mic.start();if(closing)mic.requestStop();}}
+    if(now-startNs>=StreamVoiceMath.MAX_SECONDS*1_000_000_000L){error("ถึงขีดจำกัดตำแหน่งตัวอย่างเสียงของระบบ · บันทึกไฟล์");return;}
+    if(lastStorageCheck==0||now-lastStorageCheck>=1_000_000_000L){
+     lastStorageCheck=now;
+     long pcm=Math.max(raw.length(),micEnabled?2L*StreamVoiceMath.RATE*((now-startNs)/1_000_000_000L+1):0);
+     if(!StreamVoiceMath.canContinue(file.getParentFile().getUsableSpace(),bitrate,videoTemp.length(),pcm,micEnabled,voicePack!=null)){
+      error("พื้นที่เหลือน้อย · หยุดและบันทึกไฟล์เพื่อกันพื้นที่รวมเสียง");return;
+     }
+    }
     GLES20.glViewport(0,0,width,height);GLES20.glClearColor(0,0,0,1);GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);GLES20.glDisable(GLES20.GL_BLEND);
     int[] d=StreamGeometry.fit(gameW,gameH,width,height);
     layer(gameTex,gameMatrix,(width-d[0])/2,(height-d[1])/2,d[0],d[1],false);
@@ -182,8 +188,9 @@ final class StreamOutput {
     boolean captured=mic!=null&&mic.finish();
     main.post(()->listener.processing("กำลังเตรียมไฟล์วิดีโอ"));
     if(result!=null&&micEnabled&&captured){
+     if(file.getParentFile().getUsableSpace()<StreamVoiceMath.finalizationBytes(file.length(),raw.length(),voicePack!=null))throw new IOException("พื้นที่ไม่พอรวมเสียง");
      File source=raw;
-     if(voicePack!=null){StreamVoice.convert(context,raw,aiPcm,voicePack,voicePitch,voiceProfile,maxSeconds,stage->main.post(()->listener.processing(stage)));source=aiPcm;}
+     if(voicePack!=null){StreamVoice.convert(context,raw,aiPcm,voicePack,voicePitch,voiceProfile,stage->main.post(()->listener.processing(stage)));source=aiPcm;}
      main.post(()->listener.processing("กำลังรวมเสียงกับวิดีโอ"));
      if(StreamAudioMux.combine(file,source,mic.offsetSamples(),aac,combined)){
       // Atomic replacement on same filesystem. If replacement fails retain video.
@@ -191,7 +198,7 @@ final class StreamOutput {
       catch(Exception ignored){}
      }
     }
-   }catch(OutOfMemoryError exhausted){audioStatus="RAM ไม่พอ · เก็บวิดีโอไม่มีเสียง";}catch(Exception|LinkageError e){if(voicePack!=null&&e.getMessage()!=null&&(e.getMessage().startsWith("RAM ว่าง")||e.getMessage().startsWith("เครื่องร้อน")))audioStatus=e.getMessage()+" · เก็บวิดีโอไม่มีเสียง";}finally{raw.delete();aiPcm.delete();aac.delete();combined.delete();}
+   }catch(OutOfMemoryError exhausted){audioStatus="RAM ไม่พอ · เก็บวิดีโอไม่มีเสียง";}catch(Exception|LinkageError e){if(e.getMessage()!=null&&(e.getMessage().startsWith("RAM ว่าง")||e.getMessage().startsWith("เครื่องร้อน")||e.getMessage().startsWith("พื้นที่")))audioStatus=e.getMessage()+" · เก็บวิดีโอไม่มีเสียง";}finally{raw.delete();aiPcm.delete();aac.delete();combined.delete();}
    complete(result,audioStatus);thread.quitSafely();
   });
  }

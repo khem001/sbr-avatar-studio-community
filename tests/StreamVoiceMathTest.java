@@ -23,10 +23,10 @@ public class StreamVoiceMathTest{
    }
    check(position[0]==n&&mixer.written()==n);
   }
-  check(StreamVoiceMath.duration(-1)==30&&StreamVoiceMath.duration(0)==30&&StreamVoiceMath.duration(1)==60&&StreamVoiceMath.duration(2)==120&&StreamVoiceMath.duration(99)==30);
-  for(int seconds:new int[]{30,60,120}){
+  check(StreamVoiceMath.MAX_SECONDS>12*3600);
+  for(int seconds:new int[]{30,60,120,301}){
    long bytes=2L*StreamVoiceMath.RATE*seconds;
-   check(StreamVoiceMath.validPcm(bytes,seconds)&&!StreamVoiceMath.validPcm(bytes+2L*StreamVoiceMath.RATE+2,seconds)&&!StreamVoiceMath.validPcm(bytes-1,seconds));
+   check(StreamVoiceMath.validPcm(bytes)&&!StreamVoiceMath.validPcm(bytes-1));
    int total=StreamVoiceMath.RATE*seconds;
    StreamVoiceMath.Mixer mixer=new StreamVoiceMath.Mixer();int[] count={0};
    for(int c=0;c<total;c+=StreamVoiceMath.CORE){
@@ -35,10 +35,15 @@ public class StreamVoiceMathTest{
     mixer.append(c,total,chunk,v->{check(Math.abs(v-1)<.001);count[0]++;});
    }
    check(count[0]==total&&mixer.written()==total);
-   check(StreamVoiceMath.storageBytes(10000000,seconds,true,true)>StreamVoiceMath.storageBytes(10000000,seconds,true,false));
+   check(StreamVoiceMath.remainingBytes(10000000,1000000,bytes,true,true)>StreamVoiceMath.remainingBytes(10000000,1000000,bytes,true,false));
   }
-  check(!StreamVoiceMath.validPcm(48000,300)&&!StreamVoiceMath.validPcm(47998,30));
-  check(StreamVoiceMath.storageBytes(10000000,120,true,true)>StreamVoiceMath.storageBytes(10000000,60,true,true));
+  check(StreamVoiceMath.validPcm(48000)&&!StreamVoiceMath.validPcm(47998));
+  long max=2L*StreamVoiceMath.RATE*(StreamVoiceMath.MAX_SECONDS+1);check(StreamVoiceMath.validPcm(max)&&!StreamVoiceMath.validPcm(max+2));
+  check(StreamVoiceMath.durationSupported(301000001L)&&!StreamVoiceMath.durationSupported((StreamVoiceMath.MAX_SECONDS+2L)*1000000));
+  long reserve=StreamVoiceMath.remainingBytes(10000000,100000000,3000000,true,true);
+  check(StreamVoiceMath.canContinue(reserve,10000000,100000000,3000000,true,true)&&!StreamVoiceMath.canContinue(reserve-1,10000000,100000000,3000000,true,true));
+  check(StreamVoiceMath.finalizationBytes(100000000,3000000,true)<reserve);
+  check(StreamVoiceMath.remainingBytes(10000000,Long.MAX_VALUE,3000000,true,true)==Long.MAX_VALUE);
   System.out.println("AI stream overlap, resampling, duration and storage tests passed");
  }
 }

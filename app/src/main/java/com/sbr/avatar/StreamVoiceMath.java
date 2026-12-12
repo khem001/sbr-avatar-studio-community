@@ -2,15 +2,34 @@ package com.sbr.avatar;
 import java.io.IOException;
 import java.util.Arrays;
 final class StreamVoiceMath {
- static final int RATE=48000, CORE=RATE*3, FADE=RATE/10, CONTEXT=RATE/4, LIMIT=120;
- static int duration(int option){return option==1?60:option==2?120:30;}
- static boolean validPcm(long bytes,int seconds){return (seconds==30||seconds==60||seconds==120)&&bytes>=RATE&&bytes%2==0&&bytes<=2L*RATE*(seconds+1);}
- // Reserve two video files during remux, raw/converted PCM, AAC, and margin.
- static long storageBytes(int bitrate,int seconds,boolean mic,boolean ai){
-  if(bitrate<=0||seconds<1||seconds>300||ai&&!mic)throw new IllegalArgumentException("recording settings");
-  long video=((long)bitrate*seconds+7)/8;
-  long pcm=2L*RATE*(seconds+1),aac=12000L*(seconds+1);
-  return 300L*1024*1024+video*(mic?2:1)+(mic?pcm+aac+8L*1024*1024:0)+(ai?pcm:0);
+ static final int RATE=48000, CORE=RATE*3, FADE=RATE/10, CONTEXT=RATE/4;
+ // The existing offline mixer uses signed int sample positions. Reserve room
+ // for its trailing context and loop increment. This is a representation limit,
+ // not a preview duration choice; keep all recording paths within it.
+ static final int MAX_SECONDS=(Integer.MAX_VALUE-2*CORE)/RATE-1;
+ static final long RESERVE=300L*1024*1024;
+ static boolean validPcm(long bytes){return bytes>=RATE&&bytes%2==0&&bytes<=2L*RATE*(MAX_SECONDS+1);}
+ static boolean durationSupported(long micros){return micros>=100_000&&micros<=(MAX_SECONDS+1L)*1_000_000L;}
+ // Remaining free space needed while recording. Already-written video/PCM
+ // occupy disk, so reserve one future copy, not two copies of the existing file.
+ // Include a short write-ahead allowance for VBR, raw audio, and finalization.
+ static long remainingBytes(int bitrate,long videoBytes,long rawBytes,boolean mic,boolean ai){
+  if(bitrate<=0||videoBytes<0||rawBytes<0||ai&&!mic)throw new IllegalArgumentException("recording settings");
+  long nextVideo=((long)bitrate*10+7)/8*2; // ten seconds, 2x nominal bitrate
+  long nextRaw=2L*RATE*10;
+  long pcm=mic?sat(rawBytes,nextRaw):0;
+  long free=sat(RESERVE,nextVideo);
+  if(mic){free=sat(free,nextRaw);free=sat(free,sat(videoBytes,nextVideo));free=sat(free,sat(pcm/4,8L*1024*1024));}
+  if(ai)free=sat(free,pcm);
+  return free;
+ }
+ private static long sat(long a,long b){return a>Long.MAX_VALUE-b?Long.MAX_VALUE:a+b;}
+ static boolean canContinue(long free,int bitrate,long video,long pcm,boolean mic,boolean ai){return free>=remainingBytes(bitrate,video,pcm,mic,ai);}
+ // At finalization reserve actual output sizes; allow for AAC container overhead.
+ static long finalizationBytes(long video,long pcm,boolean ai){
+  if(video<0||pcm<0)throw new IllegalArgumentException("file size");
+  long required=sat(RESERVE,sat(video,sat(pcm/4,8L*1024*1024)));
+  return ai?sat(required,pcm):required;
  }
  static int start(int core){return Math.max(0,core-FADE);}
  static int end(int core,int total){return Math.min(total,core+CORE+FADE);}
