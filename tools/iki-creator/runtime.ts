@@ -1,21 +1,43 @@
 import {IkiPlayer,PhysicsMotion,HairChainMotion} from "@ikijs/engine";
 import {loadIkiModel,StandardParameter as P,type IkiModel} from "@ikijs/format";
+import {PoseMotion} from "./avatar-motion.mjs";
+import {measureFraming,frameView,overlayBounds} from "./avatar-framing.mjs";
 const canvas=document.querySelector<HTMLCanvasElement>("#avatar")!;
 const w=window as any,q=new URLSearchParams(location.search);
 const MAX=32*1024*1024;
 let player:IkiPlayer|undefined,physics:PhysicsMotion|undefined,chains:HairChainMotion|undefined,model:IkiModel|undefined,raf=0,paused=false,dead=false;
 w.sbrState="loading";
-const finite=(x:number,lo:number,hi:number,def=0)=>Number.isFinite(x)?Math.max(lo,Math.min(hi,x)):def;
-function view(z:number,x:number,y:number,frame:string){if(!player||!model)return;const f=({full:1,waist:1.45,bust:1.9,face:2.6} as Record<string,number>)[frame]??1;
- const scale=f*finite(z,50,350,100)/100, width=model.canvas.width/scale,height=model.canvas.height/scale;
- player.setView({width,height,x:-finite(x,-100,100)*width/100,y:finite(y,-100,100)*height/100+(f-1)*height*.30});}
+const pose=new PoseMotion();
+let framing:ReturnType<typeof measureFraming>|undefined,currentView:ReturnType<typeof frameView>|undefined;
+let requestedView={z:Number(q.get("zoom")??100),x:Number(q.get("x")??0),y:Number(q.get("y")??0),frame:q.get("frame")??"full"};
+function view(z:number,x:number,y:number,frame:string){
+ requestedView={z,x,y,frame};if(!player||!framing)return;
+ currentView=frameView(framing,frame,z,x,y);
+ const {width,height,x:cx,y:cy}=currentView;player.setView({width,height,x:cx,y:cy});
+}
 w.sbrSetView=view;
+w.sbrOverlayBounds=()=>overlayBounds(currentView,canvas.clientWidth,canvas.clientHeight);
 w.setPose=(yaw=0,pitch=0,roll=0,blinkL=0,blinkR=0,mouth=0,smile=0,gazeX=0,gazeY=0,browL=0,browR=0)=>{
- if(!player)return;const pairs:[string,number][]=[[P.AngleX,finite(yaw,-30,30)],[P.AngleY,-finite(pitch,-25,25)],[P.AngleZ,finite(roll,-25,25)],[P.EyeOpenLeft,1-finite(blinkL,0,1)],[P.EyeOpenRight,1-finite(blinkR,0,1)],[P.MouthOpen,finite(mouth,0,1)],[P.MouthForm,finite(smile,0,1)],[P.EyeballX,finite(gazeX,-1,1)],[P.EyeballY,-finite(gazeY,-1,1)],[P.BrowLeftY,finite(browL,-1,1)],[P.BrowRightY,finite(browR,-1,1)]];
- for(const [id,value] of pairs)player.setParameter(id,value);
+ pose.set([yaw,pitch,roll,blinkL,blinkR,mouth,smile,gazeX,gazeY,browL,browR]);
 };
-function tick(now:number){if(dead||paused||!player)return;physics?.update(now);chains?.update(now);if(w.sbrState==="loading")w.sbrState="loaded";raf=requestAnimationFrame(tick);}
-w.sbrSetPaused=(value:boolean)=>{if(dead||!player||paused===value)return;paused=value;cancelAnimationFrame(raf);if(value)player.stop();else{player.start();raf=requestAnimationFrame(tick);}};
+w.sbrSetTrackingHold=(value:boolean)=>pose.hold(value);
+const ids=[P.AngleX,P.AngleY,P.AngleZ,P.EyeOpenLeft,P.EyeOpenRight,P.MouthOpen,P.MouthForm,P.EyeballX,P.EyeballY,P.BrowLeftY,P.BrowRightY];
+function tick(now:number){
+ if(dead||paused||!player)return;
+ const v=pose.step(now);
+ if(!pose.held){
+  for(let i=0;i<ids.length;i++)player.setParameter(ids[i],i===1||i===8?-v[i]:i===3||i===4?1-v[i]:v[i]);
+  // Virtual active clock: no catch-up spring jump after hide/hold.
+  physics?.update(pose.time);chains?.update(pose.time);
+ }
+ if(w.sbrState==="loading")w.sbrState="loaded";raf=requestAnimationFrame(tick);
+}
+w.sbrSetPaused=(value:boolean)=>{
+ if(dead||paused===value)return;paused=value;cancelAnimationFrame(raf);pose.resetClock();
+ if(!player)return;if(value)player.stop();else{raf=requestAnimationFrame(tick);player.start();}
+};
+// Reports actual pose state, not claimed render FPS. Used by local diagnostics/tests.
+w.sbrIkiMotionState=()=>({current:pose.current.slice(),held:pose.held,activeMs:pose.time,framing:framing?.source,view:currentView});
 function shutdown(){dead=true;cancelAnimationFrame(raf);player?.destroy();player=undefined;}
 canvas.addEventListener("webglcontextlost",e=>{e.preventDefault();w.sbrState="contextlost";shutdown();});
 window.addEventListener("pagehide",shutdown);
@@ -23,9 +45,9 @@ function validate(model:IkiModel){if(model.parts.length>128||(model.textures??[]
 (async()=>{try{
  const response=await fetch("./local-model",{cache:"no-store"});if(!response.ok)throw Error("Local model unavailable");
  const bytes=await response.arrayBuffer();if(!bytes.byteLength||bytes.byteLength>MAX)throw Error("Model size");
- model=loadIkiModel(new TextDecoder("utf-8",{fatal:true}).decode(bytes));validate(model);
+ model=loadIkiModel(new TextDecoder("utf-8",{fatal:true}).decode(bytes));validate(model);framing=measureFraming(model);
  if(dead)return;player=new IkiPlayer(canvas);const result=await player.load(model);if(dead)return;if(result.superseded||result.failedTextures.length)throw Error("Texture failure");
  if(q.get("physics")!=="0"){const read=(id:string)=>player!.getParameter(id),sink=(id:string,value:number)=>player!.setParameter(id,value);physics=new PhysicsMotion(model.physics??[],model.parameters,read,sink);chains=new HairChainMotion(model.physicsChains??[],model.parameters,model.deformers??[],read,sink);}
- view(Number(q.get("zoom")??100),Number(q.get("x")??0),Number(q.get("y")??0),q.get("frame")??"full");
- player.start();raf=requestAnimationFrame(tick);
+ view(requestedView.z,requestedView.x,requestedView.y,requestedView.frame);
+ if(!paused){raf=requestAnimationFrame(tick);player.start();}else w.sbrState="loaded";
  }catch(e){console.error("Iki runtime",e);shutdown();w.sbrState="error";}})();

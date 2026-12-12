@@ -66,6 +66,9 @@ try{
  await page.evaluate(()=>{window.setPose(20,-10,8,1,0,.8,.5,.4,-.4,.3,-.3);window.sbrSetView(120,0,0,"bust");});
  await page.waitForTimeout(250);
  assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
+ const motion=await page.evaluate(()=>window.sbrIkiMotionState());assert.ok(motion.current[0]>10&&motion.current[0]<=20);assert.ok(motion.current[5]>.7);assert.ok(motion.view.width>0&&motion.view.height>0);
+ const bounds=await page.evaluate(()=>window.sbrOverlayBounds());assert.ok(bounds.length===2&&bounds[0]>0&&bounds[1]>=.45&&bounds[1]<=1);
+ await page.evaluate(()=>window.sbrSetTrackingHold(true));const held=await page.evaluate(()=>window.sbrIkiMotionState());await page.evaluate(()=>window.setPose(-30,0,0,0,0,0));await page.waitForTimeout(100);assert.deepEqual((await page.evaluate(()=>window.sbrIkiMotionState())).current,held.current);await page.evaluate(()=>{window.sbrSetTrackingHold(false);window.setPose(0,0,0,0,0,0);});
  const png=await page.locator("canvas").screenshot();assert.ok(png.length>1000,"Canvas screenshot is unexpectedly small");
  await page.evaluate(()=>{window.sbrSetPaused(true);window.sbrSetPaused(false);});
  assert.deepEqual(errors,[]);
