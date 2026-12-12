@@ -1,9 +1,9 @@
-import {IkiMotion,IkiPlayer,checkFolds} from "@ikijs/engine";
+import {IkiMotion,IkiPlayer} from "@ikijs/engine";
 import {loadIkiModel,StandardParameter as P,type IkiModel} from "@ikijs/format";
-import {EditorDocument,generateIkiFromLayerSet,EDITOR_VERSION,SHUT_BY} from "@ikijs/editor";
+import {EditorDocument,generateIkiFromLayerSet,EDITOR_VERSION} from "@ikijs/editor";
 import {measureFiles,createSharedAtlas} from "./layer-pipeline";
 import {LIMITS,checkSelection,pngSize,checkPixels} from "./limits.mjs";
-import {RigInspector} from "./rig-inspector";
+import {RigInspector,qualityReport} from "./rig-inspector";
 const get=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const status=get("status"),host=get("host"),modelInput=get<HTMLInputElement>("model"),layerInput=get<HTMLInputElement>("layers"),rig=get<HTMLButtonElement>("rig"),save=get<HTMLButtonElement>("save");
 const flat=get<HTMLInputElement>("flat"),create=get<HTMLButtonElement>("create");
@@ -37,7 +37,7 @@ const qualityNotes:string[]=[];
 if(!byRole.has("hair_back"))qualityNotes.push("ไม่มีผมด้านหลังแยก · ตรวจช่องว่างเมื่อหันหน้า");
 if(!byRole.has("iris_L")||!byRole.has("iris_R"))qualityNotes.push("ตาไม่มีม่านตาแยกครบ · การมองอาจจำกัด");
 if(!byRole.has("body"))qualityNotes.push("ไม่มีลำตัวแยก · ใช้ได้เฉพาะภาพหัว");
-say("สร้าง Mesh และ Rig");const model=generateIkiFromLayerSet(layers,{width:layers[0].canvasW,height:layers[0].canvasH},turnOptions);model.generator={tool:"SBR Iki Creator Proof",rigger:"@ikijs/editor@"+EDITOR_VERSION};const doc=new EditorDocument(model);const atlas=await createSharedAtlas(files,measurement,say);doc.applyAtlas(atlas);const candidate=doc.getModel();if(new TextEncoder().encode(JSON.stringify(candidate)).length>LIMITS.model)throw Error("Export model exceeds 32 MiB");const poses=[{name:"rest",values:{}}];for(const p of candidate.parameters){if(p.min!==p.max){poses.push({name:p.id+":min",values:{[p.id]:p.min}},{name:p.id+":max",values:{[p.id]:p.max}});}}say("ตรวจ Mesh "+poses.length+" poses");const report=checkFolds(candidate,{poses,expected:(target,pose,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=0.001});if(report.offenders.length)throw Error("Mesh quality gate: "+report.offenders.length+" abnormal targets; model not committed");await preview(candidate);say("สร้าง Rig และโหลด Texture สำเร็จ · "+report.poses+" sampled poses · ต้องตรวจภาพจริง"+"\nTexture: "+atlas.stats.sources+" crops / "+atlas.stats.parts+" parts · "+atlas.stats.width+"×"+atlas.stats.height+(qualityNotes.length?"\n"+qualityNotes.join("\n"):""));}
+say("สร้าง Mesh และ Rig");const model=generateIkiFromLayerSet(layers,{width:layers[0].canvasW,height:layers[0].canvasH},turnOptions);model.generator={tool:"SBR Iki Creator Proof",rigger:"@ikijs/editor@"+EDITOR_VERSION};const doc=new EditorDocument(model);const atlas=await createSharedAtlas(files,measurement,say);doc.applyAtlas(atlas);const candidate=doc.getModel();if(new TextEncoder().encode(JSON.stringify(candidate)).length>LIMITS.model)throw Error("Export model exceeds 32 MiB");say("ตรวจ Mesh");const report=qualityReport(candidate);if(report.offenders.length)throw Error("Mesh quality gate: "+report.offenders.length+" abnormal targets; model not committed");await preview(candidate);say("สร้าง Rig และโหลด Texture สำเร็จ · "+report.poses+" sampled poses · ต้องตรวจภาพจริง"+"\nTexture: "+atlas.stats.sources+" crops / "+atlas.stats.parts+" parts · "+atlas.stats.width+"×"+atlas.stats.height+(qualityNotes.length?"\n"+qualityNotes.join("\n"):""));}
 rig.onclick=()=>void run(()=>rigFiles(Array.from(layerInput.files??[])));
 const MAX_BUNDLE=44*1024*1024;
 async function rigBundle(data:unknown){
