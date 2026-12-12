@@ -1,0 +1,46 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.zip.*;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
+
+public final class IkiSplitArchiveTest {
+ static void ok(boolean b){if(!b)throw new AssertionError();}
+ interface Action{void run()throws Exception;}
+ static void reject(Action a)throws Exception{try{a.run();throw new AssertionError("expected rejection");}catch(IOException expected){}}
+ static byte[] png(int rgb)throws Exception{
+  BufferedImage img=new BufferedImage(16,16,BufferedImage.TYPE_INT_ARGB);for(int y=0;y<16;y++)for(int x=0;x<16;x++)img.setRGB(x,y,rgb);
+  ByteArrayOutputStream out=new ByteArrayOutputStream();ImageIO.write(img,"PNG",out);return out.toByteArray();
+ }
+ static IkiSplitArchive.Page page(byte[] png)throws Exception{
+  StringBuilder h=new StringBuilder();for(byte b:MessageDigest.getInstance("SHA-256").digest(png))h.append(String.format(Locale.ROOT,"%02x",b&255));
+  return new IkiSplitArchive.Page(h.toString(),png.length,16,16);
+ }
+ public static void main(String[] args)throws Exception{
+  File root=Files.createTempDirectory("split-proof").toFile();
+  try{
+   byte[] a=png(0xff9944aa),b=png(0xff117733),descriptor="{\"format\":\"sbr-texture-model/1\",\"model\":{},\"textures\":[]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+   IkiSplitArchive.Page pa=page(a),pb=page(b);List<IkiSplitArchive.Page> pages=List.of(pa,pb);
+   IkiSplitArchive.Source source=p->new ByteArrayInputStream(p==pa?a:b);
+   File file=new File(root,"proof.zip");IkiSplitArchive.write(file,descriptor,pages,source,()->false);
+   IkiSplitArchive.verify(file,descriptor,pages,()->false);
+   try(ZipFile zip=new ZipFile(file)){ok(Arrays.equals(a,zip.getInputStream(zip.getEntry(pa.path())).readAllBytes()));ok(Arrays.equals(b,zip.getInputStream(zip.getEntry(pb.path())).readAllBytes()));}
+   reject(()->IkiSplitArchive.write(file,descriptor,pages,source,()->false));
+   reject(()->IkiSplitArchive.verify(file,new byte[]{1},pages,()->false));
+   reject(()->IkiSplitArchive.verify(file,descriptor,List.of(pa),()->false));
+   File bad=new File(root,"bad.zip");byte[] corrupt=a.clone();corrupt[corrupt.length-1]^=1;
+   reject(()->IkiSplitArchive.write(bad,descriptor,pages,p->new ByteArrayInputStream(p==pa?corrupt:b),()->false));ok(!bad.exists());
+   reject(()->IkiSplitArchive.write(bad,descriptor,List.of(pa,pa),source,()->false));ok(!bad.exists());
+   reject(()->IkiSplitArchive.write(bad,descriptor,pages,source,()->true));ok(!bad.exists());
+   try(ZipOutputStream zip=new ZipOutputStream(new FileOutputStream(bad))){
+    for(String name:List.of(IkiSplitArchive.DESCRIPTOR,pa.path(),"../escape.png")){zip.putNextEntry(new ZipEntry(name));zip.write(name.equals(IkiSplitArchive.DESCRIPTOR)?descriptor:a);zip.closeEntry();}
+   }
+   reject(()->IkiSplitArchive.verify(bad,descriptor,pages,()->false));
+   ok(Arrays.stream(root.listFiles()).noneMatch(f->f.getName().endsWith(".tmp")));
+   System.out.println("Split archive: exact PNG roundtrip, CRC/hash, path, cancellation and no-overwrite passed");
+  }finally{for(File f:root.listFiles())f.delete();root.delete();}
+ }
+}

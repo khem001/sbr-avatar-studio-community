@@ -78,6 +78,12 @@ jobs:
           javac -d /tmp/iki-java-tests app/src/main/java/com/sbr/avatar/{PsdRigSource,AlignedRigSource,PngLayer,IkiPsdRoles}.java tests/PsdRigSourceTest.java
           python tools/iki-creator/psd_fixture.py /tmp/sbr-seethrough-writer.psd
           java -cp /tmp/iki-java-tests com.sbr.avatar.PsdRigSourceTest /tmp/sbr-seethrough-writer.psd
+      - name: Verify split texture archive storage
+        working-directory: .
+        run: |
+          mkdir -p /tmp/iki-split-tests
+          javac -d /tmp/iki-split-tests app/src/main/java/com/sbr/avatar/{PngLayer,MeshRevision,TextureArchive,IkiSplitArchive}.java tests/IkiSplitArchiveTest.java
+          java -cp /tmp/iki-split-tests com.sbr.avatar.IkiSplitArchiveTest
       - name: Compile Android integration without APK
         working-directory: .
         env:
