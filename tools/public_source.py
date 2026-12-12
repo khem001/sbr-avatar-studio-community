@@ -11,22 +11,20 @@ import zipfile
 
 TEXT_SUFFIXES = {".java", ".js", ".html", ".md", ".gradle", ".properties",
                  ".xml", ".svg", ".txt", ".yml", ".yaml", ".py", ".json"}
-SBR_EDITOR_SOURCE = {
-    "tools/iki-upstream/editor-source/index.html",
-    "tools/iki-upstream/editor-source/src/App.tsx",
-    "tools/iki-upstream/editor-source/src/Inspector.tsx",
-    "tools/iki-upstream/editor-source/src/Preview.tsx",
-    "tools/iki-upstream/editor-source/src/SbrRigTools.tsx",
-    "tools/iki-upstream/editor-source/src/atlas-plan.d.mts",
-    "tools/iki-upstream/editor-source/src/sbr-bounded-rig.ts",
-    "tools/iki-upstream/editor-source/src/sbr-import-policy.ts",
-    "tools/iki-upstream/editor-source/src/sbr-limits.d.mts",
-    "tools/iki-upstream/editor-source/src/sbr-model-import.ts",
-    "tools/iki-upstream/editor-source/src/sbr-native.ts",
-    "tools/iki-upstream/editor-source/src/store.ts",
-    "tools/iki-upstream/editor-source/src/useReloadPreview.ts",
-}
 SBR_CORE_SOURCE = {
+    "tools/sbr-mesh-core/examples/editor/src/App.tsx",
+    "tools/sbr-mesh-core/examples/editor/src/Inspector.tsx",
+    "tools/sbr-mesh-core/examples/editor/src/Preview.tsx",
+    "tools/sbr-mesh-core/examples/editor/src/SbrRigTools.tsx",
+    "tools/sbr-mesh-core/examples/editor/src/atlas-plan.d.mts",
+    "tools/sbr-mesh-core/examples/editor/src/local-editor-commands.ts",
+    "tools/sbr-mesh-core/examples/editor/src/sbr-bounded-rig.ts",
+    "tools/sbr-mesh-core/examples/editor/src/sbr-import-policy.ts",
+    "tools/sbr-mesh-core/examples/editor/src/sbr-limits.d.mts",
+    "tools/sbr-mesh-core/examples/editor/src/sbr-model-import.ts",
+    "tools/sbr-mesh-core/examples/editor/src/sbr-native.ts",
+    "tools/sbr-mesh-core/examples/editor/src/store.ts",
+    "tools/sbr-mesh-core/examples/editor/src/useReloadPreview.ts",
     "tools/sbr-mesh-core/examples/editor/src/GridOverlay.tsx",
     "tools/sbr-mesh-core/examples/editor/src/PartsTree.tsx",
     "tools/sbr-mesh-core/examples/editor/src/PivotOverlay.tsx",
@@ -140,8 +138,7 @@ def forbidden_path(name):
         or (base not in {"license", ".gitignore", ".env.example"}
             and path.suffix.lower() not in TEXT_SUFFIXES
             and not (parts[:2] == ["tools", "iki-creator"] and path.suffix.lower() in {".ts", ".mjs"})
-            and name not in {"tools/iki-upstream/prepare.mjs", "tools/iki-upstream/package-android.mjs", "tools/iki-upstream/local-editor-commands.ts"}
-            and name not in SBR_EDITOR_SOURCE
+            and name not in {"tools/iki-upstream/prepare.mjs", "tools/iki-upstream/package-android.mjs"}
             and name not in SBR_CORE_SOURCE)
     )
 

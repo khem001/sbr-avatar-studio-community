@@ -34,15 +34,15 @@ class PublicSourceTest(unittest.TestCase):
         self.assertEqual(self.inspect(), [])
 
     def test_exact_iki_adapter_path(self):
-        path = "tools/iki-upstream/local-editor-commands.ts"
+        path = "tools/sbr-mesh-core/examples/editor/src/local-editor-commands.ts"
         self.assertEqual(self.inspect({path: "export const reviewed = true;"}), [])
         self.assertTrue(self.inspect({"tools/iki-upstream/unreviewed.ts": "export {}"}))
         self.assertTrue(self.inspect({path: "https://owner." + "chatgpt.site"}))
 
-    def test_sbr_editor_sources(self):
-        self.assertEqual(self.inspect({name: "export {}" for name in guard.SBR_EDITOR_SOURCE}), [])
-        self.assertTrue(self.inspect({"tools/iki-upstream/editor-source/src/unreviewed.tsx": "export {}"}))
-        self.assertTrue(self.inspect({"tools/iki-upstream/editor-source/src/sbr-native.ts": "https://owner." + "chatgpt.site"}))
+    def test_retired_editor_overlay(self):
+        self.assertTrue(self.inspect({"tools/iki-upstream/editor-source/src/sbr-native.ts": "export {}"}))
+        self.assertTrue(self.inspect({"tools/iki-upstream/local-editor-commands.ts": "export {}"}))
+        self.assertTrue(self.inspect({"tools/sbr-mesh-core/examples/editor/src/unreviewed.tsx": "export {}"}))
 
     def test_sbr_core_source(self):
         self.assertEqual(self.inspect({name: "export {}" for name in guard.SBR_CORE_SOURCE}), [])

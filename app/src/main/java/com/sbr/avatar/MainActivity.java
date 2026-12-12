@@ -384,6 +384,9 @@ public class MainActivity extends Activity {
         String selected=selectedModel();LinearLayout library=advanced(content,"จัดการโมเดลที่เลือก · "+ModelLibrary.label(selected));
 
         if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.iki(selected))action(library,"แก้ไขโมเดล SBR Mesh V3",true,()->openIkiCreator(selected));
+        if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.custom(selected)&&ModelLibrary.mesh(selected))action(library,"แก้ไขโมเดลรุ่นเดิม (Compatibility)",false,()->openMeshEditor(selected));
+        if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.largeMesh(selected))action(library,"เปิดโปรเจกต์ Texture V2 เดิม",false,this::openLargeCreator);
+
         if(ModelLibrary.custom(selected)&&(ModelLibrary.mesh(selected)||ModelLibrary.iki(selected)))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
         if(ModelLibrary.custom(selected))action(library,"ลบโมเดลที่เลือก",false,()->confirmDelete(selected));
         LinearLayout manage=advanced(content,"เครื่องมือนำเข้า / ส่งออกและข้อมูลไฟล์");
@@ -407,29 +410,29 @@ public class MainActivity extends Activity {
             LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);work=column();live=column();
             LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1.4f);left.rightMargin=dp(16);split.addView(work,left);split.addView(live,new LinearLayout.LayoutParams(0,-2,1));
         }
+        String selected=selectedModel();
         if(BuildConfig.IKI_CREATOR_ENABLED){
             LinearLayout automatic=card(work);
             add(automatic,text("SBR Creator",20,INK,true),6);
-            add(automatic,text("PSD / PNG Layers · Auto Rig",14,MUTED,false),12);
-            action(automatic,"เปิด SBR Creator",true,this::openIkiCreator);
-            add(automatic,text("แยกภาพเดียวด้วย AI ผ่านบริการภายนอกใน Creator โดยสมัครใจ",12,MUTED,false),0);
+            add(automatic,text("SBR Mesh · PSD / PNG Layers · Auto Rig",14,MUTED,false),12);
+            action(automatic,"สร้างโมเดลใหม่",true,this::openIkiCreator);
+            if(ModelLibrary.iki(selected))action(automatic,"แก้ไขโมเดลที่เลือก",false,()->openIkiCreator(selected));
+            add(automatic,text("ภาพต้นฉบับและ Rig บันทึกเป็นสำเนาใหม่",12,MUTED,false),0);
         }
         LinearLayout image=card(work);
         add(image,text("Image Editor",18,INK,true),6);
         add(image,text("Polygon / Mask / Brush",14,MUTED,false),12);
         action(image,"เปิด Image Editor",true,this::openImageCutout);
-        LinearLayout model=card(work);
-        add(model,text("SBR Mesh Editor",18,INK,true),6);
-        add(model,text("Layers · Mesh · Rig · Physics",14,MUTED,false),12);
-        String selected=selectedModel();
-        if(ModelLibrary.mesh(selected)&&ModelLibrary.custom(selected)){
-            add(model,text("โมเดลที่เลือก: "+ModelLibrary.label(selected),13,MUTED,false),8);
-            action(model,"แก้ไขโมเดลที่เลือก",true,()->openMeshEditor(selected));
-            action(model,"สร้างโปรเจกต์ใหม่ / นำเข้าเลเยอร์",false,()->openMeshEditor(null));
-        }else action(model,"สร้างโปรเจกต์ / นำเข้าเลเยอร์",true,()->openMeshEditor(null));
-        LinearLayout textureTools=advanced(model,"Texture V2 · งานภาพความละเอียดสูง");
-        add(textureTools,text("โปรเจกต์ .sbrv2 และ Revision ในเครื่อง",13,MUTED,false),8);
-        action(textureTools,"เปิด Texture V2 Editor",false,this::openLargeCreator);
+        if(!BuildConfig.IKI_CREATOR_ENABLED){
+            LinearLayout model=card(work);
+            add(model,text("SBR Mesh Editor",18,INK,true),6);
+            add(model,text("Layers · Mesh · Rig · Physics",14,MUTED,false),12);
+            if(ModelLibrary.mesh(selected)&&ModelLibrary.custom(selected)){
+                action(model,"แก้ไขโมเดลที่เลือก",true,()->openMeshEditor(selected));
+            }
+            action(model,"สร้างโปรเจกต์ / นำเข้าเลเยอร์",true,()->openMeshEditor(null));
+            action(model,"เปิด Texture V2 Editor",false,this::openLargeCreator);
+        }
         LinearLayout monitor=card(live);
         add(monitor,text("ประวัติงานและ Connect",18,INK,true),6);
         add(monitor,text("งานล่าสุดและประวัติ",14,MUTED,false),8);

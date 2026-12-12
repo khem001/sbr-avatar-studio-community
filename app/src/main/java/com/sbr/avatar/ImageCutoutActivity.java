@@ -100,8 +100,8 @@ public final class ImageCutoutActivity extends Activity {
   btn(output,"ลบเลเยอร์ที่เลือก",this::deleteLayer);
   layerStatus=label(output,"ยังไม่มีเลเยอร์",13);
   btn(output,"ตรวจชุดเลเยอร์",this::prepareZip);
-  StudioStyle.button(btn(output,"เปิดชุดเลเยอร์ใน Model Editor",this::openModelEditor),true);
-  if(BuildConfig.IKI_CREATOR_ENABLED)btn(output,"สร้าง SBR Mesh V3 จากชุดเลเยอร์",this::openIkiEditor);
+  if(BuildConfig.IKI_CREATOR_ENABLED)StudioStyle.button(btn(output,"สร้างโมเดล SBR จากชุดเลเยอร์",this::openIkiEditor),true);
+  else StudioStyle.button(btn(output,"เปิดชุดเลเยอร์ใน Model Editor",this::openModelEditor),true);
   btn(output,"ส่งออกไฟล์",()->new AlertDialog.Builder(this).setTitle("รูปแบบไฟล์").setItems(new String[]{"ZIP ชุดเลเยอร์ที่ตรวจแล้ว","PNG ผลลัพธ์","PNG Mask"},(d,n)->{if(!idle())return;if(n==0){if(readyZip==null||!readyZip.isFile()){status.setText("ตรวจชุดเลเยอร์ก่อน");return;}createFile(ZIP,"application/zip","SBR-aligned-layers.zip");}else if(n==1)exportRequest(PNG,inpaintResult?"inpainted.png":"cutout.png");else exportRequest(MASK,inpaintResult?"inpaint-hole-mask.png":"mask.png");}).setNegativeButton("ปิด",null).show());
   label(output,"ต้องมี body / face / eyeL / eyeR / mouth · บันทึกโปรเจกต์เพื่อกลับมาทำต่อ · ส่งออก ZIP เมื่อพร้อมทำ Rig",13);
   stageSelector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){showStage(i);}});showStage(0);
