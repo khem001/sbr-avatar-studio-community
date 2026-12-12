@@ -3,6 +3,7 @@
 import {execFileSync} from "node:child_process";
 import {readFileSync,writeFileSync,copyFileSync} from "node:fs";
 import {resolve} from "node:path";
+import {fileURLToPath} from "node:url";
 const root=resolve(process.argv[2]??"");
 const pin="8c27475ce235d71b89983daaef537e9bbd74ac64";
 const git=(...args)=>execFileSync("git",["-C",root,...args],{encoding:"utf8"}).trim();
@@ -12,6 +13,8 @@ for(const [name,version] of Object.entries({editor:"0.41.0",engine:"0.15.0",form
  if(pkg.version!==version)throw Error("Unexpected Iki "+name+" version");
 }
 const base=resolve(root,"examples/editor");
+copyFileSync(fileURLToPath(new URL("../iki-creator/limits.mjs",import.meta.url)),resolve(base,"src/sbr-limits.mjs"));
+writeFileSync(resolve(base,"src/sbr-limits.d.mts"),`export const LIMITS: Readonly<{layers:number;side:number;pixels:number;file:number;total:number;model:number;atlas:number}>;\nexport function checkSelection(files: File[]): void;\nexport function pngSize(bytes: ArrayBuffer): [number,number];\nexport function checkPixels(total:number,w:number,h:number):number;\n`);
 function patch(path,edits){
  const full=resolve(base,path);let s=readFileSync(full,"utf8");
  for(const [from,to] of edits){
@@ -77,8 +80,10 @@ export function adoptSbrModel(model: ReturnType<typeof loadIkiModel>, before: Re
 }
 `);
 
+writeFileSync(resolve(base,"src/sbr-import-policy.ts"),"import { LIMITS, checkSelection, pngSize, checkPixels } from \"./sbr-limits.mjs\";\nexport async function preflightNativePng(files: File[]) {\n  checkSelection(files);\n  let pixels=0, dims=\"\";\n  for (const f of files) {\n    const [w,h]=pngSize(await f.slice(0,33).arrayBuffer());\n    pixels=checkPixels(pixels,w,h);\n    const key=w+\"x\"+h;\n    if (dims && key!==dims) throw Error(\"Layer canvas dimensions differ\");\n    dims=key;\n  }\n}\nexport async function readNativeLayers(response: Response): Promise<File[]> {\n  const cap=44*1024*1024;\n  if (!response.ok || !response.body) throw Error(\"Local layer bundle unavailable\");\n  const reader=response.body.getReader();\n  const decoder=new TextDecoder(\"utf-8\",{fatal:true});\n  let raw=\"\", total=0;\n  try {\n    while (true) {\n      const {value,done}=await reader.read();\n      if (done) break;\n      total+=value.byteLength;\n      if (total>cap) throw Error(\"Layer bundle exceeds budget\");\n      raw+=decoder.decode(value,{stream:true});\n    }\n    raw+=decoder.decode();\n  } finally { await reader.cancel().catch(()=>{}); reader.releaseLock(); }\n  const bundle=JSON.parse(raw);\n  if (bundle?.format!==\"sbrlayers/1\" || !Array.isArray(bundle.layers) ||\n      !bundle.layers.length || bundle.layers.length>LIMITS.layers) throw Error(\"Invalid layer bundle\");\n  let encoded=0;\n  const names=new Set<string>(), files:File[]=[];\n  for (const l of bundle.layers) {\n    if (typeof l?.name!==\"string\" || !/^[A-Za-z0-9_]+[.]png$/.test(l.name) ||\n        names.has(l.name) || typeof l.png!==\"string\" || l.png.length>LIMITS.file*1.4 ||\n        (encoded+=l.png.length)>cap) throw Error(\"Invalid layer payload\");\n    names.add(l.name);\n    files.push(new File([Uint8Array.from(atob(l.png),c=>c.charCodeAt(0))],l.name,{type:\"image/png\"}));\n  }\n  await preflightNativePng(files);\n  return files;\n}\n");
 writeFileSync(resolve(base,"src/sbr-native.ts"),`import { useEditorStore } from "./store";
 import { validateSbrModel } from "./sbr-model-import";
+import { readNativeLayers } from "./sbr-import-policy";
 import type { IkiPlayer } from "@ikijs/engine";
 
 export const androidHost = new URLSearchParams(location.search).get("host") === "android";
@@ -86,6 +91,7 @@ let snapshot: Uint8Array | undefined;
 let player: IkiPlayer | null = null;
 let paused = false;
 let readyRevision = -1;
+let nativeImportBusy = false;
 export function bindSbrPlayer(value: IkiPlayer | null) {
   player = value;
   readyRevision = -1;
@@ -98,7 +104,7 @@ if (androidHost) {
     sbrIkiExportBegin: () => {
       snapshot = undefined;
       const state = useEditorStore.getState();
-      if (paused || state.importing || state.revision !== readyRevision || state.capture) return 0;
+      if (paused || nativeImportBusy || state.importing || state.revision !== readyRevision || state.capture) return 0;
       try {
         const raw = state.doc.serialize();
         validateSbrModel(raw, true);
@@ -115,6 +121,21 @@ if (androidHost) {
       return btoa(String.fromCharCode(...snapshot.subarray(offset, offset + length)));
     },
     sbrIkiExportEnd: () => { snapshot = undefined; },
+    sbrIkiImportNativePsd: () => {
+      if (nativeImportBusy || useEditorStore.getState().importing) return false;
+      nativeImportBusy=true;
+      const before=useEditorStore.getState();
+      void (async()=>{
+        try {
+          const files=await readNativeLayers(await fetch("./local-layers",{cache:"no-store"}));
+          const current=useEditorStore.getState();
+          if (current.doc!==before.doc || current.revision!==before.revision || current.importSeq!==before.importSeq || current.importing) throw Error("Document changed during import");
+          await current.importLayerSet(files);
+        } catch(error) { useEditorStore.getState().setGeneratorError(String(error)); }
+        finally { nativeImportBusy=false; }
+      })();
+      return true;
+    },
     sbrIkiPause: (value: boolean) => {
       if (paused === value) return;
       paused = value;
@@ -124,6 +145,12 @@ if (androidHost) {
   window.addEventListener("pagehide", () => { snapshot = undefined; paused = true; player?.stop(); });
 }
 `);
+patch("src/store.ts",[
+ ['import { create } from "zustand";','import { create } from "zustand";\nimport { preflightNativePng } from "./sbr-import-policy";\nimport { validateSbrModel } from "./sbr-model-import";'],
+ ['      const decodedBitmaps: ImageBitmap[] = [];','      const decodedBitmaps: ImageBitmap[] = [];'],
+ ['      try {\n        // Decode into a flat ARRAY','      try {\n        if (new URLSearchParams(location.search).get("host")==="android") await preflightNativePng(files);\n        // Decode into a flat ARRAY'],
+ ['        // Atomic commit: snapshot old side-table bitmaps before overwriting.','        if (new URLSearchParams(location.search).get("host")==="android") validateSbrModel(doc.serialize(),true);\n        // Atomic commit: snapshot old side-table bitmaps before overwriting.']
+]);
 patch("src/Preview.tsx",[
  ['import { GridOverlay } from "./GridOverlay";','import { GridOverlay } from "./GridOverlay";\nimport { bindSbrPlayer, sbrIsPaused } from "./sbr-native";'],
  ['    playerRef.current = player;\n    player.start();','    playerRef.current = player;\n    bindSbrPlayer(player);\n    if (!sbrIsPaused()) player.start();'],
@@ -132,7 +159,7 @@ patch("src/Preview.tsx",[
 ]);
 patch("src/useReloadPreview.ts",[
  ['import { useEditorStore } from "./store";','import { useEditorStore } from "./store";\nimport { markSbrPreview } from "./sbr-native";'],
- ['      await player.load(model);','      const result = await player.load(model);\n      if (result.superseded || result.failedTextures.length) throw Error("Preview texture load failed");'],
+ ['      await player.load(model);','      markSbrPreview(-1);\n      const result = await player.load(model);\n      if (result.superseded || result.failedTextures.length) throw Error("Preview texture load failed");'],
  ['    setLoaded();','    if (useEditorStore.getState().revision === store.revision) markSbrPreview(store.revision);\n    setLoaded();']
 ]);
 
@@ -169,4 +196,4 @@ patch("index.html",[
     </style>`]
 ]);
 copyFileSync(resolve(root,"LICENSE"),resolve(base,"SBR-IKI-LICENSE.txt"));
-console.log("Prepared original Iki editor at exact matching core pin. Build in its checkout; no APK changes.");
+console.log("Prepared original Iki editor with native host adapter at matching core pin. No APK changes.");
