@@ -13,6 +13,10 @@ public final class IkiPreparedLayerTest{
   try{
    byte[] psd={'8','B','P','S',0,1};
    try(BufferedInputStream in=stream(psd)){check(IkiLayerBundle.isPsd(in));check(Arrays.equals(psd,in.readAllBytes()));}
+   // Short files and wrong magic must not consume any bytes.
+   for(byte[] invalid:new byte[][]{ {},{'8'},{'8','B'},{'8','B','P'},{'8','B','P','X'},{'X','B','P','S'} }){
+    try(BufferedInputStream in=stream(invalid)){check(!IkiLayerBundle.isPsd(in));check(Arrays.equals(invalid,in.readAllBytes()));}
+   }
    // Staging only; the browser validates the actual aligned layer contents.
    byte[] json=" \n{\"format\":\"sbrlayers/1\",\"layers\":[]}".getBytes(StandardCharsets.UTF_8);
    try(BufferedInputStream in=stream(json)){check(!IkiLayerBundle.isPsd(in));IkiLayerBundle.stagePrepared(in,dest,()->true);}

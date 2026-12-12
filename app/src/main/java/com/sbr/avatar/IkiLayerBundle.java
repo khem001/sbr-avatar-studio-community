@@ -42,8 +42,10 @@ final class IkiLayerBundle {
  }
  /** Identify by bytes, never the provider's display name or MIME type. */
  static boolean isPsd(BufferedInputStream in)throws IOException{
-  in.mark(4);byte[] magic=in.readNBytes(4);in.reset();
-  return Arrays.equals(magic,new byte[]{'8','B','P','S'});
+  in.mark(4);
+  try{
+   return in.read()=='8'&&in.read()=='B'&&in.read()=='P'&&in.read()=='S';
+  }finally{in.reset();}
  }
  /** Stage a user-selected prepared layer bundle without a whole-file heap copy.
   * The shared Creator parser remains authoritative for JSON, PNG, roles and rig quality.
