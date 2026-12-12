@@ -51,7 +51,7 @@ try{
  });
  await page.locator("#bundle").setInputFiles({name:"fixture.sbrlayers",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(bundle))});
  await page.waitForFunction(()=>/สร้าง Rig และโหลด Texture สำเร็จ|ไม่สำเร็จ:/.test(document.querySelector("#status").textContent),{},{timeout:60000});
- const status=await page.locator("#status").textContent();assert.match(status,/สร้าง Rig และโหลด Texture สำเร็จ/,status);
+ const status=await page.locator("#status").textContent();assert.match(status,/สร้าง Rig และโหลด Texture สำเร็จ/,status);assert.match(status,/Texture: 10 crops \/ \d+ parts/);
  await page.locator("#rigInspector summary").click();
  await page.locator("#editTarget").selectOption("part:face");await page.locator("#editField").selectOption("opacity");await page.locator("#editValue").fill("0.95");await page.locator("#editApply").click();
  await page.waitForFunction(()=>/ปรับแล้ว|ไม่บันทึกการแก้ไข/.test(document.querySelector("#editNote").textContent),{},{timeout:60000});assert.match(await page.locator("#editNote").textContent(),/ปรับแล้ว/);
@@ -81,7 +81,7 @@ try{
   window.sbrIkiExportEnd();return {total,chunks};
  });
  saved=Buffer.concat(bytes.chunks.map(x=>Buffer.from(x,"base64")));assert.equal(saved.length,bytes.total);
- const model=JSON.parse(saved);assert.ok(model.parts.length>=4);assert.ok(model.textures.length>=1);assert.equal(model.parts.find(p=>p.id==="face").transform.opacity,.95);assert.ok(Math.abs(model.parts.find(p=>p.id==="face").transform.x-movedX)<1e-6);
+ const model=JSON.parse(saved);assert.ok(model.parts.length>=4);assert.equal(model.textures.length,1);assert.ok(model.parts.every(p=>!p.texture||p.texture.index===0));assert.equal(model.parts.find(p=>p.id==="face").transform.opacity,.95);assert.ok(Math.abs(model.parts.find(p=>p.id==="face").transform.x-movedX)<1e-6);
  // Edit an existing authored 2D grid stop, preserving mesh/UV topology.
  const grid=model.deformers.find(d=>d.kind==="warp"&&d.warp2d);assert.ok(grid,"generated model needs a 2D grid");
  const target="key:"+JSON.stringify({kind:"grid",id:grid.id,axis:-1});

@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build --base=./",
-    "test": "node --test limits.test.mjs avatar-motion.test.mjs avatar-framing.test.mjs",
+    "test": "node --test limits.test.mjs avatar-motion.test.mjs avatar-framing.test.mjs atlas-plan.test.mjs",
     "test:browser": "node browser-smoke.mjs"
   },
   "dependencies": {
