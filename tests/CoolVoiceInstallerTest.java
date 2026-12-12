@@ -21,6 +21,9 @@ public final class CoolVoiceInstallerTest {
   try{
    byte[] voice=new byte[128];String sha=CoolVoiceInstaller.hex(MessageDigest.getInstance("SHA-256").digest(voice));
    CoolVoiceInstaller.extractVoice(new ByteArrayInputStream(zip(voice,false)),dest,sha,()->true);check(dest.length()==128);
+   check(CoolVoiceInstaller.verified(dest,128,sha,()->true));check(!CoolVoiceInstaller.verified(dest,127,sha,()->true));check(!CoolVoiceInstaller.verified(dest,128,"0".repeat(64),()->true));
+   CoolVoiceInstaller.reuseOrDownload("not-a-url",dest,sha,()->true,x->{});check(dest.length()==128);
+   try{CoolVoiceInstaller.verified(dest,128,sha,()->false);throw new AssertionError("cancel ignored");}catch(IOException expected){check(dest.exists());}
    for(boolean extra:new boolean[]{false,true}){try{CoolVoiceInstaller.extractVoice(new ByteArrayInputStream(zip(voice,extra)),dest,extra?sha:"0".repeat(64),()->true);throw new AssertionError("bad archive accepted");}catch(IOException e){check(!dest.exists());}}
    try{CoolVoiceInstaller.extractVoice(new ByteArrayInputStream(zip(voice,false)),dest,sha,()->false);throw new AssertionError("cancel ignored");}catch(IOException e){check(!dest.exists());}
   }finally{VoicePack.remove(tmp);}

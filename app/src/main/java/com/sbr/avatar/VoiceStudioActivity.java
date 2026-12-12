@@ -36,6 +36,7 @@ public final class VoiceStudioActivity extends Activity{
   button(root,"นำเข้าแพ็กเสียง ONNX ZIP",this::pick);
   Button cancelInstall=new Button(this);cancelInstall.setAllCaps(false);cancelInstall.setText("ยกเลิกติดตั้ง Cool Style");StudioStyle.button(cancelInstall,false);root.addView(cancelInstall);cancelInstall.setOnClickListener(v->{if(presetBusy){presetCancelled=true;msg("กำลังยกเลิกการติดตั้ง");}else msg("ไม่มีการติดตั้งที่กำลังทำงาน");});
   LinearLayout packTools=fold(root,"จัดการแพ็กเสียง");
+  button(packTools,"ล้างไฟล์ติดตั้ง Cool Style ที่ค้าง",()->{if(!idle()||!CoolVoiceInstaller.STAGING.compareAndSet(false,true))return;try{VoicePack.remove(new File(bank,CoolVoiceInstaller.STAGE));msg("ล้างไฟล์ติดตั้งที่ค้างแล้ว");}finally{CoolVoiceInstaller.STAGING.set(false);}});
   button(packTools,"เปลี่ยนชื่อโมเดล",this::renamePack);
   button(packTools,"รายละเอียดโมเดล",this::details);
   button(packTools,"ดูรูปแบบแพ็ก",()->new AlertDialog.Builder(this).setTitle("SBR Voice Pack").setMessage("ZIP ต้องมีไฟล์ที่ root: contentvec.onnx, rmvpe.onnx, voice.onnx (FP32 RVC f0 ตาม export contract), LICENSE.txt (ถ้ามี)\n\nไม่รองรับ PTH / INDEX หรือการแปลง PTH ในเครื่อง\nใช้เฉพาะไฟล์ที่เชื่อถือได้และมีสิทธิ์ใช้งานทุกส่วน").setPositiveButton("ปิด",null).show());
@@ -90,17 +91,17 @@ public final class VoiceStudioActivity extends Activity{
  private void pickCool(){
   if(!idle()||packs().length>=4){msg("หยุดงานหรือลบแพ็กเดิมก่อน");return;}
   for(File pack:packs())if(VoicePack.name(pack).equals("Common Voice · Cool Style")){msg("มีแพ็ก Cool Style แล้ว · เลือกในคลังเสียง");return;}
-  if(bank.getUsableSpace()<CoolVoiceInstaller.SPACE){msg("ต้องมีพื้นที่ว่างอย่างน้อย 1.1 GiB");return;}
+  if(bank.getUsableSpace()<VoicePack.MARGIN){msg("พื้นที่ว่างไม่พอ");return;}
   new AlertDialog.Builder(this).setTitle("ติดตั้ง Cool Style")
-   .setMessage("เลือก SBR-private-voice-onnx.zip ที่ Export ไว้ · ดาวน์โหลด ContentVec และ RMVPE จาก Hugging Face เพิ่มประมาณ 741 MB ครั้งเดียว (แนะนำ Wi-Fi) · ไม่ส่งไฟล์เสียงหรือไมค์ออกจากเครื่อง\n\n"+CoolVoiceInstaller.TERMS+"\n\nกดยืนยันเมื่อได้ตรวจและยอมรับสิทธิ์ของทั้งสามไฟล์แล้ว")
-   .setNegativeButton("ยกเลิก",null).setPositiveButton("ยืนยันและเลือก ZIP",(d,w)->{if(!idle())return;pending="cool-style-v1";startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),84);}).show();
+   .setMessage("เลือก SBR-private-voice-onnx.zip ที่ Export ไว้ · ดาวน์โหลด ContentVec และ RMVPE จาก Hugging Face เพิ่มประมาณ 741 MB (แนะนำ Wi-Fi) · ทำต่อได้จากไฟล์ที่ตรวจสอบผ่านแล้ว · ไม่ส่งไฟล์เสียงหรือไมค์ออกจากเครื่อง\n\n"+CoolVoiceInstaller.TERMS+"\n\nกดยืนยันเมื่อได้ตรวจและยอมรับสิทธิ์ของทั้งสามไฟล์แล้ว")
+   .setNegativeButton("ยกเลิก",null).setNeutralButton("ยืนยันและทำต่อ",(d,w)->{if(new File(new File(bank,CoolVoiceInstaller.STAGE),"voice.onnx").isFile())installCool(null);else msg("เลือก ZIP ครั้งแรกก่อน");}).setPositiveButton("ยืนยันและเลือก ZIP",(d,w)->{if(!idle())return;pending="cool-style-v1";startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),84);}).show();
  }
  private void installCool(Uri u){
-  if(!idle()||packs().length>=4||bank.getUsableSpace()<CoolVoiceInstaller.SPACE){msg("พื้นที่หรือคลังไม่พร้อม");return;}
+  if(!idle()||packs().length>=4||bank.getUsableSpace()<VoicePack.MARGIN||!CoolVoiceInstaller.STAGING.compareAndSet(false,true)){msg("พื้นที่หรือคลังไม่พร้อม");return;}
   presetCancelled=false;presetBusy=true;busy=true;DiagnosticLog log=DiagnosticLog.get(this);long ticket=log.ticket(),started=SystemClock.elapsedRealtime();worker.execute(()->{
-   File tmp=new File(bank,"tmp-"+UUID.randomUUID());String result;DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.ERROR;
-   try{if(!tmp.mkdir())throw new IOException("สร้างโฟลเดอร์ไม่ได้");CoolVoiceInstaller.install(getContentResolver().openInputStream(u),tmp,()->!closed&&!presetCancelled,this::msg);msg("ตรวจรูปแบบ ONNX ทั้งสาม");RvcPreview.preflight(getApplicationContext(),new File(tmp,"contentvec.onnx"),new File(tmp,"rmvpe.onnx"),new File(tmp,"voice.onnx"));if(closed||presetCancelled)throw new IOException("ยกเลิกติดตั้ง");File installed=new File(bank,"pack-"+System.currentTimeMillis()+"-"+UUID.randomUUID());if(!tmp.renameTo(installed))throw new IOException("บันทึกแพ็กไม่ได้");saveSelection(installed.getName());outcome=DiagnosticLog.Outcome.OK;result="ติดตั้ง Cool Style แล้ว · อัดเสียงทดสอบก่อนเริ่มเสียงสด";}
-   catch(OutOfMemoryError e){outcome=DiagnosticLog.Outcome.OOM;result="RAM ไม่พอสำหรับตรวจโมเดล";}catch(Exception|LinkageError e){if(closed||presetCancelled){outcome=DiagnosticLog.Outcome.CANCELLED;result="ยกเลิกติดตั้ง";}else result="ติดตั้งไม่สำเร็จ: "+e.getMessage();}finally{VoicePack.remove(tmp);log.job(ticket,DiagnosticLog.Event.AI_MODEL_DOWNLOAD,outcome,started,0,0);presetBusy=false;busy=false;}
+   File tmp=new File(bank,CoolVoiceInstaller.STAGE);String result;DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.ERROR;
+   try{if(!tmp.isDirectory()&&!tmp.mkdir())throw new IOException("สร้างโฟลเดอร์ไม่ได้");CoolVoiceInstaller.install(u==null?null:getContentResolver().openInputStream(u),tmp,()->!closed&&!presetCancelled,this::msg);msg("ตรวจรูปแบบ ONNX ทั้งสาม");RvcPreview.preflight(getApplicationContext(),new File(tmp,"contentvec.onnx"),new File(tmp,"rmvpe.onnx"),new File(tmp,"voice.onnx"));if(closed||presetCancelled)throw new IOException("ยกเลิกติดตั้ง");File installed=new File(bank,"pack-"+System.currentTimeMillis()+"-"+UUID.randomUUID());if(!tmp.renameTo(installed))throw new IOException("บันทึกแพ็กไม่ได้");saveSelection(installed.getName());outcome=DiagnosticLog.Outcome.OK;result="ติดตั้ง Cool Style แล้ว · อัดเสียงทดสอบก่อนเริ่มเสียงสด";}
+   catch(OutOfMemoryError e){outcome=DiagnosticLog.Outcome.OOM;result="RAM ไม่พอสำหรับตรวจโมเดล";}catch(Exception|LinkageError e){if(closed||presetCancelled){outcome=DiagnosticLog.Outcome.CANCELLED;result="ยกเลิกติดตั้ง";}else result="ติดตั้งไม่สำเร็จ: "+e.getMessage();}finally{CoolVoiceInstaller.STAGING.set(false);log.job(ticket,DiagnosticLog.Event.AI_MODEL_DOWNLOAD,outcome,started,0,0);presetBusy=false;busy=false;}
    msg(result);runOnUiThread(()->{if(!closed)reload();});
   });
  }

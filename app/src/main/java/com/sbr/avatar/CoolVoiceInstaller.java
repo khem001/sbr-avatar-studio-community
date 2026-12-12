@@ -17,6 +17,8 @@ final class CoolVoiceInstaller {
  static final String VOICE_SHA="1c39fd28000c6df72e70e5ee2cf01aa84962e9a8843d7a3b7d8b27b13d63717c";
  static final long VOICE_LIMIT=128L*1024*1024;
  static final long SPACE=1100L*1024*1024;
+ static final String STAGE="cool-style-stage-v1";
+ static final java.util.concurrent.atomic.AtomicBoolean STAGING=new java.util.concurrent.atomic.AtomicBoolean();
  static final String CONTENT_URL="https://huggingface.co/wok000/weights_gpl/resolve/c2f3e4a8884dba0995347dfe24dc0ad40acb9eb7/content-vec/contentvec-f.onnx";
  static final String PITCH_URL="https://huggingface.co/wok000/weights_gpl/resolve/4e52f49020cfef782268184e44a9a67798c6061e/rmvpe/rmvpe_20231006.onnx";
  static final String CONTENT_SHA="4b31ed3d95a568fab7952de923ff7f7d3d17128ea6fce69f665509d24c3156db",PITCH_SHA="84f0586308e36157f75b77c8591bf636d6719c0c4ba95f8faf3df479e7566219";
@@ -54,14 +56,26 @@ final class CoolVoiceInstaller {
    ok=true;
   }finally{if(!ok)dest.delete();}
  }
+ static boolean verified(File f,long cap,String expected,BooleanSupplier active)throws Exception{
+  if(!active.getAsBoolean())throw new IOException("ยกเลิกติดตั้ง");
+  if(!f.isFile()||f.length()<64||f.length()>cap)return false;
+  MessageDigest md=MessageDigest.getInstance("SHA-256");long size=0;byte[] b=new byte[65536];
+  try(InputStream in=new FileInputStream(f)){for(int n;(n=in.read(b))!=-1;){if(!active.getAsBoolean())throw new IOException("ยกเลิกติดตั้ง");size+=n;if(size>cap)return false;md.update(b,0,n);}}
+  return size==f.length()&&hex(md.digest()).equals(expected);
+ }
+ static void reuseOrDownload(String url,File dest,String expected,BooleanSupplier active,Consumer<String> report)throws Exception{
+  if(verified(dest,VoicePack.LIMIT,expected,active)){report.accept("ใช้ไฟล์ที่ตรวจแล้ว · "+dest.getName());return;}
+  if(dest.exists()&&!dest.delete())throw new IOException("ล้างไฟล์ดาวน์โหลดเดิมไม่ได้");
+  download(url,dest,expected,active,report);
+ }
  static boolean allowed(URL u){
   String host=u.getHost().toLowerCase(Locale.ROOT);
   return "https".equals(u.getProtocol())&&u.getUserInfo()==null&&(u.getPort()==-1||u.getPort()==443)
       &&(host.equals("huggingface.co")||host.endsWith(".huggingface.co")||host.endsWith(".hf.co"));
  }
  static void download(String source,File dest,String expected,BooleanSupplier active,Consumer<String> report)throws Exception{
-  URL url=new URL(source);long deadline=System.nanoTime()+600L*1000000000L;
-  BooleanSupplier live=()->active.getAsBoolean()&&System.nanoTime()<deadline;
+  URL url=new URL(source);
+  BooleanSupplier live=active; // No total duration cap; connect/read timeouts still bound stalls.
   for(int redirect=0;redirect<6;redirect++){
    check(live,dest);if(!allowed(url))throw new IOException("ปลายทางดาวน์โหลดไม่อยู่ในแหล่งที่อนุญาต");
    HttpsURLConnection c=(HttpsURLConnection)url.openConnection();
@@ -85,9 +99,16 @@ final class CoolVoiceInstaller {
  }
  static void install(InputStream source,File dir,BooleanSupplier active,Consumer<String> report)throws Exception{
   report.accept("ตรวจไฟล์ Export ต้นฉบับ");
-  extractVoice(source,new File(dir,"voice.onnx"),VOICE_SHA,active);
-  download(CONTENT_URL,new File(dir,"contentvec.onnx"),CONTENT_SHA,active,report);
-  download(PITCH_URL,new File(dir,"rmvpe.onnx"),PITCH_SHA,active,report);
+  File voice=new File(dir,"voice.onnx");
+  try(InputStream input=source){
+   if(!verified(voice,VOICE_LIMIT,VOICE_SHA,active)){
+    if(voice.exists()&&!voice.delete())throw new IOException("ล้างไฟล์เสียงเดิมไม่ได้");
+    if(input==null)throw new IOException("เลือกไฟล์ Export ก่อน");
+    extractVoice(input,voice,VOICE_SHA,active);
+   }
+  }
+  reuseOrDownload(CONTENT_URL,new File(dir,"contentvec.onnx"),CONTENT_SHA,active,report);
+  reuseOrDownload(PITCH_URL,new File(dir,"rmvpe.onnx"),PITCH_SHA,active,report);
   check(active,new File(dir,"voice.onnx"));
   try(Writer w=new OutputStreamWriter(new FileOutputStream(new File(dir,"rights.txt")),StandardCharsets.UTF_8)){
    w.write("User explicitly accepted the source and analysis model terms for private installation.\n"+TERMS+"\n");
