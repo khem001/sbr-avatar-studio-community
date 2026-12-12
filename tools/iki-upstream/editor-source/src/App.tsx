@@ -83,7 +83,7 @@ export function App() {
           </a>
         </p>
         <label className="sbr-open">Open .iki model
-          <input aria-label="Open .iki model" type="file" accept=".iki,application/json"
+          <input aria-label="Open .iki model" type="file" accept=".iki,.sbrmesh3,application/json"
             onChange={async (event) => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = "";

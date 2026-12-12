@@ -16,7 +16,7 @@ final class WorkspaceRestore {
  static File[] files(File dir)throws IOException{if(!dir.exists())return new File[0];if(!dir.isDirectory()||Files.isSymbolicLink(dir.toPath()))throw new IOException("Invalid directory");File[] f=dir.listFiles();if(f==null)throw new IOException("Cannot list");Arrays.sort(f,Comparator.comparing(File::getName));return f;}
  static void clear(File f){if(f.isDirectory()&&!Files.isSymbolicLink(f.toPath())){File[] children=f.listFiles();if(children!=null)for(File c:children)clear(c);}f.delete();}
  static String text(File f,long max)throws IOException{if(!f.isFile()||f.length()<1||f.length()>max)throw new IOException("Invalid file size");return new String(Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8);}
- static String hash(File f)throws Exception{return f.getName().endsWith(".sbrv2")?LargeRigTexturePack.runtimeHash(f):MeshRevision.hash(new FileInputStream(f));}
+ static String hash(File f)throws Exception{return f.getName().endsWith(".sbrv2")?LargeRigTexturePack.runtimeHash(f):ModelLibrary.iki(f.getName())?MeshRevision.hashIkiModel(new FileInputStream(f)):MeshRevision.hash(new FileInputStream(f));}
  static final class Result {int models,projects,skipped;}
  static final class Move {final File from,to;Move(File a,File b){from=a;to=b;}}
  static synchronized Result restore(Context c,InputStream raw,BooleanSupplier stop)throws Exception{
@@ -43,7 +43,7 @@ final class WorkspaceRestore {
     if(original.length()>4096||revision.length()>4096||!original.startsWith("ผู้ใช้ยืนยันเอง: ")||!original.contains("\nSHA-256 ของไฟล์ที่บันทึก: "+hash(model)+"\n"))throw new IOException("Model rights/hash mismatch");
     if(id.endsWith(".sbrv2")){LargeRigTexturePack.Info info=LargeRigTexturePack.inspect(model,stop);LargeRigTexturePack.runtimeGeometry(info,info.geometry);}
     else if(id.endsWith(".sbrmesh"))MeshPack.validate(text(model,MeshPack.MAX));
-    else if(id.endsWith(".iki")){if(!BuildConfig.IKI_CREATOR_ENABLED)throw new IOException("Iki Creator required to restore this backup");IkiBackupGuard.validate(model);}
+    else if(ModelLibrary.iki(id)){if(!BuildConfig.IKI_CREATOR_ENABLED)throw new IOException("Iki Creator required to restore this backup");IkiBackupGuard.validate(model);}
     else if(id.endsWith(".svg"))ModelLibrary.validate(text(model,ModelLibrary.MAX));
     else if(id.endsWith(".pngt"))try(InputStream in=new FileInputStream(model)){PngTuberPack.read(in);}
     else throw new IOException("Unknown model");

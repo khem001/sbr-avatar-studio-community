@@ -11,14 +11,15 @@ import java.util.function.BooleanSupplier;
 final class WorkspaceBackup {
  static final long MIB=1048576L, MAX_TOTAL=1280*MIB, MAX_FILE=96*MIB;
  static final int MAX_ENTRIES=1024, MAX_MANIFEST=512*1024;
- static final String MANIFEST="SBR-BACKUP-SHA256.txt", HEADER="SBR-WORKSPACE-BACKUP/1\n", HEADER_V2="SBR-WORKSPACE-BACKUP/2\n", HEADER_V3="SBR-WORKSPACE-BACKUP/3\n";
- static boolean iki(String n){return n!=null&&n.startsWith("models/")&&n.endsWith(".iki");}
- static String header(Collection<String> names){return names.stream().anyMatch(WorkspaceBackup::iki)?HEADER_V3:names.stream().anyMatch(WorkspaceBackup::v2)?HEADER_V2:HEADER;}
+ static final String MANIFEST="SBR-BACKUP-SHA256.txt", HEADER="SBR-WORKSPACE-BACKUP/1\n", HEADER_V2="SBR-WORKSPACE-BACKUP/2\n", HEADER_V3="SBR-WORKSPACE-BACKUP/3\n", HEADER_V4="SBR-WORKSPACE-BACKUP/4\n";
+ static boolean v3Model(String n){return n!=null&&n.startsWith("models/")&&n.endsWith(".sbrmesh3");}
+ static boolean iki(String n){return v3Model(n)||(n!=null&&n.startsWith("models/")&&n.endsWith(".iki"));}
+ static String header(Collection<String> names){return names.stream().anyMatch(WorkspaceBackup::v3Model)?HEADER_V4:names.stream().anyMatch(WorkspaceBackup::iki)?HEADER_V3:names.stream().anyMatch(WorkspaceBackup::v2)?HEADER_V2:HEADER;}
  static long fileLimit(String name){return "model-metadata.json".equals(name)?MAX_MANIFEST:iki(name)?32*MIB:MAX_FILE;}
  static boolean v2(String n){return n!=null&&(n.startsWith("rig-texture-projects-v2/")||n.startsWith("models/")&&n.endsWith(".sbrv2"));}
  static boolean allowed(String n){
   return n!=null&&(n.equals("workspace-settings.json")||n.equals("model-metadata.json")||
-   n.matches("models/(?!\\.)[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(svg|pngt|sbrmesh|sbrv2|iki)")||
+   n.matches("models/(?!\\.)[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(svg|pngt|sbrmesh|sbrv2|iki|sbrmesh3)")||
    n.matches("rig-texture-projects-v2/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(r|recovery)-[1-9][0-9]{0,17}\\.zip")||
    n.matches("(creator-projects-v1|rig-drafts-v1)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/((r|recovery)-[1-9][0-9]{0,17}\\.zip|visual-[1-9][0-9]{0,17}\\.png)"));
  }

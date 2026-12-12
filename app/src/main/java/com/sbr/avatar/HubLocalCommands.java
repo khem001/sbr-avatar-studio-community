@@ -42,7 +42,7 @@ final class HubLocalCommands {
  static boolean ikiWritesModel(String op){return "iki.create".equals(op)||"iki.edit".equals(op);}
  private static void ikiIdentity(JSONObject args)throws Exception{
   String name=string(args,"model_id",100);
-  if(!name.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.iki")||name.startsWith(".")||!MeshRevision.validHash(string(args,"sha256",64)))throw new IOException("Iki identity");
+  if(!name.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:iki|sbrmesh3)")||name.startsWith(".")||!MeshRevision.validHash(string(args,"sha256",64)))throw new IOException("Iki identity");
  }
  private static int offset(JSONObject args)throws Exception{
   Object v=args.get("offset");if(!(v instanceof Integer)||((Integer)v)<0||((Integer)v)>10000)throw new IOException("Offset");return (Integer)v;
@@ -50,7 +50,7 @@ final class HubLocalCommands {
  private static void validateIki(String op,JSONObject args)throws Exception{
   switch(op){
    case "iki.list":keys(args,"offset");offset(args);break;
-   case "iki.inspect":keys(args,"model_id","sha256","offset");offset(args);String name=string(args,"model_id",100);if(!name.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.iki")||name.startsWith(".")||!MeshRevision.validHash(string(args,"sha256",64)))throw new IOException("Iki identity");break;
+   case "iki.inspect":keys(args,"model_id","sha256","offset");offset(args);String name=string(args,"model_id",100);if(!name.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:iki|sbrmesh3)")||name.startsWith(".")||!MeshRevision.validHash(string(args,"sha256",64)))throw new IOException("Iki identity");break;
    case "iki.preview":keys(args,"model_id","sha256","pose");ikiIdentity(args);JSONObject pose=args.getJSONObject("pose");if(pose.length()>32)throw new IOException("Pose count");Iterator<String> namesPose=pose.keys();while(namesPose.hasNext()){String id=namesPose.next();if(!id.matches("[A-Za-z0-9_.:-]{1,128}"))throw new IOException("Parameter ID");Object value=pose.get(id);if(!(value instanceof Number)||!Double.isFinite(((Number)value).doubleValue())||Math.abs(((Number)value).doubleValue())>100000)throw new IOException("Pose value");}break;
    case "iki.preview_read":keys(args,"model_id","sha256","preview_sha256","offset");ikiIdentity(args);if(!MeshRevision.validHash(string(args,"preview_sha256",64)))throw new IOException("Preview hash");Object pos=args.get("offset");if(!(pos instanceof Integer)||((Integer)pos)<0||((Integer)pos)>2*1024*1024)throw new IOException("Preview offset");break;
    case "iki.create":keys(args,"source_sha256");if(!MeshRevision.validHash(string(args,"source_sha256",64)))throw new IOException("Source hash");break;

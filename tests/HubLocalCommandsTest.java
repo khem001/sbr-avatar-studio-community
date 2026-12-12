@@ -45,6 +45,8 @@ public class HubLocalCommandsTest {
    preview.getJSONObject("pose").put("AngleX","bad");reject(req("iki.preview",preview,1100));
    JSONObject edit=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","b".repeat(64)).put("edits",new JSONArray().put(new JSONObject().put("type","part.order").put("id","face").put("value",2)));
    check(HubLocalCommands.parse(req("iki.edit",edit,1100),1000).op.equals("iki.edit"));
+   edit.put("model_id","SBR Avatar.sbrmesh3");check(HubLocalCommands.parse(req("iki.edit",edit,1100),1000).op.equals("iki.edit"));
+   reject(req("iki.inspect",new JSONObject().put("model_id","../bad.sbrmesh3").put("sha256","a".repeat(64)).put("offset",0),1100));
    edit.put("edits",new JSONArray().put(new JSONObject().put("type","eval")));reject(req("iki.edit",edit,1100));
    reject(req("project.delete",empty,1100));reject(req("project.list",new JSONObject().put("path","/"),1100));reject(req("model.inspect",new JSONObject().put("model_id","../a.sbrmesh"),1100));
    reject(req("project.list",empty,1000));reject(req("project.list",empty,1601));reject("x".repeat(8193));

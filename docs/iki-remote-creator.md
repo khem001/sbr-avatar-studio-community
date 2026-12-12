@@ -47,3 +47,7 @@ Android displays the SBR Creator / SBR Mesh V3 product names; newly saved compat
 ## Local SBR Mesh V3 core
 
 Production source for editor, engine and format plus the remaining base editor shell is committed in `tools/sbr-mesh-core`. Android asset build now assembles a disposable workspace from local files, not a GitHub Iki checkout. Vite proof and runtime resolve the same local core; published Iki npm packages are no longer required. The dependency lock and upstream MIT notices are retained. No format or protocol rename, core behavior rewrite, demo binary or Hub/plugin change. Upstream test sources are not included; existing SBR proof and Android CI are the gates. Existing files and engine names remain compatible.
+
+## SBR Mesh V3 local file identity
+
+New native saves use `.sbrmesh3` and the same validated Iki JSON payload, not a new incompatible serialization. The legacy `.iki` remains readable without migration or renaming. Model-library routing, model labels, restore, native command identity and picker accept both; original `.sbrmesh` and `.sbrv2` stay on their previous engines. Workspace backup uses header /4 only when new `.sbrmesh3` files are present, preserving /1–/3 verification for old backups. Restore now uses the correct 32 MiB streaming hash for both Iki-compatible suffixes. Editor browser export remains `.iki` for interchange. Hub and plugin are not updated; remote acceptance of the new suffix is not verified. Source bundle backup is not added here. No model bytes were migrated.

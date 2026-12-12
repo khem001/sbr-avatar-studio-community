@@ -39,6 +39,11 @@ public final class WorkspaceBackupTest {
   ByteArrayOutputStream ikiOut=new ByteArrayOutputStream();WorkspaceBackup.write(ikiOut,Arrays.asList(new WorkspaceBackup.Item("models/avatar.iki",payload),items.get(0)),()->false);
   ok(WorkspaceBackup.verify(new ByteArrayInputStream(ikiOut.toByteArray()),()->false)==2);
   try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(ikiOut.toByteArray()))){ZipEntry e;boolean found=false;while((e=zip.getNextEntry())!=null){if(e.getName().equals(WorkspaceBackup.MANIFEST))found=new String(zip.readAllBytes(),StandardCharsets.UTF_8).startsWith(WorkspaceBackup.HEADER_V3);}ok(found);}
+  ok(WorkspaceBackup.allowed("models/avatar.sbrmesh3")&&WorkspaceBackup.iki("models/avatar.sbrmesh3"));
+  ok(!WorkspaceBackup.allowed("models/../avatar.sbrmesh3")&&WorkspaceBackup.fileLimit("models/avatar.sbrmesh3")==32*WorkspaceBackup.MIB);
+  ByteArrayOutputStream v3out=new ByteArrayOutputStream();WorkspaceBackup.write(v3out,Arrays.asList(new WorkspaceBackup.Item("models/avatar.sbrmesh3",payload),new WorkspaceBackup.Item("models/avatar.iki",payload)),()->false);
+  ok(WorkspaceBackup.verify(new ByteArrayInputStream(v3out.toByteArray()),()->false)==2);
+  try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(v3out.toByteArray()))){ZipEntry e;boolean found=false;while((e=zip.getNextEntry())!=null){if(e.getName().equals(WorkspaceBackup.MANIFEST))found=new String(zip.readAllBytes(),StandardCharsets.UTF_8).startsWith(WorkspaceBackup.HEADER_V4);}ok(found);}
   List<WorkspaceBackup.Item> many=new ArrayList<>();for(int n=0;n<64;n++)many.add(new WorkspaceBackup.Item("models/model-"+n+".iki",payload));
   ByteArrayOutputStream manyOut=new ByteArrayOutputStream();WorkspaceBackup.write(manyOut,many,()->false);ok(WorkspaceBackup.verify(new ByteArrayInputStream(manyOut.toByteArray()),()->false)==64);
   reject(()->WorkspaceBackup.estimate(Collections.singletonList(new WorkspaceBackup.Item("model-metadata.json",new byte[WorkspaceBackup.MAX_MANIFEST+1]))));
