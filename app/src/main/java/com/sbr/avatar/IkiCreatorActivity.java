@@ -14,13 +14,18 @@ import org.json.JSONTokener;
 public final class IkiCreatorActivity extends Activity {
  private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android";
  private static final int PICK=301,PSD=303,MAX=32*1024*1024,CHUNK=24576;
- private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
+ private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
  private File temporary;private OutputStream out;private boolean saving,closed;private int expected,offset;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private boolean snapshotHasParent;private String snapshotSourceToken;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
  private File directory(){File d=new File(getFilesDir(),"models");d.mkdirs();return d;}
  private Button button(LinearLayout row,String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->{if(!saving)action.run();});row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
  @Override public void onCreate(Bundle state){super.onCreate(state);
   if(!BuildConfig.IKI_CREATOR_ENABLED||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){if(getIntent().getBooleanExtra("local_iki_handoff",false))new File(getCacheDir(),"iki-aligned-handoff.json").delete();finish();return;}
   try(InputStream asset=getAssets().open("iki/index.html")){}catch(IOException e){finish();return;}
+  android.app.ActivityManager manager=getSystemService(android.app.ActivityManager.class);
+  if(manager!=null){android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(mem);
+   android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
+   if(!mem.lowMemory&&mem.totalMem>=8L*1024*1024*1024&&mem.availMem>=3L*1024*1024*1024&&manager.getMemoryClass()>=256&&(power==null||power.getCurrentThermalStatus()<android.os.PowerManager.THERMAL_STATUS_MODERATE))home=HOME+"&ramTier=high";
+  }
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
   LinearLayout tools=new LinearLayout(this);root.addView(tools);
   button(tools,"กลับ",this::finish);save=button(tools,"บันทึก",this::confirmSave);psdButton=button(tools,"นำเข้า PSD",this::pickPsd);
@@ -30,7 +35,7 @@ public final class IkiCreatorActivity extends Activity {
   if(getIntent().getBooleanExtra("local_iki_handoff",false)){File handoff=new File(getCacheDir(),"iki-aligned-handoff.json");if(handoff.isFile()&&handoff.length()<=IkiPsdImport.MAX_BUNDLE)stagedBundle=handoff;}
   openModel=getIntent().getStringExtra("iki_model_id");if(openModel!=null)try{ModelLibrary.ikiFile(this,openModel);openHash=ModelLibrary.runtimeRightsHash(this,openModel);parentModel=openModel;parentHash=openHash;}catch(Exception e){openModel=null;status.setText("ไม่พบโมเดลหรือข้อมูลสิทธิ์");}
   web.setWebViewClient(new WebViewClient(){
-   @Override public void onPageFinished(WebView v,String url){if(!closed&&HOME.equals(url)&&openModel!=null){v.evaluateJavascript("window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false",value->{if(!"true".equals(value))status.setText("เปิดโมเดลเดิมไม่ได้");});}else if(!closed&&HOME.equals(url)&&stagedBundle!=null){v.evaluateJavascript("window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false",value->{if(!"true".equals(value)){status.setText("Iki Creator ยังไม่พร้อมรับชุดเลเยอร์");}});}}
+   @Override public void onPageFinished(WebView v,String url){if(!closed&&home.equals(url)&&openModel!=null){v.evaluateJavascript("window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false",value->{if(!"true".equals(value))status.setText("เปิดโมเดลเดิมไม่ได้");});}else if(!closed&&home.equals(url)&&stagedBundle!=null){v.evaluateJavascript("window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false",value->{if(!"true".equals(value)){status.setText("Iki Creator ยังไม่พร้อมรับชุดเลเยอร์");}});}}
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
     Uri u=r.getUrl();String p=u.getPath();
@@ -52,7 +57,7 @@ public final class IkiCreatorActivity extends Activity {
     try{startActivityForResult(i,PICK);}catch(Exception e){chooser.onReceiveValue(null);chooser=null;}return true;
    }
   });
-  root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);web.loadUrl(HOME);
+  root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);web.loadUrl(home);
  }
  private static WebResourceResponse blocked(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
  private void setSaving(boolean value){saving=value;save.setEnabled(!value);psdButton.setEnabled(!value);}

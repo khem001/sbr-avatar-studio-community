@@ -47,7 +47,7 @@ final class IkiLayerBundle {
   String hash=MeshRevision.hashIkiSource(new FileInputStream(source));File dest=new File(root,hash+".json");
   if(dest.isFile()){if(!hash.equals(MeshRevision.hashIkiSource(new FileInputStream(dest))))throw new IOException("Stored source corrupt");return hash;}
   long used=0;File[] files=root.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.json"));if(files!=null)for(File f:files)used+=f.length();
-  if(used+source.length()>256L*1024*1024||root.getUsableSpace()<CreatorProjectStore.RESERVE+source.length())throw new IOException("Source archive budget");
+  if(used+source.length()>2L*1024*1024*1024||root.getUsableSpace()<CreatorProjectStore.RESERVE+source.length())throw new IOException("Source archive budget");
   File temp=File.createTempFile("iki-source-",".tmp",root);
   try{
    Files.copy(source.toPath(),temp.toPath(),StandardCopyOption.REPLACE_EXISTING);
