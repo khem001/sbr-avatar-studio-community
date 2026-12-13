@@ -35,3 +35,5 @@ export function sourceAlphaOverlap(part:SourceAlphaFootprint,mask:SourceAlphaFoo
 export interface SourceSeamProfile {x:number;w:number;band:number;top:Uint8Array;bottom:Uint8Array}
 export function sourceSeamProfile(rgba:ArrayLike<number>,width:number,height:number,bbox:{x:number;y:number;w:number;h:number}):SourceSeamProfile;
 export function sourceSeamCenter(parent:SourceSeamProfile|undefined,child:SourceSeamProfile|undefined):number|null;
+
+export function limbSeamStops(part:Pick<import("@ikijs/format").IkiPart,"width"|"height"|"transform">,pivot:{x:number;y:number},parameter:Pick<import("@ikijs/format").IkiParameter,"min"|"max"|"default">):number[];

@@ -352,10 +352,28 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       // frame; distal art must still move. A shared texture is not painted.
       if(part.warps?.some(w=>w.parameter===p.id)){
         const warp=part.warps.find(w=>w.parameter===p.id)!;
-        for(const frame of warp.keyforms){
-          if(frame.value===0)continue;
-          const pose=landParts(candidate,{[p.id]:frame.value},[id]).get(id)!;
-          for(let i=0;i<part.mesh!.vertices.length;i+=2)if(part.mesh!.vertices[i+1]===.5&&Math.hypot(pose[i]-landed[i],pose[i+1]-landed[i+1])>.05)throw Error("Limb seam anchor moved: "+id);
+        const stops=warp.keyforms.map(frame=>frame.value);
+        const samples=stops.flatMap((value,i)=>i?[(stops[i-1]+value)/2,value]:[value]);
+        const rootIndices:number[]=[];
+        for(let i=0;i<part.mesh!.vertices.length;i+=2)if(part.mesh!.vertices[i+1]===.5)rootIndices.push(i);
+        if(!rootIndices.length)throw Error("Missing limb seam root: "+id);
+        // Prove actual Engine landing, including between-stop interpolation.
+        // Check the same vertices under the same ancestor pose; comparing
+        // to global rest during body motion would be a false seam failure.
+        const checkRoot=(context:Record<string,number>,value:number,reference:Float32Array,tolerance:number)=>{
+          const pose=landParts(candidate,{...context,[p.id]:value},[id]).get(id)!;
+          for(const i of rootIndices)if(Math.hypot(pose[i]-reference[i],pose[i+1]-reference[i+1])>tolerance)throw Error("Limb seam anchor moved: "+id+" @ "+value);
+        };
+        for(const value of samples)if(value!==0)checkRoot({},value,landed,.05);
+        // Bounded combined stress: same parent chain, body roll extremes,
+        // and a non-authored midpoint in each active direction.
+        const roll=candidate.parameters.find(q=>q.id===P.BodyAngleZ);
+        if(roll){
+          for(const v of [roll.min,roll.max]){
+            const context={[roll.id]:v};
+            const reference=landParts(candidate,context,[id]).get(id)!;
+            for(const value of [(stops[0]+stops[1])/2,(stops[stops.length-2]+stops[stops.length-1])/2])if(value!==0)checkRoot(context,value,reference,.1);
+          }
         }
       }
       for(const [child,info] of limbNodes){

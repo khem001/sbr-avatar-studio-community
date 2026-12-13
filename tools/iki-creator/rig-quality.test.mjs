@@ -293,3 +293,28 @@ test("explicit limb seam uses painted support, bounds shift and falls back for a
  assert.equal(sourceSeamCenter(profile(()=>255),offset),16);
  assert.throws(()=>sourceSeamProfile(new Uint8Array(4),w,h,box));
 });
+
+test("large limb seam samples bound interpolated proximal-edge drift while preserving original stops",async()=>{
+ const {limbSeamStops}=await import("./rig-quality.mjs");
+ const part={id:"wide_shin",width:1000,height:600,transform:{x:0,y:-300},mesh:{vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],uvs:[0,0,1,0,0,1,1,1],indices:[2,3,0,0,3,1]}};
+ const pivot={x:0,y:0},parameter={id:"k",min:0,max:30,default:0};
+ const stops=limbSeamStops(part,pivot,parameter);
+ assert.ok(stops.length>7&&stops.length<=128);
+ for(const v of [0,5,10,15,20,25,30])assert.ok(stops.includes(v));
+ const frames=limbSeamWarp(part,pivot,parameter,1).keyforms;
+ assert.deepEqual(frames.map(f=>f.value),stops);
+ assert.ok(frames[0].offsets.every(v=>v===0));
+ let max=0;
+ for(let k=1;k<frames.length;k++){
+  const a=frames[k-1],b=frames[k],theta=(a.value+b.value)/2*Math.PI/180;
+  for(const i of [0,2]){
+   const x=(part.mesh.vertices[i]+(a.offsets[i]+b.offsets[i])/2)*part.width;
+   const y=(part.mesh.vertices[i+1]+(a.offsets[i+1]+b.offsets[i+1])/2)*part.height+part.transform.y;
+   max=Math.max(max,Math.hypot(x*Math.cos(theta)-y*Math.sin(theta)-part.mesh.vertices[i]*part.width,x*Math.sin(theta)+y*Math.cos(theta)));
+  }
+ }
+ assert.ok(max<=.020001);
+ assert.ok(max<500*(1-Math.cos(2.5*Math.PI/180))*.1);
+ assert.throws(()=>limbSeamStops({...part,width:1e9},pivot,parameter),/budget/);
+ assert.throws(()=>limbSeamStops(part,pivot,{...parameter,max:181}),/Invalid/);
+});

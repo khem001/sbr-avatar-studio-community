@@ -319,10 +319,30 @@ export function landingParameterIds(model,part){
 }
 
 // Counter-rotation of the proximal edge, fading to rigid distal motion.
+export function limbSeamStops(part,pivot,parameter){
+ const {min,max}=parameter;
+ if(![min,max,part.width,part.height,part.transform.x,part.transform.y,pivot.x,pivot.y].every(Number.isFinite)||parameter.default!==0||min>0||max<=0||min< -180||max>180||part.width<=0||part.height<=0)throw Error("Invalid seam sampling geometry");
+ // Bound the linear chord error of a counter-rotated proximal edge.
+ // Radius in model pixels, not normalized mesh units. Retain 5-degree
+ // stops for small art and subdivide each original interval as needed.
+ const y=part.transform.y+part.height/2-pivot.y;
+ const radius=Math.max(Math.hypot(part.transform.x-part.width/2-pivot.x,y),Math.hypot(part.transform.x+part.width/2-pivot.x,y));
+ const base=[...new Set([min,0,max,...[min,max].flatMap(v=>Array.from({length:Math.ceil(Math.abs(v)/5)},(_,i)=>v*i/Math.ceil(Math.abs(v)/5)))])].sort((a,b)=>a-b);
+ const result=[base[0]],target=.02;
+ for(let i=1;i<base.length;i++){
+  const lo=base[i-1],hi=base[i];
+  // r*(theta^2)/8 bounds the circular-arc chord error conservatively.
+  const count=Math.max(1,Math.ceil((hi-lo)*Math.PI/180*Math.sqrt(radius/(8*target))));
+  if(result.length+count>128)throw Error("Limb seam sampling budget");
+  for(let k=1;k<=count;k++)result.push(k===count?hi:lo+(hi-lo)*k/count);
+ }
+ return result;
+}
+
 export function limbSeamWarp(part,pivot,parameter,sign){
  const mesh=part.mesh;
  if(!mesh||!Number.isFinite(sign)||Math.abs(sign)!==1||part.width<=0||part.height<=0||parameter.default!==0||parameter.min>0||parameter.max<=0)throw Error("Invalid limb seam");
- const values=[...new Set([parameter.min,0,parameter.max,...[parameter.min,parameter.max].flatMap(v=>Array.from({length:Math.ceil(Math.abs(v)/5)},(_,i)=>v*i/Math.ceil(Math.abs(v)/5)))])].sort((a,b)=>a-b);
+ const values=limbSeamStops(part,pivot,parameter);
  const area=(v,i)=>{
   const [a,b,c]=mesh.indices.slice(i,i+3).map(k=>k*2);
   return (v[b]-v[a])*(v[c+1]-v[a+1])-(v[b+1]-v[a+1])*(v[c]-v[a]);
