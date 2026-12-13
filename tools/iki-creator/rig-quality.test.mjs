@@ -356,3 +356,22 @@ test("explicit accessory bake scales selected channels without touching sway or 
  assert.throws(()=>bakeAccessoryAttachment(source,part,["ParamAngleY"],1,true),/compatible/);
  assert.throws(()=>bakeAccessoryAttachment(source,part,["ParamAngleX"],1.1,true),/Invalid/);
 });
+
+test("motion weight brush keeps neutral and locked roots; mirrored point must be unique",async()=>{
+ const {motionBrushWeights,mirroredBrushPoint,partialKeyforms}=await import("./rig-quality.mjs");
+ const points=[-.5,.5,.5,.5,-.5,0,.5,0,-.5,-.5,.5,-.5];
+ const a=motionBrushWeights(points,2,.6,true),b=motionBrushWeights(points,3,.6,true);
+ assert.equal(mirroredBrushPoint(points,2,points),3);
+ assert.equal(mirroredBrushPoint(points,2,[...points,.5,0]),null);
+ assert.equal(mirroredBrushPoint(points,2,[0,0]),null);
+ assert.equal(a[0],0);assert.equal(a[2],1);assert.equal(b[3],1);assert.equal(a[3],0);
+ assert.ok(a[4]>0&&a[4]<1);
+ const warp={parameter:"k",keyforms:[{value:0,offsets:points.map(()=>.01)},{value:1,offsets:points.map(()=>.03)}]};
+ const changed=partialKeyforms(warp,{k:0},"strength",.5,a);
+ assert.deepEqual(changed.keyforms[0],warp.keyforms[0]);
+ assert.equal(changed.keyforms[1].offsets[0],.03);
+ assert.ok(Math.abs(changed.keyforms[1].offsets[4]-.02)<1e-12);
+ assert.equal(changed.keyforms[1].offsets[6],.03);
+ assert.throws(()=>motionBrushWeights(points,2,.001));
+ assert.throws(()=>partialKeyforms(warp,{k:0},"strength",.5,[1]));
+});

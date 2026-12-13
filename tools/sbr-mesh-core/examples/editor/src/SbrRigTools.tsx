@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
@@ -17,10 +17,13 @@ export function SbrRigTools(){
  const targets=keyTargets(model), [targetKey,setTarget]=useState(""),[frame,setFrame]=useState(0),[point,setPoint]=useState(0),[axis,setAxis]=useState(0);
  const [keyValue,setKeyValue]=useState("");
  const [partialStrength,setPartialStrength]=useState("100");
+ const [brushRadius,setBrushRadius]=useState("20"),[brushStrength,setBrushStrength]=useState("50"),[brushPaired,setBrushPaired]=useState(false);
  const target=targets.find(t=>JSON.stringify(t)===targetKey);
  const info=target?keyInfo(model,target):undefined;
  const fi=Math.min(frame,Math.max(0,(info?.frames.length??1)-1)), pi=Math.min(point,Math.max(0,(info?.points.length??2)/2-1));
  const current=info?.frames[fi]?.offsets[pi*2+axis];
+ const brushPair=target&&info?pairedMotionBrush(model,target,pi):null;
+ const validBrush=Number.isFinite(number(brushRadius))&&number(brushRadius)>=2&&number(brushRadius)<=100&&Number.isFinite(number(brushStrength))&&number(brushStrength)>=0&&number(brushStrength)<=125&&(!brushPaired||!!brushPair);
  const chains=model.physicsChains??[],[chainId,setChain]=useState(""),[segment,setSegment]=useState(0),[field,setField]=useState<"mass"|"stiffness"|"damping"|"scale"|"restAngle">("damping"),[chainValue,setChainValue]=useState("");
  const chain=chains.find(c=>c.id===chainId),si=Math.min(segment,Math.max(0,(chain?.segments.length??1)-1)),seg=chain?.segments[si];
  const coefficient=seg?(field==="scale"?seg.output.scale:seg[field]??0):undefined;
@@ -172,7 +175,7 @@ export function SbrRigTools(){
    </fieldset>
   </details>}
   <fieldset disabled={busy}><legend>Existing keyform points</legend>
-   <label>Keyform<select aria-label="SBR keyform" value={target?targetKey:""} onChange={e=>{setTarget(e.target.value);setFrame(0);setPoint(0);setKeyValue("");}}>
+   <label>Keyform<select aria-label="SBR keyform" value={target?targetKey:""} onChange={e=>{setTarget(e.target.value);setFrame(0);setPoint(0);setKeyValue("");setBrushPaired(false);}}>
     <option value="">Select authored keyform</option>{targets.map(t=><option key={JSON.stringify(t)} value={JSON.stringify(t)}>{t.id} / {t.axis===-1?"2D":t.axis}</option>)}
    </select></label>
    {info&&target&&<><label>Frame<select aria-label="SBR frame" value={fi} onChange={e=>{setFrame(Number(e.target.value));setKeyValue("");}}>{info.poses.map((p,i)=><option key={i} value={i}>{Object.entries(p).map(([k,v])=>k+"="+v).join(" / ")}</option>)}</select></label>
@@ -184,6 +187,13 @@ export function SbrRigTools(){
     <small>Only this keyform channel changes. Neutral, mesh, texture, other channels and shared deformers are preserved. Inserting intermediate stops does not create new motion until edited.</small>
     <label>Motion strength (%)<input aria-label="SBR partial strength" type="number" min={0} max={125} value={partialStrength} onChange={e=>setPartialStrength(e.target.value)}/></label>
     <button type="button" disabled={!Number.isFinite(number(partialStrength))||number(partialStrength)<0||number(partialStrength)>125} onClick={()=>{if(window.confirm("Rebuild only this channel's motion strength? Undo restores it."))apply(new RebuildPartKeyforms(target,"strength",number(partialStrength)/100));}}>Apply partial strength</button>
+    <details><summary>Motion weight brush</summary>
+     <small>Uses the selected point above as the brush center. Radius is in normalized crop space; strength scales motion relative to the authored neutral. Generated joint roots stay fixed. Mirrored mode applies to each side's own compatible channel in one undo step.</small>
+     <label>Radius (%)<input aria-label="SBR brush radius" type="number" min={2} max={100} value={brushRadius} onChange={e=>setBrushRadius(e.target.value)}/></label>
+     <label>Motion strength (%)<input aria-label="SBR brush strength" type="number" min={0} max={125} value={brushStrength} onChange={e=>setBrushStrength(e.target.value)}/></label>
+     <label><input aria-label="SBR mirrored brush" type="checkbox" checked={brushPaired} disabled={!brushPair&&!brushPaired} onChange={e=>setBrushPaired(e.target.checked)}/> Mirror paired layer{brushPair?" · "+brushPair.target.id:" · no matching channel/point"}</label>
+     <button type="button" disabled={!validBrush} onClick={()=>{if(validBrush&&window.confirm("Adjust selected motion around this point? Undo restores all affected keyframes."))apply(new BrushPartMotion(target,pi,number(brushRadius)/100,number(brushStrength)/100,brushPaired));}}>Apply motion brush</button>
+    </details>
     <button type="button" onClick={()=>apply(new RebuildPartKeyforms(target,"insertX"))}>Insert intermediate X / 1D stops</button>
     {target.axis===-1&&<button type="button" onClick={()=>apply(new RebuildPartKeyforms(target,"insertY"))}>Insert intermediate Y stops</button>}
    </details>}</>}

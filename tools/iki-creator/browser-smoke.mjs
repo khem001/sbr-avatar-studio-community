@@ -429,6 +429,38 @@ try{
   await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(decode(await readExport()),before);
   await page.locator("summary").filter({hasText:"Accessory attachment"}).click();
  }
+ // Actual mirrored brush on the prepared bilateral shin channels.
+ {
+  const before=decode(await readExport()),r=before.parts.find(p=>p.id==="extra_body_shin_R"),l=before.parts.find(p=>p.id==="extra_body_shin_L");
+  const axis=r.warps.findIndex(w=>w.parameter==="SbrKnee_R"),la=l.warps.findIndex(w=>w.parameter==="SbrKnee_L");
+  const point=Array.from({length:r.mesh.vertices.length/2},(_,i)=>i).find(i=>{
+   const x=r.mesh.vertices[2*i],y=r.mesh.vertices[2*i+1];
+   return Math.abs(y)<.45&&Math.abs(y)>.01&&l.mesh.vertices.some((v,k)=>k%2===0&&Math.abs(v+x)<1e-7&&Math.abs(l.mesh.vertices[k+1]-y)<1e-7)&&r.warps[axis].keyforms.some(f=>Math.abs(f.offsets[2*i])+Math.abs(f.offsets[2*i+1])>1e-6);
+  });
+  assert.ok(point!==undefined);
+  await page.getByLabel("SBR keyform",{exact:true}).selectOption(JSON.stringify({kind:"part",id:r.id,axis}));
+  await page.getByLabel("SBR point",{exact:true}).fill(String(point));
+  await page.locator("summary").filter({hasText:"Partial re-rig"}).click();
+  await page.locator("summary").filter({hasText:"Motion weight brush"}).click();
+  await page.getByLabel("SBR brush radius",{exact:true}).fill("20");
+  await page.getByLabel("SBR brush strength",{exact:true}).fill("50");
+  await page.getByLabel("SBR mirrored brush",{exact:true}).check();
+  page.once("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"Apply motion brush",exact:true}).click();
+  const out=decode(await readExport()),expected=structuredClone(before);
+  for(const [prior,k,x] of [[r,axis,r.mesh.vertices[2*point]],[l,la,-r.mesh.vertices[2*point]]]){
+   const part=expected.parts.find(p=>p.id===prior.id),warp=part.warps[k],neutral=warp.keyforms.find(f=>f.value===0).offsets;
+   for(const f of warp.keyforms)f.offsets=f.offsets.map((v,i)=>{
+    const j=i-i%2,px=part.mesh.vertices[j],py=part.mesh.vertices[j+1];
+    const u=Math.max(0,1-Math.hypot(px-x,py-r.mesh.vertices[2*point+1])/.2),weight=Math.abs(py-.5)<1e-8?0:u*u*(3-2*u);
+    const factor=1-.5*weight;return v===neutral[i]||factor===1?v:neutral[i]+(v-neutral[i])*factor;
+   });
+   assert.notDeepEqual(part.warps[k],prior.warps[k]);
+  }
+  assert.deepEqual(out,expected);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(decode(await readExport()),before);
+  await page.locator("summary").filter({hasText:"Partial re-rig"}).click();
+ }
  // Create a facial preset without modifying textures, geometry or built-ins.
  const beforeCustom=decode(await readExport());
  await page.locator("summary").filter({hasText:"Custom expressions"}).click();

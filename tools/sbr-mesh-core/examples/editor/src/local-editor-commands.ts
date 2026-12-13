@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
@@ -484,6 +484,84 @@ export class RebuildPartKeyforms implements EditCommand{
   this.before??=before;this.after=next;installMesh(p,structuredClone(next));
  }
  invert(doc:EditorDocument){if(!this.before||!this.after)throw Error("Partial keyform history missing");installMesh(doc.findPart(this.target.id),structuredClone(this.before));}
+}
+// Paired brush adjusts each side's own authored motion; it never assumes
+// a shared parameter's sign or copies another part's art/keyframes.
+export function pairedMotionBrush(model:IkiModel,target:KeyTarget,point:number):{target:KeyTarget;point:number}|null{
+ if(target.kind!=="part"||target.axis<0)return null;
+ const part=model.parts.find(p=>p.id===target.id),warp=part?.warps?.[target.axis];
+ if(!part?.mesh||!warp||!/_([LR])$/.test(part.id))return null;
+ const opposite=(id:string)=>id.replace(/_([LR])$/,(_,side:string)=>side==="L"?"_R":"_L");
+ const sibling=model.parts.find(p=>p.id===opposite(part.id));
+ if(!sibling?.mesh)return null;
+ // Only known homologous generated channels. No ambiguous arbitrary names.
+ let parameter:string;
+ if(/^Sbr(?:Knee|Ankle|Wrist)_[LR]$/.test(warp.parameter)&&warp.parameter.endsWith(part.id.slice(-2)))parameter=opposite(warp.parameter);
+ else if(warp.parameter==="SbrSway_"+part.id)parameter="SbrSway_"+sibling.id;
+ else if(["ParamAngleX","ParamAngleY"].includes(warp.parameter))parameter=warp.parameter;
+ else return null;
+ const axis=sibling.warps?.findIndex(w=>w.parameter===parameter)??-1;
+ if(axis<0)return null;
+ const other=sibling.warps![axis];
+ const a=model.parameters.find(p=>p.id===warp.parameter),b=model.parameters.find(p=>p.id===parameter);
+ if(!a||!b||a.min!==b.min||a.max!==b.max||a.default!==b.default||warp.keyforms.length!==other.keyforms.length||warp.keyforms.some((f,i)=>f.value!==other.keyforms[i].value))return null;
+ const match=mirroredBrushPoint(part.mesh.vertices,point,sibling.mesh.vertices);
+ if(match===null)return null;
+ return {target:{kind:"part",id:sibling.id,axis},point:match};
+}
+export class BrushPartMotion implements EditCommand{
+ readonly label="Brush authored motion";
+ private before?:{id:string;state:MeshState}[];
+ constructor(private target:KeyTarget,private point:number,private radius:number,private strength:number,private paired:boolean){}
+ apply(doc:EditorDocument){
+  const model=doc.getModel();
+  if(this.target.kind!=="part")throw Error("Choose a part-local keyform");
+  const jobs=[{target:this.target,point:this.point}];
+  if(this.paired){
+   const pair=pairedMotionBrush(model,this.target,this.point);
+   if(!pair)throw Error("No compatible mirrored vertex/channel");
+   jobs.push(pair);
+  }
+  const neutral=Object.fromEntries(model.parameters.map(p=>[p.id,p.default]));
+  const changes:{id:string;before:MeshState;next:MeshState}[]=[];
+  const poses=new Map<string,Record<string,number>>();
+  const add=(v:Record<string,number>)=>{const key=JSON.stringify(Object.entries(v).sort());if(!poses.has(key)){if(poses.size>=512)throw Error("Motion brush review budget");poses.set(key,v);}};
+  add({});
+  for(const job of jobs){
+   const p=doc.findPart(job.target.id),info=keyInfo(model,job.target);
+   if(!p.mesh||!info)throw Error("Brush keyform unavailable");
+   const before=structuredClone(meshState(p)),next=structuredClone(before);
+   const warp=job.target.axis===-1?next.warp2d:next.warps?.[job.target.axis];
+   if(!warp)throw Error("Brush channel unavailable");
+   const lockRoot=/^Sbr(?:Knee|Ankle|Wrist)_[LR]$/.test(warp.parameter);
+   const weights=motionBrushWeights(p.mesh.vertices,job.point,this.radius,lockRoot);
+   if(job.target.axis===-1)next.warp2d=partialKeyforms(next.warp2d!,neutral,"strength",this.strength,weights);
+   else next.warps![job.target.axis]=partialKeyforms(next.warps![job.target.axis],neutral,"strength",this.strength,weights);
+   changes.push({id:p.id,before,next});
+   for(const values of info.poses)add(values);
+   for(const values of meshPointPoses(model,p.id))add(values);
+  }
+  if(changes.every(c=>JSON.stringify(c.before)===JSON.stringify(c.next)))throw Error("Brush does not change motion");
+  if(jobs.length===2){
+   const params=jobs.map(j=>model.parts.find(p=>p.id===j.target.id)!.warps![j.target.axis].parameter);
+   const a=model.parameters.find(p=>p.id===params[0])!,b=model.parameters.find(p=>p.id===params[1])!;
+   if(a.id!==b.id)for(const x of [a.min,a.default,a.max])for(const y of [b.min,b.default,b.max])add({[a.id]:x,[b.id]:y});
+  }
+  const candidate={...model,parts:model.parts.map(p=>{const c=changes.find(c=>c.id===p.id);return c?{...p,...c.next}:p;})};
+  const ids=changes.map(c=>c.id),a=landParts(model,{},ids),b=landParts(candidate,{},ids);
+  for(const id of ids){
+   const old=a.get(id),next=b.get(id);
+   if(!old||!next||old.length!==next.length||old.some((v,i)=>!Number.isFinite(next[i])||Math.abs(v-next[i])>.002))throw Error("Brush changes neutral pose");
+  }
+  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"brush:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  if(report.offenders.length)throw Error("Motion brush fold gate: "+report.offenders.length);
+  this.before??=changes.map(c=>({id:c.id,state:c.before}));
+  for(const c of changes)installMesh(doc.findPart(c.id),c.next);
+ }
+ invert(doc:EditorDocument){
+  if(!this.before)throw Error("Brush history missing");
+  for(const c of this.before)installMesh(doc.findPart(c.id),structuredClone(c.state));
+ }
 }
 export class Reviewed implements EditCommand{
  readonly label:string;

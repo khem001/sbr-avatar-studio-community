@@ -542,7 +542,25 @@ export function customExpressionFromPose(model,id,description,fadeIn,fadeOut,pos
 }
 
 // Rebuild only an existing authored part-local channel.
-export function partialKeyforms(warp,neutral,operation,strength=1){
+export function motionBrushWeights(points,point,radius,lockRoot=false){
+ if(!Array.isArray(points)||points.length<6||points.length>8192||points.length%2||!points.every(Number.isFinite)||!Number.isSafeInteger(point)||point<0||point>=points.length/2||!Number.isFinite(radius)||radius<.02||radius>1||typeof lockRoot!=="boolean")throw Error("Invalid motion brush");
+ const x=points[2*point],y=points[2*point+1],weights=[];
+ for(let i=0;i<points.length;i+=2){
+  const distance=Math.hypot(points[i]-x,points[i+1]-y),u=Math.max(0,1-distance/radius);
+  weights.push(lockRoot&&Math.abs(points[i+1]-.5)<1e-8?0:u*u*(3-2*u));
+ }
+ if(!weights.some(w=>w>0))throw Error("No editable vertices in brush");
+ return weights;
+}
+
+export function mirroredBrushPoint(points,point,other){
+ if(!Array.isArray(points)||!Array.isArray(other)||points.length%2||other.length%2||points.length>8192||other.length>8192||!Number.isSafeInteger(point)||point<0||point>=points.length/2)return null;
+ const x=-points[point*2],y=points[point*2+1];if(!Number.isFinite(x)||!Number.isFinite(y))return null;
+ let match=null;for(let i=0;i<other.length;i+=2)if(Math.abs(other[i]-x)<=1e-7&&Math.abs(other[i+1]-y)<=1e-7){if(match!==null)return null;match=i/2;}
+ return match;
+}
+
+export function partialKeyforms(warp,neutral,operation,strength=1,weights){
  const two="keyforms2d" in warp,frames=two?warp.keyforms2d:warp.keyforms;
  const xs=two?warp.valuesX:frames.map(f=>f.value),ys=two?warp.valuesY:[0];
  const n=frames[0]?.offsets.length;
@@ -552,7 +570,12 @@ export function partialKeyforms(warp,neutral,operation,strength=1){
  const rest=frames[iy*xs.length+ix].offsets;
  if(operation==="strength"){
   if(!Number.isFinite(strength)||strength<0||strength>1.25)throw Error("Strength must be 0–125%");
-  const changed=frames.map(f=>({...f,offsets:f.offsets.map((v,i)=>v===rest[i]?v:rest[i]+(v-rest[i])*strength)}));
+  if(weights!==undefined&&(!Array.isArray(weights)||weights.length*2!==n||weights.some(v=>!Number.isFinite(v)||v<0||v>1)))throw Error("Invalid vertex weights");
+  if(weights!==undefined&&frames.length*n>262144)throw Error("Motion brush keyform budget");
+  const changed=frames.map(f=>({...f,offsets:f.offsets.map((v,i)=>{
+   const factor=weights===undefined?strength:1+(strength-1)*weights[Math.floor(i/2)];
+   return v===rest[i]||factor===1?v:rest[i]+(v-rest[i])*factor;
+  })}));
   return two?{...warp,keyforms2d:changed}:{...warp,keyforms:changed};
  }
  if(!["insertX","insertY"].includes(operation)||!two&&operation==="insertY")throw Error("Unsupported refinement axis");
