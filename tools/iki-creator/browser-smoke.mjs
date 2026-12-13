@@ -98,6 +98,21 @@ try{
   assert.ok(plan.ok,JSON.stringify(plan));assert.equal(plan.counts.parts,model.parts.length);
   assert.equal(plan.capabilities.remote,"not_negotiated");assert.equal(plan.capabilities.imageInference,"not_verified");
   assert.ok(plan.cases.some(c=>c.name==="yaw_left"));
+  assert.deepEqual(plan.advancedOperations,["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"]);
+  assert.equal(plan.legacyOperations.length,13);
+  assert.ok(plan.advancedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
+  // An old session, revision, unknown op or extra field must never edit.
+  for(const request of [
+   {...q,session:"stale",edit:{type:"part.blend",id:"face",mode:"screen"}},
+   {...q,revision:q.revision+1,edit:{type:"part.blend",id:"face",mode:"screen"}},
+   {...q,edit:{type:"publish"}},
+   {...q,edit:{type:"part.blend",id:"face",mode:"screen",extra:true}},
+   {...q,edit:{type:"part.mask",id:"face",mode:"clip",sources:["face"],parameter:null,amounts:null,replace:true}},
+  ]){
+   const rejected=await page.evaluate(input=>window.sbrIkiAgentApply(input),request);
+   assert.equal(rejected.ok,false,JSON.stringify(rejected));
+  }
+  assert.deepEqual(decode(await readExport()),model);
   assert.equal((await page.evaluate(q=>window.sbrIkiAgentPlan({...q,revision:q.revision+1}),q)).ok,false);
   const result=await page.evaluate(async q=>{
    const first=window.sbrIkiAgentReview(q),busy=await window.sbrIkiAgentReview(q);
@@ -460,6 +475,16 @@ try{
   assert.deepEqual(out,expected);
   await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(decode(await readExport()),before);
   await page.locator("summary").filter({hasText:"Partial re-rig"}).click();
+  // Execute the identical mirrored edit through the local Agent contract.
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const request={session:state.session,revision:state.revision,edit:{type:"keyform.motion_weight",target:{kind:"part",id:r.id,axis},point,radius:.2,strength:.5,paired:true}};
+  const applied=await page.evaluate(input=>window.sbrIkiAgentApply(input),request);
+  assert.ok(applied.ok,JSON.stringify(applied));assert.equal(applied.localOnly,true);assert.equal(applied.remote,"not_negotiated");
+  assert.ok(applied.revision>state.revision);
+  assert.equal((await page.evaluate(input=>window.sbrIkiAgentApply(input),request)).ok,false);
+  assert.deepEqual(decode(await readExport()),expected);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(decode(await readExport()),before);
  }
  // Create a facial preset without modifying textures, geometry or built-ins.
  const beforeCustom=decode(await readExport());
@@ -503,6 +528,11 @@ try{
  assert.deepEqual(decode(await readExport()),expectedRefined);
  await page.getByRole("button",{name:"Undo",exact:true}).click();
  assert.deepEqual(decode(await readExport()),partialBefore);
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const applied=await page.evaluate(input=>window.sbrIkiAgentApply(input),{session:state.session,revision:state.revision,edit:{type:"keyform.rebuild",target:{kind:"part",id:swayId,axis:0},operation:"insertX",strength:1}});
+ assert.ok(applied.ok,JSON.stringify(applied));assert.deepEqual(decode(await readExport()),expectedRefined);
+ await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(decode(await readExport()),partialBefore);
  await page.locator("summary").filter({hasText:"Partial re-rig"}).click();
  }
  await page.getByLabel("SBR sway layer",{exact:true}).selectOption(swayId);
@@ -540,6 +570,18 @@ try{
  const hidden=decode(await readExport()),hideExpected=structuredClone(tuned),angle=tuned.parameters.find(p=>p.id==="ParamAngleX");
  hideExpected.parts.find(p=>p.id==="extra_head_pin").occlusion={by:["face","hair_front"],parameter:angle.id,stops:[{value:angle.min,amount:0},{value:angle.default,amount:0},{value:angle.max,amount:1}]};
  assert.deepEqual(hidden,hideExpected);
+ // The same agent route must require explicit replacement and preserve Undo.
+ {
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const request={session:state.session,revision:state.revision,edit:{type:"part.mask",id:"extra_head_pin",mode:"none",sources:[],parameter:null,amounts:null,replace:false}};
+  assert.equal((await page.evaluate(input=>window.sbrIkiAgentApply(input),request)).ok,false);
+  assert.deepEqual(decode(await readExport()),hidden);
+  request.edit.replace=true;
+  const applied=await page.evaluate(input=>window.sbrIkiAgentApply(input),request);
+  assert.ok(applied.ok,JSON.stringify(applied));assert.deepEqual(decode(await readExport()),tuned);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(decode(await readExport()),hidden);
+ }
  await page.getByLabel("SBR mask mode",{exact:true}).selectOption("none");
  page.once("dialog",d=>d.accept());
  await page.getByRole("button",{name:"Apply layer mask",exact:true}).click();
