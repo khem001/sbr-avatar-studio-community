@@ -1,0 +1,93 @@
+package com.sbr.avatar;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.file.*;
+import java.util.*;
+import java.util.function.BooleanSupplier;
+
+/** One explicitly resumable private fresh-batch checkpoint. No background jobs or publication. */
+final class LayerBatchCheckpoint {
+ static final Object LOCK=new Object();
+ static final long MAX_TOTAL=24L*1024*1024,RESERVE=128L*1024*1024;
+ private final File root;
+ private final String plan;
+ private final int width,height;
+ private final Set<String> roles;
+ private LayerBatchCheckpoint(File root,String plan,int w,int h,Set<String> roles){this.root=root;this.plan=plan;width=w;height=h;this.roles=roles;}
+ private static File planFile(File root){return new File(root,"plan.json");}
+ static boolean exists(File root){return planFile(root).isFile();}
+ static byte[] bounded(File f,int max)throws IOException{
+  if(!f.isFile()||f.length()<1||f.length()>max)throw new IOException("Checkpoint file missing or oversized");
+  try(InputStream in=new FileInputStream(f);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+   byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(n>max-out.size())throw new IOException("Checkpoint file budget");out.write(buf,0,n);}return out.toByteArray();
+  }
+ }
+ static LayerPromptPlan readPlan(File root,int w,int h)throws Exception{
+  synchronized(LOCK){return LayerPromptPlan.read(new ByteArrayInputStream(bounded(planFile(root),LayerPromptPlan.MAX_BYTES)),w,h);}
+ }
+ private static void write(File root,File dest,byte[] bytes,BooleanSupplier cancel)throws Exception{
+  ImageMaskEngine.check(cancel);
+  File temp=File.createTempFile("stage-",".tmp",root);
+  try{
+   try(FileOutputStream out=new FileOutputStream(temp)){out.write(bytes);out.getFD().sync();}
+   ImageMaskEngine.check(cancel);Files.move(temp.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+  }finally{temp.delete();}
+ }
+ static LayerBatchCheckpoint open(File root,LayerPromptPlan plan,String source,String background,BooleanSupplier cancel)throws Exception{
+  if(plan.parentHash!=null)throw new IOException("Recovery is only for fresh layer batches");
+  plan.bind(source,background,null);
+  String json=plan.boundJson(source,background,null);
+  byte[] bytes=json.getBytes(StandardCharsets.UTF_8);
+  if(bytes.length>LayerPromptPlan.MAX_BYTES)throw new IOException("Plan budget");
+  if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Cannot create recovery directory");
+  if(root.getUsableSpace()<RESERVE+MAX_TOTAL)throw new IOException("Recovery storage budget");
+  File[] stages=root.listFiles((d,n)->n.startsWith("stage-")&&n.endsWith(".tmp"));
+  if(stages!=null)for(File f:stages)Files.deleteIfExists(f.toPath());
+  if(exists(root)){
+   if(!Arrays.equals(bytes,bounded(planFile(root),LayerPromptPlan.MAX_BYTES)))throw new IOException("Another saved layer job exists; resume or explicitly discard it");
+  }else{
+   File[] existing=root.listFiles();if(existing==null||existing.length!=0)throw new IOException("Unrecognized recovery files; discard checkpoint first");
+   write(root,planFile(root),bytes,cancel);
+  }
+  Set<String> roles=new HashSet<>();for(LayerPromptPlan.Layer l:plan.layers)roles.add(l.role);
+  return new LayerBatchCheckpoint(root,json,plan.width,plan.height,roles);
+ }
+ private File file(String role,String suffix)throws IOException{
+  if(!roles.contains(role)||!role.matches("[A-Za-z0-9_]{1,64}"))throw new IOException("Recovery role");
+  return new File(root,role+suffix);
+ }
+ private String verify(byte[] png)throws Exception{
+  PngLayer.inspect(png);ByteBuffer b=ByteBuffer.wrap(png);
+  if(b.getInt(16)!=width||b.getInt(20)!=height)throw new IOException("Recovery canvas mismatch");
+  return MeshRevision.hash(new ByteArrayInputStream(png));
+ }
+ byte[] load(String role,BooleanSupplier cancel)throws Exception{
+  ImageMaskEngine.check(cancel);File marker=file(role,".sha256");
+  if(!marker.exists())return null; // orphan PNG after interruption is not committed
+  String expected=new String(bounded(marker,64),StandardCharsets.US_ASCII);
+  byte[] png=bounded(file(role,".png"),PngLayer.MAX_BYTES);
+  if(!expected.equals(verify(png)))throw new IOException("Recovery PNG hash mismatch: "+role);
+  ImageMaskEngine.check(cancel);return png;
+ }
+ void save(String role,byte[] png,BooleanSupplier cancel)throws Exception{
+  String hash=verify(png);
+  if(!plan.equals(new String(bounded(planFile(root),LayerPromptPlan.MAX_BYTES),StandardCharsets.UTF_8)))throw new IOException("Recovery plan changed");
+  byte[] old=load(role,cancel);
+  if(old!=null){if(!Arrays.equals(old,png))throw new IOException("Committed recovery PNG is immutable");return;}
+  long total=png.length;
+  for(String other:roles)if(!other.equals(role))total+=file(other,".png").length();
+  if(total>MAX_TOTAL)throw new IOException("Recovery PNG budget");
+  write(root,file(role,".png"),png,cancel);
+  // Commit marker written after the verified PNG; no marker means retry this role.
+  write(root,file(role,".sha256"),hash.getBytes(StandardCharsets.US_ASCII),cancel);
+ }
+ static void discard(File root)throws IOException{
+  synchronized(LOCK){
+   File[] files=root.listFiles();if(files==null){if(root.exists())throw new IOException("Recovery directory unavailable");return;}
+   for(File f:files){if(!f.isFile())throw new IOException("Unexpected recovery directory");}
+   for(File f:files)Files.deleteIfExists(f.toPath());
+   Files.deleteIfExists(root.toPath());
+  }
+ }
+}

@@ -22,6 +22,17 @@ final class LayerPromptPlan{
   if(sourceHash==null)return; // legacy local plans still require explicit user confirmation
   if(!sourceHash.equals(source)||!Objects.equals(backgroundHash,background)||!Objects.equals(parentHash,parent))throw new IOException("Plan source, background or parent identity conflict");
  }
+ // Canonical JSON: fixed field/point ordering; hash strings and roles are already validated.
+ String boundJson(String image,String background,String parent)throws IOException{
+  if(image==null||!image.matches("[a-f0-9]{64}")||background!=null&&!background.matches("[a-f0-9]{64}")||parent!=null&&!parent.matches("[a-f0-9]{64}")||useBackground!=(background!=null))throw new IOException("Plan identity");
+  bind(image,background,parent);
+  StringBuilder b=new StringBuilder("{\"format\":\"sbr-layer-prompts/2\",\"width\":").append(width).append(",\"height\":").append(height).append(",\"useBackground\":").append(useBackground)
+   .append(",\"source_sha256\":").append(JSONObject.quote(image)).append(",\"background_sha256\":").append(background==null?"null":JSONObject.quote(background)).append(",\"parent_bundle_sha256\":").append(parent==null?"null":JSONObject.quote(parent)).append(",\"layers\":[");
+  for(int i=0;i<layers.size();i++){Layer l=layers.get(i);if(i>0)b.append(',');b.append("{\"role\":").append(JSONObject.quote(l.role)).append(",\"points\":[");
+   for(int j=0;j<l.tags.length;j++){if(j>0)b.append(',');b.append('[').append(Float.toString(l.xy[2*j])).append(',').append(Float.toString(l.xy[2*j+1])).append(',').append((int)l.tags[j]).append(']');}b.append("]}");
+  }
+  return b.append("]}").toString();
+ }
  static void keys(JSONObject o,String... names)throws IOException{
   // Android's org.json exposes keys(), not the desktop-only keySet().
   Set<String> actual=new HashSet<>();

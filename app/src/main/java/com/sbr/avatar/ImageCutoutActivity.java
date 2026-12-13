@@ -111,6 +111,7 @@ public final class ImageCutoutActivity extends Activity {
 
   label(output,"ชุดเลเยอร์สำหรับ Creator",18);
   btn(output,"AI แยกหลายเลเยอร์จากแผน JSON",()->{if(source==null){status.setText("นำเข้าภาพก่อน");return;}startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN);});
+  btn(output,"งาน AI ที่บันทึกไว้ / ทำต่อ",this::batchRecovery);
   btn(output,"ตรวจคุณภาพ / แก้เฉพาะ Layer",this::batchReview);
   btn(output,"ข้อมูลสำหรับ GPT / เตรียม Rig",this::batchAgentTools);
   btn(output,"ตรวจชุด AI ใน Creator",this::openBatchCreator);
@@ -375,6 +376,29 @@ public final class ImageCutoutActivity extends Activity {
   new AlertDialog.Builder(this).setTitle("AI Layer · รายงานคุณภาพ").setMessage(snapshot.report+"\nต้องตรวจภาพจริง · คำเตือนไม่ใช่ผลยืนยันความผิดพลาด")
    .setNeutralButton("ส่งออกรายงาน JSON",(d,v)->{if(idle())createFile(EXPORT_LAYER_REVIEW,"application/json","SBR-layer-review.json");})
    .setNegativeButton("ปิด",null).setPositiveButton("นำเข้าแผนแก้ Layer",(d,v)->{if(idle())startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_REPAIR_PLAN);}).show();
+ }
+ private File recoveryRoot(){return new File(getFilesDir(),"layer-batch-recovery-v1");}
+ private void batchRecovery(){
+  new AlertDialog.Builder(this).setTitle("งานแยก Layer ที่บันทึกไว้").setItems(new String[]{"ทำต่อจาก Checkpoint","ลบ Checkpoint เพื่อเริ่มงานใหม่"},(d,i)->{
+   if(!idle())return;
+   if(i==0)resumeLayerBatch();
+   else new AlertDialog.Builder(this).setTitle("ลบงานที่บันทึกไว้?").setMessage("ลบเฉพาะ Checkpoint ของงานแยก Layer ไม่ลบชุดที่เปิดอยู่ โมเดล หรือโปรเจกต์ที่บันทึกแล้ว").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(dd,v)->{
+    if(idle())job(DiagnosticLog.Event.LAYER_DELETE,"กำลังลบ Checkpoint",()->{LayerBatchCheckpoint.discard(recoveryRoot());return "ลบ Checkpoint แล้ว";});
+   }).show();
+  }).setNegativeButton("ปิด",null).show();
+ }
+ private void resumeLayerBatch(){
+  if(source==null){status.setText("เปิดภาพเดิมและ Mask พื้นหลังเดิมก่อนทำต่อ");return;}
+  final Bitmap src=source;final byte[] bg=backgroundMask;
+  job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจงานเดิม",()->{
+   if(!LayerBatchCheckpoint.exists(recoveryRoot()))throw new IOException("ยังไม่มี Checkpoint");
+   int w=src.getWidth(),h=src.getHeight();LayerPromptPlan plan=LayerBatchCheckpoint.readPlan(recoveryRoot(),w,h);
+   String image=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,w,0,y,w,1),()->closed||cancelled);
+   String maskHash=LayerSourceIdentity.mask(w,h,plan.useBackground?bg:null,()->closed||cancelled);
+   plan.bind(image,maskHash,null);
+   runOnUiThread(()->{if(closed||cancelled||source!=src)return;new AlertDialog.Builder(this).setTitle("ทำต่อจาก Checkpoint?").setMessage("ยืนยันภาพและแผนเดิมที่ตรง SHA-256 แล้ว · ใช้ PNG ที่บันทึกสำเร็จ และรันเฉพาะส่วนที่ยังไม่เสร็จ · ต้องตรวจภาพอีกครั้ง").setNegativeButton("ยกเลิก",null).setPositiveButton("ทำต่อ",(d,v)->{if(idle()&&source==src)runLayerBatch(src,plan,null);}).show();});
+   return "ตรวจงานเดิมแล้ว · ยืนยันเพื่อทำต่อ";
+  });
  }
  private void importLayerPlan(Uri uri,boolean repair){
   if(source==null)return;

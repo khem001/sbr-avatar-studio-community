@@ -24,6 +24,9 @@ public final class LayerPromptPlanTest{
   try{bound.bind(h,null,pHash);throw new AssertionError("wrong parent");}catch(IOException expected){}
   reject(v2.replace("\"useBackground\":false","\"useBackground\":true"));
   reject(v2.replace(h,"bad"));
+  String canonical=bound.boundJson(h,null,null);LayerPromptPlan roundtrip=parse(canonical);
+  if(!canonical.equals(roundtrip.boundJson(h,null,null)))throw new AssertionError("Plan identity not stable");
+  roundtrip.bind(h,null,null);
   System.out.println("Layer prompt roles, bounds, required parts, and schema passed");
  }
 }

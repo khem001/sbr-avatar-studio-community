@@ -21,6 +21,9 @@ final class SamLayerBatch{
  }
  private static boolean samePrompt(LayerPromptPlan.Layer a,LayerPromptPlan.Layer b){return Arrays.equals(a.xy,b.xy)&&Arrays.equals(a.tags,b.tags);}
  static Snapshot run(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,source,background,plan,cache,work,prior,cancel,progress);}
+ }
+ private static Snapshot runLocked(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   int w=source.getWidth(),h=source.getHeight(),n=ImageMaskEngine.count(w,h);
   if(w!=plan.width||h!=plan.height||plan.useBackground&&(background==null||background.length!=n))throw new IOException("Source or background mask changed");
   byte[] usedBackground=plan.useBackground?background:null;
@@ -35,6 +38,7 @@ final class SamLayerBatch{
    if(!prior.bundleHash.equals(MeshRevision.hashIkiSource(new FileInputStream(prior.bundle))))throw new IOException("Previous bundle changed");
   }
   if(work.getUsableSpace()<CreatorProjectStore.RESERVE+80L*1024*1024)throw new IOException("Batch storage budget");
+  LayerBatchCheckpoint checkpoint=prior==null?LayerBatchCheckpoint.open(new File(context.getFilesDir(),"layer-batch-recovery-v1"),plan,imageHash,backgroundHash,cancel):null;
   String prefix="ai-"+UUID.randomUUID()+"-";
   File dest=new File(work,prefix+"layers.sbrlayers");
   Map<String,File> files=new LinkedHashMap<>();Map<String,String> hashes=new LinkedHashMap<>();
@@ -43,7 +47,7 @@ final class SamLayerBatch{
    Map<String,String> manifest=new LinkedHashMap<>();Map<String,File> pngs=new HashMap<>();
    List<LayerAlphaReview.Stats> stats=new ArrayList<>();
    JSONArray rows=new JSONArray(),pairs=new JSONArray();StringBuilder report=new StringBuilder();
-   long ticket=cache.ticket(),total=0;int reused=0,generated=0,warned=0;
+   long ticket=cache.ticket(),total=0;int reused=0,generated=0,warned=0,recovered=0;
    BitSet foreground=new BitSet(n);
    boolean foregroundKnown=usedBackground!=null;int[] srcRow=new int[w];
    for(int y=0;y<h;y++){
@@ -54,8 +58,12 @@ final class SamLayerBatch{
     ImageMaskEngine.check(cancel);
     LayerPromptPlan.Layer layer=plan.layers.get(i);String step=(i+1)+"/"+plan.layers.size()+" · "+layer.role;
     File f=new File(work,prefix+layer.role+".png");files.put(layer.role,f);
-    boolean reuse=prior!=null&&samePrompt(layer,old.get(layer.role));
-    if(reuse){
+    byte[] restored=checkpoint==null?null:checkpoint.load(layer.role,cancel);
+    boolean fromCheckpoint=restored!=null;
+    boolean reuse=fromCheckpoint||prior!=null&&samePrompt(layer,old.get(layer.role));
+    if(fromCheckpoint){
+     progress.update(step+" · recovered");try(FileOutputStream out=new FileOutputStream(f)){out.write(restored);out.getFD().sync();}recovered++;reused++;
+    }else if(reuse){
      progress.update(step+" · reuse");
      File prev=prior.files.get(layer.role);if(prev==null||!prev.isFile()||prev.length()>PngLayer.MAX_BYTES)throw new IOException("Previous layer unavailable");
      byte[] bytes=Files.readAllBytes(prev.toPath());PngLayer.inspect(bytes);
@@ -83,9 +91,10 @@ final class SamLayerBatch{
      int[] row=new int[w];for(int y=0;y<h;y++){ImageMaskEngine.check(cancel);decoded.getPixels(row,0,w,0,y,w,1);s.row(y,row);}
     }finally{decoded.recycle();}
     if(s.count()==0||s.nonzero==n&&s.soft==0)throw new IOException("Empty or opaque layer: "+layer.role);
+    if(checkpoint!=null&&!fromCheckpoint)checkpoint.save(layer.role,png,cancel);
     int missed=s.missed(layer.xy,layer.tags,true),negative=s.missed(layer.xy,layer.tags,false);
     List<String> warnings=LayerAlphaReview.warnings(s,missed,negative);if(!warnings.isEmpty())warned++;
-    rows.put(new JSONObject().put("role",layer.role).put("sha256",sha).put("reused",reuse).put("visible_pixels",s.count()).put("soft_alpha_pixels",s.soft).put("bounds",new JSONArray(Arrays.asList(s.left,s.top,s.right,s.bottom))).put("positive_missing",missed).put("negative_retained",negative).put("warnings",new JSONArray(warnings)));
+    rows.put(new JSONObject().put("role",layer.role).put("sha256",sha).put("reused",reuse).put("recovered",fromCheckpoint).put("visible_pixels",s.count()).put("soft_alpha_pixels",s.soft).put("bounds",new JSONArray(Arrays.asList(s.left,s.top,s.right,s.bottom))).put("positive_missing",missed).put("negative_retained",negative).put("warnings",new JSONArray(warnings)));
     report.append(layer.role).append(": ").append(s.count()).append(" px").append(reuse?" · reused":"").append(warnings.isEmpty()?"":" · "+String.join(", ",warnings)).append('\n');
     stats.add(s);
    }
@@ -105,8 +114,8 @@ final class SamLayerBatch{
    IkiLayerBundle.write(dest,manifest,sha->{File f=pngs.get(sha);if(f==null)throw new IOException("Missing layer");return Files.readAllBytes(f.toPath());},()->!cancel.getAsBoolean());
    String hash=MeshRevision.hashIkiSource(new FileInputStream(dest));
    ImageMaskEngine.check(cancel);
-   String json=new JSONObject().put("format","sbr-layer-review/1").put("bundle_sha256",hash).put("source_sha256",imageHash).put("background_sha256",backgroundHash==null?JSONObject.NULL:backgroundHash).put("parent_bundle_sha256",prior==null?JSONObject.NULL:prior.bundleHash).put("width",w).put("height",h).put("generated",generated).put("reused",reused).put("warned_layers",warned).put("layers",rows).put("paired_overlap",pairs).put("foreground_pixels",foregroundKnown?foreground.cardinality():JSONObject.NULL).put("uncovered_foreground",foregroundKnown?uncovered:JSONObject.NULL).put("visual_review","required").toString();
-   Snapshot snapshot=new Snapshot(dest,plan,source,usedBackground,files,hashes,"Generated: "+generated+" · Reused: "+reused+" · Warned layers: "+warned+"\n"+report,json,hash);
+   String json=new JSONObject().put("format","sbr-layer-review/1").put("bundle_sha256",hash).put("source_sha256",imageHash).put("background_sha256",backgroundHash==null?JSONObject.NULL:backgroundHash).put("parent_bundle_sha256",prior==null?JSONObject.NULL:prior.bundleHash).put("width",w).put("height",h).put("generated",generated).put("reused",reused).put("recovered",recovered).put("warned_layers",warned).put("layers",rows).put("paired_overlap",pairs).put("foreground_pixels",foregroundKnown?foreground.cardinality():JSONObject.NULL).put("uncovered_foreground",foregroundKnown?uncovered:JSONObject.NULL).put("visual_review","required").toString();
+   Snapshot snapshot=new Snapshot(dest,plan,source,usedBackground,files,hashes,"Generated: "+generated+" · Reused: "+reused+" · Recovered: "+recovered+" · Warned layers: "+warned+"\n"+report,json,hash);
    success=true;return snapshot;
   }finally{cache.clear();if(!success){dest.delete();for(File f:files.values())f.delete();}}
  }
