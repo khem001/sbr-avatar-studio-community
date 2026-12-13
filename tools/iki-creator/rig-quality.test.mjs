@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots,landingParameterIds,limbSeamWarp,limbMotionPoses,bodyBalancePlan,maskEditState} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots,landingParameterIds,limbSeamWarp,limbMotionPoses,bodyBalancePlan,maskEditState,sharedMaskGroup,moveLayerBlock} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -159,4 +159,14 @@ test("mask authoring supports union and keyed occlusion without nested reference
  assert.throws(()=>maskEditState(model,"a","occlusion",["c"],"spring",[0,0,1]),/non-physics/);
  assert.throws(()=>maskEditState(model,"a","occlusion",["c"],"x",[0,0,2]),/0–1/);
  assert.throws(()=>maskEditState(model,"a","clip",["b","b"]),/unique/);
+});
+
+test("shared mask block keeps painter order and does not mutate other geometry",()=>{
+ const model={parts:[{id:"a",order:2,clip:{masks:["m","n"]}},{id:"b",order:0},{id:"c",order:1,clip:{masks:["n","m"]}},{id:"d",order:3}]};
+ const old=structuredClone(model);
+ assert.deepEqual(sharedMaskGroup(model,"a"),["a","c"]);
+ assert.deepEqual(moveLayerBlock(model.parts,["a","c"],"front").map(p=>p.id),["b","d","c","a"]);
+ assert.deepEqual(moveLayerBlock(model.parts,["a","c"],"back").map(p=>p.id),["c","a","b","d"]);
+ assert.deepEqual(model,old);
+ assert.throws(()=>moveLayerBlock(model.parts,["bad"],"front"),/Invalid/);
 });

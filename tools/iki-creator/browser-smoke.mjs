@@ -325,6 +325,33 @@ try{
  page.once("dialog",d=>d.accept());
  await page.getByRole("button",{name:"Apply layer mask",exact:true}).click();
  assert.deepEqual(decode(await readExport()),tuned);
+ await page.getByLabel("SBR layer blend",{exact:true}).selectOption("screen");
+ const screenEdited=decode(await readExport()),screenExpected=structuredClone(tuned);
+ screenExpected.parts.find(p=>p.id==="extra_head_pin").blendMode="screen";
+ assert.deepEqual(screenEdited,screenExpected);
+ await page.getByLabel("SBR layer blend",{exact:true}).selectOption("normal");
+ assert.deepEqual(decode(await readExport()),tuned);
+ // Group two consumers, then move them as a block without changing artwork.
+ for(const target of ["extra_head_pin","extra_head_ribbon"]){
+  await page.getByLabel("SBR mask target",{exact:true}).selectOption(target);
+  await page.getByLabel("SBR mask mode",{exact:true}).selectOption("clip");
+  // Selecting the same target after clearing retains draft sources; add only absent entries.
+  const source=page.getByLabel("SBR mask source",{exact:true});
+  if(await source.locator('option[value="face"]').count()){
+   await source.selectOption("face");await page.getByRole("button",{name:"Add mask source",exact:true}).click();
+  }
+  if(await page.getByRole("button",{name:"Remove mask source hair_front",exact:true}).count())await page.getByRole("button",{name:"Remove mask source hair_front",exact:true}).click();
+  await page.getByRole("button",{name:"Apply layer mask",exact:true}).click();
+ }
+ await page.getByLabel("SBR move mask group",{exact:true}).check();
+ const grouped=decode(await readExport());
+ await page.getByRole("button",{name:"Move to back",exact:true}).click();
+ const movedGroup=decode(await readExport()),ordered=[...grouped.parts].sort((a,b)=>a.order-b.order);
+ const groupIds=new Set(["extra_head_pin","extra_head_ribbon"]);
+ const sequence=[...ordered.filter(p=>groupIds.has(p.id)),...ordered.filter(p=>!groupIds.has(p.id))];
+ const orderMap=new Map(sequence.map((p,i)=>[p.id,i]));
+ const groupExpected=structuredClone(grouped);for(const p of groupExpected.parts)p.order=orderMap.get(p.id);
+ assert.deepEqual(movedGroup,groupExpected);
  // Restore the original source for all existing mesh/atlas regressions.
  const tunedState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
@@ -731,6 +758,21 @@ try{
    assert.deepEqual(reclaimed.model.parts.filter(p=>p.id!==part.id),fixture.model.parts.filter(p=>p.id!==part.id));
   }
  }
+ // Actual WebGL blend state proof, without replacing or mocking draw calls.
+ const screenRuntime=structuredClone(savedModel);
+ screenRuntime.parts.find(p=>p.id==="extra_head_pin").blendMode="screen";
+ saved=Buffer.from(JSON.stringify(screenRuntime));
+ await page.addInitScript(()=>{
+  const proto=WebGL2RenderingContext.prototype,sep=proto.blendFuncSeparate,normal=proto.blendFunc;
+  let screens=0,restores=0,active=false;
+  proto.blendFuncSeparate=function(...args){if(args[0]===this.ONE&&args[1]===this.ONE_MINUS_SRC_COLOR&&args[2]===this.ONE&&args[3]===this.ONE_MINUS_SRC_ALPHA){screens++;active=true;}return sep.apply(this,args);};
+  proto.blendFunc=function(...args){if(active&&args[0]===this.ONE&&args[1]===this.ONE_MINUS_SRC_ALPHA){restores++;active=false;}return normal.apply(this,args);};
+  window.sbrBlendProof=()=>({screens,restores,active});
+ });
+ await page.goto(origin+"/runtime.html?view=1&physics=0");
+ await page.waitForFunction(()=>window.sbrState==="loaded"&&window.sbrBlendProof().screens>0,{},{timeout:30000});
+ const blendProof=await page.evaluate(()=>window.sbrBlendProof());
+ assert.ok(blendProof.screens>0&&blendProof.screens===blendProof.restores&&!blendProof.active);
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");

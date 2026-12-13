@@ -850,6 +850,10 @@ export class IkiPlayer {
       m = multiply(m, scale(part.width * t.scaleX, part.height * t.scaleY));
     }
 
+    // Premultiplied screen: Cs + Cd - Cs*Cd, with source-over alpha.
+    // Stencil writes disable color, so this state cannot alter coverage.
+    const screen=part.blendMode==="screen";
+    if(screen)gl.blendFuncSeparate(gl.ONE,gl.ONE_MINUS_SRC_COLOR,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     const [r, g, b, a] = part.color;
     gl.uniformMatrix3fv(this.uMatrix, false, toMat3(m));
     gl.uniform4f(this.uColor, r, g, b, a * t.opacity * fade);
@@ -950,6 +954,7 @@ export class IkiPlayer {
 
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
+    if(screen)gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
   }
 
   /** Resolve a part's effective transform from its base plus active bindings. */

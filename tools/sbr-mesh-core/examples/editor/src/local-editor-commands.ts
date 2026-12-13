@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
@@ -302,6 +302,36 @@ export class SetPartMask implements EditCommand{
  invert(doc:EditorDocument){
   if(!this.previous)throw Error("Mask undo history missing");
   writeMask(doc.findPart(this.target),this.previous);
+ }
+}
+export class SetPartBlend implements EditCommand{
+ readonly label="Layer blend mode";private previous?:IkiPart["blendMode"];private captured=false;
+ constructor(private id:string,private mode:"normal"|"screen"){}
+ apply(doc:EditorDocument){
+  const p=doc.findPart(this.id);
+  if(!this.captured){this.previous=p.blendMode;this.captured=true;}
+  if(this.mode==="normal")delete p.blendMode;else p.blendMode=this.mode;
+ }
+ invert(doc:EditorDocument){
+  if(!this.captured)throw Error("Blend undo history missing");
+  const p=doc.findPart(this.id);if(this.previous===undefined)delete p.blendMode;else p.blendMode=this.previous;
+ }
+}
+export class MoveMaskGroup implements EditCommand{
+ readonly label="Move layer block";private previous?:{id:string;order:number}[];private next?:{id:string;order:number}[];
+ constructor(private id:string,private direction:"front"|"back",private grouped:boolean){}
+ apply(doc:EditorDocument){
+  const m=doc.getModel();
+  if(!this.next){
+   const ids=this.grouped?sharedMaskGroup(m,this.id):[this.id];
+   this.previous=m.parts.map(p=>({id:p.id,order:p.order}));
+   this.next=moveLayerBlock(m.parts,ids,this.direction);
+  }
+  for(const row of this.next)doc.findPart(row.id).order=row.order;
+ }
+ invert(doc:EditorDocument){
+  if(!this.previous)throw Error("Order history missing");
+  for(const row of this.previous)doc.findPart(row.id).order=row.order;
  }
 }
 export class Reviewed implements EditCommand{

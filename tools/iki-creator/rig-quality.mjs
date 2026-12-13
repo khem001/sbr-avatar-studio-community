@@ -323,3 +323,22 @@ export function maskEditState(model,targetId,mode,sources,parameterId,amounts){
  stops.push({value:p.max,amount:amounts[2]});
  return {occlusion:{by:[...sources],parameter:p.id,stops}};
 }
+
+// A flat shared mask group is not an offscreen composite.
+export function sharedMaskGroup(model,targetId){
+ const target=model.parts.find(p=>p.id===targetId);
+ if(!target)throw Error("Layer not found");
+ const mode=target.clip?"clip":target.occlusion?"occlusion":null;
+ if(!mode)return [targetId];
+ const key=p=>JSON.stringify([...(mode==="clip"?p.clip?.masks??[]:p.occlusion?.by??[])].sort());
+ return model.parts.filter(p=>key(p)===key(target)).map(p=>p.id);
+}
+
+export function moveLayerBlock(parts,ids,direction){
+ if(!ids.length||new Set(ids).size!==ids.length||ids.some(id=>!parts.some(p=>p.id===id))||!["front","back"].includes(direction))throw Error("Invalid layer block");
+ const ordered=[...parts].sort((a,b)=>a.order-b.order);
+ const selected=new Set(ids),block=ordered.filter(p=>selected.has(p.id)),rest=ordered.filter(p=>!selected.has(p.id));
+ const result=direction==="front"?[...rest,...block]:[...block,...rest];
+ if(result.every((p,i)=>p.id===ordered[i].id))return parts.map(p=>({id:p.id,order:p.order}));
+ return result.map((p,i)=>({id:p.id,order:i}));
+}

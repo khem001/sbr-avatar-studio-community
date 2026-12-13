@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
 import { useEditorStore } from "./store";
+import { sharedMaskGroup } from "./rig-quality.mjs";
 
 export function SbrRigTools(){
  const doc=useEditorStore(s=>s.doc);
@@ -35,11 +36,16 @@ export function SbrRigTools(){
  const physicsParams=new Set([...(model.physics??[]).map(r=>r.output.parameter),...chains.flatMap(c=>c.segments.map(s=>s.output.parameter))]);
  const maskParams=model.parameters.filter(p=>p.min<p.max&&!physicsParams.has(p.id));
  const maskParameter=maskParams.find(p=>p.id===maskParam);
+ const groupCount=maskPart?sharedMaskGroup(model,maskPart.id).length:0;
+ const [groupOrder,setGroupOrder]=useState(false);
  const currentMask=maskPart?.clip?"Clip: "+maskPart.clip.masks.join(", "):maskPart?.occlusion?"Occlusion: "+maskPart.occlusion.by.join(", "):"None";
  const validMask=!!maskPart&&(maskMode==="none"||maskSources.length>0&&(maskMode==="clip"||!!maskParameter&&maskAmounts.every(v=>v.trim()&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=1)));
  function selectMaskTarget(id:string){
   const p=model.parts.find(p=>p.id===id);
-  setMaskTarget(id);setMaskMode(p?.occlusion?"occlusion":"clip");setMaskSources(p?.clip?.masks.slice()??p?.occlusion?.by.slice()??[]);setMaskSource("");setMaskParam(p?.occlusion?.parameter??"");setMaskAmounts(["0","0","1"]);
+  setMaskTarget(id);setMaskMode(p?.occlusion?"occlusion":"clip");setMaskSources(p?.clip?.masks.slice()??p?.occlusion?.by.slice()??[]);setMaskSource("");setMaskParam(p?.occlusion?.parameter??"");setGroupOrder(false);
+  const oc=p?.occlusion,par=model.parameters.find(v=>v.id===oc?.parameter);
+  const at=(v:number)=>{const stops=oc!.stops;if(v<=stops[0].value)return stops[0].amount;for(let i=1;i<stops.length;i++)if(v<=stops[i].value){const a=stops[i-1],b=stops[i];return a.amount+(b.amount-a.amount)*(v-a.value)/(b.value-a.value);}return stops[stops.length-1].amount;};
+  setMaskAmounts(oc&&par?[par.min,par.default,par.max].map(v=>String(at(v))):["0","0","1"]);
  }
  const swayParts=model.parts.filter(p=>canRebuildSupplementalSway(model,p));
  const [swayId,setSwayId]=useState(""),[swayRoot,setSwayRoot]=useState("0"),[swayStrength,setSwayStrength]=useState("100");
@@ -72,11 +78,14 @@ export function SbrRigTools(){
    <label>Delta Y<input aria-label="SBR mesh dy" type="number" step="0.001" value={dy} onChange={e=>setDy(e.target.value)}/></label>
    <button type="button" disabled={!dx.trim()&&!dy.trim()} onClick={movePoint}>Move mesh point</button></>}
   </fieldset>
-  <fieldset disabled={busy}><legend>Layer masks & occlusion</legend>
+  <fieldset disabled={busy}><legend>Layer compositing</legend>
    <small>Use existing mesh coverage. Clip keeps pixels inside the union; occlusion hides covered pixels according to a parameter. Nested masks are not supported.</small>
    <label>Target<select aria-label="SBR mask target" value={maskPart?maskTarget:""} onChange={e=>selectMaskTarget(e.target.value)}><option value="">Select layer</option>{model.parts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
    {maskPart&&<>
     <small>Current: {currentMask}</small>
+    <label>Blend<select aria-label="SBR layer blend" value={maskPart.blendMode??"normal"} onChange={e=>apply(new SetPartBlend(maskTarget,e.target.value as "normal"|"screen"))}><option value="normal">Normal</option><option value="screen">Screen (lighten)</option></select></label>
+    {groupCount>1&&<label><input type="checkbox" aria-label="SBR move mask group" checked={groupOrder} onChange={e=>setGroupOrder(e.target.checked)}/> Move shared mask group ({groupCount})</label>}
+    <div><button type="button" onClick={()=>apply(new MoveMaskGroup(maskTarget,"back",groupOrder&&groupCount>1))}>Move to back</button> <button type="button" onClick={()=>apply(new MoveMaskGroup(maskTarget,"front",groupOrder&&groupCount>1))}>Move to front</button></div>
     <label>Mode<select aria-label="SBR mask mode" value={maskMode} onChange={e=>setMaskMode(e.target.value as typeof maskMode)}><option value="clip">Clip inside</option><option value="occlusion">Hide behind</option><option value="none">Remove mask</option></select></label>
     {maskMode!=="none"&&<>
      <label>Source<select aria-label="SBR mask source" value={maskSource} onChange={e=>setMaskSource(e.target.value)}><option value="">Select mesh</option>{availableMasks.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>

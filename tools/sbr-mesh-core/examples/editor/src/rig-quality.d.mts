@@ -18,3 +18,5 @@ export function limbSeamWarp(part:import("@ikijs/format").IkiPart,pivot:{x:numbe
 export function limbMotionPoses(model:IkiModel,groups:string[][],bodyRoll:string):Record<string,number>[];
 export function bodyBalancePlan(width:number,legs:{hip:{x:number;y:number};ankle:{x:number;y:number}}[]):{shift:number;angles:number[]};
 export function maskEditState(model:IkiModel,targetId:string,mode:"none"|"clip"|"occlusion",sources:string[],parameterId?:string,amounts?:number[]):Pick<import("@ikijs/format").IkiPart,"clip"|"occlusion">;
+export function sharedMaskGroup(model:IkiModel,targetId:string):string[];
+export function moveLayerBlock(parts:Pick<import("@ikijs/format").IkiPart,"id"|"order">[],ids:string[],direction:"front"|"back"):{id:string;order:number}[];

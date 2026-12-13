@@ -1003,6 +1003,8 @@ function parsePart(
     );
   }
 
+  const blendMode=value.blendMode;
+  if(blendMode!==undefined&&blendMode!=="normal"&&blendMode!=="screen")throw new IkiFormatError(`${path}.blendMode must be normal or screen`);
   let clip: IkiPart["clip"];
   if (value.clip !== undefined) {
     if (!isObject(value.clip)) {
@@ -1037,6 +1039,7 @@ function parsePart(
     height: num(value.height, `${path}.height`),
     transform: parseTransform(transform, `${path}.transform`),
     order: num(value.order, `${path}.order`),
+    ...(blendMode===undefined?{}:{blendMode}),
     bindings: bindings?.map((b, i) =>
       parseBinding(b, `${path}.bindings[${i}]`, validParameters),
     ),
