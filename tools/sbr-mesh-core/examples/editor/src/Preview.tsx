@@ -1,4 +1,4 @@
-import { IkiMotion, IkiPlayer, landParts } from "@ikijs/engine";
+import { IkiMotion, IkiPlayer, landParts, mixExpressionFrame, type ExpressionWeight } from "@ikijs/engine";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 
 import { GridOverlay } from "./GridOverlay";
@@ -34,6 +34,12 @@ export function Preview({ playerRef }: PreviewProps) {
   // directly and must leave authoring `params` untouched.
   // Motion is opt-in; the retired sample loader is no longer needed.
   const [idleOn, setIdleOn] = useState(false);
+  const [expressionMix,setExpressionMix]=useState<ExpressionWeight[]>([]);
+  const [expressionChoice,setExpressionChoice]=useState("");
+  const expressions=doc.getModel().expressions??[];
+  const capture=useEditorStore(s=>s.capture);
+  const importing=useEditorStore(s=>s.importing);
+  const authorParams=useEditorStore(s=>s.params);
   const [meshMode,setMeshMode]=useState<"off"|"move"|"refine"|"coarsen">("off");
   const selectedPartId=useEditorStore(s=>s.selectedPartId);
 
@@ -75,6 +81,25 @@ export function Preview({ playerRef }: PreviewProps) {
   useEffect(() => {
     if (idleBlocked) setIdleOn(false);
   }, [idleBlocked, revision]);
+
+  // Preview only. Never write expression values to authoring params or
+  // serialized rig. Restore the latest author pose on cleanup.
+  useEffect(()=>{setExpressionMix([]);setExpressionChoice("");},[doc,revision]);
+  useEffect(()=>{if(idleBlocked||idleOn||capture||importing)setExpressionMix([]);},[idleBlocked,idleOn,capture,importing]);
+  useEffect(()=>{
+    const player=playerRef.current;
+    if(!player||!loadGeneration||idleBlocked||idleOn||capture||importing||!expressionMix.length)return;
+    const model=doc.getModel();
+    if(expressionMix.some(w=>!model.expressions?.some(e=>e.id===w.id)))return;
+    const physics=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
+    const descriptors=player.getParameters(),defaults=new Map(descriptors.map(p=>[p.id,p.default]));
+    const mixed=mixExpressionFrame(model.expressions,descriptors,expressionMix,id=>authorParams[id]??defaults.get(id)??0,term=>!physics.has(term.parameter));
+    for(const [id,value] of mixed)player.setParameter(id,value);
+    return ()=>{
+      const state=useEditorStore.getState();
+      for(const id of mixed.keys())player.setParameter(id,state.params[id]??defaults.get(id)??0);
+    };
+  },[doc,revision,loadGeneration,expressionMix,authorParams,idleBlocked,idleOn,capture,importing,playerRef]);
 
   // Idle loop, owned entirely by the preview. Never writes the store: the loop
   // calls `player.setParameter` directly, and cleanup restores the authored
@@ -171,12 +196,24 @@ export function Preview({ playerRef }: PreviewProps) {
           <input
             type="checkbox"
             checked={idleOn}
-            disabled={idleBlocked}
+            disabled={idleBlocked||expressionMix.length>0}
             onChange={(e) => setIdleOn(e.currentTarget.checked)}
           />
           <span style={{ fontSize: 12, color: "#9a9aa5" }}>Idle</span>
         </label>
       </div>
+
+      {expressions.length>0&&<details style={{padding:"4px 12px",fontSize:12}}>
+        <summary>Expression mix preview</summary>
+        <fieldset disabled={!loadGeneration||idleBlocked||idleOn||!!capture||importing} style={{border:0,margin:0,padding:"4px 0"}}>
+          <small>Preview only · up to four expressions, applied in list order. Editing a parameter or rig clears the mix.</small>
+          <div><select aria-label="SBR expression choice" value={expressionChoice} onChange={e=>setExpressionChoice(e.target.value)}>
+            <option value="">Select expression</option>{expressions.filter(e=>!expressionMix.some(w=>w.id===e.id)).map(e=><option key={e.id} value={e.id}>{e.id}</option>)}
+          </select> <button type="button" disabled={!expressionChoice||expressionMix.length>=4} onClick={()=>{if(expressions.some(e=>e.id===expressionChoice)&&!expressionMix.some(w=>w.id===expressionChoice)){setExpressionMix([...expressionMix,{id:expressionChoice,weight:1}]);setExpressionChoice("");}}}>Add expression</button></div>
+          {expressionMix.map(w=><div key={w.id}><label>{w.id} <input aria-label={"SBR expression weight "+w.id} type="number" min={0} max={1} step=".05" value={w.weight} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v)&&v>=0&&v<=1)setExpressionMix(expressionMix.map(x=>x.id===w.id?{...x,weight:v}:x));}}/></label> <button type="button" aria-label={"Remove expression "+w.id} onClick={()=>setExpressionMix(expressionMix.filter(x=>x.id!==w.id))}>Remove</button></div>)}
+          {expressionMix.length>0&&<button type="button" onClick={()=>setExpressionMix([])}>Clear expression mix</button>}
+        </fieldset>
+      </details>}
 
       {/* The canvas is taken out of the flow: its pixel size, which the player
           sets, would otherwise hold this row open and push the sliders off
@@ -203,7 +240,7 @@ export function Preview({ playerRef }: PreviewProps) {
       </div>
       {/* Idle rewrites the pose every frame, so a slider moved under it would
           seem dead: moving one hands the pose back to the author. */}
-      <ParamSliders playerRef={playerRef} onEdit={() => setIdleOn(false)} />
+      <ParamSliders playerRef={playerRef} onEdit={() => {setIdleOn(false);setExpressionMix([]);}} />
     </main>
   );
 }

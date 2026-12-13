@@ -276,3 +276,35 @@ export class ExpressionPlayer {
     return line;
   }
 }
+
+/** Explicit ordered weighted mix, evaluated over a fresh base each time.
+ * Reuses the same blend lines as ExpressionPlayer; no frame-to-frame stacking.
+ * Later expressions apply to the earlier result. Clamp each weighted term.
+ * The existing single-expression fade player remains unchanged.
+ */
+export type ExpressionWeight={id:string;weight:number};
+export function mixExpressionFrame(
+ expressions:readonly IkiExpression[]|undefined,
+ parameters:readonly IkiParameter[],
+ weights:readonly ExpressionWeight[],
+ base:(id:string)=>number,
+ allow:(term:IkiExpressionParameter)=>boolean=()=>true,
+):Map<string,number>{
+ if(weights.length>4||new Set(weights.map(w=>w.id)).size!==weights.length)throw Error("Choose up to four unique expressions");
+ const byId=new Map((expressions??[]).map(e=>[e.id,e])),params=new Map(parameters.map(p=>[p.id,p]));
+ const output=new Map<string,number>();
+ for(const w of weights){
+  const e=byId.get(w.id);
+  if(!e||!Number.isFinite(w.weight)||w.weight<0||w.weight>1)throw Error("Invalid expression mix");
+  if(w.weight===0)continue;
+  for(const term of e.parameters){
+   const p=params.get(term.parameter);
+   if(!p||!allow(term))continue;
+   const raw=output.get(p.id)??base(p.id);
+   const current=clamp(Number.isFinite(raw)?raw:p.default,p.min,p.max);
+   const target=clamp(at(lineOf(term),current),p.min,p.max);
+   output.set(p.id,mix(current,target,w.weight));
+  }
+ }
+ return output;
+}

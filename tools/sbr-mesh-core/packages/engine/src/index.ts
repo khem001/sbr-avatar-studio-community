@@ -30,3 +30,5 @@ export {
 } from "./physics-check";
 export { landParts } from "./land";
 export { occlusionAmount } from "./occlusion";
+
+export { mixExpressionFrame, type ExpressionWeight } from "./expression-player";

@@ -1,4 +1,4 @@
-import {IkiPlayer,PhysicsMotion,HairChainMotion,IdleMotion} from "@ikijs/engine";
+import {IkiPlayer,PhysicsMotion,HairChainMotion,IdleMotion,mixExpressionFrame,type ExpressionWeight} from "@ikijs/engine";
 import {loadIkiModel,parseIkiModelWithLocalTextures,StandardParameter as P,type IkiModel} from "@ikijs/format";
 import {PoseMotion} from "./avatar-motion.mjs";
 import {frameView,overlayBounds} from "./avatar-framing.mjs";
@@ -13,6 +13,20 @@ const renderClock=new RenderClock(frameCap(q.get("fps")??60));
 w.sbrRenderCap=renderClock.cap;let draw:(()=>void)|undefined;
 const pose=new PoseMotion();
 let idle:IdleMotion|undefined;
+let expressionMix:ExpressionWeight[]=[],expressionApplied=new Set<string>();
+const expressionAllowed=new Set<string>([P.MouthForm,P.EyeOpenLeft,P.EyeOpenRight,P.EyeSmileLeft,P.EyeSmileRight,P.BrowLeftY,P.BrowRightY,P.BrowLeftAngle,P.BrowRightAngle,P.Cheek]);
+let expressionPhysics=new Set<string>(),expressionDefaults=new Map<string,number>();
+// Local host candidate; no network endpoint or automatic expression driver.
+w.sbrSetExpressionMix=(input:unknown)=>{
+ if(dead||!player||!model||!Array.isArray(input)||input.length>4)return false;
+ const seen=new Set<string>(),next:ExpressionWeight[]=[];
+ for(const x of input){
+  if(!x||typeof x!=="object"||Object.keys(x).sort().join(",")!=="id,weight"||typeof x.id!=="string"||seen.has(x.id)||!model.expressions?.some(e=>e.id===x.id)||typeof x.weight!=="number"||!Number.isFinite(x.weight)||x.weight<0||x.weight>1)return false;
+  seen.add(x.id);next.push({id:x.id,weight:x.weight});
+ }
+ expressionMix=next;return true;
+};
+w.sbrIkiExpressionState=()=>({weights:expressionMix.map(w=>({...w})),applied:Object.fromEntries([...expressionApplied].map(id=>[id,player?.getParameter(id)]))});
 let framing:ReturnType<typeof measurePosedFraming>|undefined,currentView:ReturnType<typeof frameView>|undefined;
 let requestedView={z:Number(q.get("zoom")??100),x:Number(q.get("x")??0),y:Number(q.get("y")??0),frame:q.get("frame")??"full"};
 function view(z:number,x:number,y:number,frame:string){
@@ -33,7 +47,15 @@ function tick(now:number){
  if(!pose.held){
   for(let i=0;i<ids.length;i++)player.setParameter(ids[i],i===1||i===8?-v[i]:i===3||i===4?1-v[i]:v[i]);
   // Virtual active clock: no catch-up spring jump after hide/hold.
-  idle?.update(pose.time);physics?.update(pose.time);chains?.update(pose.time);
+  idle?.update(pose.time);
+  if(model&&(expressionMix.length||expressionApplied.size)){
+   const base=(id:string)=>{const i=ids.indexOf(id as typeof ids[number]);return i<0?expressionDefaults.get(id)??0:i===1||i===8?-v[i]:i===3||i===4?1-v[i]:v[i];};
+   const mixed=mixExpressionFrame(model.expressions,model.parameters,expressionMix,base,term=>expressionAllowed.has(term.parameter)&&!expressionPhysics.has(term.parameter)&&((term.parameter!==P.EyeOpenLeft&&term.parameter!==P.EyeOpenRight)||term.blend==="multiply"));
+   for(const id of expressionApplied)if(!mixed.has(id))player.setParameter(id,base(id));
+   for(const [id,value] of mixed)player.setParameter(id,value);
+   expressionApplied=new Set(mixed.keys());
+  }
+  physics?.update(pose.time);chains?.update(pose.time);
  }
  if(draw&&renderClock.due(now,w.sbrRenderCap)){
   try{draw();w.sbrFrames++;if(w.sbrState==="loading")w.sbrState="loaded";}catch(e){console.error("Iki draw",e);shutdown();w.sbrState="error";return;}
@@ -62,6 +84,7 @@ async function readRuntimeModel(response:Response):Promise<{model:IkiModel;resol
 (async()=>{try{
  const response=await fetch("./local-model",{cache:"no-store"});if(!response.ok)throw Error("Local model unavailable");
  const loaded=await readRuntimeModel(response);model=loaded.model;framing=measurePosedFraming(model);
+ expressionDefaults=new Map(model.parameters.map(p=>[p.id,p.default]));expressionPhysics=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
  if(dead)return;player=new IkiPlayer(canvas);const result=await player.load(model,loaded.resolve);if(dead)return;if(result.superseded||result.failedTextures.length)throw Error("Texture failure");
  if(q.get("physics")!=="0"){
   // Only breath and subtle ambient drift: never override tracked head, eyes or mouth.
