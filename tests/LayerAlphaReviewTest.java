@@ -1,0 +1,17 @@
+package com.sbr.avatar;
+import java.util.*;
+public final class LayerAlphaReviewTest{
+ static void ok(boolean b){if(!b)throw new AssertionError();}
+ public static void main(String[] args)throws Exception{
+  LayerAlphaReview.Stats a=new LayerAlphaReview.Stats("eye_L",4,3),b=new LayerAlphaReview.Stats("eye_R",4,3);
+  a.row(0,new int[]{0,0x20000000,0x21000000,0xff000000});a.row(1,new int[]{0,0,0,0});a.row(2,new int[4]);
+  b.row(0,new int[]{0,0,0xff000000,0});b.row(1,new int[]{0,0xff000000,0,0});b.row(2,new int[4]);
+  ok(a.count()==2&&a.nonzero==3&&a.soft==2&&a.left==2&&a.right==4&&a.top==0&&a.bottom==1&&a.edge());
+  ok(a.missed(new float[]{2,0,0,0,3,0},new float[]{1,1,0},true)==1);
+  ok(a.missed(new float[]{2,0,0,0,3,0},new float[]{1,1,0},false)==1);
+  ok(LayerAlphaReview.overlap(a,b)==1&&LayerAlphaReview.paired("eye_L","eye_R")&&!LayerAlphaReview.paired("eye_L","iris_L"));
+  BitSet fg=new BitSet();fg.set(0,12);ok(LayerAlphaReview.uncovered(fg,Arrays.asList(a,b))==9&&fg.cardinality()==12);
+  ok(LayerAlphaReview.warnings(a,1,1).containsAll(Arrays.asList("very_small","touches_canvas_edge","positive_prompt_missing","negative_prompt_retained")));
+  System.out.println("Layer alpha, prompt consistency, overlap and coverage tests passed");
+ }
+}

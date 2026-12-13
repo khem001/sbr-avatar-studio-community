@@ -16,11 +16,12 @@ import java.util.zip.*;
 
 /** Foreground manual selection. Source bitmap is immutable; exports are separate aligned layers. */
 public final class ImageCutoutActivity extends Activity {
- private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101;
+ private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103;
  private static final long INPUT_MAX=24L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private volatile boolean closed,cancelled;private boolean busy;
  private File work,readyZip,batchReady;
+ private SamLayerBatch.Snapshot batchSnapshot;
  private Bitmap source,result,originalSource;private byte[] mask,backgroundMask;
  private boolean inpaintResult;
  private final ArrayList<Float> points=new ArrayList<>(),legacyPromptPoints=new ArrayList<>(),legacyPromptLabels=new ArrayList<>();
@@ -109,6 +110,7 @@ public final class ImageCutoutActivity extends Activity {
 
   label(output,"ชุดเลเยอร์สำหรับ Creator",18);
   btn(output,"AI แยกหลายเลเยอร์จากแผน JSON",()->{if(source==null){status.setText("นำเข้าภาพก่อน");return;}startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN);});
+  btn(output,"ตรวจคุณภาพ / แก้เฉพาะ Layer",this::batchReview);
   btn(output,"ตรวจชุด AI ใน Creator",this::openBatchCreator);
   btn(output,"ส่งออกชุด AI (.sbrlayers)",()->{if(batchReady==null||!batchReady.isFile()){status.setText("ยังไม่มีชุด AI ที่สร้างสำเร็จ");return;}createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers");});
   label(output,"ชุด AI แยกจากเลเยอร์ที่ทำมือ · ต้องตรวจภาพก่อนบันทึกโมเดล",12);
@@ -185,7 +187,7 @@ public final class ImageCutoutActivity extends Activity {
     runOnUiThread(()->{
      if(closed||cancelled){s.recycle();removeWork(next);return;}
      Bitmap old=source,backup=originalSource;invalidateResult();source=s.source;originalSource=s.original;backgroundMask=s.background;
-     work=next;readyZip=null;batchReady=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
+     work=next;readyZip=null;batchReady=null;batchSnapshot=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
      copyPoints(points,s.polygon);copyPoints(legacyPromptPoints,s.sam);copyPoints(legacyPromptLabels,s.labels);samCache.clear();pointMode=Math.max(0,Math.min(2,s.mode));pointModeSelector.setSelection(pointMode);invert.setChecked(s.inverted);feather.setProgress(s.feather);stageSelector.setSelection(s.stage);kind.setSelection(s.kind);
      result=s.result;mask=s.mask;inpaintResult=s.inpaint;showResult=s.preview;restoring=false;resetZoom();updateProjectLabel();refreshLayers();
      if(old!=null)old.recycle();if(backup!=null&&backup!=old)backup.recycle();
@@ -227,7 +229,7 @@ public final class ImageCutoutActivity extends Activity {
    // The previous working set is discarded only after a successful decode.
    for(String k:AlignedRigSource.ORDER)Files.deleteIfExists(new File(work,k+".png").toPath());
    Files.deleteIfExists(new File(work,"aligned.zip").toPath());
-   final Bitmap next=loaded;runOnUiThread(()->{if(closed){next.recycle();return;}Bitmap previous=source,backup=originalSource;source=next;samCache.clear();originalSource=null;projectId=projectName=null;projectRevision=0;updateProjectLabel();resetZoom();backgroundMask=null;readyZip=null;batchReady=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();if(previous!=null)previous.recycle();if(backup!=null&&backup!=previous)backup.recycle();refreshLayers();});delivered=true;
+   final Bitmap next=loaded;runOnUiThread(()->{if(closed){next.recycle();return;}Bitmap previous=source,backup=originalSource;source=next;samCache.clear();originalSource=null;projectId=projectName=null;projectRevision=0;updateProjectLabel();resetZoom();backgroundMask=null;readyZip=null;clearBatch();points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();if(previous!=null)previous.recycle();if(backup!=null&&backup!=previous)backup.recycle();refreshLayers();});delivered=true;
    return "ภาพ "+loaded.getWidth()+" × "+loaded.getHeight()+" · แตะตามขอบชิ้นส่วน (ใช้พิกัดพิกเซลเดิม)";
   }finally{tmp.delete();if(!delivered&&loaded!=null)loaded.recycle();}
  });}
@@ -259,7 +261,7 @@ public final class ImageCutoutActivity extends Activity {
    }finally{tmp.delete();if(decoded!=null)decoded.recycle();}
   });
  }
- private void resetSourceMasks(){batchReady=null;samCache.clear();backgroundMask=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();}
+ private void resetSourceMasks(){clearBatch();samCache.clear();backgroundMask=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();}
  private void adoptInpaint(){
   if(!inpaintResult||result==null){status.setText("ต้องสร้างผล Inpainting ก่อน");return;}
   new AlertDialog.Builder(this).setTitle("ใช้ผลเติมภาพเป็นภาพทำงาน?").setMessage("เปลี่ยนเฉพาะภาพทำงานโดยรักษาต้นฉบับไว้ในหน่วยความจำ · ล้าง Mask และจุดเลือกเดิม · เลเยอร์ที่เก็บไว้ไม่ถูกเปลี่ยนและต้องตรวจความสอดคล้องเอง").setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ผล",(d,v)->{
@@ -322,24 +324,33 @@ public final class ImageCutoutActivity extends Activity {
     });
    }).show();
  }
- private void importLayerPlan(Uri uri){
+ private void clearBatch(){if(batchSnapshot!=null)batchSnapshot.discard();batchSnapshot=null;batchReady=null;}
+ private void batchReview(){
+  if(batchSnapshot==null){status.setText("ยังไม่มีชุด AI ที่ตรวจได้");return;}
+  final SamLayerBatch.Snapshot snapshot=batchSnapshot;
+  new AlertDialog.Builder(this).setTitle("AI Layer · รายงานคุณภาพ").setMessage(snapshot.report+"\nต้องตรวจภาพจริง · คำเตือนไม่ใช่ผลยืนยันความผิดพลาด")
+   .setNeutralButton("ส่งออกรายงาน JSON",(d,v)->{if(idle())createFile(EXPORT_LAYER_REVIEW,"application/json","SBR-layer-review.json");})
+   .setNegativeButton("ปิด",null).setPositiveButton("นำเข้าแผนแก้ Layer",(d,v)->{if(idle())startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_REPAIR_PLAN);}).show();
+ }
+ private void importLayerPlan(Uri uri,boolean repair){
   if(source==null)return;
-  final Bitmap src=source;
+  final Bitmap src=source;final SamLayerBatch.Snapshot prior=repair?batchSnapshot:null;
+  if(repair&&prior==null){status.setText("ยังไม่มีชุด AI สำหรับแก้");return;}
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจแผนเลเยอร์",()->{
    final LayerPromptPlan plan;try(InputStream in=getContentResolver().openInputStream(uri)){plan=LayerPromptPlan.read(in,src.getWidth(),src.getHeight());}
    if(plan.useBackground&&backgroundMask==null)throw new IOException("แผนต้องใช้ Mask พื้นหลัง แต่ยังไม่มี");
    StringBuilder roles=new StringBuilder();for(LayerPromptPlan.Layer l:plan.layers)roles.append(l.role).append(" · ").append(l.tags.length).append(" จุด\n");
    runOnUiThread(()->{if(closed||cancelled||source!=src)return;new AlertDialog.Builder(this).setTitle("ตรวจแผน AI ก่อนเริ่ม").setMessage("ยืนยันว่าแผนสร้างจากภาพนี้ ("+plan.width+" × "+plan.height+")\n"+roles+"\nชื่อชิ้นส่วนมาจากแผน ไม่ใช่ AI จำแนกเอง · ผลอาจซ้อนกันและไม่เติมส่วนถูกบัง")
-    .setNegativeButton("ยกเลิก",null).setPositiveButton("เริ่มแยก",(d,v)->{if(!idle()||source!=src)return;runLayerBatch(src,plan);}).show();});
+    .setNegativeButton("ยกเลิก",null).setPositiveButton("เริ่มแยก",(d,v)->{if(!idle()||source!=src)return;runLayerBatch(src,plan,prior);}).show();});
    return "ตรวจโครงสร้างแผนแล้ว · ยืนยันก่อนเริ่ม";
   });
  }
- private void runLayerBatch(Bitmap src,LayerPromptPlan plan){
-  final byte[] bg=backgroundMask;final File target=new File(work,"ai-layers.sbrlayers");
+ private void runLayerBatch(Bitmap src,LayerPromptPlan plan,SamLayerBatch.Snapshot prior){
+  final byte[] bg=backgroundMask;final File dir=work;
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังแยกชุดเลเยอร์ AI",()->{
-   SamLayerBatch.run(this,src,bg,plan,samCache,target,()->closed||cancelled,this::aiProgress);
-   runOnUiThread(()->{if(!closed&&!cancelled&&source==src)batchReady=target;});
-   return "สร้างชุด AI "+plan.layers.size()+" เลเยอร์แล้ว · เปิดตรวจใน Creator";
+   SamLayerBatch.Snapshot next=SamLayerBatch.run(this,src,bg,plan,samCache,dir,prior,()->closed||cancelled,this::aiProgress);
+   runOnUiThread(()->{if(closed||cancelled||source!=src){next.discard();return;}clearBatch();batchSnapshot=next;batchReady=next.bundle;});
+   return "สร้างชุด AI "+plan.layers.size()+" เลเยอร์แล้ว · เปิดรายงานและตรวจภาพ";
   });
  }
  private void openBatchCreator(){
@@ -432,7 +443,8 @@ public final class ImageCutoutActivity extends Activity {
  });}
  @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null||busy)return;Uri uri=data.getData();
   if(req==PICK){load(uri);return;}
-  if(req==IMPORT_LAYER_PLAN){importLayerPlan(uri);return;}
+  if(req==IMPORT_LAYER_PLAN||req==IMPORT_REPAIR_PLAN){importLayerPlan(uri,req==IMPORT_REPAIR_PLAN);return;}
+  if(req==EXPORT_LAYER_REVIEW){final SamLayerBatch.Snapshot s=batchSnapshot;if(s==null)return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกรายงาน",()->{check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(s.reportJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return "ส่งออกรายงาน JSON แล้ว";});return;}
   if(req==EXPORT_LAYER_BATCH){final File file=batchReady;if(file==null||!file.isFile())return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกชุด AI",()->{try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){check();out.write(b,0,n);}}return "ส่งออกชุด AI แล้ว";});return;}
   if(req>=IMPORT_SAM_ENCODER&&req<=IMPORT_MIGAN){importPinned(uri,PinnedSamModels.Kind.values()[req-IMPORT_SAM_ENCODER]);return;}
   if(req==IMPORT_GRAY_MASK||req==IMPORT_ALPHA_MASK){importMask(uri,req==IMPORT_ALPHA_MASK);return;}

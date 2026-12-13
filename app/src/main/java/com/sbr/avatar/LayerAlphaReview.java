@@ -1,0 +1,50 @@
+package com.sbr.avatar;
+import java.io.IOException;
+import java.util.*;
+/** Pixel diagnostics only: warnings are not semantic or visual approval. */
+final class LayerAlphaReview {
+ static final int THRESHOLD=32;
+ static final class Stats{
+  final String role;final int w,h;final BitSet visible=new BitSet();
+  int left,top,right,bottom,soft,nonzero;
+  Stats(String role,int w,int h)throws IOException{ImageMaskEngine.count(w,h);this.role=role;this.w=w;this.h=h;left=w;top=h;}
+  void row(int y,int[] row){
+   if(y<0||y>=h||row.length!=w)throw new IllegalArgumentException("Row shape");
+   for(int x=0;x<w;x++){
+    int a=row[x]>>>24;if(a>0)nonzero++;if(a>0&&a<255)soft++;
+    if(a<=THRESHOLD)continue;
+    visible.set(y*w+x);left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x+1);bottom=Math.max(bottom,y+1);
+   }
+  }
+  int count(){return visible.cardinality();}
+  int missed(float[] xy,float[] tags,boolean positive){
+   int missed=0;
+   for(int i=0;i<tags.length;i++){
+    if((tags[i]==1)!=positive)continue;
+    int x=(int)xy[2*i],y=(int)xy[2*i+1];
+    if(x<0||x>=w||y<0||y>=h)throw new IllegalArgumentException("Point outside image");
+    if(visible.get(y*w+x)!=positive)missed++;
+   }
+   return missed;
+  }
+  boolean edge(){return count()>0&&(left==0||top==0||right==w||bottom==h);}
+ }
+ static int overlap(Stats a,Stats b){
+  if(a.w!=b.w||a.h!=b.h)throw new IllegalArgumentException("Canvas mismatch");
+  BitSet same=(BitSet)a.visible.clone();same.and(b.visible);return same.cardinality();
+ }
+ static int uncovered(BitSet foreground,List<Stats> parts){
+  BitSet missing=(BitSet)foreground.clone();for(Stats p:parts)missing.andNot(p.visible);return missing.cardinality();
+ }
+ static boolean paired(String a,String b){return a.endsWith("_L")&&b.equals(a.substring(0,a.length()-2)+"_R")||b.endsWith("_L")&&a.equals(b.substring(0,b.length()-2)+"_R");}
+ static List<String> warnings(Stats s,int positiveMiss,int negativeHit){
+  List<String> out=new ArrayList<>();int n=s.count();
+  if(n==0)out.add("no_visible_alpha");
+  else if(n<16)out.add("very_small");
+  if(n>0&&(long)n*100>(long)s.w*s.h*90)out.add("near_full_canvas");
+  if(s.edge())out.add("touches_canvas_edge");
+  if(positiveMiss>0)out.add("positive_prompt_missing");
+  if(negativeHit>0)out.add("negative_prompt_retained");
+  return out;
+ }
+}
