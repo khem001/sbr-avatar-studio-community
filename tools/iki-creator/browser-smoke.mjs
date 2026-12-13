@@ -97,6 +97,17 @@ try{
  const hand=model.parts.find(p=>p.id==="extra_body_hand_L");
  assert.equal(model.deformers.find(d=>d.id===hand.deformer).parent,"forearmDeformer_L");
  assert.ok(model.parts.some(p=>p.id==="elbow_L"));
+ // Actual generated seam keyforms retain neutral art and release the tip.
+ for(const [part,id] of [[leg[1],"SbrKnee_R"],[leg[2],"SbrAnkle_R"],[hand,"SbrWrist_L"]]){
+  const seam=part.warps.find(w=>w.parameter===id);
+  assert.ok(seam&&seam.keyforms.length>=7);
+  assert.ok(seam.keyforms.find(f=>f.value===0).offsets.every(v=>v===0));
+  assert.ok(seam.keyforms.at(-1).offsets.some(v=>Math.abs(v)>1e-5));
+  for(const frame of seam.keyforms)for(let i=0;i<part.mesh.vertices.length;i+=2)if(part.mesh.vertices[i+1]===-.5){
+   assert.ok(Math.abs(frame.offsets[i])+Math.abs(frame.offsets[i+1])<1e-9);
+  }
+ }
+ assert.ok(!leg[0].warps?.some(w=>w.parameter==="SbrHip_R"));
  // New auto-rigs author half-turn poses in the original engine format.
  const headGrids=model.deformers.filter(d=>d.warp2d?.parameter==="ParamAngleX"&&d.warp2d?.parameterY==="ParamAngleY");
  assert.ok(headGrids.length>=3);

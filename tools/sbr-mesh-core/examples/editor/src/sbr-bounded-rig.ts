@@ -4,7 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 
@@ -62,6 +62,12 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
     if(w.warp2d)for(const x of w.warp2d.valuesX)for(const y of w.warp2d.valuesY)add({[w.warp2d.parameter]:x,[w.warp2d.parameterY]:y});
   }
   for(const values of secondaryMotionPoses(model))add(values);
+  const groups:string[][]=[];
+  for(const side of ["L","R"]){
+    if(model.parameters.some(p=>p.id==="SbrKnee_"+side))groups.push(["SbrHip_"+side,"SbrKnee_"+side,"SbrAnkle_"+side]);
+    if(model.parameters.some(p=>p.id==="SbrWrist_"+side))groups.push([side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight,"SbrWrist_"+side]);
+  }
+  for(const values of limbMotionPoses(model,groups,P.BodyAngleZ))add(values);
   for(const values of headIntermediatePoses(model,[P.AngleX,P.AngleY]))add(values);
   const poses=[...all.values()];
   const failures=new Map<string,string>();
@@ -247,6 +253,15 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     }
     const part:typeof original[number]={id:layer.role,width:b.w,height:b.h,color:[1,1,1,1],transform:{x,y},order:0,deformer,
       mesh:layer.mesh??createGridMesh(Math.max(1,Math.min(24,Math.ceil(b.w/24))),Math.max(1,Math.min(24,Math.ceil(b.h/24))) )};
+    if(limb&&!layer.role.includes("_thigh_")){
+      const node=model.deformers?.find(d=>d.id===limb.deformer);
+      const param=model.parameters.find(p=>p.id===limb.parameter);
+      if(!node||node.kind==="warp"||!param)throw Error("Missing limb joint");
+      const binding=node.bindings?.find(b=>b.parameter===param.id&&b.channel==="rotate");
+      if(!binding)throw Error("Missing limb rotation");
+      const sign=(binding.to-binding.from)/(param.max-param.min);
+      part.warps=[limbSeamWarp(part,node.pivot,param,sign)];
+    }
     addSupplementalSway(model,part);
     // Only explicit flexible head/ear roles. Preserve rest art and independent
     // spring; follow the actual authored mesh at the attachment root.
@@ -291,6 +306,16 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       const p=candidate.parameters.find(p=>p.id===node.parameter)!;
       const moved=landParts(candidate,{[p.id]:p.max},ids);
       if(delta(landed,moved.get(id)!)<.1||delta(rest.get("face")!,moved.get("face")!)>.01)throw Error("Limb motion check: "+id);
+      // At authored nonzero stops the proximal edge stays in the parent
+      // frame; distal art must still move. A shared texture is not painted.
+      if(part.warps?.some(w=>w.parameter===p.id)){
+        const warp=part.warps.find(w=>w.parameter===p.id)!;
+        for(const frame of warp.keyforms){
+          if(frame.value===0)continue;
+          const pose=landParts(candidate,{[p.id]:frame.value},[id]).get(id)!;
+          for(let i=0;i<part.mesh!.vertices.length;i+=2)if(part.mesh!.vertices[i+1]===.5&&Math.hypot(pose[i]-landed[i],pose[i+1]-landed[i+1])>.05)throw Error("Limb seam anchor moved: "+id);
+        }
+      }
       for(const [child,info] of limbNodes){
         let parent=candidate.deformers?.find(d=>d.id===info.deformer)?.parent;
         while(parent&&parent!==node.deformer)parent=candidate.deformers?.find(d=>d.id===parent)?.parent;

@@ -14,3 +14,5 @@ export function namedChainRole(role:string):boolean;
 export function articulatedLimbRole(role:string):boolean;
 export function limbJointPivots(boxes:{x:number;y:number;width:number;height:number}[]):{x:number;y:number}[];
 export function landingParameterIds(model:IkiModel,part:import("@ikijs/format").IkiPart):Set<string>;
+export function limbSeamWarp(part:import("@ikijs/format").IkiPart,pivot:{x:number;y:number},parameter:import("@ikijs/format").IkiParameter,sign:number):import("@ikijs/format").IkiWarp;
+export function limbMotionPoses(model:IkiModel,groups:string[][],bodyRoll:string):Record<string,number>[];

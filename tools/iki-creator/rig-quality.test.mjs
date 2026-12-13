@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots,landingParameterIds} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots,landingParameterIds,limbSeamWarp,limbMotionPoses} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -111,4 +111,27 @@ test("landing dependencies include ancestors and both warp axes but exclude sibl
  assert.deepEqual([...landingParameterIds(model,{})],[]);
  assert.throws(()=>landingParameterIds(model,{deformer:"missing"}),/Missing/);
  assert.throws(()=>landingParameterIds({deformers:[{id:"a",parent:"a"}]},{deformer:"a"}),/cycle/);
+});
+
+test("limb seam counter-rotates the root, leaves the tip free and keeps neutral art",()=>{
+ const mesh=accessoryMesh(image(14,24,()=>255),14,24,{x:0,y:0,w:14,h:24});
+ const p={id:"shin",width:14,height:24,transform:{x:0,y:-20},mesh};
+ for(const sign of [-1,1]){
+  const w=limbSeamWarp(p,{x:0,y:-8},{id:"k",min:0,max:30,default:0},sign);
+  assert.deepEqual(w.keyforms.map(f=>f.value),[0,5,10,15,20,25,30]);
+  assert.ok(w.keyforms[0].offsets.every(v=>v===0));
+  for(const f of w.keyforms){const t=f.value*sign*Math.PI/180;
+   for(let i=0;i<mesh.vertices.length;i+=2){const vx=mesh.vertices[i],vy=mesh.vertices[i+1];
+    if(vy===.5){const x=(vx+f.offsets[i])*14,y=(vy+f.offsets[i+1]-.5)*24;
+     assert.ok(Math.hypot(x*Math.cos(t)-y*Math.sin(t)-vx*14,x*Math.sin(t)+y*Math.cos(t))<1e-8);}
+    if(vy===-.5)assert.ok(Math.abs(f.offsets[i])+Math.abs(f.offsets[i+1])<1e-10);
+   }
+  }
+ }
+});
+test("limb stress poses combine local joints and roll without unrelated cross products",()=>{
+ const params=["a","b","c","roll","other"].map(id=>({id,min:-1,max:1,default:0}));
+ const poses=limbMotionPoses({parameters:params},[["a","b","c"]],"roll");
+ assert.equal(poses.length,81);assert.ok(poses.some(p=>p.a===-1&&p.b===1&&p.c===0&&p.roll===1));
+ assert.ok(poses.every(p=>!("other" in p)));
 });

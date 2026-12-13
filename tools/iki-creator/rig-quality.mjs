@@ -231,3 +231,62 @@ export function landingParameterIds(model,part){
  }
  return ids;
 }
+
+// Counter-rotation of the proximal edge, fading to rigid distal motion.
+export function limbSeamWarp(part,pivot,parameter,sign){
+ const mesh=part.mesh;
+ if(!mesh||!Number.isFinite(sign)||Math.abs(sign)!==1||part.width<=0||part.height<=0||parameter.default!==0||parameter.min>0||parameter.max<=0)throw Error("Invalid limb seam");
+ const values=[...new Set([parameter.min,0,parameter.max,...[parameter.min,parameter.max].flatMap(v=>Array.from({length:Math.ceil(Math.abs(v)/5)},(_,i)=>v*i/Math.ceil(Math.abs(v)/5)))])].sort((a,b)=>a-b);
+ const area=(v,i)=>{
+  const [a,b,c]=mesh.indices.slice(i,i+3).map(k=>k*2);
+  return (v[b]-v[a])*(v[c+1]-v[a+1])-(v[b+1]-v[a+1])*(v[c]-v[a]);
+ };
+ // The triangle's area is quadratic between two interpolated keyforms.
+ // Check endpoints and its interior minimum, not only keyframe poses.
+ function safe(frames){
+  for(let k=1;k<frames.length;k++){
+   const a=frames[k-1].offsets,b=frames[k].offsets;
+   const p=mesh.vertices.map((v,i)=>v+a[i]),q=mesh.vertices.map((v,i)=>v+b[i]),mid=p.map((v,i)=>(v+q[i])/2);
+   for(let i=0;i<mesh.indices.length;i+=3){
+    const base=area(mesh.vertices,i);
+    if(Math.abs(base)<1e-12)continue;
+    const lo=area(p,i)/base,hi=area(q,i)/base,m=area(mid,i)/base;
+    const A=2*(lo+hi-2*m),B=hi-lo-A;
+    const t=A>0?Math.max(0,Math.min(1,-B/(2*A))):0;
+    if(![lo,hi,m].every(Number.isFinite)||Math.min(lo,hi,A*t*t+B*t+lo)<.18)return false;
+   }
+  }
+  return true;
+ }
+ for(const band of [.55,.75,1]){
+  const keyforms=values.map(value=>{
+   const theta=-value*sign*Math.PI/180,c=Math.cos(theta),s=Math.sin(theta);
+   const offsets=[];
+   for(let i=0;i<mesh.vertices.length;i+=2){
+    const vx=mesh.vertices[i],vy=mesh.vertices[i+1],u=Math.max(0,Math.min(1,(.5-vy)/band));
+    const weight=1-u*u*(3-2*u);
+    const x=part.transform.x+vx*part.width-pivot.x,y=part.transform.y+vy*part.height-pivot.y;
+    offsets.push(value===0?0:weight*((c-1)*x-s*y)/part.width,value===0?0:weight*(s*x+(c-1)*y)/part.height);
+   }
+   return {value,offsets};
+  });
+  if(safe(keyforms))return {parameter:parameter.id,keyforms};
+ }
+ throw Error("Limb seam cannot bend safely: "+part.id);
+}
+
+export function limbMotionPoses(model,groups,bodyRoll){
+ const byId=new Map(model.parameters.map(p=>[p.id,p])),out=new Map();
+ for(const group of groups){
+  const params=group.map(id=>byId.get(id)).filter(p=>p&&p.min!==p.max);
+  if(!params.length||params.length>3)continue;
+  let poses=[{}];
+  for(const p of params)poses=poses.flatMap(q=>[...new Set([p.min,p.default,p.max])].map(v=>({...q,[p.id]:v})));
+  const roll=byId.get(bodyRoll);
+  for(const pose of poses)for(const v of roll?[...new Set([roll.min,roll.default,roll.max])]:[undefined]){
+   const q=v===undefined?pose:{...pose,[bodyRoll]:v};
+   out.set(JSON.stringify(Object.entries(q).sort()),q);
+  }
+ }
+ return [...out.values()];
+}
