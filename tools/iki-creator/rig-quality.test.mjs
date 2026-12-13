@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -63,4 +63,20 @@ test("directional paths infer root, seam and rest angles without assuming downwa
  assert.throws(()=>directionalChainLayout([box(0,0),box(50,0)]),/not adjacent/);
  assert.throws(()=>directionalChainLayout([box(0,0),box(0,10),box(0,0)]),/doubles back/);
  assert.deepEqual(namedChainGroups(["extra_head_hair_path_arc_2","extra_head_hair_path_arc_1"]),[{key:"extra_head_hair_path_arc",body:false,ids:["extra_head_hair_path_arc_1","extra_head_hair_path_arc_2"],directional:true}]);
+});
+
+test("convex mesh overlap ignores touching edges and recognizes containment",()=>{
+ const rect=(x,y,w=10,h=10)=>[x,y,x+w,y,x+w,y+h,x,y+h];
+ assert.equal(hullOverlapRatio(rect(0,0),rect(10,0)),0);
+ assert.ok(Math.abs(hullOverlapRatio(rect(0,0),rect(5,0))-.5)<1e-8);
+ assert.equal(hullOverlapRatio(rect(0,0),rect(2,2,2,2)),1);
+ assert.equal(hullOverlapRatio(rect(0,0),rect(20,20)),0);
+ assert.ok(Math.abs(hullOverlapRatio(rect(0,0),[5,-2,12,5,5,12,-2,5])-82/98)<1e-8);
+});
+test("sampled range reduction preserves existing art overlap and refuses unsafe extremes",()=>{
+ const ps=[{id:"a",min:-12,max:12}];
+ assert.equal(chooseChainRange(ps,p=>.2+Math.abs(p.a)/100),.5);
+ assert.equal(chooseChainRange(ps,()=>.4),1);
+ assert.throws(()=>chooseChainRange(ps,p=>p.a===0?0:.5),/overlap/);
+ assert.equal(chooseChainRange([{id:"a",min:-12,max:12},{id:"b",min:-12,max:12}],p=>Math.abs(p.a-p.b)/200),.5);
 });

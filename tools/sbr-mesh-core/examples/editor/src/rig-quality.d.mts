@@ -7,3 +7,5 @@ export function animalSwayKind(role:string):"ear"|"tail"|null;
 export function swayProgress(role:string,y:number,root:number):number;
 export function namedChainGroups(roles:string[]):{key:string;body:boolean;ids:string[];directional?:true}[];
 export function directionalChainLayout(boxes:{x:number;y:number;width:number;height:number}[]):{pivot:{x:number;y:number};restAngle:number}[];
+export function hullOverlapRatio(a:ArrayLike<number>,b:ArrayLike<number>):number;
+export function chooseChainRange(parameters:{id:string;min:number;max:number}[],overlapAt:(values:Record<string,number>)=>number):number;

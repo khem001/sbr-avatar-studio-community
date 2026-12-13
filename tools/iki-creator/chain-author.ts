@@ -1,7 +1,7 @@
 import {landParts,HairChainMotion,ParameterStore} from "@ikijs/engine";
 import {StandardParameter as P,type IkiModel,type IkiPart,type IkiMatrixDeformer,type IkiPhysicsChain} from "@ikijs/format";
 import type {EditorDocument,EditCommand} from "@ikijs/editor";
-import {directionalChainLayout} from "./rig-quality.mjs";
+import {directionalChainLayout,hullOverlapRatio,chooseChainRange} from "./rig-quality.mjs";
 
 const MAX_SEGMENTS=3,MAX_CHAINS=8,MAX_OUTPUTS=24;
 export function eligiblePart(model:IkiModel,p:IkiPart){
@@ -61,6 +61,22 @@ export class AddHangingChain implements EditCommand{
   // New matrix nodes have identity at default; verify every selected vertex.
   const before=landParts(m,{},this.ids);install(m,next);
   try{
+   // Only nonadjacent links: adjoining artwork intentionally overlaps at
+   // seams. Limit the newly authored graph, never alter an imported rig.
+   if(parts.length===3){
+    const endpoints=[this.ids[0],this.ids[2]];
+    const candidate=doc.toIkiModel();
+    const ids=new Set(chain.segments.map(s=>s.output.parameter));
+    const outputs=parameters.filter(p=>ids.has(p.id));
+    const factor=chooseChainRange(outputs,values=>{
+     const landed=landParts(candidate,values,endpoints);
+     return hullOverlapRatio(landed.get(endpoints[0])!,landed.get(endpoints[1])!);
+    });
+    if(factor!==1){
+     for(const p of outputs){p.min*=factor;p.max*=factor;}
+     for(const d of deformers)for(const b of d.bindings??[]){b.from*=factor;b.to*=factor;}
+    }
+   }
    const checked=doc.toIkiModel(),after=landParts(checked,{},this.ids);
    for(const id of this.ids)if(!before.get(id)||!after.get(id)||movement(before.get(id)!,after.get(id)!)>.01)throw Error("ท่าพื้นฐานเปลี่ยน · ยกเลิก Chain");
    // Run actual upstream chain integrator on a short head-roll excursion.

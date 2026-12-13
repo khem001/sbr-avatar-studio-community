@@ -149,3 +149,40 @@ export function directionalChainLayout(boxes){
   return {pivot:p,restAngle};
  });
 }
+
+// Convex hull proxy: conservative for concave art, not pixel collision.
+export function hullOverlapRatio(a,b){
+ const cross=(p,q,r)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);
+ function hull(v){
+  if(v.length<6||v.length%2)throw Error("Invalid collision points");
+  const pts=[];
+  for(let i=0;i<v.length;i+=2){if(!Number.isFinite(v[i])||!Number.isFinite(v[i+1]))throw Error("Invalid collision points");pts.push([v[i],v[i+1]]);}
+  pts.sort((p,q)=>p[0]-q[0]||p[1]-q[1]);
+  function half(ps){const out=[];for(const p of ps){while(out.length>=2&&cross(out.at(-2),out.at(-1),p)<=0)out.pop();out.push(p);}return out;}
+  const l=half(pts),r=half(pts.reverse());return l.slice(0,-1).concat(r.slice(0,-1));
+ }
+ function area(p){let sum=0;for(let i=0;i<p.length;i++){const q=p[(i+1)%p.length];sum+=p[i][0]*q[1]-p[i][1]*q[0];}return Math.abs(sum)*.5;}
+ let poly=hull(a);const clip=hull(b),den=Math.min(area(poly),area(clip));
+ if(den<1e-8)return 0;
+ for(let j=0;j<clip.length&&poly.length;j++){
+  const p=clip[j],q=clip[(j+1)%clip.length],out=[];
+  for(let i=0;i<poly.length;i++){
+   const x=poly[i],y=poly[(i+1)%poly.length],u=cross(p,q,x),v=cross(p,q,y);
+   if(u>=0)out.push(x);
+   if((u>=0)!==(v>=0)){const t=u/(u-v);out.push([x[0]+(y[0]-x[0])*t,x[1]+(y[1]-x[1])*t]);}
+  }
+  poly=out;
+ }
+ return Math.min(1,Math.max(0,area(poly)/den));
+}
+
+export function chooseChainRange(parameters,overlapAt){
+ const rest=Object.fromEntries(parameters.map(p=>[p.id,0])),baseline=overlapAt(rest);
+ if(!Number.isFinite(baseline))throw Error("Invalid rest overlap");
+ for(const factor of [1,.75,.5,.25]){
+  let poses=[{}];
+  for(const p of parameters)poses=poses.flatMap(q=>[p.min*factor,0,p.max*factor].map(v=>({...q,[p.id]:v})));
+  if(poses.every(p=>{const r=overlapAt(p);return Number.isFinite(r)&&r<=baseline+.08+1e-8;}))return factor;
+ }
+ throw Error("Nonadjacent chain overlap exceeds safe sampled range");
+}

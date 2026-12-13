@@ -166,6 +166,14 @@ try{
  assert.ok(Math.abs(arc.segments[1].restAngle)>5);
  assert.equal(arcNodes[1].parent,arcNodes[0].id);assert.equal(arcNodes[2].parent,arcNodes[1].id);
  assert.deepEqual(arcNodes[0].pivot,model.deformers.find(d=>d.id===arc.anchorDeformer).pivot);
+ // The constraint range and rotation binding must remain consistent after
+ // collision preflight. No hidden change to the authored neutral pose.
+ for(const d of arcNodes){
+  const b=d.bindings[0],p=model.parameters.find(p=>p.id===b.parameter);
+  assert.equal(p.default,0);assert.equal(p.min,-p.max);
+  assert.ok([12,9,6,3].includes(p.max));
+  assert.equal(b.from,p.min);assert.equal(b.to,p.max);
+ }
  // Explicit animal roles: opposite root directions and two lag inputs.
  for(const [id,ear] of [["extra_ear_fox_ear_L",true],["extra_body_tail_down",false]]){
   const part=model.parts.find(p=>p.id===id),parameter="SbrSway_"+id;
