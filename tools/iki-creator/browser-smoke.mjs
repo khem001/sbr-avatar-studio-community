@@ -153,6 +153,13 @@ try{
   assert.ok(chain.segments.every(s=>s.limitToParameterRange===true));
   assert.equal(chain.segments[1].output.parameter,tip.bindings[0].parameter);
   assert.ok(!first.warps&&!second.warps);
+  assert.ok(first.mesh.vertices.length>=20&&second.mesh.vertices.length>=20);
+  for(const p of [first,second]){
+   const d=model.deformers.find(d=>d.id===p.deformer),binding=d.bindings[0];
+   const limit=model.parameters.find(v=>v.id===binding.parameter);
+   assert.ok([12,9,6,3].includes(limit.max));assert.equal(binding.from,limit.min);assert.equal(binding.to,limit.max);
+   assert.equal(model.physics.some(r=>r.output.parameter==="SbrSway_"+p.id),false);
+  }
   assert.equal(root.parent,body?"sbrAutoAnchor_extra_body_tail_chain_fox":"headDeformer");
   if(body)assert.ok(first.order<model.parts.find(p=>p.id==="body").order);
  }

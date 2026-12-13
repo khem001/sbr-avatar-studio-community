@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -79,4 +79,19 @@ test("sampled range reduction preserves existing art overlap and refuses unsafe 
  assert.equal(chooseChainRange(ps,()=>.4),1);
  assert.throws(()=>chooseChainRange(ps,p=>p.a===0?0:.5),/overlap/);
  assert.equal(chooseChainRange([{id:"a",min:-12,max:12},{id:"b",min:-12,max:12}],p=>Math.abs(p.a-p.b)/200),.5);
+});
+
+test("new body contact compares matching parent poses and retains intentional overlap",()=>{
+ assert.equal(newContactExcess(.5,.9),0);
+ assert.ok(Math.abs(newContactExcess(.01,.2)-.19)<1e-9);
+ assert.equal(newContactExcess(.01,0),0);
+ assert.throws(()=>newContactExcess(NaN,.1),/Invalid/);
+ const params=[{id:"joint",min:-12,max:12}];
+ assert.equal(chooseChainRange(params,p=>Math.max(newContactExcess(.4,.9),newContactExcess(0,Math.abs(p.joint)/100))),.5);
+});
+test("segmented chain uses occupied mesh without adding a second spring",()=>{
+ assert.ok(namedChainRole("extra_head_hair_chain_lock_2"));
+ assert.ok(namedChainRole("extra_body_tail_path_arc_3"));
+ assert.equal(namedChainRole("extra_body_tail_down"),false);
+ assert.equal(isFlexibleAccessory("extra_body_tail_path_arc_3"),false);
 });

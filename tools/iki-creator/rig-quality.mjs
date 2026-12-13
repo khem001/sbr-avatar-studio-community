@@ -186,3 +186,13 @@ export function chooseChainRange(parameters,overlapAt){
  }
  throw Error("Nonadjacent chain overlap exceeds safe sampled range");
 }
+
+export function newContactExcess(reference,current){
+ if(!Number.isFinite(reference)||!Number.isFinite(current)||reference<0||reference>1||current<0||current>1)throw Error("Invalid contact ratio");
+ // Existing overlap is artwork, not evidence of a forbidden contact.
+ return reference>.02?0:Math.max(0,current-reference);
+}
+
+export function namedChainRole(role){
+ return /^(extra_head_hair_(?:chain|path)|extra_body_tail_(?:chain|path))_([a-z][a-z0-9]{0,15})_([1-3])$/.test(role);
+}

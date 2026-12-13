@@ -1,7 +1,7 @@
 import {landParts,HairChainMotion,ParameterStore} from "@ikijs/engine";
 import {StandardParameter as P,type IkiModel,type IkiPart,type IkiMatrixDeformer,type IkiPhysicsChain} from "@ikijs/format";
 import type {EditorDocument,EditCommand} from "@ikijs/editor";
-import {directionalChainLayout,hullOverlapRatio,chooseChainRange} from "./rig-quality.mjs";
+import {directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess} from "./rig-quality.mjs";
 
 const MAX_SEGMENTS=3,MAX_CHAINS=8,MAX_OUTPUTS=24;
 export function eligiblePart(model:IkiModel,p:IkiPart){
@@ -26,7 +26,7 @@ function install(m:IkiModel,g:Graph){m.parts=g.parts;m.deformers=g.deformers;m.p
 function movement(a:Float32Array,b:Float32Array){let max=0;if(a.length!==b.length)throw Error("Mesh length changed");for(let j=0;j<a.length;j+=2)max=Math.max(max,Math.hypot(a[j]-b[j],a[j+1]-b[j+1]));return max;}
 export class AddHangingChain implements EditCommand{
  readonly label="Create hanging chain";private previous?:Graph;private next?:Graph;
- constructor(private ids:string[],private driverParameter:string=P.AngleZ,private directional=false){this.ids=[...ids];}
+ constructor(private ids:string[],private driverParameter:string=P.AngleZ,private directional=false,private protectAgainst?: "face"|"body"){this.ids=[...ids];}
  apply(doc:EditorDocument){
   const m=doc.getModel();
   if(this.next){install(m,this.next);return;}
@@ -61,16 +61,40 @@ export class AddHangingChain implements EditCommand{
   // New matrix nodes have identity at default; verify every selected vertex.
   const before=landParts(m,{},this.ids);install(m,next);
   try{
-   // Only nonadjacent links: adjoining artwork intentionally overlaps at
-   // seams. Limit the newly authored graph, never alter an imported rig.
-   if(parts.length===3){
-    const endpoints=[this.ids[0],this.ids[2]];
+   // Review only newly authored chains. Adjacent seams and intentionally
+   // overlapping art are not treated as physical collision.
+   const obstacle=this.protectAgainst&&m.parts.some(p=>p.id===this.protectAgainst)?this.protectAgainst:undefined;
+   if(parts.length===3||obstacle){
     const candidate=doc.toIkiModel();
     const ids=new Set(chain.segments.map(s=>s.output.parameter));
     const outputs=parameters.filter(p=>ids.has(p.id));
+    const tip=this.ids[this.ids.length-1],root=this.ids[0];
+    const targets=[...new Set([tip,...(parts.length===3?[root]:[]),...(obstacle?[obstacle]:[])])];
+    const selfBase=parts.length===3?(()=>{const landed=landParts(candidate,{},targets);return hullOverlapRatio(landed.get(root)!,landed.get(tip)!);})():0;
+    // Parent pose is held identical on both sides of each comparison.
+    // Sample yaw and roll independently; no live collision solver.
+    const parentPoses:Record<string,number>[]=[{}];
+    if(obstacle){
+     for(const id of [this.driverParameter,this.protectAgainst==="body"?P.BodyAngleX:P.AngleX]){
+      const p=candidate.parameters.find(p=>p.id===id);
+      if(p&&p.min!==p.max)parentPoses.push({[id]:p.min},{[id]:p.max});
+     }
+    }
+    const references=obstacle?parentPoses.map(p=>{
+     const landed=landParts(candidate,p,targets);
+     return hullOverlapRatio(landed.get(tip)!,landed.get(obstacle)!);
+    }):[];
+    // If the source intentionally overlaps in its default pose, leave this
+    // obstacle out altogether. Tails behind the body commonly do so.
+    const reviewContact=!!obstacle&&references[0]<=.02;
     const factor=chooseChainRange(outputs,values=>{
-     const landed=landParts(candidate,values,endpoints);
-     return hullOverlapRatio(landed.get(endpoints[0])!,landed.get(endpoints[1])!);
+     let excess=0;
+     for(let i=0;i<(reviewContact?parentPoses.length:1);i++){
+      const landed=landParts(candidate,{...parentPoses[i],...values},targets);
+      if(i===0&&parts.length===3)excess=Math.max(excess,hullOverlapRatio(landed.get(root)!,landed.get(tip)!)-selfBase);
+      if(reviewContact&&obstacle)excess=Math.max(excess,newContactExcess(references[i],hullOverlapRatio(landed.get(tip)!,landed.get(obstacle)!)));
+     }
+     return excess;
     });
     if(factor!==1){
      for(const p of outputs){p.min*=factor;p.max*=factor;}

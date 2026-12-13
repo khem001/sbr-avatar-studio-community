@@ -9,3 +9,5 @@ export function namedChainGroups(roles:string[]):{key:string;body:boolean;ids:st
 export function directionalChainLayout(boxes:{x:number;y:number;width:number;height:number}[]):{pivot:{x:number;y:number};restAngle:number}[];
 export function hullOverlapRatio(a:ArrayLike<number>,b:ArrayLike<number>):number;
 export function chooseChainRange(parameters:{id:string;min:number;max:number}[],overlapAt:(values:Record<string,number>)=>number):number;
+export function newContactExcess(reference:number,current:number):number;
+export function namedChainRole(role:string):boolean;

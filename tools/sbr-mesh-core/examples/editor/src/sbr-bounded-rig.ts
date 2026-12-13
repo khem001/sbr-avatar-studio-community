@@ -234,7 +234,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   for(const chain of chains){
     status("Checking physics chain: "+chain.key);
     // Draft only: failure leaves the previous imported document untouched.
-    new AddHangingChain(chain.ids,chain.body?P.BodyAngleZ:P.AngleZ,chain.directional===true).apply(doc);
+    new AddHangingChain(chain.ids,chain.body?P.BodyAngleZ:P.AngleZ,chain.directional===true,chain.body?"body":"face").apply(doc);
     await new Promise<void>(resolve=>setTimeout(resolve,0));
   }
   const candidate=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
