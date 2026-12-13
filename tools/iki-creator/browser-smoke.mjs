@@ -201,6 +201,49 @@ try{
  }
  // Real generated output: two independent springs, neutral root, distinct
  // editable keyforms, original parent and no automatic motion for a pin.
+ // Independent reference interpolation over the exported source mesh.
+ // For a weighted attachment every target column has a real parent contact.
+ // Do not call the implementation being tested to construct expected offsets.
+ function contactDisplacement(source,frame,x,y){
+  if(source.deformer!=="headDeformer"||!source.mesh)return null;
+  const m=source.mesh,u=(x-source.transform.x)/source.width,v=(y-source.transform.y)/source.height;
+  for(let i=0;i<m.indices.length;i+=3){
+   const ids=m.indices.slice(i,i+3),[a,b,c]=ids.map(k=>m.vertices.slice(k*2,k*2+2));
+   const det=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+   if(Math.abs(det)<1e-12)continue;
+   const q=((u-a[0])*(c[1]-a[1])-(v-a[1])*(c[0]-a[0]))/det;
+   const r=((b[0]-a[0])*(v-a[1])-(b[1]-a[1])*(u-a[0]))/det;
+   if(q>=-1e-9&&r>=-1e-9&&q+r<=1+1e-9){
+    const weights=[1-q-r,q,r];
+    return [0,1].map(axis=>ids.reduce((sum,k,j)=>sum+frame.offsets[k*2+axis]*weights[j],0)*(axis?source.height:source.width));
+   }
+  }
+  return null;
+ }
+ function weightedAttachmentMatches(p,follow,source){
+  if(!source||!source.mesh)return false;
+  const rootY=p.transform.y+p.height/2;
+  for(const w of follow){
+   const parent=source.warps?.find(q=>q.parameter===w.parameter);
+   if(!parent||parent.keyforms.length!==w.keyforms.length)return false;
+   for(const f of w.keyforms){
+    const frame=parent.keyforms.find(q=>q.value===f.value);
+    if(!frame)return false;
+    const center=contactDisplacement(source,frame,p.transform.x,rootY);
+    if(!center)return false;
+    for(let i=0;i<p.mesh.vertices.length;i+=2){
+     const x=p.mesh.vertices[i],y=p.mesh.vertices[i+1];
+     const root=contactDisplacement(source,frame,p.transform.x+x*p.width,rootY);
+     if(!root)return false;
+     const t=Math.max(0,Math.min(1,.5-y)),weight=1-t*t*(3-2*t);
+     const expected=[(center[0]+weight*(root[0]-center[0]))/p.width,(center[1]+weight*(root[1]-center[1]))/p.height];
+     if(Math.abs(f.offsets[i]-expected[0])>1e-7||Math.abs(f.offsets[i+1]-expected[1])>1e-7)return false;
+    }
+   }
+  }
+  return true;
+ }
+ let weightedAttachments=0;
  for(const id of ["extra_head_ribbon","extra_ear_earring_R"]){
   const p=model.parts.find(p=>p.id===id),parameter="SbrSway_"+id;
   assert.equal(p.deformer,"headDeformer");
@@ -215,7 +258,16 @@ try{
    }
    for(const w of follow){
     assert.ok(w.keyforms.find(f=>f.value===0).offsets.every(v=>v===0));
-    for(const f of w.keyforms)assert.ok(f.offsets.every((v,i)=>Math.abs(v-f.offsets[i%2])<1e-10));
+    for(const f of w.keyforms){
+     assert.equal(f.offsets.length,p.mesh.vertices.length);
+     assert.ok(f.offsets.every(Number.isFinite));
+    }
+   }
+   const rigid=follow.every(w=>w.keyforms.every(f=>f.offsets.every((v,i)=>Math.abs(v-f.offsets[i%2])<1e-10)));
+   if(!rigid){
+    const parents=id==="extra_ear_earring_R"?["face"]:["hair_front","hair_back","face"];
+    assert.ok(parents.some(name=>weightedAttachmentMatches(p,follow,model.parts.find(q=>q.id===name))),"Weighted root must follow actual parent keyforms with smooth release: "+id);
+    weightedAttachments++;
    }
   const [minus,rest,plus]=p.warps[0].keyforms;
   assert.deepEqual([minus.value,rest.value,plus.value],[-1,0,1]);
@@ -227,6 +279,7 @@ try{
   }
   assert.ok(plus.offsets.some(v=>v>0));
  }
+ assert.ok(weightedAttachments>0,"Generated fixture must exercise non-rigid multi-anchor attachment");
  assert.equal(model.parts.find(p=>p.id==="extra_head_pin").warps,undefined);
  // Actual imported chains use existing engine graph and independent outputs.
  for(const [prefix,body] of [["extra_head_hair_chain_lock_",false],["extra_body_tail_chain_fox_",true]]){
