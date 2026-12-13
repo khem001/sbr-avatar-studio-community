@@ -63,6 +63,7 @@ import { checkHeadEdges, checkLayers, checkStrandEdges } from "./checks";
 import { renderedLander, sideIrises, solveContext } from "./context";
 import { buildHeadFrame, type HeadFrame } from "./head";
 import { buildFaceMesh, type Region } from "./face-mesh";
+import { contourRows } from "./adaptive-geometry";
 import { applyPatches } from "./patches";
 import { applyBakes, parseBakes } from "./bakes";
 import {
@@ -688,10 +689,16 @@ function buildPart(
     const cells = MESH_CELLS[spec.role] ?? FEATURE_MESH_CELLS;
     // No coarser than a fraction of the head, whatever its size.
     const px = Math.min(cells.px, meshScale(spec.role, frame));
-    mesh = gridMesh(
-      cellsFor(bw(b), px, cells.min, cells.max),
-      cellsFor(bh(b), px, cells.min, cells.max),
-    );
+    const cols = cellsFor(bw(b), px, cells.min, cells.max);
+    const rows = cellsFor(bh(b), px, cells.min, cells.max);
+    const base = Array.from({length: rows + 1}, (_,r) => bh(b)*r/rows);
+    // Only generic meshes: specialized face, lip, arm and hair-front grids
+    // keep their coupled semantic knots and topology.
+    const refined = contourRows(base, byRole.get(spec.role)?.rowRuns, bh(b));
+    mesh = refined.length === base.length ? gridMesh(cols, rows) : columnMesh(b,{
+      xs: Array.from({length: cols+1},(_,i)=>b.x0+bw(b)*i/cols),
+      ys: refined.map(y=>b.y1-y),
+    });
   }
   if (mesh !== undefined) part.mesh = mesh;
   const side = spec.role.endsWith("_L") ? "L" : "R";

@@ -50,6 +50,7 @@ import {
   type IkiPart,
 } from "@ikijs/format";
 import { BODY_WARP_ID } from "./body";
+import { elbowRow } from "./adaptive-geometry";
 import { bh, boxOfLayer, bw, cx, cy, roundTo } from "./layout";
 import { LayerGeometryError, type LayerInput } from "./types";
 
@@ -234,7 +235,8 @@ export function armGeometry(layer: LayerInput, bodyAxisX: number): ArmGeometry {
   const last = painted.at(-1) ?? bbox.h - 1;
 
   const { point: shoulder, radius: ru, row: ks } = endPivot(layer, "top");
-  const ke = Math.round(ks + ELBOW_AT * (last - ks));
+  const nominal = Math.round(ks + ELBOW_AT * (last - ks));
+  const ke = elbowRow(rowRuns, ks, last, nominal);
   if (ke <= ks) {
     throw new LayerGeometryError(
       `auto-rig: layer "${layer.fileName}": the arm is too short for its width to place a shoulder above an elbow (draw the arm hanging, shoulder at the top)`,
@@ -251,6 +253,13 @@ export function armGeometry(layer: LayerInput, bodyAxisX: number): ArmGeometry {
   const inside = (x: number, y: number) => {
     const k = Math.floor(y) - bbox.y;
     if (k < 0 || k >= bbox.h) return false;
+    // Do not bridge transparent gaps with the fallback rectangle when
+    // actual row evidence exists. The ray must remain inside painted art.
+    if (rowRuns !== undefined) {
+      const runs = rowRuns[k] ?? [];
+      for (let i=0;i<runs.length;i+=2) if (runs[i]<x && x<runs[i+1]) return true;
+      return false;
+    }
     const [rs, re] = span(k);
     return rs < x && x < re;
   };

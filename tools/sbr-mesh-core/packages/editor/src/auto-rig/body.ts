@@ -50,6 +50,7 @@ import {
 } from "./layout";
 import { Z_STOPS } from "./drivers";
 import { X_STOPS } from "./grid";
+import { weightRampCells } from "./adaptive-geometry";
 import { AMPLITUDE, BODY, ROLL_DEG } from "./profile";
 import { LayerGeometryError, type LayerInput } from "./types";
 
@@ -172,7 +173,8 @@ export function bodyLattice(
     return out;
   };
   const bandA = split(top, full, cellsFor((top - full) / 100, 96, 1, 8));
-  const ramp = split(full, a, cellsFor((full - a) / 100, 96, 2, 8));
+  const rampSpan = (full-a)/100;
+  const ramp = split(full, a, weightRampCells(rampSpan,cellsFor(rampSpan,96,2,8)));
   const rows = [...bandA, ...ramp.slice(1, -1)];
   const ys = [...rows.map((y) => y / 100), anchor, bottom / 100];
   const weights = [...rows.map((y) => smoothstep(a, full, y)), 0, 0];
