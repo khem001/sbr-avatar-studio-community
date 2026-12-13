@@ -37,6 +37,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check browser proof syntax before building
+        run: node --check browser-smoke.mjs
       - name: Verify PNG memory limits
         run: npm test
       - name: Install runtime proof dependencies

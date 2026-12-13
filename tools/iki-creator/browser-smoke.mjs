@@ -318,6 +318,7 @@ try{
  await page.getByRole("button",{name:"Delete custom expression",exact:true}).click();
  assert.deepEqual(decode(await readExport()),beforeCustom);
  await page.locator("summary").filter({hasText:"Custom expressions"}).click();
+ {
  // Refine one existing part-local motion channel without changing the rest.
  const partialBefore=decode(await readExport());
  await page.getByLabel("SBR keyform",{exact:true}).selectOption(JSON.stringify({kind:"part",id:swayId,axis:0}));
@@ -339,6 +340,7 @@ try{
  await page.getByRole("button",{name:"Undo",exact:true}).click();
  assert.deepEqual(decode(await readExport()),partialBefore);
  await page.locator("summary").filter({hasText:"Partial re-rig"}).click();
+ }
  await page.getByLabel("SBR sway layer",{exact:true}).selectOption(swayId);
  await page.getByLabel("SBR sway root",{exact:true}).fill("90");
  assert.equal(await page.getByRole("button",{name:"Rebuild sway anchor"}).isDisabled(),true);
