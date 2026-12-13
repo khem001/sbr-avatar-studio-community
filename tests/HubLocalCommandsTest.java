@@ -35,7 +35,14 @@ public class HubLocalCommandsTest {
    JSONObject health=new JSONObject().put("state","active").put("app_id","avatar").put("installation_id","qa").put("protocol","sbr-hub/1").put("avatar_queue_protocol","sbr-avatar-queue/1").put("avatar_iki_protocol","sbr-iki-editor/1");
    check(!HubLocalCommands.ikiAgentSupported(health,"qa"));
    health.put("avatar_iki_agent_protocol","sbr-iki-agent/1");check(HubLocalCommands.ikiAgentSupported(health,"qa"));check(!HubLocalCommands.ikiAgentSupported(health,"other"));
-   health.put("avatar_iki_protocol","wrong");check(!HubLocalCommands.ikiAgentSupported(health,"qa"));
+   check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
+   health.put("avatar_iki_agent_write_protocol","wrong");check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
+   health.put("avatar_iki_agent_write_protocol",HubLocalCommands.AGENT_WRITE_PROTOCOL);
+   check(HubLocalCommands.ikiAgentWriteSupported(health,"qa"));check(!HubLocalCommands.ikiAgentWriteSupported(health,"other"));
+   check(HubLocalCommands.ikiEditTypes().length()==11);
+   check(HubReplayCache.tracked("iki.create")&&HubReplayCache.tracked("iki.edit"));
+   health.put("avatar_iki_agent_protocol","wrong");check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));health.put("avatar_iki_agent_protocol",HubLocalCommands.AGENT_PROTOCOL);
+   health.put("avatar_iki_protocol","wrong");check(!HubLocalCommands.ikiAgentSupported(health,"qa"));check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
    JSONObject identity=new JSONObject().put("model_id","SBR Avatar.sbrmesh3").put("sha256","a".repeat(64));
    for(String op:Arrays.asList("iki.agent_list","iki.agent_plan","iki.agent_review")){
     JSONObject arg=op.endsWith("list")?page:identity;

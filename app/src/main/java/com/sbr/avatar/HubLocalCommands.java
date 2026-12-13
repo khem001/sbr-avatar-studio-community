@@ -38,7 +38,10 @@ final class HubLocalCommands {
   Set<String> actual=new HashSet<>();Iterator<String> it=j.keys();while(it.hasNext())actual.add(it.next());
   if(!actual.equals(new HashSet<>(Arrays.asList(expected))))throw new IOException("Unexpected fields");
  }
- static final String AGENT_PROTOCOL="sbr-iki-agent/1";
+ static final String AGENT_PROTOCOL="sbr-iki-agent/1",AGENT_WRITE_PROTOCOL="sbr-iki-agent-write/1";
+ private static final List<String> IKI_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"));
+ static JSONArray ikiEditTypes(){return new JSONArray(IKI_EDIT_TYPES);}
+ static boolean ikiAgentWriteSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&AGENT_WRITE_PROTOCOL.equals(health.optString("avatar_iki_agent_write_protocol"));}
  static boolean ikiAgentOperation(String op){return "iki.agent_list".equals(op)||"iki.agent_plan".equals(op)||"iki.agent_review".equals(op);}
  static boolean ikiAgentSupported(JSONObject health,String installation){return health!=null&&HubQueueContract.supported(health,installation)&&"sbr-iki-editor/1".equals(health.optString("avatar_iki_protocol"))&&AGENT_PROTOCOL.equals(health.optString("avatar_iki_agent_protocol"));}
  static boolean ikiOperation(String op){return ikiAgentOperation(op)||"iki.list".equals(op)||"iki.inspect".equals(op)||"iki.prepare_layers".equals(op)||ikiWritesModel(op)||"iki.preview".equals(op)||"iki.preview_read".equals(op);}
@@ -60,7 +63,7 @@ final class HubLocalCommands {
    case "iki.create":keys(args,"source_sha256");if(!MeshRevision.validHash(string(args,"source_sha256",64)))throw new IOException("Source hash");break;
    case "iki.edit":keys(args,"model_id","sha256","edits");ikiIdentity(args);
     JSONArray edits=args.getJSONArray("edits");if(edits.length()<1||edits.length()>16)throw new IOException("Edit count");
-    for(int i=0;i<edits.length();i++){JSONObject edit=edits.getJSONObject(i);String type=string(edit,"type",40);if(!Arrays.asList("part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain").contains(type))throw new IOException("Iki edit type");}break;
+    for(int i=0;i<edits.length();i++){JSONObject edit=edits.getJSONObject(i);String type=string(edit,"type",40);if(!IKI_EDIT_TYPES.contains(type))throw new IOException("Iki edit type");}break;
    case "iki.prepare_layers":keys(args,"layers");JSONArray list=args.getJSONArray("layers");if(list.length()<1||list.length()>32)throw new IOException("Layer count");
     Set<String> names=new HashSet<>();for(int i=0;i<list.length();i++){JSONObject row=list.getJSONObject(i);keys(row,"name","sha256");String n=string(row,"name",84);if(!n.matches("[A-Za-z0-9_]{1,80}\\.png")||!names.add(n.toLowerCase(Locale.ROOT))||!MeshRevision.validHash(string(row,"sha256",64)))throw new IOException("Layer identity");}break;
    default:throw new IOException("Iki operation");

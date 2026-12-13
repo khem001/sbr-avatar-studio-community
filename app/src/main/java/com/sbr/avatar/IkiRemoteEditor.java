@@ -23,14 +23,14 @@ import org.json.*;
 final class IkiRemoteEditor {
  private static final Handler MAIN=new Handler(Looper.getMainLooper());
  private static final String HOME="https://iki.sbr.invalid/iki/index.html?host=android";
- private final Context context;private final File input;private final boolean create,allowSplitRead;private final BooleanSupplier permit;
+ private final Context context;private final File input;private final boolean create,allowSplitRead,splitOutput;private final BooleanSupplier permit;
  private volatile IkiSplitModel archive;
  private String home=HOME;
  private final long deadline=SystemClock.elapsedRealtime()+180_000;
  private final CompletableFuture<Void> loaded=new CompletableFuture<>();
  private ImageReader reader;private VirtualDisplay display;private Presentation presentation;private WebView web;
  private volatile boolean closed;
- private IkiRemoteEditor(Context c,File input,boolean create,boolean allowSplitRead,BooleanSupplier permit){context=c.getApplicationContext();this.input=input;this.create=create;this.allowSplitRead=allowSplitRead;this.permit=permit;}
+ private IkiRemoteEditor(Context c,File input,boolean create,boolean allowSplitRead,boolean splitOutput,BooleanSupplier permit){context=c.getApplicationContext();this.input=input;this.create=create;this.allowSplitRead=allowSplitRead;this.splitOutput=splitOutput;this.permit=permit;}
  private boolean allowed(){
   return !closed&&permit.getAsBoolean()&&SystemClock.elapsedRealtime()<deadline;
  }
@@ -98,14 +98,14 @@ final class IkiRemoteEditor {
  }
  private void open()throws Exception{
   check();
+  boolean high=(allowSplitRead||splitOutput)&&IkiCreatorActivity.highResources(context);
   if(!create&&IkiSplitModel.isArchive(input)){
    if(!allowSplitRead)throw new IOException("Split model requires negotiated read capability");
-   boolean high=IkiCreatorActivity.highResources(context);
    IkiSplitModel candidate=IkiSplitModel.open(input,()->!allowed());
    try{candidate.requireDeviceBudget(high&&IkiCreatorActivity.highResources(context));check();archive=candidate;}
    catch(Exception|OutOfMemoryError error){candidate.close();throw error;}
-   home=HOME+"&storage=split"+(high?"&ramTier=high":"");
   }
+  if(archive!=null||splitOutput)home=HOME+"&storage=split"+(high?"&ramTier=high":"");
   MAIN.post(this::start);await(loaded);
   Object initial=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
   if(!(initial instanceof JSONObject))throw new IOException("Iki command adapter missing");
@@ -114,7 +114,7 @@ final class IkiRemoteEditor {
   ready(base);
  }
  private void run(File dest,JSONArray edits)throws Exception{
-  if(allowSplitRead)throw new IOException("Read-only agent renderer");
+  if(allowSplitRead&&!splitOutput)throw new IOException("Read-only agent renderer");
   open();JSONObject current=ready(-1);
   for(int i=0;i<edits.length();i++){
    JSONObject q=new JSONObject().put("op","apply").put("session",current.getString("session")).put("revision",current.getLong("revision")).put("edit",edits.getJSONObject(i));
@@ -122,6 +122,16 @@ final class IkiRemoteEditor {
    Object raw=eval("window.sbrIkiLocalCommand(JSON.parse("+JSONObject.quote(q.toString())+"))");
    if(!(raw instanceof JSONObject)||!((JSONObject)raw).optBoolean("ok"))throw new IOException("Iki edit rejected");
    current=ready(current.getLong("revision"));
+  }
+  if(splitOutput){
+   check();
+   if(dest.exists()&&(!dest.isFile()||dest.length()!=0||!dest.delete()))throw new IOException("Split staging destination");
+   WebView target=web;if(target==null)throw new IOException("Split editor unavailable");
+   IkiSplitExport.Result result=IkiSplitExport.receive(target,dest,()->allowed(),home.contains("ramTier=high")&&IkiCreatorActivity.highResources(context));
+   // An edited copy must retain the opened document lineage; source imports
+   // must not claim an unrelated parent.
+   if(result.parent==create)throw new IOException("Split lineage mismatch");
+   check();return;
   }
   Object size=eval("window.sbrIkiExportBegin?window.sbrIkiExportBegin():0");
   if(!(size instanceof Number))throw new IOException("Iki export size");
@@ -145,7 +155,7 @@ final class IkiRemoteEditor {
  static byte[] preview(Context c,File input,JSONObject pose,BooleanSupplier permit)throws Exception{return preview(c,input,pose,false,permit);}
  static byte[] preview(Context c,File input,JSONObject pose,boolean allowSplitRead,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
-  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,allowSplitRead,permit);
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,allowSplitRead,false,permit);
   try{return job.capture(pose);}finally{job.dispose();}
  }
  private JSONObject agent(boolean review)throws Exception{
@@ -169,13 +179,14 @@ final class IkiRemoteEditor {
  }
  static JSONObject agent(Context c,File input,boolean review,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
-  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,permit);
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,false,permit);
   try{return job.agent(review);}finally{job.dispose();}
  }
  private void dispose(){CompletableFuture<Void> done=new CompletableFuture<>();MAIN.post(()->{try{close();}finally{done.complete(null);}});try{done.get(3,TimeUnit.SECONDS);}catch(Exception ignored){}finally{IkiSplitModel current=archive;archive=null;if(current!=null)try{current.close();}catch(IOException ignored){}}}
- static void render(Context c,File input,boolean create,JSONArray edits,File dest,BooleanSupplier permit)throws Exception{
+ static void render(Context c,File input,boolean create,JSONArray edits,File dest,BooleanSupplier permit)throws Exception{render(c,input,create,edits,dest,false,permit);}
+ static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
-  IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,false,permit);
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,splitOutput,splitOutput,permit);
   try{job.run(dest,edits);}
   finally{job.dispose();}
  }

@@ -251,6 +251,7 @@ public final class HubQueueService extends ContextWrapper {
      public JSONObject iki(String op,JSONObject args,java.util.function.BooleanSupplier allow)throws Exception{
       if(!BuildConfig.IKI_CREATOR_ENABLED||!allow.getAsBoolean())throw new IOException("Iki creator unavailable");
       boolean agent=HubLocalCommands.ikiAgentSupported(directHealth,id);
+      boolean agentWrite=HubLocalCommands.ikiAgentWriteSupported(directHealth,id);
       if(HubLocalCommands.ikiAgentOperation(op)){
        if(!agent)throw new IOException("Iki agent capability not negotiated");
        if("iki.agent_list".equals(op)){
@@ -260,15 +261,17 @@ public final class HubQueueService extends ContextWrapper {
          if(!allow.getAsBoolean())throw new IOException("Permission");
          String model=ids.get(i);File file=ModelLibrary.ikiFile(HubQueueService.this,model);
          boolean split=IkiSplitModel.isArchive(file);
-         rows.put(new JSONObject().put("model_id",model).put("sha256",ModelLibrary.runtimeRightsHash(HubQueueService.this,model)).put("bytes",file.length()).put("storage",split?"split":"embedded").put("hash_verified",false).put("edit_candidate",!split));
+         rows.put(new JSONObject().put("model_id",model).put("sha256",ModelLibrary.runtimeRightsHash(HubQueueService.this,model)).put("bytes",file.length()).put("storage",split?"split":"embedded").put("hash_verified",false).put("edit_candidate",credentials.publishGranted()&&(!split||agentWrite)));
         }
-        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL).put("image_inference","not_verified").put("split_edit","not_supported").put("device_qa","not_verified");
+        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL).put("image_inference","not_verified").put("split_edit",agentWrite&&credentials.publishGranted()?"candidate":"not_available").put("device_qa","not_verified");
        }
        String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);
        if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model revision conflict");
        JSONObject report=IkiRemoteEditor.agent(HubQueueService.this,file,"iki.agent_review".equals(op),allow);
        if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model changed or permission revoked");
-       return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",IkiSplitModel.isArchive(file)?"split":"embedded").put("report",report).put("active_model_changed",false);
+       boolean split=IkiSplitModel.isArchive(file),canEdit=credentials.publishGranted()&&(!split||agentWrite);
+       JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes():new JSONArray()).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true);
+       return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
       }
       if("iki.list".equals(op)){
        ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model)&&!IkiSplitModel.isArchive(ModelLibrary.ikiFile(HubQueueService.this,model)))ids.add(model);
@@ -314,15 +317,18 @@ public final class HubQueueService extends ContextWrapper {
        boolean create="iki.create".equals(op);String parent=create?null:args.getString("model_id"),parentHash=create?null:args.getString("sha256");
        String source=create?args.getString("source_sha256"):ModelLibrary.ikiSourceHash(HubQueueService.this,parent);
        File input=create?IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source):ModelLibrary.ikiFile(HubQueueService.this,parent);
-       if(!create&&IkiSplitModel.isArchive(input))throw new IOException("Split model requires newer Connect protocol");
-       if(!create&&(!parentHash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,parent))||!parentHash.equals(MeshRevision.hashIkiModel(new FileInputStream(input)))))throw new IOException("Iki revision conflict");
+       if(!create&&IkiSplitModel.isArchive(input)&&!agentWrite)throw new IOException("Split model requires negotiated write protocol");
+       if(!create&&(!parentHash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,parent))||!parentHash.equals(MeshRevision.hashIkiFile(input))))throw new IOException("Iki revision conflict");
        File dir=new File(getFilesDir(),"models");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Model directory");
        File temp=File.createTempFile("iki-remote-",".tmp",dir);
        try{
-        IkiRemoteEditor.render(HubQueueService.this,input,create,create?new JSONArray():args.getJSONArray("edits"),temp,publish);
-        String hash=MeshRevision.hashIkiModel(new FileInputStream(temp));
+        IkiRemoteEditor.render(HubQueueService.this,input,create,create?new JSONArray():args.getJSONArray("edits"),temp,agentWrite,publish);
+        if(IkiSplitModel.isArchive(temp)!=agentWrite||!publish.getAsBoolean())throw new IOException("Unexpected output or publication permission");
+        String hash=MeshRevision.hashIkiFile(temp);
         String model=ModelLibrary.storeIki(HubQueueService.this,temp,credentials.publishRights(),parent,parentHash,source,publish);
-        return new JSONObject().put("model_id",model).put("sha256",hash).put("source_sha256",source==null?JSONObject.NULL:source).put("active_model_changed",false).put("editor","iki").put("render_ready",true);
+        JSONObject result=new JSONObject().put("model_id",model).put("sha256",hash).put("source_sha256",source==null?JSONObject.NULL:source).put("active_model_changed",false).put("editor","iki").put("render_ready",true);
+        if(agentWrite)result.put("storage","split").put("parent_model_id",parent==null?JSONObject.NULL:parent).put("parent_sha256",parentHash==null?JSONObject.NULL:parentHash).put("visual_review","required");
+        return result;
        }finally{temp.delete();}
       }
       throw new IOException("Iki operation unavailable");
