@@ -144,6 +144,7 @@ try{
   async function editMotion(edit){await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);const s=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));return page.evaluate(q=>window.sbrIkiAgentApply(q),{session:s.session,revision:s.revision,edit});}
   assert.equal((await editMotion({type:"motion.set_clip",group:"Nod",clip,replace:true})).ok,false);
   assert.equal((await editMotion({type:"motion.set_clip",group:"sbr_test",clip:{...clip,curves:[{...clip.curves[0],keys:[[0,p.max+1]]}]},replace:false})).ok,false);
+  assert.equal((await editMotion({type:"motion.set_clip",group:"sbr_test",clip:{...clip,curves:[{...clip.curves[0],interpolation:"invalid"}]},replace:false})).ok,false);
   const added=await editMotion({type:"motion.set_clip",group:"sbr_test",clip,replace:false});assert.ok(added.ok,JSON.stringify(added));
   assert.deepEqual(decode(await readExport()).motions.sbr_test,[clip]);
   assert.equal((await editMotion({type:"motion.set_clip",group:"sbr_test",clip,replace:false})).ok,false);

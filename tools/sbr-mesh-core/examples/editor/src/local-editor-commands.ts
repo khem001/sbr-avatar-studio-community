@@ -682,7 +682,7 @@ export function parseMotionDraft(value:unknown):IkiMotionClip{
    const time=num(k[0],0,duration);if(time<=previous||previous>=0&&time-previous<.001)throw Error("Keys must be ordered and at least 1 ms apart");previous=time;
    return [time,num(k[1],-100000,100000)];
   });
-  return {parameter:id(t.parameter),interpolation:one(t.interpolation,["linear","smooth"]),keys};
+  return {parameter:id(t.parameter),interpolation:one(t.interpolation,["linear","smooth"] as const),keys};
  });
  if(new Set(curves.map(c=>c.parameter)).size!==curves.length)throw Error("Duplicate motion track");
  return {description:a.description,duration,fadeIn:num(a.fadeIn,0,duration),fadeOut:num(a.fadeOut,0,duration),curves};
