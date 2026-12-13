@@ -28,6 +28,7 @@ interface ChainData {
   chain: IkiPhysicsChain;
   restAnglesRad: number[]; // restAngle_j in radians; 0 when omitted
   state: SegmentState[]; // preallocated, length = segments.length
+  stops: ({ min: number; max: number } | undefined)[];
 }
 
 // --- Public API --------------------------------------------------------------
@@ -98,6 +99,17 @@ export class HairChainMotion {
         seg.restAngle !== undefined ? seg.restAngle * DEG2RAD : 0,
       ),
       state: chain.segments.map(() => ({ angle: 0, angularVelocity: 0 })),
+      stops: chain.segments.map(seg => {
+        if (!seg.limitToParameterRange) return undefined;
+        const p = this.params.get(seg.output.parameter);
+        if (!p) return undefined;
+        const scale = seg.output.scale;
+        if (scale === 0) return { min: 0, max: 0 };
+        const rest = clamp(p.default, p.min, p.max);
+        const a = ((p.min - rest) * DEG2RAD) / scale;
+        const b = ((p.max - rest) * DEG2RAD) / scale;
+        return { min: Math.min(a,b), max: Math.max(a,b) };
+      }),
     }));
     this.drivenParameterIds = chains.flatMap((c) =>
       c.segments.map((s) => s.output.parameter),
@@ -223,7 +235,7 @@ export class HairChainMotion {
    * in the spring term, only in Φ_i for the gravity torque.
    */
   private stepChain(cd: ChainData, anchorAngleRad: number): void {
-    const { chain, restAnglesRad, state } = cd;
+    const { chain, restAnglesRad, state, stops } = cd;
     const gravityAngleRad = chain.gravity.angle * DEG2RAD;
     const strength = chain.gravity.strength;
 
@@ -237,6 +249,7 @@ export class HairChainMotion {
       // World angle of this segment: anchor + sum of all segments 0..i.
       worldAngleAccumRad += restAnglesRad[i] + st.angle;
       const phi = worldAngleAccumRad;
+      const beforeAngle = st.angle;
 
       const alpha =
         (-seg.stiffness * st.angle -
@@ -247,6 +260,21 @@ export class HairChainMotion {
       // Semi-implicit Euler: update velocity first, then position with new velocity.
       st.angularVelocity += alpha * FIXED_DT_S;
       st.angle += st.angularVelocity * FIXED_DT_S;
+      const stop = stops[i];
+      // Clamp the state, not just the emitted value. Cancel only velocity
+      // pushing into the stop; allow immediate recovery in the other direction.
+      if (stop && Number.isFinite(st.angle) && Number.isFinite(st.angularVelocity)) {
+        if (st.angle <= stop.min) {
+          st.angle = stop.min;
+          if (st.angularVelocity < 0) st.angularVelocity = 0;
+        }
+        if (st.angle >= stop.max) {
+          st.angle = stop.max;
+          if (st.angularVelocity > 0) st.angularVelocity = 0;
+        }
+        // Subsequent links must see the constrained, visible parent angle.
+        worldAngleAccumRad += st.angle - beforeAngle;
+      }
     }
   }
 
@@ -264,6 +292,8 @@ export class HairChainMotion {
     // Final guard: even a finite-but-enormous θ could overflow to ±Infinity.
     const finite = Number.isFinite(value);
     if (!finite) this.resetCounts[flat]++;
-    this.sink(seg.output.parameter, finite ? value : outDefault);
+    const bounded = seg.limitToParameterRange && outParam && finite
+      ? clamp(value, outParam.min, outParam.max) : value;
+    this.sink(seg.output.parameter, finite ? bounded : outDefault);
   }
 }

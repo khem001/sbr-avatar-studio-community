@@ -717,12 +717,16 @@ function parsePhysicsChainSegment(
   if (mass <= 0) throw new IkiFormatError(`${path}.mass must be > 0`);
   if (stiffness < 0) throw new IkiFormatError(`${path}.stiffness must be >= 0`);
   if (damping < 0) throw new IkiFormatError(`${path}.damping must be >= 0`);
+  const limited = value.limitToParameterRange;
+  if (limited !== undefined && typeof limited !== "boolean")
+    throw new IkiFormatError(`${path}.limitToParameterRange must be a boolean`);
   return {
     output: { parameter: outputParameter, scale },
     restAngle,
     mass,
     stiffness,
     damping,
+    ...(limited === undefined ? {} : { limitToParameterRange: limited }),
   };
 }
 

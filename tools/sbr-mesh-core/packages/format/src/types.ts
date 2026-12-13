@@ -412,6 +412,9 @@ export interface IkiPhysics {
 export interface IkiPhysicsChainSegment {
   /** Driven parameter; receives θ (displacement from rest) in DEGREES. */
   output: { parameter: string; scale: number };
+  /** Opt-in inelastic joint stop at the declared output parameter range.
+   * Absent/false preserves legacy unconstrained integrator behavior. */
+  limitToParameterRange?: boolean;
   /**
    * Authored local rest angle of this segment in DEGREES. Optional — absence
    * means the driver uses 0. Appears only in the world-angle sum for gravity,

@@ -54,7 +54,7 @@ export class AddHangingChain implements EditCommand{
    const id=unique("sbr_chain_"),param=unique("SBR_ChainAngle_"),b=boxes[j],max=parts.length===1?18:12;
    parameters.push({id:param,name:"Hanging "+parts[j].id,min:-max,max,default:0});
    deformers.push({id,parent,pivot:layout?.[j].pivot??{x:b.x,y:b.top},bindings:[{parameter:param,channel:"rotate",from:-max,to:max}]});
-   chain.segments.push({output:{parameter:param,scale:1},restAngle:layout?.[j].restAngle??(j===0?-90:0),mass:1,stiffness:14-j*2,damping:5-j*.5});
+   chain.segments.push({output:{parameter:param,scale:1},limitToParameterRange:true,restAngle:layout?.[j].restAngle??(j===0?-90:0),mass:1,stiffness:14-j*2,damping:5-j*.5});
    reparent.set(parts[j].id,id);parent=id;
   }
   const previous=snapshot(m),next:Graph={parts:m.parts.map(p=>reparent.has(p.id)?{...p,deformer:reparent.get(p.id)}:p),deformers:[...(m.deformers??[]),...deformers],parameters,physicsChains:[...(m.physicsChains??[]),chain]};
@@ -67,7 +67,13 @@ export class AddHangingChain implements EditCommand{
    // Reject a fixed/nonresponsive anchor, not merely a structurally valid rig.
    const store=new ParameterStore(checked.parameters),roll=checked.parameters.find(p=>p.id===this.driverParameter);
    if(!roll||roll.max===roll.min)throw Error("จุดยึดต้องตอบสนองต่อการเอียงหัว");
-   const driver=new HairChainMotion([chain],checked.parameters,checked.deformers??[],id=>store.get(id),(id,v)=>store.set(id,v));
+   const byParam=new Map(checked.parameters.map(p=>[p.id,p]));
+   let escaped=false;
+   const driver=new HairChainMotion([chain],checked.parameters,checked.deformers??[],id=>store.get(id),(id,v)=>{
+    const p=byParam.get(id)!;
+    if(!Number.isFinite(v)||v<p.min-1e-8||v>p.max+1e-8)escaped=true;
+    store.set(id,v);
+   });
    const baseline=new ParameterStore(checked.parameters);
    const baselineDriver=layout?new HairChainMotion([chain],checked.parameters,checked.deformers??[],id=>baseline.get(id),(id,v)=>baseline.set(id,v)):undefined;
    let peak=0,visible=0,response=0;
@@ -83,7 +89,24 @@ export class AddHangingChain implements EditCommand{
      for(const id of this.ids)visible=Math.max(visible,movement(after.get(id)!,moved.get(id)!));
     }
    }
-   if(driver.resets.some(n=>n>0)||baselineDriver?.resets.some(n=>n>0)||!Number.isFinite(peak)||visible<.1||peak<.1||(layout&&response<.05))throw Error("Chain ไม่ตอบสนองหรือไม่เสถียรในการทดสอบเบื้องต้น");
+   if(escaped||driver.resets.some(n=>n>0)||baselineDriver?.resets.some(n=>n>0)||!Number.isFinite(peak)||visible<.1||peak<.1||(layout&&response<.05))throw Error("Chain ไม่ตอบสนองหรือไม่เสถียรในการทดสอบเบื้องต้น");
+   // Stress the actual integrator on a disposable copy: saturate a narrow
+   // parameter range, then release gravity. No model coefficients are changed.
+   const stress=structuredClone(chain);
+   stress.gravity={angle:stress.segments[0].restAngle!+90,strength:80};
+   const first=stress.segments[0].output.parameter;
+   const stressParams=checked.parameters.map(p=>p.id===first?{...p,min:-.5,max:.5,default:0}:p);
+   const stressStore=new ParameterStore(stressParams);
+   let hit=false,rawBad=false;
+   const probe=new HairChainMotion([stress],stressParams,checked.deformers??[],id=>stressStore.get(id),(id,v)=>{
+    if(id===first){if(!Number.isFinite(v)||Math.abs(v)>.50000001)rawBad=true;if(Math.abs(v)>.499)hit=true;}
+    stressStore.set(id,v);
+   });
+   for(let step=0;step<=240;step++){
+    if(step===60)stress.gravity.strength=0;
+    probe.update(step*1000/60);
+   }
+   if(!hit||rawBad||probe.resets.some(n=>n>0)||Math.abs(stressStore.get(first))>.08)throw Error("Joint stop/recovery check failed");
    this.previous=previous;this.next=next;
   }catch(e){install(m,previous);throw e;}
  }

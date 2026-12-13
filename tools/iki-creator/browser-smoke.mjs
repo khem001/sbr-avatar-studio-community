@@ -150,6 +150,7 @@ try{
   assert.equal(tip.parent,root.id);
   const chain=model.physicsChains.find(c=>c.anchorDeformer===root.parent&&c.segments[0].output.parameter===root.bindings[0].parameter);
   assert.ok(chain);assert.equal(chain.segments.length,2);
+  assert.ok(chain.segments.every(s=>s.limitToParameterRange===true));
   assert.equal(chain.segments[1].output.parameter,tip.bindings[0].parameter);
   assert.ok(!first.warps&&!second.warps);
   assert.equal(root.parent,body?"sbrAutoAnchor_extra_body_tail_chain_fox":"headDeformer");
@@ -160,6 +161,7 @@ try{
  const arcNodes=arcParts.map(p=>model.deformers.find(d=>d.id===p.deformer));
  const arc=model.physicsChains.find(c=>c.anchorDeformer==="sbrAutoAnchor_extra_body_tail_path_arc");
  assert.ok(arc);assert.equal(arc.segments.length,3);assert.equal(arc.gravity.strength,1.5);
+ assert.ok(arc.segments.every(s=>s.limitToParameterRange===true));
  assert.ok(arc.segments[0].restAngle>0&&arc.segments[0].restAngle<90);
  assert.ok(Math.abs(arc.segments[1].restAngle)>5);
  assert.equal(arcNodes[1].parent,arcNodes[0].id);assert.equal(arcNodes[2].parent,arcNodes[1].id);
