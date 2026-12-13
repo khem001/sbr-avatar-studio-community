@@ -100,6 +100,8 @@ try{
   assert.ok(plan.cases.some(c=>c.name==="yaw_left"));
   assert.deepEqual(plan.advancedOperations,["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"]);
   assert.deepEqual(plan.legacyOperations,state.operations);
+  assert.deepEqual(plan.detailedOperations,["mesh.points","mesh.smooth","keyform.points"]);
+  assert.ok(plan.detailedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   assert.ok(plan.advancedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   // An old session, revision, unknown op or extra field must never edit.
   for(const request of [
@@ -764,6 +766,39 @@ try{
  const cp=JSON.parse((await readSplit(-1,collapsed.descriptorBytes,collapsed)).toString("utf8")).model.parts.find(p=>p.id==="refine_fixture");
  assert.deepEqual(cp.mesh,testPart.mesh);assert.deepEqual(cp.warps,testPart.warps);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ // Detailed agent edits use a real split-backed model and one undo per batch.
+ {
+  const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const applyEdit=async edit=>{
+   await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+   const s=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+   return page.evaluate(q=>window.sbrIkiAgentApply(q),{session:s.session,revision:s.revision,edit});
+  };
+  const snapshot=async()=>{
+   await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+   assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+   await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+   const info=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(info.state,"ready");
+   const model=JSON.parse((await readSplit(-1,info.descriptorBytes,info)).toString("utf8")).model;
+   await page.evaluate(()=>window.sbrIkiSplitEnd());return model;
+  };
+  const before=await snapshot(),p=before.parts.find(x=>x.id==="refine_fixture");
+  assert.equal((await applyEdit({type:"mesh.points",id:p.id,moves:[{point:0,dx:.001,dy:0},{point:0,dx:.001,dy:0}]})).ok,false);
+  assert.equal((await applyEdit({type:"mesh.smooth",id:p.id,points:[0],strength:.5})).ok,false);
+  assert.deepEqual(await snapshot(),before);
+  const moves=[{point:0,dx:.001,dy:0},{point:1,dx:.001,dy:0}];
+  const m=await applyEdit({type:"mesh.points",id:p.id,moves});assert.ok(m.ok,JSON.stringify(m));assert.ok(m.revision>state.revision);
+  const expected=structuredClone(before);for(const x of moves)expected.parts.find(x=>x.id===p.id).mesh.vertices[x.point*2]+=x.dx;
+  assert.deepEqual(await snapshot(),expected);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),before);
+  const changes=[{component:0,value:p.warps[0].keyforms[0].offsets[0]+.001},{component:2,value:p.warps[0].keyforms[0].offsets[2]+.001}];
+  const target={kind:"part",id:p.id,axis:0};
+  assert.equal((await applyEdit({type:"keyform.points",target,frame:0,changes:[changes[0],changes[0]]})).ok,false);
+  const k=await applyEdit({type:"keyform.points",target,frame:0,changes});assert.ok(k.ok,JSON.stringify(k));
+  const keyed=structuredClone(before);for(const x of changes)keyed.parts.find(x=>x.id===p.id).warps[0].keyforms[0].offsets[x.component]=x.value;
+  assert.deepEqual(await snapshot(),keyed);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),before);
+ }
  // Whole-layer transfer on the actual split-backed editor; undo exact data.
  {
   await page.locator("summary").filter({hasText:"Advanced rig tools"}).click();

@@ -45,6 +45,15 @@ public class HubLocalCommandsTest {
    health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_ADVANCED_PROTOCOL);
    check(HubLocalCommands.ikiAdvancedSupported(health,"qa"));check(!HubLocalCommands.ikiAdvancedSupported(health,"other"));
    check(HubLocalCommands.ikiEditTypes(true).length()==19);
+   check(!HubLocalCommands.ikiDetailedSupported(health,"qa"));
+   health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_DETAILED_PROTOCOL);
+   check(HubLocalCommands.ikiAdvancedSupported(health,"qa")&&HubLocalCommands.ikiDetailedSupported(health,"qa"));
+   check(!HubLocalCommands.ikiDetailedSupported(health,"other"));
+   check(HubLocalCommands.ikiEditTypes(true,true).length()==22);
+   JSONArray detailedEdits=new JSONArray().put(new JSONObject().put("type","mesh.smooth").put("id","face").put("points",new JSONArray().put(4)).put("strength",0.5));
+   boolean noDetailed=false;try{HubLocalCommands.requireAdvancedCapability(detailedEdits,true,false);}catch(IOException e){noDetailed=true;}check(noDetailed);
+   HubLocalCommands.requireAdvancedCapability(detailedEdits,true,true);
+   health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_ADVANCED_PROTOCOL);
    JSONArray advancedEdits=new JSONArray().put(new JSONObject().put("type","part.blend").put("id","face").put("mode","screen"));
    boolean noAdvanced=false;try{HubLocalCommands.requireAdvancedCapability(advancedEdits,false);}catch(IOException e){noAdvanced=true;}check(noAdvanced);
    HubLocalCommands.requireAdvancedCapability(advancedEdits,true);

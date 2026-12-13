@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush } from "./local-editor-commands";
-import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
+import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush } from "./local-editor-commands";
+import { keyTargets, keyInfo, SetKeyPoint, SetKeyPoints } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
 import { useEditorStore } from "./store";
@@ -16,6 +16,7 @@ export function SbrRigTools(){
  void revision;
  const targets=keyTargets(model), [targetKey,setTarget]=useState(""),[frame,setFrame]=useState(0),[point,setPoint]=useState(0),[axis,setAxis]=useState(0);
  const [keyValue,setKeyValue]=useState("");
+ const [keySelection,setKeySelection]=useState("");
  const [partialStrength,setPartialStrength]=useState("100");
  const [brushRadius,setBrushRadius]=useState("20"),[brushStrength,setBrushStrength]=useState("50"),[brushPaired,setBrushPaired]=useState(false);
  const target=targets.find(t=>JSON.stringify(t)===targetKey);
@@ -106,6 +107,11 @@ export function SbrRigTools(){
  const meshParts=model.parts.filter(p=>p.mesh&&p.mesh.vertices.length<=8192);
  const [meshId,setMeshId]=useState(""),[vertex,setVertex]=useState(0),[dx,setDx]=useState(""),[dy,setDy]=useState("");
  const meshPart=meshParts.find(p=>p.id===meshId),mesh=meshPart?.mesh;
+ const [meshSelection,setMeshSelection]=useState(""),[smoothStrength,setSmoothStrength]=useState("25");
+ function selectedPoints(value:string,limit:number){
+  const pieces=value.trim().split(/[,\s]+/);if(!value.trim()||pieces.length>64||pieces.some(v=>!/^\d+$/.test(v)))throw Error("Enter up to 64 vertex indices");
+  const points=pieces.map(Number);if(points.some(v=>!Number.isSafeInteger(v)||v<0||v>=limit)||new Set(points).size!==points.length)throw Error("Invalid or duplicate vertex index");return points;
+ }
  const vi=Math.min(vertex,Math.max(0,(mesh?.vertices.length??2)/2-1));
  function movePoint(){
   if(!mesh||!meshPart||busy)return;
@@ -129,12 +135,19 @@ export function SbrRigTools(){
   </details>
   <fieldset disabled={busy}><legend>Mesh rest point (preserve rig)</legend>
    <small>Move an existing vertex by a small amount, not regenerate the mesh. UVs, triangle indices and authored keyforms remain unchanged.</small>
-   <label>Part<select aria-label="SBR mesh part" value={meshPart?meshId:""} onChange={e=>{setMeshId(e.target.value);setVertex(0);setDx("");setDy("");}}><option value="">Select mesh</option>{meshParts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
+   <label>Part<select aria-label="SBR mesh part" value={meshPart?meshId:""} onChange={e=>{setMeshId(e.target.value);setVertex(0);setDx("");setDy("");setMeshSelection("");}}><option value="">Select mesh</option>{meshParts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
    {mesh&&<><label>Vertex<input aria-label="SBR mesh vertex" type="number" min={0} max={mesh.vertices.length/2-1} value={vi} onChange={e=>{setVertex(Math.max(0,Math.floor(Number(e.target.value)||0)));setDx("");setDy("");}}/></label>
    <small>Current X {mesh.vertices[vi*2].toFixed(5)} / Y {mesh.vertices[vi*2+1].toFixed(5)}</small>
    <label>Delta X<input aria-label="SBR mesh dx" type="number" step="0.001" value={dx} onChange={e=>setDx(e.target.value)}/></label>
    <label>Delta Y<input aria-label="SBR mesh dy" type="number" step="0.001" value={dy} onChange={e=>setDy(e.target.value)}/></label>
    <button type="button" disabled={!dx.trim()&&!dy.trim()} onClick={movePoint}>Move mesh point</button>
+   <details><summary>Selected vertices</summary>
+    <small>Enter vertex indices separated by commas. Move together using Delta X/Y above, or smooth interior points without changing the boundary.</small>
+    <label>Vertices<input aria-label="SBR mesh selection" value={meshSelection} onChange={e=>setMeshSelection(e.target.value)}/></label>
+    <button type="button" disabled={!meshSelection.trim()||(!dx.trim()&&!dy.trim())} onClick={()=>{try{if(!meshPart)return;const points=selectedPoints(meshSelection,mesh.vertices.length/2);apply(new MoveMeshPoints(meshPart.id,points.map(point=>({point,dx:dx.trim()?Number(dx):0,dy:dy.trim()?Number(dy):0}))),meshPointPoses(model,meshPart.id));}catch(e){setMessage(String(e));}}}>Move selected vertices</button>
+    <label>Smooth (%)<input aria-label="SBR smooth strength" type="number" min="1" max="100" value={smoothStrength} onChange={e=>setSmoothStrength(e.target.value)}/></label>
+    <button type="button" disabled={!meshSelection.trim()} onClick={()=>{try{if(!meshPart)return;apply(smoothMeshPoints(model,meshPart.id,selectedPoints(meshSelection,mesh.vertices.length/2),number(smoothStrength)/100),meshPointPoses(model,meshPart.id));}catch(e){setMessage(String(e));}}}>Smooth selected interior</button>
+   </details>
    <details><summary>Refine layer topology</summary><small>Split every triangle into four; transfer all existing keyforms and UVs. Original boundary and motion are checked before applying. Adds vertices, not new art.</small><button type="button" disabled={mesh.indices.length>6144||mesh.vertices.length>=8192} onClick={()=>{if(meshPart&&window.confirm("Refine only this layer and transfer its keyforms? Undo restores the old mesh."))apply(new RefineLayerTopology(meshPart.id));}}>Refine whole layer</button></details></>}
   </fieldset>
   <fieldset disabled={busy}><legend>Layer compositing</legend>
@@ -175,7 +188,7 @@ export function SbrRigTools(){
    </fieldset>
   </details>}
   <fieldset disabled={busy}><legend>Existing keyform points</legend>
-   <label>Keyform<select aria-label="SBR keyform" value={target?targetKey:""} onChange={e=>{setTarget(e.target.value);setFrame(0);setPoint(0);setKeyValue("");setBrushPaired(false);}}>
+   <label>Keyform<select aria-label="SBR keyform" value={target?targetKey:""} onChange={e=>{setTarget(e.target.value);setFrame(0);setPoint(0);setKeyValue("");setBrushPaired(false);setKeySelection("");}}>
     <option value="">Select authored keyform</option>{targets.map(t=><option key={JSON.stringify(t)} value={JSON.stringify(t)}>{t.id} / {t.axis===-1?"2D":t.axis}</option>)}
    </select></label>
    {info&&target&&<><label>Frame<select aria-label="SBR frame" value={fi} onChange={e=>{setFrame(Number(e.target.value));setKeyValue("");}}>{info.poses.map((p,i)=><option key={i} value={i}>{Object.entries(p).map(([k,v])=>k+"="+v).join(" / ")}</option>)}</select></label>
@@ -183,6 +196,10 @@ export function SbrRigTools(){
    <label>Axis<select value={axis} onChange={e=>{setAxis(Number(e.target.value));setKeyValue("");}}><option value={0}>X</option><option value={1}>Y</option></select></label>
    <label>Offset (current {current?.toFixed(5)})<input aria-label="SBR key offset" type="number" step="any" value={keyValue} onChange={e=>setKeyValue(e.target.value)}/></label>
    <button type="button" disabled={!Number.isFinite(number(keyValue))} onClick={()=>{apply(new SetKeyPoint(target,fi,pi*2+axis,number(keyValue)),info.poses);setKeyValue("");}}>Apply keyform point</button>
+   <details><summary>Selected keyform points</summary><small>Set the selected X or Y component to the value above on this frame only. All edits share one undo and quality gate.</small>
+    <label>Points<input aria-label="SBR keyform selection" value={keySelection} onChange={e=>setKeySelection(e.target.value)}/></label>
+    <button type="button" disabled={!keySelection.trim()||!Number.isFinite(number(keyValue))} onClick={()=>{try{apply(new SetKeyPoints(target,fi,selectedPoints(keySelection,info.points.length/2).map(p=>({component:p*2+axis,value:number(keyValue)}))),info.poses);}catch(e){setMessage(String(e));}}}>Apply selected keyform points</button>
+   </details>
    {target.kind==="part"&&<details><summary>Partial re-rig</summary>
     <small>Only this keyform channel changes. Neutral, mesh, texture, other channels and shared deformers are preserved. Inserting intermediate stops does not create new motion until edited.</small>
     <label>Motion strength (%)<input aria-label="SBR partial strength" type="number" min={0} max={125} value={partialStrength} onChange={e=>setPartialStrength(e.target.value)}/></label>

@@ -5,7 +5,7 @@ import {pngSize,LIMITS,splitTextureBudget} from "./sbr-limits.mjs";
 import {checkFolds,foldPoses,landParts} from "@ikijs/engine";
 import {useEditorStore} from "./store";
 import {validateSbrDocument} from "./sbr-model-import";
-import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
+import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
 import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint} from "./rig-quality.mjs";
@@ -13,7 +13,8 @@ import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,revi
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
 const advancedAgentOps=["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"] as const;
-const agentOps=[...ops,...advancedAgentOps] as const;
+const detailedAgentOps=["mesh.points","mesh.smooth","keyform.points"] as const;
+const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -24,40 +25,73 @@ function one<T extends string>(v:unknown,values:readonly T[]):T{if(typeof v!=="s
 function channelValue(field:string,v:unknown){return field==="opacity"?num(v,0,1):field==="scaleX"||field==="scaleY"?num(v,.05,20):field==="rotation"?num(v,-360,360):num(v,-16384,16384);}
 // A rest-point edit preserves vertex order, all UVs and every authored offset.
 // Never use SetPartMesh to replace topology beneath existing keyforms.
-export class MoveMeshPoint implements EditCommand{
- readonly label="Move existing mesh point";
- private before?:[number,number];private after?:[number,number];
- constructor(private partId:string,private point:number,private dx:number,private dy:number){}
+export type MeshMove={point:number;dx:number;dy:number};
+// Simultaneous moves: validate every affected triangle against the original,
+// not against a sequence of intermediate edits. UVs and keyforms never change.
+export class MoveMeshPoints implements EditCommand{
+ readonly label:string="Move existing mesh points";
+ private before?:number[];private after?:number[];
+ constructor(private partId:string,private moves:MeshMove[]){this.moves=moves.map(m=>({...m}));}
  apply(doc:EditorDocument){
   const mesh=doc.findPart(this.partId).mesh;
-  if(!mesh||mesh.vertices.length>8192||!Number.isSafeInteger(this.point)||this.point<0||this.point*2+1>=mesh.vertices.length||!Number.isFinite(this.dx)||!Number.isFinite(this.dy)||Math.hypot(this.dx,this.dy)>.025||(!this.dx&&!this.dy))throw Error("Invalid or excessive mesh movement");
-  const i=this.point*2,vertices=mesh.vertices;
-  const before:[number,number]=[vertices[i],vertices[i+1]];
-  const after:[number,number]=[before[0]+this.dx,before[1]+this.dy];
-  if(!after.every(Number.isFinite)||after.every((v,k)=>v===before[k]))throw Error("No mesh movement");
-  if(this.before&&(before[0]!==this.before[0]||before[1]!==this.before[1]))throw Error("Mesh point changed");
-  const area=(a:number,b:number,c:number,changed:boolean)=>{
-   const x=(v:number)=>changed&&v===this.point?after[0]:vertices[v*2];
-   const y=(v:number)=>changed&&v===this.point?after[1]:vertices[v*2+1];
-   return (x(b)-x(a))*(y(c)-y(a))-(y(b)-y(a))*(x(c)-x(a));
-  };
-  let touched=0;
+  if(!mesh||mesh.vertices.length>8192||!this.moves.length||this.moves.length>64)throw Error("Mesh point budget");
+  const before=mesh.vertices.slice(),after=before.slice(),selected=new Set<number>();
+  for(const {point,dx,dy} of this.moves){
+   if(!Number.isSafeInteger(point)||point<0||point*2+1>=before.length||selected.has(point)||!Number.isFinite(dx)||!Number.isFinite(dy)||Math.hypot(dx,dy)>.025||(!dx&&!dy))throw Error("Invalid, duplicate or excessive mesh movement");
+   selected.add(point);after[point*2]+=dx;after[point*2+1]+=dy;
+   if(!Number.isFinite(after[point*2])||!Number.isFinite(after[point*2+1])||(after[point*2]===before[point*2]&&after[point*2+1]===before[point*2+1]))throw Error("No mesh movement");
+  }
+  if(this.before&&(before.length!==this.before.length||before.some((v,i)=>v!==this.before![i])))throw Error("Mesh changed");
+  const area=(v:number[],a:number,b:number,c:number)=>(v[b*2]-v[a*2])*(v[c*2+1]-v[a*2+1])-(v[b*2+1]-v[a*2+1])*(v[c*2]-v[a*2]);
+  const touched=new Set<number>();
   for(let k=0;k<mesh.indices.length;k+=3){
    const a=mesh.indices[k],b=mesh.indices[k+1],c=mesh.indices[k+2];
-   if(a!==this.point&&b!==this.point&&c!==this.point)continue;
-   touched++;
-   const old=area(a,b,c,false),next=area(a,b,c,true);
+   if(![a,b,c].some(i=>selected.has(i)))continue;
+   for(const i of [a,b,c])if(selected.has(i))touched.add(i);
+   const old=area(before,a,b,c),next=area(after,a,b,c);
    if(!Number.isFinite(old)||!Number.isFinite(next)||Math.abs(old)<1e-10||next/old<.25)throw Error("Mesh triangle would flip or collapse");
   }
-  if(!touched)throw Error("Unused vertex");
+  if(touched.size!==selected.size)throw Error("Unused vertex");
   this.before??=before;this.after=after;
-  vertices[i]=after[0];vertices[i+1]=after[1];
+  for(let i=0;i<after.length;i++)mesh.vertices[i]=after[i];
  }
  invert(doc:EditorDocument){
-  const mesh=doc.findPart(this.partId).mesh,i=this.point*2;
-  if(!mesh||!this.before||!this.after||mesh.vertices[i]!==this.after[0]||mesh.vertices[i+1]!==this.after[1])throw Error("Mesh undo target changed");
-  mesh.vertices[i]=this.before[0];mesh.vertices[i+1]=this.before[1];
+  const mesh=doc.findPart(this.partId).mesh;
+  if(!mesh||!this.before||!this.after||mesh.vertices.length!==this.after.length||mesh.vertices.some((v,i)=>v!==this.after![i]))throw Error("Mesh undo target changed");
+  for(let i=0;i<this.before.length;i++)mesh.vertices[i]=this.before[i];
  }
+}
+export class MoveMeshPoint extends MoveMeshPoints{
+ readonly label="Move existing mesh point";
+ constructor(partId:string,point:number,dx:number,dy:number){super(partId,[{point,dx,dy}]);}
+}
+// One bounded Laplacian relaxation step, only explicit interior vertices.
+// Boundary is locked and all moves are computed from the same original mesh.
+export function smoothMeshPoints(model:IkiModel,partId:string,points:number[],strength:number){
+ const mesh=model.parts.find(p=>p.id===partId)?.mesh;
+ if(!mesh||mesh.vertices.length>8192||mesh.indices.length>24576||!points.length||points.length>64||new Set(points).size!==points.length||!Number.isFinite(strength)||strength<=0||strength>1)throw Error("Invalid smooth selection");
+ const edges=new Map<string,{a:number;b:number;count:number}>(),neighbors=new Map<number,Set<number>>();
+ const add=(a:number,b:number)=>{
+  const x=Math.min(a,b),y=Math.max(a,b),key=x+":"+y;
+  const e=edges.get(key);if(e)e.count++;else edges.set(key,{a:x,b:y,count:1});
+  if(!neighbors.has(a))neighbors.set(a,new Set());if(!neighbors.has(b))neighbors.set(b,new Set());
+  neighbors.get(a)!.add(b);neighbors.get(b)!.add(a);
+ };
+ for(let i=0;i<mesh.indices.length;i+=3){const a=mesh.indices[i],b=mesh.indices[i+1],c=mesh.indices[i+2];add(a,b);add(b,c);add(c,a);}
+ const boundary=new Set<number>();
+ for(const e of edges.values()){if(e.count>2)throw Error("Non-manifold mesh");if(e.count===1){boundary.add(e.a);boundary.add(e.b);}}
+ const moves:MeshMove[]=[];
+ for(const point of points){
+  const n=neighbors.get(point);
+  if(!Number.isSafeInteger(point)||point<0||point*2+1>=mesh.vertices.length||boundary.has(point)||!n||n.size<3)throw Error("Smooth requires interior vertices");
+  let x=0,y=0;for(const i of n){x+=mesh.vertices[i*2];y+=mesh.vertices[i*2+1];}
+  let dx=(x/n.size-mesh.vertices[point*2])*strength,dy=(y/n.size-mesh.vertices[point*2+1])*strength;
+  const d=Math.hypot(dx,dy);if(d<1e-10)continue;
+  if(d>.025){dx*=.025/d;dy*=.025/d;}
+  moves.push({point,dx,dy});
+ }
+ if(!moves.length)throw Error("Selected mesh is already smooth");
+ return new MoveMeshPoints(partId,moves);
 }
 export function meshPointPoses(model:IkiModel,partId:string){
  const part=model.parts.find(p=>p.id===partId);
@@ -316,7 +350,21 @@ function partTarget(v:unknown):KeyTarget{
 }
 // Reuse the reviewed manual commands; no new rig engine, network or grants.
 function buildAdvancedAgent(a:Record<string,unknown>):EditCommand{
- switch(one(a.type,advancedAgentOps)){
+ switch(one(a.type,[...advancedAgentOps,...detailedAgentOps] as const)){
+ case "mesh.points":{
+  exact(a,["type","id","moves"]);if(!Array.isArray(a.moves)||!a.moves.length||a.moves.length>64)throw Error("Mesh move budget");
+  return new MoveMeshPoints(id(a.id),a.moves.map(v=>{const m=obj(v);exact(m,["point","dx","dy"]);return {point:int(m.point,0,4095),dx:num(m.dx,-.025,.025),dy:num(m.dy,-.025,.025)};}));
+ }
+ case "mesh.smooth":{
+  exact(a,["type","id","points","strength"]);if(!Array.isArray(a.points)||!a.points.length||a.points.length>64)throw Error("Smooth selection budget");
+  return smoothMeshPoints(useEditorStore.getState().doc.getModel(),id(a.id),a.points.map(v=>int(v,0,4095)),num(a.strength,0,1));
+ }
+ case "keyform.points":{
+  exact(a,["type","target","frame","changes"]);const t=obj(a.target);exact(t,["kind","id","axis"]);
+  const target:KeyTarget={kind:one(t.kind,["part","grid"]),id:id(t.id),axis:int(t.axis,-1,255)};
+  if(!Array.isArray(a.changes)||!a.changes.length||a.changes.length>64)throw Error("Keyform edit budget");
+  return new SetKeyPoints(target,int(a.frame,0,127),a.changes.map(v=>{const m=obj(v);exact(m,["component","value"]);return {component:int(m.component,0,8191),value:num(m.value,-16384,16384)};}));
+ }
  case "mesh.refine_layer":exact(a,["type","id"]);return new RefineLayerTopology(id(a.id));
  case "keyform.rebuild":{
   exact(a,["type","target","operation","strength"]);
@@ -935,7 +983,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
    }catch(e){return failure(e);}
   },
   sbrIkiAgentApply:(input:unknown)=>{
@@ -945,9 +993,9 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     if(new TextEncoder().encode(JSON.stringify(q)).length>8192)throw Error("Request exceeds budget");
     const s=identity(q),m=s.doc.getModel(),edit=obj(q.edit);
     const type=one(edit.type,agentOps);
-    const advanced=(advancedAgentOps as readonly string[]).includes(type);
+    const advanced=([...advancedAgentOps,...detailedAgentOps] as readonly string[]).includes(type);
     const command=advanced?buildAdvancedAgent(edit):build(edit);
-    const extra=["mesh.point","mesh.refine","mesh.coarsen","part.sway"].includes(type)?meshPointPoses(m,id(edit.id)):type==="keyform.point"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
+    const extra=["mesh.point","mesh.refine","mesh.coarsen","part.sway","mesh.points","mesh.smooth"].includes(type)?meshPointPoses(m,id(edit.id)):type==="keyform.point"||type==="keyform.points"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
     // Same reviewed transaction and undo history as manual tools.
     // Advanced commands use the browser model validator, never legacy native serialization.
     if(!s.runCommand(new Reviewed(command,extra,!advanced)))throw Error(useEditorStore.getState().editError??"Edit rejected");

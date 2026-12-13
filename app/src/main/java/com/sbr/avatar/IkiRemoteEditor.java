@@ -113,8 +113,8 @@ final class IkiRemoteEditor {
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
   ready(base);
  }
- private void run(File dest,JSONArray edits,boolean advanced)throws Exception{
-  HubLocalCommands.requireAdvancedCapability(edits,advanced);
+ private void run(File dest,JSONArray edits,boolean advanced,boolean detailed)throws Exception{
+  HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed);
   if(allowSplitRead&&!splitOutput)throw new IOException("Read-only agent renderer");
   open();JSONObject current=ready(-1);
   for(int i=0;i<edits.length();i++){
@@ -198,10 +198,13 @@ final class IkiRemoteEditor {
   render(c,input,create,edits,dest,splitOutput,false,permit);
  }
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,BooleanSupplier permit)throws Exception{
+  render(c,input,create,edits,dest,splitOutput,advanced,false,permit);
+ }
+ static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
-  if(advanced&&!splitOutput)throw new IOException("Advanced rig requires negotiated split write");
+  if(advanced&&!splitOutput||detailed&&!advanced)throw new IOException("Advanced rig requires negotiated split write");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,splitOutput,splitOutput,permit);
-  try{job.run(dest,edits,advanced);}
+  try{job.run(dest,edits,advanced,detailed);}
   finally{job.dispose();}
  }
 }

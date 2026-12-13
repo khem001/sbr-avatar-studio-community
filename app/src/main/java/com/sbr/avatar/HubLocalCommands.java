@@ -40,19 +40,31 @@ final class HubLocalCommands {
  }
  static final String AGENT_PROTOCOL="sbr-iki-agent/1",AGENT_WRITE_PROTOCOL="sbr-iki-agent-write/1",AGENT_CHECKPOINT_PROTOCOL="sbr-iki-agent-checkpoint/1";
  private static final List<String> IKI_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"));
- static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1";
+ static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1",AGENT_DETAILED_PROTOCOL="sbr-iki-agent-rig/2";
+ private static final List<String> DETAILED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.points","mesh.smooth","keyform.points"));
  private static final List<String> ADVANCED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"));
  static JSONArray ikiEditTypes(){return new JSONArray(IKI_EDIT_TYPES);}
  static JSONArray ikiEditTypes(boolean advanced){JSONArray out=ikiEditTypes();if(advanced)for(String type:ADVANCED_EDIT_TYPES)out.put(type);return out;}
- static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type);}
- static boolean ikiAdvancedSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&AGENT_ADVANCED_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"));}
+ static JSONArray ikiEditTypes(boolean advanced,boolean detailed){JSONArray out=ikiEditTypes(advanced);if(advanced&&detailed)for(String type:DETAILED_EDIT_TYPES)out.put(type);return out;}
+ static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type);}
+ static boolean ikiDetailedSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&AGENT_DETAILED_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"));}
+ static boolean ikiAdvancedSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_ADVANCED_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiDetailedSupported(health,installation));}
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated)throws Exception{
-  for(int i=0;i<edits.length();i++)if(advancedEdit(string(edits.getJSONObject(i),"type",40))&&!negotiated)throw new IOException("Advanced rig capability not negotiated");
+  requireAdvancedCapability(edits,negotiated,false);
+ }
+ static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed)throws Exception{
+  for(int i=0;i<edits.length();i++){
+   String type=string(edits.getJSONObject(i),"type",40);
+   if(advancedEdit(type)&&(!negotiated||(DETAILED_EDIT_TYPES.contains(type)&&!detailed)))throw new IOException("Rig capability not negotiated");
+  }
  }
  private static void validateAdvancedEdit(JSONObject edit,String type)throws Exception{
   // Exact transport shape; the shared JS command validates values, bounds,
   // model-specific eligibility, geometry, and rollback before mutation.
   switch(type){
+   case "mesh.points":keys(edit,"type","id","moves");JSONArray moves=edit.getJSONArray("moves");if(moves.length()<1||moves.length()>64)throw new IOException("Mesh moves");for(int i=0;i<moves.length();i++)keys(moves.getJSONObject(i),"point","dx","dy");break;
+   case "mesh.smooth":keys(edit,"type","id","points","strength");JSONArray points=edit.getJSONArray("points");if(points.length()<1||points.length()>64)throw new IOException("Smooth points");break;
+   case "keyform.points":keys(edit,"type","target","frame","changes");keys(edit.getJSONObject("target"),"kind","id","axis");JSONArray changes=edit.getJSONArray("changes");if(changes.length()<1||changes.length()>64)throw new IOException("Keyform changes");for(int i=0;i<changes.length();i++)keys(changes.getJSONObject(i),"component","value");break;
    case "mesh.refine_layer":keys(edit,"type","id");break;
    case "keyform.rebuild":keys(edit,"type","target","operation","strength");keys(edit.getJSONObject("target"),"kind","id","axis");break;
    case "keyform.motion_weight":keys(edit,"type","target","point","radius","strength","paired");keys(edit.getJSONObject("target"),"kind","id","axis");break;
