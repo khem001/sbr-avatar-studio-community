@@ -45,6 +45,12 @@ class PublicSourceTest(unittest.TestCase):
         self.assertTrue(self.inspect({path.replace("rig-quality", "unreviewed"): "export {}"}))
         self.assertTrue(self.inspect({path: "https://owner." + "chatgpt.site"}))
 
+    def test_adaptive_geometry_exact_path(self):
+        path = "tools/sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts"
+        self.assertEqual(self.inspect({path: "export function contourRows() {}"}), [])
+        self.assertTrue(self.inspect({path.replace("adaptive-geometry", "unreviewed"): "export {}"}))
+        self.assertTrue(self.inspect({path: "https://owner." + "chatgpt.site"}))
+
     def test_retired_editor_overlay(self):
         self.assertTrue(self.inspect({"tools/iki-upstream/editor-source/src/sbr-native.ts": "export {}"}))
         self.assertTrue(self.inspect({"tools/iki-upstream/local-editor-commands.ts": "export {}"}))

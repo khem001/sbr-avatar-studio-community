@@ -42,6 +42,7 @@ SBR_CORE_SOURCE = {
     "tools/sbr-mesh-core/packages/editor/src/alpha-bbox.ts",
     "tools/sbr-mesh-core/packages/editor/src/animations.ts",
     "tools/sbr-mesh-core/packages/editor/src/atlas.ts",
+    "tools/sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts",
     "tools/sbr-mesh-core/packages/editor/src/auto-rig/arms.ts",
     "tools/sbr-mesh-core/packages/editor/src/auto-rig/bakes.ts",
     "tools/sbr-mesh-core/packages/editor/src/auto-rig/body.ts",
