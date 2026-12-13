@@ -25,3 +25,4 @@ export function customExpressionFromPose(model:IkiModel,id:string,description:st
 export function partialKeyforms<T extends import("@ikijs/format").IkiWarp|import("@ikijs/format").IkiGrid2DWarp>(warp:T,neutral:Record<string,number>,operation:"strength"|"insertX"|"insertY",strength?:number):T;
 export function edgeSubdivision(mesh:IkiMesh):{mesh:IkiMesh;edges:[number,number][]};
 export function transferEdgeAttributes(values:number[],n:number,edges:[number,number][]):number[];
+export function rectangularCoverage(mesh:IkiMesh,uv:import("@ikijs/format").IkiUvRect):boolean;

@@ -216,3 +216,15 @@ test("conforming topology transfer shares edges and preserves original attribute
  assert.throws(()=>transferEdgeAttributes([1],4,r.edges),/attribute mismatch/);
  assert.throws(()=>edgeSubdivision({...mesh,indices:[0,0,2]}),/Invalid triangle/);
 });
+
+test("rectangular coverage permits conforming refinement but rejects holes and shifted UVs",async()=>{
+ const {rectangularCoverage,edgeSubdivision}=await import("./rig-quality.mjs");
+ const uv={x:.1,y:.2,width:.3,height:.4},mesh={vertices:[-.5,-.5,.5,-.5,.5,.5,-.5,.5],uvs:[.1,.6,.4,.6,.4,.2,.1,.2],indices:[0,1,2,0,2,3]};
+ assert.equal(rectangularCoverage(mesh,uv),true);
+ const refined=edgeSubdivision(mesh).mesh;assert.equal(rectangularCoverage(refined,uv),true);
+ assert.equal(rectangularCoverage({...refined,indices:refined.indices.slice(3)},uv),false);
+ assert.equal(rectangularCoverage({...mesh,indices:[0,1,2,0,1,2]},uv),false);
+ assert.equal(rectangularCoverage({...mesh,indices:[0,2,1,0,2,3]},uv),false);
+ const moved=structuredClone(mesh);moved.uvs[0]+=.01;assert.equal(rectangularCoverage(moved,uv),false);
+ const trimmed=structuredClone(mesh);trimmed.vertices[0]+=.1;trimmed.uvs[0]+=.03;assert.equal(rectangularCoverage(trimmed,uv),false);
+});

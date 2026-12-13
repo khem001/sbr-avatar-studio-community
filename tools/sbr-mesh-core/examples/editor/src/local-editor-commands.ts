@@ -1,5 +1,5 @@
 // Local editor proof only. Never advertise as a remotely callable Hub operation.
-import {EditorDocument,createGridMesh,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
+import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart,IkiExpression} from "@ikijs/format";
 import {pngSize,LIMITS,splitTextureBudget} from "./sbr-limits.mjs";
 import {checkFolds,foldPoses,landParts} from "@ikijs/engine";
@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
@@ -500,16 +500,9 @@ function shapeReplacementAllowed(doc:EditorDocument,plan:ReturnType<typeof textu
  if(!part||!mesh||!uv||!/^extra_(head|ear|face|body)_/.test(part.id)||part.clip||part.occlusion||
     part.bindings?.length||
     model.parts.some(p=>p.clip?.masks.includes(part.id)||p.occlusion?.by.includes(part.id)))return false;
- // A full rectangular unit grid is a conservative coverage certificate.
- // Refuse arbitrary UV topology, moved rest vertices, or altered mesh size.
- // Authored part warps are carried by the existing centroid interpolation.
- if(mesh.vertices.length>8192||mesh.uvs.length!==mesh.vertices.length)return false;
- const cols=new Set(mesh.uvs.filter((_,i)=>i%2===0)).size-1,rows=new Set(mesh.uvs.filter((_,i)=>i%2===1)).size-1;
- if(cols<1||rows<1||(cols+1)*(rows+1)!==mesh.vertices.length/2)return false;
- const grid=createGridMesh(cols,rows);
- return grid.indices.length===mesh.indices.length&&grid.indices.every((v,i)=>v===mesh.indices[i])&&
-   grid.vertices.every((v,i)=>Math.abs(v-mesh.vertices[i])<1e-8)&&
-   grid.uvs.every((v,i)=>Math.abs((i%2===0?uv.x+v*uv.width:uv.y+v*uv.height)-mesh.uvs[i])<1e-8);
+ // Accept both the original grid and conforming refinements, but never
+ // a trimmed/holed mesh or arbitrary shifted UV mapping.
+ return rectangularCoverage(mesh,uv);
 }
 // Direct warp-grid children are bilinear, not affine over a source triangle.
 // The clipped mesh proof below is exact only for affine part placement.

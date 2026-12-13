@@ -681,6 +681,26 @@ try{
  assert.deepEqual(partialModel.model.physicsChains,changedModel.model.physicsChains);
  assert.notEqual(partialModel.textures[region.data.index].sha256,changedModel.textures[region.data.index].sha256);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ // A refined full-coverage accessory remains eligible for a subsequent
+ // shape change; no need to discard the mesh or prior keyform edits.
+ {
+  const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const repeated=await page.evaluate(async ({state,region})=>{
+   const c=document.createElement("canvas");c.width=region.rect.w;c.height=region.rect.h;
+   const ctx=c.getContext("2d");ctx.fillStyle="#cc6622";ctx.fillRect(0,0,c.width,c.height);
+   const blob=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
+   return window.sbrIkiLocalReplaceTexture({session:state.session,revision:state.revision,id:"extra_head_pin",owners:region.owners,allowShape:true},new File([blob],"pin-repeat.png",{type:"image/png"}));
+  },{state,region:region.data});
+  assert.ok(repeated.ok,JSON.stringify(repeated));
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+  const info=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(info.state,"ready");
+  const output=JSON.parse((await readSplit(-1,info.descriptorBytes,info)).toString("utf8"));
+  assert.deepEqual({...output.model,textures:[]},{...partialModel.model,textures:[]});
+  assert.notEqual(output.textures[region.data.index].sha256,partialModel.textures[region.data.index].sha256);
+  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ }
  // Reopen authored full-grid accessories with 1D and 2D keyforms separately.
  // Use the original verified PNG pages, and deliberately nonconstant offsets.
  for(const mode of ["1d","2d"]){

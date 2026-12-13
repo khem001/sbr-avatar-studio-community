@@ -1475,7 +1475,7 @@ function TextureField({ partId }: { partId: string }) {
       <span style={labelStyle}>texture</span>
       {compatible ? <>
         <small>Replace PNG {compatible.width}×{compatible.height}. Preserves mesh, keyforms and physics. Shared parts: {compatible.owners.join(", ")}</small>
-        {compatible.allowShape&&<label><input type="checkbox" checked={allowShape} disabled={replacing} onChange={e=>setAllowShape(e.currentTarget.checked)}/> Allow shape change inside existing crop</label>}
+        {compatible.allowShape&&<label><input type="checkbox" checked={allowShape} disabled={replacing} onChange={e=>setAllowShape(e.currentTarget.checked)}/> Allow shape change within full mesh coverage</label>}
         {compatible.allowResize&&allowShape&&<label><input type="checkbox" checked={resizeShape} disabled={replacing} onChange={e=>setResizeShape(e.currentTarget.checked)}/> Resize layer from new PNG (isolated atlas page)</label>}
         {compatible.allowTrim&&allowShape&&!(compatible.allowResize&&resizeShape)&&<label><input type="checkbox" checked={trimShape} disabled={replacing} onChange={e=>setTrimShape(e.currentTarget.checked)}/> Rebuild mesh around visible pixels (undo to restore full-grid coverage)</label>}
         {compatible.allowShape&&allowShape&&!(compatible.allowTrim&&trimShape)&&!(compatible.allowResize&&resizeShape)&&<label><input type="checkbox" checked={compatible.requiresRefinement||refineShape} disabled={replacing||compatible.requiresRefinement} onChange={e=>setRefineShape(e.currentTarget.checked)}/> Refine changed mesh region (up to 16 triangles; required for authored keyforms)</label>}

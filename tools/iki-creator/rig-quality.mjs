@@ -430,3 +430,49 @@ export function transferEdgeAttributes(values,n,edges){
  }
  return result;
 }
+
+// Geometry certificate for repeat source-aware shape edits after subdivision.
+export function rectangularCoverage(mesh,uv){
+ const v=mesh.vertices,u=mesh.uvs,idx=mesh.indices,n=v.length/2,eps=1e-8;
+ if(!Number.isInteger(n)||n<4||n>4096||u.length!==v.length||idx.length<6||idx.length%3||idx.length>24576||![uv.x,uv.y,uv.width,uv.height].every(Number.isFinite)||uv.width<=0||uv.height<=0)return false;
+ const near=(a,b)=>Math.abs(a-b)<=eps,edges=new Map(),used=new Set(),coords=new Set();
+ for(let i=0;i<n;i++){
+  const x=v[i*2],y=v[i*2+1];
+  if(!Number.isFinite(x)||!Number.isFinite(y)||x<-.5-eps||x>.5+eps||y<-.5-eps||y>.5+eps||!near(u[i*2],uv.x+(x+.5)*uv.width)||!near(u[i*2+1],uv.y+(.5-y)*uv.height))return false;
+  const key=x.toFixed(10)+":"+y.toFixed(10);
+  if(coords.has(key))return false;coords.add(key);
+ }
+ let area=0;
+ for(let k=0;k<idx.length;k+=3){
+  const [a,b,c]=idx.slice(k,k+3);
+  if([a,b,c].some(i=>!Number.isInteger(i)||i<0||i>=n)||new Set([a,b,c]).size!==3)return false;
+  const cross=(v[b*2]-v[a*2])*(v[c*2+1]-v[a*2+1])-(v[b*2+1]-v[a*2+1])*(v[c*2]-v[a*2]);
+  if(!Number.isFinite(cross)||cross<=1e-10)return false;area+=cross*.5;
+  for(const [i,j] of [[a,b],[b,c],[c,a]]){
+   used.add(i);const key=Math.min(i,j)+":"+Math.max(i,j),e=edges.get(key);
+   if(!e)edges.set(key,{i,j,count:1});
+   else if(e.count!==1||e.i!==j||e.j!==i)return false;
+   else e.count=2;
+  }
+ }
+ if(used.size!==n||Math.abs(area-1)>eps)return false;
+ // Positive oriented triangles with cancelling interior edges and a
+ // single rectangular oriented boundary have coverage degree one.
+ // Verify complete monotonic boundary intervals; reject holes, duplicate
+ // faces, disconnected seams, reversed faces and T-junctions conservatively.
+ const sides=[[],[],[],[]];
+ for(const e of edges.values()){
+  if(e.count===2)continue;
+  const ax=v[e.i*2],ay=v[e.i*2+1],bx=v[e.j*2],by=v[e.j*2+1];
+  if(near(ay,-.5)&&near(by,-.5)&&bx>ax)sides[0].push([ax,bx]);
+  else if(near(ax,.5)&&near(bx,.5)&&by>ay)sides[1].push([ay,by]);
+  else if(near(ay,.5)&&near(by,.5)&&bx<ax)sides[2].push([bx,ax]);
+  else if(near(ax,-.5)&&near(bx,-.5)&&by<ay)sides[3].push([by,ay]);
+  else return false;
+ }
+ return sides.every(side=>{
+  side.sort((a,b)=>a[0]-b[0]);let end=-.5;
+  for(const [lo,hi] of side){if(!near(lo,end)||hi<=lo)return false;end=hi;}
+  return near(end,.5);
+ });
+}
