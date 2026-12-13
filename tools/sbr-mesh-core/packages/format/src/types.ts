@@ -156,8 +156,8 @@ export interface IkiPart {
   transform: IkiTransform;
   /** Paint order; lower draws first (further back). */
   order: number;
-  /** Optional SBR screen blend; omission and normal retain source-over. */
-  blendMode?: "normal" | "screen";
+  /** Optional SBR blend; omission and normal retain source-over. */
+  blendMode?: "normal" | "screen" | "multiply";
   bindings?: IkiBinding[];
   /**
    * Texture reference. `index` selects the atlas texture for BOTH quad and mesh

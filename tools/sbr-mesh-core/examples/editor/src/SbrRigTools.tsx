@@ -84,7 +84,7 @@ export function SbrRigTools(){
    <label>Target<select aria-label="SBR mask target" value={maskPart?maskTarget:""} onChange={e=>selectMaskTarget(e.target.value)}><option value="">Select layer</option>{model.parts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
    {maskPart&&<>
     <small>Current: {currentMask}</small>
-    <label>Blend<select aria-label="SBR layer blend" value={maskPart.blendMode??"normal"} onChange={e=>apply(new SetPartBlend(maskTarget,e.target.value as "normal"|"screen"))}><option value="normal">Normal</option><option value="screen">Screen (lighten)</option></select></label>
+    <label>Blend<select aria-label="SBR layer blend" value={maskPart.blendMode??"normal"} onChange={e=>apply(new SetPartBlend(maskTarget,e.target.value as "normal"|"screen"|"multiply"))}><option value="normal">Normal</option><option value="screen">Screen (lighten)</option><option value="multiply">Multiply (shadow)</option></select></label>
     {groupCount>1&&<><label><input type="checkbox" aria-label="SBR move mask group" checked={groupOrder} onChange={e=>setGroupOrder(e.target.checked)}/> Move shared mask group ({groupCount})</label>
     {groupOrder&&<small aria-label="SBR mask group members">Moving together: {groupMembers.join(", ")}</small>}</>}
     <div><button type="button" onClick={()=>apply(new MoveMaskGroup(maskTarget,"back",groupOrder&&groupCount>1))}>Move to back</button> <button type="button" onClick={()=>apply(new MoveMaskGroup(maskTarget,"front",groupOrder&&groupCount>1))}>Move to front</button></div>

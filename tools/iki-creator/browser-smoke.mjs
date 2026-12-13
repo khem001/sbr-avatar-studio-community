@@ -329,6 +329,9 @@ try{
  const screenEdited=decode(await readExport()),screenExpected=structuredClone(tuned);
  screenExpected.parts.find(p=>p.id==="extra_head_pin").blendMode="screen";
  assert.deepEqual(screenEdited,screenExpected);
+ await page.getByLabel("SBR layer blend",{exact:true}).selectOption("multiply");
+ const multiplyExpected=structuredClone(tuned);multiplyExpected.parts.find(p=>p.id==="extra_head_pin").blendMode="multiply";
+ assert.deepEqual(decode(await readExport()),multiplyExpected);
  await page.getByLabel("SBR layer blend",{exact:true}).selectOption("normal");
  assert.deepEqual(decode(await readExport()),tuned);
  // Group two consumers, then move them as a block without changing artwork.
@@ -783,6 +786,35 @@ try{
  await page.waitForFunction(()=>window.sbrState==="loaded"&&window.sbrBlendProof().screens>0,{},{timeout:30000});
  const blendProof=await page.evaluate(()=>window.sbrBlendProof());
  assert.ok(blendProof.screens>0&&blendProof.screens===blendProof.restores&&!blendProof.active);
+ // Read actual premultiplied framebuffer pixels immediately after the final
+ // multiply pass, before the browser discards its drawing buffer.
+ await page.addInitScript(()=>{
+  const proto=WebGL2RenderingContext.prototype,draw=proto.drawArrays;
+  window.sbrMultiplyPixel=null;
+  proto.drawArrays=function(...args){
+   const result=draw.apply(this,args);
+   if(this.getParameter(this.BLEND_SRC_RGB)===this.ONE_MINUS_DST_ALPHA&&this.getParameter(this.BLEND_DST_RGB)===this.ONE){
+    const px=new Uint8Array(4);this.readPixels(Math.floor(this.drawingBufferWidth/2),Math.floor(this.drawingBufferHeight/2),1,1,this.RGBA,this.UNSIGNED_BYTE,px);
+    window.sbrMultiplyPixel=[...px];
+   }
+   return result;
+  };
+ });
+ for(const [alpha,expected] of [[0,[102,64,32,128]],[.5,[97,89,80,191]],[1,[92,115,128,255]]]){
+  const fixture=structuredClone(savedModel);
+  // Keep one valid atlas for native admission, but use two solid centered
+  // quads so alpha/color expectations are independent of image decoding.
+  fixture.parts=[
+   {id:"multiply_back",width:160,height:160,order:0,color:[.4,.6,.8,alpha],transform:{x:0,y:0}},
+   {id:"multiply_front",width:160,height:160,order:1,color:[.8,.5,.25,.5],transform:{x:0,y:0},blendMode:"multiply"}
+  ];
+  fixture.deformers=[];fixture.physics=[];fixture.physicsChains=[];delete fixture.expressions;delete fixture.motions;delete fixture.loops;
+  saved=Buffer.from(JSON.stringify(fixture));
+  await page.goto(origin+"/runtime.html?view=1&physics=0");
+  await page.waitForFunction(()=>window.sbrState==="loaded"&&Array.isArray(window.sbrMultiplyPixel),{},{timeout:30000});
+  const actual=await page.evaluate(()=>window.sbrMultiplyPixel);
+  assert.ok(actual.every((v,i)=>Math.abs(v-expected[i])<=3),JSON.stringify({alpha,actual,expected}));
+ }
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");

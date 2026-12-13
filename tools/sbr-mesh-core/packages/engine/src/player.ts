@@ -101,6 +101,7 @@ export class IkiPlayer {
   private readonly uUvScale: WebGLUniformLocation;
   private readonly uUseMeshUv: WebGLUniformLocation;
   private readonly uAlphaCutoff: WebGLUniformLocation;
+  private readonly uMultiplyFactor: WebGLUniformLocation;
   private readonly aPos: number;
   private readonly aUv: number;
   /** True when the context granted a stencil buffer; clipping and occlusion need it. */
@@ -171,6 +172,7 @@ export class IkiPlayer {
     this.uUvScale = getUniform(gl, this.program, "u_uvScale");
     this.uUseMeshUv = getUniform(gl, this.program, "u_useMeshUv");
     this.uAlphaCutoff = getUniform(gl, this.program, "u_alphaCutoff");
+    this.uMultiplyFactor = getUniform(gl, this.program, "u_multiplyFactor");
     // Fetch attribute locations here so renderFrame can set them explicitly
     // per draw path (mesh vs quad), rather than hiding the wiring in createUnitQuad.
     this.aPos = gl.getAttribLocation(this.program, "a_pos");
@@ -668,6 +670,7 @@ export class IkiPlayer {
     // u_alphaCutoff defaults to 0 (no fragment is discarded) for normal parts;
     // the mask-write pass raises it temporarily (see drawClipped).
     gl.uniform1f(this.uAlphaCutoff, 0);
+    gl.uniform1i(this.uMultiplyFactor, 0);
     for (let index = 0; index < this.parts.length; index++) {
       const maskIndices = this.partClipGroups.get(index);
       if (maskIndices && this.stencilAvailable) {
@@ -733,7 +736,7 @@ export class IkiPlayer {
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
     gl.uniform1f(this.uAlphaCutoff, MASK_ALPHA_CUTOFF);
     for (const occluderIndex of occluderIndices) {
-      this.drawPart(occluderIndex, project, deformerWorlds, warpGrids);
+      this.drawPart(occluderIndex, project, deformerWorlds, warpGrids, 1, true);
     }
 
     gl.uniform1f(this.uAlphaCutoff, 0);
@@ -782,7 +785,7 @@ export class IkiPlayer {
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
     gl.uniform1f(this.uAlphaCutoff, MASK_ALPHA_CUTOFF);
     for (const maskIndex of maskIndices) {
-      this.drawPart(maskIndex, project, deformerWorlds, warpGrids);
+      this.drawPart(maskIndex, project, deformerWorlds, warpGrids, 1, true);
     }
 
     // 2. Draw the consumer only where stencil == 1; restore color writes first.
@@ -815,6 +818,7 @@ export class IkiPlayer {
     deformerWorlds: Map<string, Affine> | undefined,
     warpGrids: Map<string, ResolvedWarpGrid> | undefined,
     fade = 1,
+    coverageOnly = false,
   ): void {
     const { gl } = this;
     const part = this.parts[index];
@@ -850,10 +854,8 @@ export class IkiPlayer {
       m = multiply(m, scale(part.width * t.scaleX, part.height * t.scaleY));
     }
 
-    // Premultiplied screen: Cs + Cd - Cs*Cd, with source-over alpha.
-    // Stencil writes disable color, so this state cannot alter coverage.
-    const screen=part.blendMode==="screen";
-    if(screen)gl.blendFuncSeparate(gl.ONE,gl.ONE_MINUS_SRC_COLOR,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    // Coverage-only stencil writes never run color material passes.
+    const mode=coverageOnly?"normal":part.blendMode??"normal";
     const [r, g, b, a] = part.color;
     gl.uniformMatrix3fv(this.uMatrix, false, toMat3(m));
     gl.uniform4f(this.uColor, r, g, b, a * t.opacity * fade);
@@ -940,7 +942,7 @@ export class IkiPlayer {
       gl.vertexAttribPointer(this.aUv, 2, gl.FLOAT, false, 0, 0);
 
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pm.index);
-      gl.drawElements(gl.TRIANGLES, pm.indexCount, gl.UNSIGNED_SHORT, 0);
+      this.drawMaterial(mode,()=>gl.drawElements(gl.TRIANGLES, pm.indexCount, gl.UNSIGNED_SHORT, 0));
     } else {
       // --- Implicit-quad draw path ---
       // Disable a_uv so no stale mesh UV buffer from a preceding mesh part is
@@ -952,9 +954,35 @@ export class IkiPlayer {
       gl.enableVertexAttribArray(this.aPos);
       gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 0, 0);
 
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      this.drawMaterial(mode,()=>gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4));
     }
-    if(screen)gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  /** Alpha-correct premultiplied multiply, without allocating a framebuffer.
+   * Cs*Cd + Cd*(1-As) + Cs*(1-Ad). The first pass multiplies destination RGB
+   * by (1-As+Cs), leaving destination alpha intact. The second adds Cs*(1-Ad)
+   * and updates alpha by source-over. Both use the same mesh and stencil.
+   * As with other mesh materials, authored triangles should not overlap.
+   */
+  private drawMaterial(mode:NonNullable<IkiPart["blendMode"]>,draw:()=>void):void{
+    const gl=this.gl;
+    if(mode==="normal"){draw();return;}
+    try{
+      if(mode==="screen"){
+        gl.blendFuncSeparate(gl.ONE,gl.ONE_MINUS_SRC_COLOR,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+        draw();
+      }else{
+        gl.uniform1i(this.uMultiplyFactor,1);
+        gl.blendFuncSeparate(gl.ZERO,gl.SRC_COLOR,gl.ZERO,gl.ONE);
+        draw();
+        gl.uniform1i(this.uMultiplyFactor,0);
+        gl.blendFuncSeparate(gl.ONE_MINUS_DST_ALPHA,gl.ONE,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+        draw();
+      }
+    }finally{
+      gl.uniform1i(this.uMultiplyFactor,0);
+      gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    }
   }
 
   /** Resolve a part's effective transform from its base plus active bindings. */
@@ -1003,6 +1031,7 @@ uniform vec4 u_color;
 uniform bool u_useTexture;
 uniform sampler2D u_tex;
 uniform float u_alphaCutoff;
+uniform bool u_multiplyFactor;
 centroid in vec2 v_uv;
 out vec4 outColor;
 void main() {
@@ -1016,7 +1045,8 @@ void main() {
   // The blend function and the canvas compositing contract (premultipliedAlpha:
   // true) both expect rgb already scaled by alpha. base.rgb is; the tint's own
   // alpha still has to scale it (base.a is already folded into base.rgb).
-  outColor = vec4(tinted.rgb * u_color.a, tinted.a);
+  vec3 premul = tinted.rgb * u_color.a;
+  outColor = u_multiplyFactor ? vec4(vec3(1.0-tinted.a)+premul,tinted.a) : vec4(premul,tinted.a);
 }`;
 
 /**

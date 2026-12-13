@@ -306,7 +306,7 @@ export class SetPartMask implements EditCommand{
 }
 export class SetPartBlend implements EditCommand{
  readonly label="Layer blend mode";private previous?:IkiPart["blendMode"];private captured=false;
- constructor(private id:string,private mode:"normal"|"screen"){}
+ constructor(private id:string,private mode:NonNullable<IkiPart["blendMode"]>){}
  apply(doc:EditorDocument){
   const p=doc.findPart(this.id);
   if(!this.captured){this.previous=p.blendMode;this.captured=true;}

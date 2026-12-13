@@ -1004,7 +1004,7 @@ function parsePart(
   }
 
   const blendMode=value.blendMode;
-  if(blendMode!==undefined&&blendMode!=="normal"&&blendMode!=="screen")throw new IkiFormatError(`${path}.blendMode must be normal or screen`);
+  if(blendMode!==undefined&&blendMode!=="normal"&&blendMode!=="screen"&&blendMode!=="multiply")throw new IkiFormatError(`${path}.blendMode must be normal, screen or multiply`);
   let clip: IkiPart["clip"];
   if (value.clip !== undefined) {
     if (!isObject(value.clip)) {
