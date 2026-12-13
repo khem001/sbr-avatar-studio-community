@@ -754,6 +754,35 @@ try{
  assert.ok(Math.abs(rp.warps[0].keyforms[0].offsets[6]-.01/3)<1e-12);
  assert.deepEqual(refinedModel.parts.filter(p=>!p.id.startsWith("refine_")),actualDescriptor.model.parts);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ // A displaced interior centroid is smoothed toward the original neighbor
+ // mean; boundary vertices, all UVs, authored offsets and other parts stay.
+ {
+  const edit=async payload=>{
+   await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+   const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+   return page.evaluate(q=>window.sbrIkiAgentApply(q),{session:state.session,revision:state.revision,edit:payload});
+  };
+  const snapshot=async()=>{
+   await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+   assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+   await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+   const info=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(info.state,"ready");
+   const result=JSON.parse((await readSplit(-1,info.descriptorBytes,info)).toString("utf8")).model;
+   await page.evaluate(()=>window.sbrIkiSplitEnd());return result;
+  };
+  const moved=await edit({type:"mesh.points",id:"refine_fixture",moves:[{point:3,dx:.01,dy:0}]});
+  assert.ok(moved.ok,JSON.stringify(moved));
+  const displaced=structuredClone(refinedModel);displaced.parts.find(p=>p.id==="refine_fixture").mesh.vertices[6]+=.01;
+  assert.deepEqual(await snapshot(),displaced);
+  const smooth=await edit({type:"mesh.smooth",id:"refine_fixture",points:[3],strength:.5});
+  assert.ok(smooth.ok,JSON.stringify(smooth));
+  const expected=structuredClone(displaced),vertices=expected.parts.find(p=>p.id==="refine_fixture").mesh.vertices;
+  vertices[6]+=(0-vertices[6])*.5;
+  assert.deepEqual(await snapshot(),expected);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),displaced);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),refinedModel);
+ }
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
  const collapseState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
  const collapse=point=>page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:collapseState.session,revision:collapseState.revision,edit:{type:"mesh.coarsen",id:"refine_fixture",point}});
  assert.equal((await collapse(0)).ok,false,"Boundary vertex must not be removed");
