@@ -21,9 +21,16 @@ final class SamLayerBatch{
  }
  private static boolean samePrompt(LayerPromptPlan.Layer a,LayerPromptPlan.Layer b){return Arrays.equals(a.xy,b.xy)&&Arrays.equals(a.tags,b.tags);}
  static Snapshot run(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
-  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,source,background,plan,cache,work,prior,cancel,progress);}
+  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,source,background,plan,cache,work,prior,null,cancel,progress);}
  }
- private static Snapshot runLocked(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+ static Snapshot acceptHidden(Context context,Snapshot prior,HiddenLayerRepair.Candidate replacement,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+  if(!prior.bundleHash.equals(replacement.parent)||!prior.files.containsKey(replacement.role)||!prior.files.containsKey(replacement.occluder))throw new IOException("Stale reconstruction");
+  JSONObject old=new JSONObject(prior.reportJson);String image=old.getString("source_sha256"),bg=old.isNull("background_sha256")?null:old.getString("background_sha256");
+  JSONObject json=new JSONObject(prior.plan.boundJson(image,bg,prior.plan.parentHash)).put("parent_bundle_sha256",prior.bundleHash);
+  LayerPromptPlan plan=LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),prior.plan.width,prior.plan.height);
+  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,prior.source,prior.background,plan,cache,work,prior,replacement,cancel,progress);}
+ }
+ private static Snapshot runLocked(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,HiddenLayerRepair.Candidate replacement,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   int w=source.getWidth(),h=source.getHeight(),n=ImageMaskEngine.count(w,h);
   if(w!=plan.width||h!=plan.height||plan.useBackground&&(background==null||background.length!=n))throw new IOException("Source or background mask changed");
   byte[] usedBackground=plan.useBackground?background:null;
@@ -60,8 +67,13 @@ final class SamLayerBatch{
     File f=new File(work,prefix+layer.role+".png");files.put(layer.role,f);
     byte[] restored=checkpoint==null?null:checkpoint.load(layer.role,cancel);
     boolean fromCheckpoint=restored!=null;
-    boolean reuse=fromCheckpoint||prior!=null&&samePrompt(layer,old.get(layer.role));
-    if(fromCheckpoint){
+    boolean reconstructed=replacement!=null&&replacement.role.equals(layer.role);
+    boolean reuse=!reconstructed&&(fromCheckpoint||prior!=null&&samePrompt(layer,old.get(layer.role)));
+    if(reconstructed){
+     progress.update(step+" · reconstructed candidate");File input=replacement.file;
+     if(!input.isFile()||input.length()>PngLayer.MAX_BYTES||!replacement.sha.equals(MeshRevision.hash(new FileInputStream(input))))throw new IOException("Reconstruction candidate changed");
+     try(FileOutputStream out=new FileOutputStream(f)){out.write(Files.readAllBytes(input.toPath()));out.getFD().sync();}generated++;
+    }else if(fromCheckpoint){
      progress.update(step+" · recovered");try(FileOutputStream out=new FileOutputStream(f)){out.write(restored);out.getFD().sync();}recovered++;reused++;
     }else if(reuse){
      progress.update(step+" · reuse");
@@ -94,7 +106,10 @@ final class SamLayerBatch{
     if(checkpoint!=null&&!fromCheckpoint)checkpoint.save(layer.role,png,cancel);
     int missed=s.missed(layer.xy,layer.tags,true),negative=s.missed(layer.xy,layer.tags,false);
     List<String> warnings=LayerAlphaReview.warnings(s,missed,negative);if(!warnings.isEmpty())warned++;
-    rows.put(new JSONObject().put("role",layer.role).put("sha256",sha).put("reused",reuse).put("recovered",fromCheckpoint).put("visible_pixels",s.count()).put("soft_alpha_pixels",s.soft).put("bounds",new JSONArray(Arrays.asList(s.left,s.top,s.right,s.bottom))).put("positive_missing",missed).put("negative_retained",negative).put("warnings",new JSONArray(warnings)));
+    JSONObject row=new JSONObject().put("role",layer.role).put("sha256",sha).put("reused",reuse).put("recovered",fromCheckpoint).put("visible_pixels",s.count()).put("soft_alpha_pixels",s.soft).put("bounds",new JSONArray(Arrays.asList(s.left,s.top,s.right,s.bottom))).put("positive_missing",missed).put("negative_retained",negative).put("warnings",new JSONArray(warnings));
+    if(reconstructed)row.put("reconstruction",new JSONObject().put("model_sha256",InpaintMath.SHA).put("occluder",replacement.occluder).put("pixels",replacement.pixels).put("radius",replacement.radius).put("parent_bundle_sha256",replacement.parent).put("inferred_art",true));
+    else if(reuse&&prior!=null){JSONArray prevRows=new JSONObject(prior.reportJson).getJSONArray("layers");for(int j=0;j<prevRows.length();j++){JSONObject prev=prevRows.getJSONObject(j);if(layer.role.equals(prev.getString("role"))&&sha.equals(prev.getString("sha256"))&&prev.has("reconstruction"))row.put("reconstruction",prev.getJSONObject("reconstruction"));}}
+    rows.put(row);
     report.append(layer.role).append(": ").append(s.count()).append(" px").append(reuse?" · reused":"").append(warnings.isEmpty()?"":" · "+String.join(", ",warnings)).append('\n');
     stats.add(s);
    }

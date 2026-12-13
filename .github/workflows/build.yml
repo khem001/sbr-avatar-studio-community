@@ -164,6 +164,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.InpaintMathTest
           java -cp /tmp/sbr-tests com.sbr.avatar.DepthMathTest
           java -cp /tmp/sbr-tests com.sbr.avatar.FaceHintMathTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HiddenLayerMath.java tests/HiddenLayerMathTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.HiddenLayerMathTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LegacyImageProjectV1.java tests/LegacyImageProjectV1Test.java
           java -cp /tmp/sbr-tests com.sbr.avatar.LegacyImageProjectV1Test
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/ImportedMaskTest.java
@@ -266,6 +268,8 @@ jobs:
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.LayerBatchCheckpointTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/LayerStructureReview.java tests/LayerStructureReviewTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.LayerStructureReviewTest
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/GuidedLayerPlan.java tests/GuidedLayerPlanTest.java
+          java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.GuidedLayerPlanTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/RigTexturePack.java tests/RigTexturePackTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.RigTexturePackTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/LargeRigTexturePack.java app/src/main/java/com/sbr/avatar/LargeWorkspace.java tests/LargeRigTexturePackTest.java

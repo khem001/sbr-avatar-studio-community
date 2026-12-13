@@ -329,6 +329,7 @@ public final class ImageCutoutActivity extends Activity {
   String phase=guidedModel!=null?"บันทึกโมเดลแล้ว · "+guidedModel:batchSnapshot!=null?(batchRegistration!=null?"ชุด Layer ยืนยันแล้ว · พร้อมเปิด Creator":"แยก Layer แล้ว · ต้องตรวจภาพ"):source!=null?"พร้อมนำเข้าแผน JSON":"ยังไม่ได้เปิดภาพ";
   ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
   if(source!=null){
+   names.add("AI สร้างแผน Layer เริ่มต้นจากใบหน้า");actions.add(this::guidedPlanTools);
    names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
    names.add("1 · นำเข้าแผนแยก Layer");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
   }else{names.add("1 · เปิดภาพ");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),PICK));}
@@ -336,11 +337,84 @@ public final class ImageCutoutActivity extends Activity {
   if(batchSnapshot!=null){
    names.add("2 · ตรวจภาพ Layer และสร้าง Rig");actions.add(this::reviewBatchImages);
    names.add("รายงานคุณภาพ / แก้เฉพาะ Layer");actions.add(this::batchReview);
+   names.add("ทดลองเติมส่วน Layer ที่ถูกบัง");actions.add(this::hiddenLayerTools);
    names.add("วิเคราะห์โครงสร้าง 2.5D / Depth");actions.add(this::structureTools);
    names.add("ส่งออกชุด Layer (.sbrlayers)");actions.add(()->createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers"));
   }
   names.add("ข้อมูลแผนและหลักฐานสำหรับ GPT");actions.add(this::batchAgentTools);
   new AlertDialog.Builder(this).setTitle("One Click · "+phase).setItems(names.toArray(new String[0]),(d,i)->{if(idle())actions.get(i).run();}).setNegativeButton("ปิด",null).show();
+ }
+ private void guidedPlanTools(){
+  final Bitmap src=source;final byte[] bg=backgroundMask;if(src==null)return;
+  new AlertDialog.Builder(this).setTitle("AI แผนเริ่มต้น 5 Layer").setMessage("ตรวจใบหน้าอัตโนมัติและเสนอจุดลำตัว · เหมาะกับภาพครึ่งตัวหน้าตรง · ยังไม่แยกผมหรือชิ้นส่วนซับซ้อน · เลือกว่าตา L อยู่ด้านใดของภาพตามชื่อ Rig ที่ต้องการ")
+   .setNegativeButton("ยกเลิก",null).setNeutralButton("L ซ้ายภาพ",(d,v)->{if(idle()&&source==src)draftGuidedPlan(src,bg,false);})
+   .setPositiveButton("L ขวาภาพ",(d,v)->{if(idle()&&source==src)draftGuidedPlan(src,bg,true);}).show();
+ }
+ private void draftGuidedPlan(Bitmap src,byte[] bg,boolean leftRight){
+  job(DiagnosticLog.Event.IMAGE_SAM,"กำลังสร้างแผนจากจุดใบหน้า",()->{
+   samCache.clear();int w=src.getWidth(),h=src.getHeight();String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
+   String bgHash=LayerSourceIdentity.mask(w,h,bg,()->closed||cancelled);
+   org.json.JSONObject hints=FaceHintInference.run(this,src,()->closed||cancelled).put("source_sha256",sha);
+   LayerPromptPlan plan=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight);
+   for(LayerPromptPlan.Layer l:plan.layers){int x=(int)l.xy[0],y=(int)l.xy[1];if((src.getPixel(x,y)>>>24)<=32||bg!=null&&(bg[y*w+x]&255)<=32)throw new IOException("จุดเสนออยู่นอกตัวละคร: "+l.role+" · ใช้แผน GPT หรือกำหนดจุดเอง");}
+   float scale=Math.min(1f,640f/Math.max(w,h));Bitmap thumb=Bitmap.createScaledBitmap(src,Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)),true);
+   Bitmap marked=thumb.copy(Bitmap.Config.ARGB_8888,true);if(thumb!=src)thumb.recycle();if(marked==null)throw new IOException("Plan preview unavailable");
+   try{
+    Canvas cv=new Canvas(marked);Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);paint.setTextSize(16);paint.setStrokeWidth(3);
+    for(LayerPromptPlan.Layer l:plan.layers){float x=l.xy[0]*marked.getWidth()/w,y=l.xy[1]*marked.getHeight()/h;paint.setColor(Color.WHITE);cv.drawCircle(x,y,7,paint);paint.setColor(0xff6e31bd);cv.drawCircle(x,y,5,paint);paint.setColor(Color.BLACK);paint.setStyle(Paint.Style.STROKE);cv.drawText(l.role,x+8,y,paint);paint.setStyle(Paint.Style.FILL);paint.setColor(Color.WHITE);cv.drawText(l.role,x+8,y,paint);}
+    check();
+   }catch(Exception|OutOfMemoryError e){marked.recycle();throw e;}
+   final String hintJson=hints.toString();runOnUiThread(()->{
+    if(closed||cancelled||source!=src||backgroundMask!=bg){marked.recycle();return;}faceHints=hintJson;
+    ImageView view=new ImageView(this);view.setImageBitmap(marked);view.setAdjustViewBounds(true);view.setMaxHeight(dp(420));view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    AlertDialog dlg=new AlertDialog.Builder(this).setTitle("ตรวจจุดที่ AI เสนอ").setMessage("จุดม่วงคือจุดเก็บ · ลำตัวเป็นข้อเสนอจากรูปทรงใบหน้า ไม่ใช่การตรวจพบจริง · ถ้าจุดไม่ตรง ให้กลับไปใช้แผน JSON").setView(view)
+     .setNegativeButton("ยกเลิก",null).setPositiveButton("ยืนยันแยก Layer",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)runLayerBatch(src,plan,null);}).create();
+    dlg.setOnDismissListener(d->{view.setImageDrawable(null);marked.recycle();});dlg.show();
+   });
+   return "เตรียมแผน 5 Layer แล้ว · ตรวจตำแหน่งก่อนรัน MobileSAM";
+  });
+ }
+ private void hiddenLayerTools(){
+  final SamLayerBatch.Snapshot snap=batchSnapshot;if(snap==null)return;
+  String[] roles=snap.files.keySet().toArray(new String[0]);
+  new AlertDialog.Builder(this).setTitle("เลือก Layer ที่ต้องการเติม").setItems(roles,(d,i)->{
+   if(!idle()||batchSnapshot!=snap)return;String target=roles[i];
+   String[] covers=java.util.Arrays.stream(roles).filter(role->!role.equals(target)).toArray(String[]::new);
+   new AlertDialog.Builder(this).setTitle("เลือกชิ้นส่วนที่บัง "+target).setItems(covers,(dd,j)->{
+    if(!idle()||batchSnapshot!=snap)return;
+    String cover=covers[j];String[] radii={"8 px","16 px","32 px"};
+    new AlertDialog.Builder(this).setTitle("ขยายบริเวณใกล้ขอบ · MI-GAN ทดลอง").setItems(radii,(ddd,k)->{if(idle()&&batchSnapshot==snap)generateHidden(snap,target,cover,new int[]{8,16,32}[k]);})
+     .setNegativeButton("ยกเลิก",null).show();
+   }).setNegativeButton("ยกเลิก",null).show();
+  }).setNegativeButton("ยกเลิก",null).show();
+ }
+ private void generateHidden(SamLayerBatch.Snapshot snap,String target,String cover,int radius){
+  job(DiagnosticLog.Event.IMAGE_INPAINT,"กำลังเติมชิ้นส่วนที่ถูกบัง",()->{
+   samCache.clear();HiddenLayerRepair.Candidate candidate=HiddenLayerRepair.run(this,snap,target,cover,radius,work,()->closed||cancelled,this::aiProgress);
+   Bitmap before=null,after=null;boolean delivered=false;
+   try{
+    BitmapFactory.Options opt=new BitmapFactory.Options();opt.inSampleSize=1;while(Math.max(snap.plan.width,snap.plan.height)/opt.inSampleSize>384)opt.inSampleSize*=2;
+    before=BitmapFactory.decodeFile(snap.files.get(target).getPath(),opt);after=BitmapFactory.decodeFile(candidate.file.getPath(),opt);if(before==null||after==null)throw new IOException("Candidate preview");
+    check();final Bitmap a=before,b=after;runOnUiThread(()->{
+     if(closed||cancelled||batchSnapshot!=snap){candidate.file.delete();a.recycle();b.recycle();return;}
+     LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);ScrollView scroll=new ScrollView(this);scroll.addView(rows);
+     for(int i=0;i<2;i++){label(rows,i==0?"ก่อนเติม":"หลังเติม · ภาพที่ AI สร้างขึ้น",14);ImageView img=new ImageView(this);img.setImageBitmap(i==0?a:b);img.setBackgroundColor(0xff78747f);img.setScaleType(ImageView.ScaleType.FIT_CENTER);rows.addView(img,new LinearLayout.LayoutParams(-1,dp(180)));}
+     final boolean[] accepted={false};
+     AlertDialog dlg=new AlertDialog.Builder(this).setTitle(target+" · เติม "+candidate.pixels+" px").setMessage("ผลเป็นการคาดเดา ไม่ใช่รายละเอียดจริงของภาพเดิม · ยืนยันเพื่อสร้างชุดใหม่โดยคง Layer อื่นไว้").setView(scroll)
+      .setNegativeButton("ทิ้งผล",null).setPositiveButton("ใช้ผลเติม",(d,v)->{if(idle()&&batchSnapshot==snap){accepted[0]=true;acceptHidden(snap,candidate);}}).create();
+     dlg.setOnDismissListener(d->{a.recycle();b.recycle();if(!accepted[0])candidate.file.delete();});dlg.show();
+    });delivered=true;return "สร้างตัวอย่างแล้ว · ตรวจและยืนยันก่อนเปลี่ยนชุด";
+   }finally{if(!delivered){candidate.file.delete();if(before!=null)before.recycle();if(after!=null)after.recycle();}}
+  });
+ }
+ private void acceptHidden(SamLayerBatch.Snapshot snap,HiddenLayerRepair.Candidate candidate){
+  job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจชุด Layer ที่เติมแล้ว",()->{
+   try{
+    SamLayerBatch.Snapshot next=SamLayerBatch.acceptHidden(this,snap,candidate,samCache,work,()->closed||cancelled,this::aiProgress);
+    runOnUiThread(()->{if(closed||cancelled||batchSnapshot!=snap){next.discard();return;}clearBatch();batchSnapshot=next;batchReady=next.bundle;});
+    return "ปรับเฉพาะ "+candidate.role+" แล้ว · ตรวจรายงานและ Rig ก่อนบันทึก";
+   }finally{candidate.file.delete();}
+  });
  }
  private void faceHintTools(){
   final Bitmap src=source;if(src==null)return;
