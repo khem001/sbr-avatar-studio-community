@@ -44,6 +44,11 @@ public class StreamVoiceMathTest{
   check(StreamVoiceMath.canContinue(reserve,10000000,100000000,3000000,true,true)&&!StreamVoiceMath.canContinue(reserve-1,10000000,100000000,3000000,true,true));
   check(StreamVoiceMath.finalizationBytes(100000000,3000000,true)<reserve);
   check(StreamVoiceMath.remainingBytes(10000000,Long.MAX_VALUE,3000000,true,true)==Long.MAX_VALUE);
-  System.out.println("AI stream overlap, resampling, duration and storage tests passed");
+  StreamVoiceMath.requireCoverage(new float[48000],48000,0,48000);
+  StreamVoiceMath.requireCoverage(new float[16000],16000,1200,48000);
+  try{StreamVoiceMath.requireCoverage(new float[47999],48000,0,48000);throw new AssertionError("short audio");}catch(java.io.IOException expected){}
+  float[] invalid=new float[480];invalid[100]=Float.NaN;
+  try{StreamVoiceMath.requireCoverage(invalid,48000,0,480);throw new AssertionError("nonfinite audio");}catch(java.io.IOException expected){}
+  System.out.println("AI stream overlap, resampling, duration, output coverage and storage tests passed");
  }
 }

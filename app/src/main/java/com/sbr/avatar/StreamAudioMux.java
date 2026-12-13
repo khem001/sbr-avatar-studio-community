@@ -7,11 +7,14 @@ import java.nio.*;
  * Original video is preserved until the combined file is fully finalized. */
 final class StreamAudioMux {
  private static final int RATE=StreamAudioMath.RATE;
- static boolean combine(File video,File pcm,long offset,File audio,File combined)throws Exception{
+ static StreamAudioMath.Alignment combine(File video,File pcm,long offset,File audio,File combined)throws Exception{
   long duration=duration(video);if(!StreamVoiceMath.durationSupported(duration))throw new IOException("ระยะเวลาวิดีโอไม่รองรับ");
+  if(!pcm.isFile()||pcm.length()%2!=0)throw new IOException("PCM ไม่สมบูรณ์");
+  StreamAudioMath.Alignment alignment=new StreamAudioMath.Alignment(duration*RATE/1_000_000L,pcm.length()/2,offset);
+  if(!alignment.usable())throw new IOException("ช่วงเสียงที่ตรงกับวิดีโอสั้นเกินไป");
   encode(pcm,offset,duration,audio);merge(video,audio,combined,duration);
-  if(!validVideo(combined,true))throw new IOException("MP4 รวมเสียงไม่ผ่านการตรวจสอบ");
-  return true;
+  if(!validVideo(combined,true)||!validTiming(combined,duration))throw new IOException("MP4 รวมเสียงหรือระยะเวลาไม่ผ่านการตรวจสอบ");
+  return alignment;
  }
  private static long duration(File f)throws Exception{MediaExtractor e=new MediaExtractor();try{e.setDataSource(f.getAbsolutePath());for(int i=0;i<e.getTrackCount();i++){MediaFormat t=e.getTrackFormat(i);String mime=t.getString(MediaFormat.KEY_MIME);if(mime!=null&&mime.startsWith("video/")&&t.containsKey(MediaFormat.KEY_DURATION))return t.getLong(MediaFormat.KEY_DURATION);}throw new IOException("ไม่พบระยะเวลาวิดีโอ");}finally{e.release();}}
  /** Structural sample check, not a full video decode. */
@@ -32,12 +35,29 @@ final class StreamAudioMux {
    return video&&(!requireAudio||audio);
   }finally{e.release();}
  }
+ /** Check final container duration and start position, allowing codec framing.
+  * This cannot certify visual lip sync or detect every discontinuity. */
+ static boolean validTiming(File f,long expected)throws Exception{
+  MediaExtractor e=new MediaExtractor();
+  try{
+   e.setDataSource(f.getAbsolutePath());boolean video=false,audio=false;
+   for(int i=0;i<e.getTrackCount();i++){
+    MediaFormat t=e.getTrackFormat(i);String mime=t.getString(MediaFormat.KEY_MIME);
+    if(mime==null||!mime.startsWith("audio/")&&!mime.startsWith("video/"))continue;
+    if(!t.containsKey(MediaFormat.KEY_DURATION)||!StreamAudioMath.durationMatches(expected,t.getLong(MediaFormat.KEY_DURATION),mime.startsWith("audio/")?150_000L:100_000L))return false;
+    e.selectTrack(i);e.seekTo(0,MediaExtractor.SEEK_TO_CLOSEST_SYNC);long first=e.getSampleTime();e.unselectTrack(i);
+    if(first<0||first>100_000L)return false;
+    if(mime.startsWith("video/"))video=true;else audio=true;
+   }
+   return video&&audio;
+  }finally{e.release();}
+ }
  private static void encode(File raw,long offset,long duration,File audio)throws Exception{
   MediaCodec c=null;MediaMuxer mux=null;boolean started=false,muxStarted=false,finished=false;
   long count=duration*RATE/1_000_000L,position=0;int track=-1;boolean inputEnd=false,outputEnd=false;
   byte[] bytes=new byte[4096];MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
   try(RandomAccessFile in=new RandomAccessFile(raw,"r")){
-   long available=in.length()/2;if(available<1||Math.max(0,offset)>=count||Math.max(0,-offset)>=available)throw new IOException("ไม่มีช่วงเสียงที่ตรงกับวิดีโอ");
+   long available=in.length()/2;if(!new StreamAudioMath.Alignment(count,available,offset).usable())throw new IOException("ไม่มีช่วงเสียงที่ตรงกับวิดีโอ");
    MediaFormat f=MediaFormat.createAudioFormat("audio/mp4a-latm",RATE,1);f.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);f.setInteger(MediaFormat.KEY_BIT_RATE,96000);f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,4096);
    c=MediaCodec.createEncoderByType("audio/mp4a-latm");c.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);c.start();started=true;mux=new MediaMuxer(audio.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
    long lastProgress=SystemClock.elapsedRealtime();

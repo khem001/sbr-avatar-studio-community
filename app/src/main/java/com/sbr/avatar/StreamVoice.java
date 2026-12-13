@@ -41,6 +41,7 @@ final class StreamVoice {
     float[] input=StreamVoiceMath.downsample(window);
     if(input.length<8000)input=Arrays.copyOf(input,8000);
     RvcPreview.Audio result=engine.run(input,pitch,ignored->{});
+    StreamVoiceMath.requireCoverage(result.samples,result.rate,lo-contextStart,hi-contextStart);
     float[] mix=new float[hi-lo];
     for(int i=lo;i<hi;i++){double index=(i-contextStart)*result.rate/(double)rate;mix[i-lo]+=StreamVoiceMath.interpolate(result.samples,index)*StreamVoiceMath.weight(i,core,total);}
     mixer.append(core,total,mix,value->out.writeShort(Short.reverseBytes(VoiceMath.pcm(value))));

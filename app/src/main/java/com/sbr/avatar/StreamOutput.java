@@ -192,13 +192,14 @@ final class StreamOutput {
      File source=raw;
      if(voicePack!=null){StreamVoice.convert(context,raw,aiPcm,voicePack,voicePitch,voiceProfile,stage->main.post(()->listener.processing(stage)));source=aiPcm;}
      main.post(()->listener.processing("กำลังรวมเสียงกับวิดีโอ"));
-     if(StreamAudioMux.combine(file,source,mic.offsetSamples(),aac,combined)){
-      // Atomic replacement on same filesystem. If replacement fails retain video.
-      try{java.nio.file.Files.move(combined.toPath(),file.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING,java.nio.file.StandardCopyOption.ATOMIC_MOVE);audioStatus=voicePack==null?"พร้อมเสียงไมโครโฟน":"พร้อมเสียง AI";}
-      catch(Exception ignored){}
-     }
+     StreamAudioMath.Alignment aligned=StreamAudioMux.combine(file,source,mic.offsetSamples(),aac,combined);
+     // Atomic replacement on same filesystem. If replacement fails retain video.
+     java.nio.file.Files.move(combined.toPath(),file.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING,java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+     audioStatus=(voicePack==null?"พร้อมเสียงไมโครโฟน":"พร้อมเสียง AI")+(mic.hardwareClock()?"":" · เวลาไมค์ประมาณจากการอ่าน")+(aligned.padded()?" · เติมช่วงเงียบ "+aligned.padMillis()+" ms":"");
+    }else if(micEnabled&&mic!=null&&mic.failure()!=null&&mic.failure().startsWith("เวลาไมค์")){
+     audioStatus=mic.failure()+" · เก็บวิดีโอไม่มีเสียง";
     }
-   }catch(OutOfMemoryError exhausted){audioStatus="RAM ไม่พอ · เก็บวิดีโอไม่มีเสียง";}catch(Exception|LinkageError e){if(e.getMessage()!=null&&(e.getMessage().startsWith("RAM ว่าง")||e.getMessage().startsWith("เครื่องร้อน")||e.getMessage().startsWith("พื้นที่")))audioStatus=e.getMessage()+" · เก็บวิดีโอไม่มีเสียง";}finally{raw.delete();aiPcm.delete();aac.delete();combined.delete();}
+   }catch(OutOfMemoryError exhausted){audioStatus="RAM ไม่พอ · เก็บวิดีโอไม่มีเสียง";}catch(Exception|LinkageError e){if(e.getMessage()!=null&&(e.getMessage().startsWith("RAM ว่าง")||e.getMessage().startsWith("เครื่องร้อน")||e.getMessage().startsWith("พื้นที่")||e.getMessage().startsWith("ช่วงเสียง")||e.getMessage().startsWith("MP4 รวมเสียง")))audioStatus=e.getMessage()+" · เก็บวิดีโอไม่มีเสียง";}finally{raw.delete();aiPcm.delete();aac.delete();combined.delete();}
    complete(result,audioStatus);thread.quitSafely();
   });
  }

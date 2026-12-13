@@ -52,6 +52,15 @@ final class StreamVoiceMath {
    tail=Arrays.copyOfRange(values,flush-lo,values.length);written=flush;
   }
  }
+ /** Refuse a synthesized chunk that does not cover its real output window.
+  * Padded context outside the window need not be retained. */
+ static void requireCoverage(float[] samples,int sampleRate,int start,int end)throws IOException{
+  if(samples==null||sampleRate<16000||sampleRate>48000||start<0||end<=start)throw new IOException("AI output range");
+  double first=start*sampleRate/(double)RATE,last=(end-1)*sampleRate/(double)RATE;
+  if(first<0||last>=samples.length)throw new IOException("ผลเสียง AI ไม่ครอบคลุมช่วงที่ต้องใช้");
+  int lo=(int)first,hi=Math.min(samples.length-1,(int)Math.ceil(last));
+  for(int i=lo;i<=hi;i++)if(!Float.isFinite(samples[i]))throw new IOException("ผลเสียง AI มีค่าผิดปกติ");
+ }
  static float interpolate(float[] a,double pos){
   if(pos<0||pos>=a.length)return 0;int i=(int)pos;float f=(float)(pos-i),x=a[i],y=a[Math.min(i+1,a.length-1)];
   return Float.isFinite(x)&&Float.isFinite(y)?x+(y-x)*f:0;
