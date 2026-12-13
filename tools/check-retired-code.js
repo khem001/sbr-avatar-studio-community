@@ -15,7 +15,7 @@ for(const p of java){
 const retired=/\b(?:AiModelBank|AiModelCenterActivity|AiModelFiles|ImageAiRuntime|LEGACY_IMAGE_AI|InochiAssets)\b/;
 const sam=/\b(?:SamMaskInference|SamMaskMath|SamEmbeddingCache|PinnedSamModels|AnimeMaskInference|AnimeMaskMath|InpaintInference|InpaintMath|LayerPromptPlan|SamLayerBatch|LayerAlphaReview|LayerSourceIdentity|LayerBatchCheckpoint)\b/;
 const samDir=path.join(root,'java/com/sbr/avatar');
-const samAllowed=new Set(['SamMaskInference.java','SamMaskMath.java','SamEmbeddingCache.java','PinnedSamModels.java','AnimeMaskInference.java','AnimeMaskMath.java','InpaintInference.java','InpaintMath.java','LayerPromptPlan.java','SamLayerBatch.java','LayerAlphaReview.java','LayerSourceIdentity.java','LayerBatchCheckpoint.java','ImageCutoutActivity.java'].map(n=>path.join(samDir,n)));
+const samAllowed=new Set(['SamMaskInference.java','SamMaskMath.java','SamEmbeddingCache.java','PinnedSamModels.java','AnimeMaskInference.java','AnimeMaskMath.java','InpaintInference.java','InpaintMath.java','LayerPromptPlan.java','SamLayerBatch.java','LayerAlphaReview.java','LayerSourceIdentity.java','LayerBatchCheckpoint.java','LayerStructureReview.java','ImageCutoutActivity.java'].map(n=>path.join(samDir,n)));
 for(const p of java){
  const source=fs.readFileSync(p,'utf8');
  assert(!retired.test(source),'retired image runtime reference in '+path.relative(root,p));

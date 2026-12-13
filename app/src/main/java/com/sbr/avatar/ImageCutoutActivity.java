@@ -16,14 +16,14 @@ import java.util.zip.*;
 
 /** Foreground manual selection. Source bitmap is immutable; exports are separate aligned layers. */
 public final class ImageCutoutActivity extends Activity {
- private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106;
+ private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106,IMPORT_DEPTH=107,EXPORT_STRUCTURE=108;
  private static final long INPUT_MAX=24L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private volatile boolean closed,cancelled;private boolean busy;
  private File work,readyZip,batchReady;
  private SamLayerBatch.Snapshot batchSnapshot;
  private String batchRegistration,guidedToken,guidedSource,guidedModel;
- private String guidedModelHash;
+ private String guidedModelHash,structureReport;
  private Bitmap source,result,originalSource;private byte[] mask,backgroundMask;
  private boolean inpaintResult;
  private final ArrayList<Float> points=new ArrayList<>(),legacyPromptPoints=new ArrayList<>(),legacyPromptLabels=new ArrayList<>();
@@ -186,7 +186,7 @@ public final class ImageCutoutActivity extends Activity {
     runOnUiThread(()->{
      if(closed||cancelled){s.recycle();removeWork(next);return;}
      Bitmap old=source,backup=originalSource;invalidateResult();source=s.source;originalSource=s.original;backgroundMask=s.background;
-     work=next;readyZip=null;batchReady=null;batchSnapshot=null;batchRegistration=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
+     work=next;readyZip=null;batchReady=null;batchSnapshot=null;batchRegistration=null;structureReport=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
      copyPoints(points,s.polygon);copyPoints(legacyPromptPoints,s.sam);copyPoints(legacyPromptLabels,s.labels);samCache.clear();pointMode=Math.max(0,Math.min(2,s.mode));pointModeSelector.setSelection(pointMode);invert.setChecked(s.inverted);feather.setProgress(s.feather);stageSelector.setSelection(s.stage);kind.setSelection(s.kind);
      result=s.result;mask=s.mask;inpaintResult=s.inpaint;showResult=s.preview;restoring=false;resetZoom();updateProjectLabel();refreshLayers();
      if(old!=null)old.recycle();if(backup!=null&&backup!=old)backup.recycle();
@@ -323,7 +323,7 @@ public final class ImageCutoutActivity extends Activity {
     });
    }).show();
  }
- private void clearBatch(){if(batchSnapshot!=null)batchSnapshot.discard();batchSnapshot=null;batchReady=null;batchRegistration=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;}
+ private void clearBatch(){if(batchSnapshot!=null)batchSnapshot.discard();batchSnapshot=null;batchReady=null;batchRegistration=null;structureReport=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;}
  private void batchWorkflow(){
   String phase=guidedModel!=null?"บันทึกโมเดลแล้ว · "+guidedModel:batchSnapshot!=null?(batchRegistration!=null?"ชุด Layer ยืนยันแล้ว · พร้อมเปิด Creator":"แยก Layer แล้ว · ต้องตรวจภาพ"):source!=null?"พร้อมนำเข้าแผน JSON":"ยังไม่ได้เปิดภาพ";
   ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
@@ -334,10 +334,69 @@ public final class ImageCutoutActivity extends Activity {
   if(batchSnapshot!=null){
    names.add("2 · ตรวจภาพ Layer และสร้าง Rig");actions.add(this::reviewBatchImages);
    names.add("รายงานคุณภาพ / แก้เฉพาะ Layer");actions.add(this::batchReview);
+   names.add("วิเคราะห์โครงสร้าง 2.5D / Depth");actions.add(this::structureTools);
    names.add("ส่งออกชุด Layer (.sbrlayers)");actions.add(()->createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers"));
   }
   names.add("ข้อมูลแผนและหลักฐานสำหรับ GPT");actions.add(this::batchAgentTools);
   new AlertDialog.Builder(this).setTitle("One Click · "+phase).setItems(names.toArray(new String[0]),(d,i)->{if(idle())actions.get(i).run();}).setNegativeButton("ปิด",null).show();
+ }
+ private void structureTools(){
+  if(batchSnapshot==null)return;
+  new AlertDialog.Builder(this).setTitle("โครงสร้าง Layer · 2.5D").setItems(new String[]{"ดูจุดยึดและชิ้นส่วนที่ซ้อนกัน","นำเข้า Depth PNG จากภาพเดียวกัน","ส่งออกรายงานโครงสร้าง JSON"},(d,i)->{
+   if(!idle()||batchSnapshot==null)return;
+   if(i==1){startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_DEPTH);return;}
+   if(i==2){createFile(EXPORT_STRUCTURE,"application/json","SBR-layer-structure.json");return;}
+   try{
+    org.json.JSONObject info=structureJson();
+    org.json.JSONArray orders=info.getJSONArray("depth_order_candidates"),edges=info.getJSONArray("candidate_attachments"),overlaps=info.getJSONArray("overlaps");
+    StringBuilder msg=new StringBuilder("Depth: "+info.getString("depth")+"\nจุดยึดเป็นข้อเสนอจากชื่อ Layer ไม่ใช่ข้อต่อที่ AI ตรวจพบ\n");
+    for(int j=0;j<edges.length();j++){org.json.JSONObject e=edges.getJSONObject(j);msg.append(e.getString("child")).append(" → ").append(e.getString("candidate_parent")).append("\n");}
+    msg.append("คู่ที่ซ้อนกัน: ").append(overlaps.length()).append("\n");
+    for(int j=0;j<orders.length();j++){org.json.JSONObject e=orders.getJSONObject(j);msg.append(e.getString("front_candidate")).append(" อาจอยู่หน้า ").append(e.getString("back_candidate")).append("\n");}
+    msg.append("ต้องตรวจภาพจริง · ไม่ปรับ Rig หรือ Layer order อัตโนมัติ");
+    new AlertDialog.Builder(this).setTitle("ผลวิเคราะห์โครงสร้าง").setMessage(msg.toString()).setPositiveButton("ปิด",null).show();
+   }catch(Exception e){status.setText("อ่านรายงานโครงสร้างไม่ได้");}
+  }).setNegativeButton("ปิด",null).show();
+ }
+ private org.json.JSONObject structureJson()throws Exception{
+  if(batchSnapshot==null)throw new IOException("No layer batch");
+  org.json.JSONObject base=new org.json.JSONObject(batchSnapshot.reportJson);
+  org.json.JSONObject info=structureReport==null?base.getJSONObject("structure"):new org.json.JSONObject(structureReport);
+  return info.put("bundle_sha256",batchSnapshot.bundleHash).put("source_sha256",base.getString("source_sha256"));
+ }
+ private void confirmDepth(Uri uri){
+  final SamLayerBatch.Snapshot snap=batchSnapshot;if(snap==null)return;
+  new AlertDialog.Builder(this).setTitle("ยืนยัน Depth จากภาพเดียวกัน").setMessage("PNG เทาโปร่งแสงไม่ได้ ต้องตรงขนาดภาพเดิมทุกพิกเซล · ระบุว่าสีสว่างหรือมืดหมายถึงใกล้ · เป็นข้อมูลที่คุณนำเข้า ไม่ใช่ AI รันบนเครื่อง")
+   .setNegativeButton("ยกเลิก",null).setNeutralButton("มืด = ใกล้",(d,v)->{if(idle()&&batchSnapshot==snap)analyzeDepth(uri,snap,false);})
+   .setPositiveButton("สว่าง = ใกล้",(d,v)->{if(idle()&&batchSnapshot==snap)analyzeDepth(uri,snap,true);}).show();
+ }
+ private void analyzeDepth(Uri uri,SamLayerBatch.Snapshot snap,boolean brightNear){
+  job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังวิเคราะห์ Depth และ Layer",()->{
+   int w=snap.plan.width,h=snap.plan.height;File tmp=File.createTempFile("depth-",".tmp",work);
+   try{
+    try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(tmp)){
+     if(in==null)throw new IOException("เปิด Depth ไม่ได้");byte[] buf=new byte[65536];int n;long total=0;
+     while((n=in.read(buf))!=-1){check();if(n>INPUT_MAX-total)throw new IOException("Depth file budget");out.write(buf,0,n);total+=n;}
+    }
+    BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(tmp.getPath(),bounds);
+    if(!"image/png".equals(bounds.outMimeType)||bounds.outWidth!=w||bounds.outHeight!=h)throw new IOException("Depth PNG ต้องตรงขนาดภาพเดิม");
+    byte[] depth=new byte[ImageMaskEngine.count(w,h)];int[] row=new int[w];Bitmap bitmap=BitmapFactory.decodeFile(tmp.getPath());if(bitmap==null)throw new IOException("Depth decode");
+    try{
+     for(int y=0;y<h;y++){check();bitmap.getPixels(row,0,w,0,y,w,1);for(int x=0;x<w;x++){int v=row[x],r=(v>>>16)&255;if((v>>>24)!=255||r!=((v>>>8)&255)||r!=(v&255))throw new IOException("Depth ต้องเป็น PNG เทาทึบ");depth[y*w+x]=(byte)r;}}
+    }finally{bitmap.recycle();}
+    String depthHash=LayerSourceIdentity.mask(w,h,depth,()->closed||cancelled);
+    if(!snap.bundleHash.equals(MeshRevision.hashIkiSource(new FileInputStream(snap.bundle))))throw new IOException("Layer bundle changed");
+    ArrayList<LayerAlphaReview.Stats> stats=new ArrayList<>();
+    for(Map.Entry<String,File> e:snap.files.entrySet()){
+     check();File f=e.getValue();if(!snap.hashes.get(e.getKey()).equals(MeshRevision.hash(new FileInputStream(f))))throw new IOException("Layer changed");
+     Bitmap b=BitmapFactory.decodeFile(f.getPath());if(b==null)throw new IOException("Layer decode");
+     try{if(b.getWidth()!=w||b.getHeight()!=h)throw new IOException("Layer canvas");LayerAlphaReview.Stats s=new LayerAlphaReview.Stats(e.getKey(),w,h);for(int y=0;y<h;y++){check();b.getPixels(row,0,w,0,y,w,1);s.row(y,row);}stats.add(s);}finally{b.recycle();}
+    }
+    org.json.JSONObject report=LayerStructureReview.analyze(stats,depth,brightNear,()->closed||cancelled).put("depth_sha256",depthHash).put("alignment","user_confirmed_not_verified");
+    final String json=report.toString();check();runOnUiThread(()->{if(!closed&&!cancelled&&batchSnapshot==snap)structureReport=json;});
+    return "วิเคราะห์ Depth แล้ว · "+report.getJSONArray("depth_order_candidates").length()+" คู่ที่อาจอยู่หน้า–หลัง · เปิดรายงานเพื่อตรวจ";
+   }finally{tmp.delete();}
+  });
  }
  private void reviewBatchImages(){
   final SamLayerBatch.Snapshot snap=batchSnapshot;if(snap==null)return;
@@ -564,6 +623,8 @@ public final class ImageCutoutActivity extends Activity {
   }
   if(res!=RESULT_OK||data==null||data.getData()==null||busy)return;Uri uri=data.getData();
   if(req==PICK){load(uri);return;}
+  if(req==IMPORT_DEPTH){confirmDepth(uri);return;}
+  if(req==EXPORT_STRUCTURE){if(batchSnapshot==null)return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกรายงานโครงสร้าง",()->{String json=structureJson().toString();check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return "ส่งออกรายงานโครงสร้างแล้ว";});return;}
   if(req==IMPORT_LAYER_PLAN||req==IMPORT_REPAIR_PLAN){importLayerPlan(uri,req==IMPORT_REPAIR_PLAN);return;}
   if(req==EXPORT_LAYER_IDENTITY||req==EXPORT_LAYER_REGISTRATION){exportAgentJson(uri,req==EXPORT_LAYER_IDENTITY);return;}
   if(req==EXPORT_LAYER_REVIEW){final SamLayerBatch.Snapshot s=batchSnapshot;if(s==null)return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกรายงาน",()->{check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(s.reportJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return "ส่งออกรายงาน JSON แล้ว";});return;}

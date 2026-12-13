@@ -110,11 +110,13 @@ final class SamLayerBatch{
    int uncovered=foregroundKnown?LayerAlphaReview.uncovered(foreground,stats):-1;
    if(foregroundKnown)report.append("Uncovered foreground: ").append(uncovered).append(" / ").append(foreground.cardinality()).append(" px\n");
    else report.append("Foreground coverage unavailable (opaque image without background mask)\n");
+   JSONObject structure=LayerStructureReview.analyze(stats,null,true,cancel);
+   report.append("Structure: ").append(structure.getJSONArray("candidate_attachments").length()).append(" candidate attachments · ").append(structure.getJSONArray("overlaps").length()).append(" overlapping pairs\n");
    progress.update("ตรวจ PNG และจัดทำไฟล์ Creator");
    IkiLayerBundle.write(dest,manifest,sha->{File f=pngs.get(sha);if(f==null)throw new IOException("Missing layer");return Files.readAllBytes(f.toPath());},()->!cancel.getAsBoolean());
    String hash=MeshRevision.hashIkiSource(new FileInputStream(dest));
    ImageMaskEngine.check(cancel);
-   String json=new JSONObject().put("format","sbr-layer-review/1").put("bundle_sha256",hash).put("source_sha256",imageHash).put("background_sha256",backgroundHash==null?JSONObject.NULL:backgroundHash).put("parent_bundle_sha256",prior==null?JSONObject.NULL:prior.bundleHash).put("width",w).put("height",h).put("generated",generated).put("reused",reused).put("recovered",recovered).put("warned_layers",warned).put("layers",rows).put("paired_overlap",pairs).put("foreground_pixels",foregroundKnown?foreground.cardinality():JSONObject.NULL).put("uncovered_foreground",foregroundKnown?uncovered:JSONObject.NULL).put("visual_review","required").toString();
+   String json=new JSONObject().put("format","sbr-layer-review/1").put("bundle_sha256",hash).put("source_sha256",imageHash).put("background_sha256",backgroundHash==null?JSONObject.NULL:backgroundHash).put("parent_bundle_sha256",prior==null?JSONObject.NULL:prior.bundleHash).put("width",w).put("height",h).put("generated",generated).put("reused",reused).put("recovered",recovered).put("warned_layers",warned).put("layers",rows).put("paired_overlap",pairs).put("foreground_pixels",foregroundKnown?foreground.cardinality():JSONObject.NULL).put("uncovered_foreground",foregroundKnown?uncovered:JSONObject.NULL).put("structure",structure).put("visual_review","required").toString();
    Snapshot snapshot=new Snapshot(dest,plan,source,usedBackground,files,hashes,"Generated: "+generated+" · Reused: "+reused+" · Recovered: "+recovered+" · Warned layers: "+warned+"\n"+report,json,hash);
    success=true;return snapshot;
   }finally{cache.clear();if(!success){dest.delete();for(File f:files.values())f.delete();}}
