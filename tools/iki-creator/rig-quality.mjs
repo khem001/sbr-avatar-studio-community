@@ -52,7 +52,9 @@ export function headIntermediatePoses(model,axes) {
   const [ax,ay]=axes.map(id=>model.parameters.find(p=>p.id===id));
   if(!ax||!ay)return [];
   function samples(p){const rest=Math.max(p.min,Math.min(p.max,p.default));return [...new Set([p.min,(p.min+rest)/2,rest,(rest+p.max)/2,p.max])];}
-  const xs=samples(ax),dense=[...new Set(xs.flatMap((v,i)=>i?[ (xs[i-1]+v)/2,v ]:[v]))];
+  const subdivide=xs=>[...new Set(xs.flatMap((v,i)=>i?[(xs[i-1]+v)/2,v]:[v]))];
+  const dense=subdivide(subdivide(samples(ax)));
+  // Check quarter-turn authored stops and their between-stop midpoints.
   return dense.flatMap(x=>samples(ay).map(y=>({[ax.id]:x,[ay.id]:y})));
 }
 

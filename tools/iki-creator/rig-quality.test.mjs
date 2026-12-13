@@ -20,7 +20,7 @@ test("sparse art retains every visible pixel and reduces empty geometry",()=>{
 });
 test("midpoint review uses actual ranges and does not modify authored keyforms",()=>{
  const model={parameters:[{id:"x",min:-30,max:30,default:0},{id:"y",min:-20,max:40,default:10}]};
- const poses=headIntermediatePoses(model,["x","y"]);assert.equal(poses.length,45);assert.ok(poses.some(p=>p.x===7.5&&p.y===25));assert.ok(poses.some(p=>p.x===15&&p.y===25));assert.deepEqual(headIntermediatePoses(model,["x","z"]),[]);
+ const poses=headIntermediatePoses(model,["x","y"]);assert.equal(poses.length,85);assert.ok(poses.some(p=>p.x===3.75&&p.y===25));assert.ok(poses.some(p=>p.x===7.5&&p.y===25));assert.ok(poses.some(p=>p.x===15&&p.y===25));assert.deepEqual(headIntermediatePoses(model,["x","z"]),[]);
 });
 
 test("accessory follows the authored anchor without deforming or moving at rest",()=>{

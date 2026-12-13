@@ -134,35 +134,42 @@ try{
   assert.ok(b.from>0&&b.to===-b.from&&b.from<5);
   assert.ok(hip.bindings.some(b=>b.parameter==="SbrHip_"+side));
  }
- // New auto-rigs author half-turn poses in the original engine format.
+ // New auto-rigs author quarter-turn poses in the original engine format.
  const headGrids=model.deformers.filter(d=>d.warp2d?.parameter==="ParamAngleX"&&d.warp2d?.parameterY==="ParamAngleY");
  assert.ok(headGrids.length>=3);
  for(const d of headGrids){
   const w=d.warp2d;
-  assert.deepEqual(w.valuesX,[-30,-15,0,15,30]);assert.deepEqual(w.valuesY,[-30,0,30]);
-  assert.equal(w.keyforms2d.length,15);
-  assert.ok(w.keyforms2d[7].offsets.every(v=>v===0),"Neutral pose must retain source art");
+  assert.deepEqual(w.valuesX,[-30,-22.5,-15,-7.5,0,7.5,15,22.5,30]);assert.deepEqual(w.valuesY,[-30,0,30]);
+  assert.equal(w.keyforms2d.length,27);
+  assert.ok(w.keyforms2d[w.valuesY.indexOf(0)*w.valuesX.length+w.valuesX.indexOf(0)].offsets.every(v=>v===0),"Neutral pose must retain source art");
   assert.ok(w.keyforms2d.every(k=>k.offsets.length===d.grid.points.length&&k.offsets.every(Number.isFinite)));
  }
  const faceTurn=model.parts.find(p=>p.id==="face").warps.find(w=>w.parameter==="ParamAngleX");
- assert.deepEqual(faceTurn.keyforms.map(k=>k.value),[-30,-15,0,15,30]);
- assert.ok(faceTurn.keyforms[2].offsets.every(v=>v===0));
+ assert.deepEqual(faceTurn.keyforms.map(k=>k.value),[-30,-22.5,-15,-7.5,0,7.5,15,22.5,30]);
+ assert.ok(faceTurn.keyforms.find(k=>k.value===0).offsets.every(v=>v===0));
  // The generated physical-yaw midpoint is a real nonlinear sample, not
  // a duplicate of linear interpolation. Compare a moving head vertex.
- const end=faceTurn.keyforms[4].offsets,mid=faceTurn.keyforms[3].offsets;
+ const end=faceTurn.keyforms.find(k=>k.value===30).offsets,mid=faceTurn.keyforms.find(k=>k.value===15).offsets;
  const strongest=end.reduce((best,v,i)=>i%2===0&&Math.abs(v)>Math.abs(end[best])?i:best,0);
  assert.ok(Math.abs(end[strongest])>.01);
  assert.ok(Math.abs(mid[strongest]-end[strongest]*Math.sin(Math.PI/12)/Math.sin(Math.PI/6))<.0002);
  assert.ok(Math.abs(mid[strongest]-end[strongest]*.5)>.0001);
+ for(const angle of [7.5,22.5]){
+  const offsets=faceTurn.keyforms.find(k=>k.value===angle).offsets;
+  const factor=Math.sin(angle*Math.PI/180)/Math.sin(Math.PI/6);
+  assert.ok(Math.abs(offsets[strongest]-end[strongest]*factor)<.0002);
+  const lo=faceTurn.keyforms.find(k=>k.value===angle-7.5).offsets[strongest],hi=faceTurn.keyforms.find(k=>k.value===angle+7.5).offsets[strongest];
+  assert.ok(Math.abs(offsets[strongest]-(lo+hi)/2)>.00001,"New stop must be an analytic sample");
+ }
  // At positive yaw, the screen-left eye is the near side. Translation
  // cancels when measuring the horizontal grid span; near expansion
  // must grow more slowly at the midpoint while the far law is retained.
  const near=model.deformers.find(d=>d.id==="eyeWarp_R");
  const far=model.deformers.find(d=>d.id==="eyeWarp_L");
- const spanDelta=(d,k)=>{const f=d.warp2d.keyforms2d[k].offsets;return f[d.grid.cols*2]-f[0];};
+ const spanDelta=(d,angle)=>{const w=d.warp2d,k=w.valuesY.indexOf(0)*w.valuesX.length+w.valuesX.indexOf(angle),f=w.keyforms2d[k].offsets;return f[d.grid.cols*2]-f[0];};
  const a=Math.sin(Math.PI/12)/Math.sin(Math.PI/6);
  for(const [d,factor] of [[near,a*(.65+.35*a)],[far,a]]){
-  const full=spanDelta(d,9),half=spanDelta(d,8);
+  const full=spanDelta(d,30),half=spanDelta(d,15);
   assert.ok(Math.abs(full)>.2,"fixture must exercise foreshortening");
   assert.ok(Math.abs(half-full*factor)<=.21,"authored width progression");
  }

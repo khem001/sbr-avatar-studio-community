@@ -8,11 +8,12 @@
 import type { Field } from "./fields";
 import { cellsFor, clamp, roundTo, type Box } from "./layout";
 
-/** Sample the actual turn field at the half-turns as well as rest and
- * extremes. Most translations are linear; rotations (e.g. nose tip) are
- * not. The extra X stops reduce interpolation error and permit independent
- * authored corrections. Y stays at three stops; no change to the angle range. */
-export const X_STOPS = [-30, -15, 0, 15, 30];
+/** Bake the analytic turn field at 7.5-degree intervals. All original
+ * 15-degree stops, neutral and extremes remain exact samples. This improves
+ * the approximation of nonlinear parallax, eye width and nose rotation
+ * without changing spatial mesh density or the angle range. Y remains at
+ * three stops because the current nod fields are piecewise linear. */
+export const X_STOPS = [-30, -22.5, -15, -7.5, 0, 7.5, 15, 22.5, 30];
 export const Y_STOPS = [-30, 0, 30];
 
 /** Project physical yaw onto the existing calibrated displacement range.
