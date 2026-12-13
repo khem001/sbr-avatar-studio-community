@@ -369,6 +369,9 @@ try{
  // despite being nonlinear. This fixture must exceed the 0.01 model-space tolerance.
  nonlinear.mesh.vertices[4]=.25;
  fixture.model.parts.push(mask,masked,nonlinear);
+ // Additional independent drivers must not exhaust a local landing proof.
+ // Keep the real non-affine refusal and both safe mask edits below unchanged.
+ for(let i=0;i<24;i++)fixture.model.parameters.push({id:"SbrUnrelatedProof_"+i,name:"Unrelated "+i,min:-1,max:1,default:0});
  saved=Buffer.from(JSON.stringify(fixture));
  await page.goto(origin+"/index.html?host=android&storage=split");
  await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots,landingParameterIds} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -102,4 +102,13 @@ test("articulated limbs require ordered adjacent seams and retain original crop 
  assert.throws(()=>limbJointPivots([box(0,0),box(50,-20)]),/not adjacent/);
  assert.throws(()=>limbJointPivots([box(0,0),box(0,20)]),/not adjacent/);
  assert.ok(articulatedLimbRole("extra_body_hand_R"));assert.ok(articulatedLimbRole("extra_body_foot_L"));assert.equal(articulatedLimbRole("extra_body_scarf"),false);
+});
+
+test("landing dependencies include ancestors and both warp axes but exclude siblings",()=>{
+ const part={deformer:"w",bindings:[{parameter:"part"}],warps:[{parameter:"own"}],warp2d:{parameter:"x",parameterY:"y"}};
+ const model={deformers:[{id:"w",parent:"m",warps:[{parameter:"grid"}],warp2d:{parameter:"gx",parameterY:"gy"}},{id:"m",bindings:[{parameter:"parent"}]},{id:"other",bindings:[{parameter:"unrelated"}]}]};
+ assert.deepEqual([...landingParameterIds(model,part)].sort(),["grid","gx","gy","own","parent","part","x","y"]);
+ assert.deepEqual([...landingParameterIds(model,{})],[]);
+ assert.throws(()=>landingParameterIds(model,{deformer:"missing"}),/Missing/);
+ assert.throws(()=>landingParameterIds({deformers:[{id:"a",parent:"a"}]},{deformer:"a"}),/cycle/);
 });

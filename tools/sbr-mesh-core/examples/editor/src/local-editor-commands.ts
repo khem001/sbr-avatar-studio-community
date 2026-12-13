@@ -8,6 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
+import {landingParameterIds} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
@@ -92,22 +93,34 @@ function proveSubdivision(model:IkiModel,part:IkiPart,coarse:MeshState,fine:Mesh
  if(!direct&&!protectedMask)return;
  const a=coarse.mesh,b=fine.mesh;
  if(!a||!b||b.vertices.length!==a.vertices.length+2)throw Error("Subdivision proof topology");
- // Bound enumeration BEFORE foldPoses builds its lattice cross product.
+ // Bound the model's authored data before enumerating; retain the same
+ // safety cap. The landing of this part cannot read a sibling's parameters.
  let authored=0;
  for(const node of [...model.parts,...(model.deformers??[]).filter(d=>d.kind==="warp")]){
   if("warps" in node)for(const warp of node.warps??[])authored+=warp.keyforms.length;
   if("warp2d" in node&&node.warp2d)authored+=node.warp2d.keyforms2d.length;
   if(authored>8192)throw Error("Subdivision proof exceeds authored pose budget");
  }
+ const relevant=landingParameterIds(model,part);
+ // Preserve all lattice definitions for foldPoses, but generate angle
+ // combinations only for drivers capable of moving the edited vertices.
+ const scoped={...model,parameters:model.parameters.filter(p=>relevant.has(p.id))};
  const poses=new Map<string,Record<string,number>>();
  const add=(values:Record<string,number>)=>{
   const key=JSON.stringify(Object.entries(values).sort(([x],[y])=>x.localeCompare(y)));
   if(!poses.has(key)){if(poses.size>=2048)throw Error("Subdivision pose budget exceeded");poses.set(key,values);}
  };
- for(const pose of foldPoses(model))add(pose.values);
+ for(const pose of foldPoses(scoped))add(pose.values);
+ // Preserve projections of lattices that share only one relevant axis.
+ // Their intermediate key stops may matter even if their second axis does not.
+ for(const node of model.parts){
+  const w=node.warp2d;if(!w)continue;
+  if(relevant.has(w.parameter)&&!relevant.has(w.parameterY))for(const x of w.valuesX)add({[w.parameter]:x});
+  if(relevant.has(w.parameterY)&&!relevant.has(w.parameter))for(const y of w.valuesY)add({[w.parameterY]:y});
+ }
  for(const values of meshPointPoses(model,part.id))add(values);
- // Include midpoints of each declared parameter in addition to key stops.
- for(const p of model.parameters)if(p.min!==p.max)add({[p.id]:(p.min+p.max)/2});
+ // Include relevant declared parameter midpoints in addition to key stops.
+ for(const p of scoped.parameters)if(p.min!==p.max)add({[p.id]:(p.min+p.max)/2});
  const candidate=(state:MeshState):IkiModel=>({...model,parts:model.parts.map(p=>p===part?{...p,...state}:p)});
  const coarseModel=candidate(coarse),fineModel=candidate(fine);
  const oldIndex=(i:number)=>i>centroid?i-1:i;

@@ -210,3 +210,24 @@ export function limbJointPivots(boxes){
  }
  return pivots;
 }
+
+// The actual landing path reads only the part and its ancestor chain.
+export function landingParameterIds(model,part){
+ const ids=new Set();
+ function collect(node){
+  for(const b of node.bindings??[])ids.add(b.parameter);
+  for(const w of node.warps??[])ids.add(w.parameter);
+  if(node.warp2d){ids.add(node.warp2d.parameter);ids.add(node.warp2d.parameterY);}
+ }
+ collect(part);
+ const seen=new Set();
+ let parent=part.deformer;
+ while(parent){
+  if(seen.has(parent))throw Error("Deformer cycle");
+  seen.add(parent);
+  const node=model.deformers?.find(d=>d.id===parent);
+  if(!node)throw Error("Missing landing deformer");
+  collect(node);parent=node.parent;
+ }
+ return ids;
+}
