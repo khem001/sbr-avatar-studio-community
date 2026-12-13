@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
@@ -103,7 +103,8 @@ export function SbrRigTools(){
    <small>Current X {mesh.vertices[vi*2].toFixed(5)} / Y {mesh.vertices[vi*2+1].toFixed(5)}</small>
    <label>Delta X<input aria-label="SBR mesh dx" type="number" step="0.001" value={dx} onChange={e=>setDx(e.target.value)}/></label>
    <label>Delta Y<input aria-label="SBR mesh dy" type="number" step="0.001" value={dy} onChange={e=>setDy(e.target.value)}/></label>
-   <button type="button" disabled={!dx.trim()&&!dy.trim()} onClick={movePoint}>Move mesh point</button></>}
+   <button type="button" disabled={!dx.trim()&&!dy.trim()} onClick={movePoint}>Move mesh point</button>
+   <details><summary>Refine layer topology</summary><small>Split every triangle into four; transfer all existing keyforms and UVs. Original boundary and motion are checked before applying. Adds vertices, not new art.</small><button type="button" disabled={mesh.indices.length>6144||mesh.vertices.length>=8192} onClick={()=>{if(meshPart&&window.confirm("Refine only this layer and transfer its keyforms? Undo restores the old mesh."))apply(new RefineLayerTopology(meshPart.id));}}>Refine whole layer</button></details></>}
   </fieldset>
   <fieldset disabled={busy}><legend>Layer compositing</legend>
    <small>Use existing mesh coverage. Clip keeps pixels inside the union; occlusion hides covered pixels according to a parameter. Clip can use a clipped source (up to four levels); create inner masks before outer masks. Hide behind requires independent sources.</small>

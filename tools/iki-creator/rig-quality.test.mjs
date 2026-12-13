@@ -204,3 +204,15 @@ test("partial keyform rebuild preserves neutral and interpolates new stops",asyn
  assert.throws(()=>partialKeyforms(w,{x:.1},"strength",.5),/neutral/);
  assert.throws(()=>partialKeyforms(w,{x:0},"strength",2),/Strength/);
 });
+
+test("conforming topology transfer shares edges and preserves original attributes",async()=>{
+ const {edgeSubdivision,transferEdgeAttributes}=await import("./rig-quality.mjs");
+ const mesh={vertices:[0,0,1,0,1,1,0,1],uvs:[0,0,1,0,1,1,0,1],indices:[0,1,2,0,2,3]};
+ const old=structuredClone(mesh),r=edgeSubdivision(mesh);
+ assert.equal(r.edges.length,5);assert.equal(r.mesh.indices.length,24);assert.equal(r.mesh.vertices.length,18);
+ assert.equal(r.edges.filter(e=>e[0]===0&&e[1]===2).length,1);
+ assert.deepEqual(r.mesh.vertices.slice(0,8),mesh.vertices);assert.deepEqual(mesh,old);
+ assert.deepEqual(transferEdgeAttributes([0,0,2,0,2,2,0,2],4,r.edges).slice(8,10),[1,0]);
+ assert.throws(()=>transferEdgeAttributes([1],4,r.edges),/attribute mismatch/);
+ assert.throws(()=>edgeSubdivision({...mesh,indices:[0,0,2]}),/Invalid triangle/);
+});

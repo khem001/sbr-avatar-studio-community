@@ -397,3 +397,36 @@ export function partialKeyforms(warp,neutral,operation,strength=1){
  }
  return two?{...warp,valuesX:nx,valuesY:ny,keyforms2d:result}:{...warp,keyforms:result};
 }
+
+// Conforming subdivision: each shared edge has one new vertex.
+export function edgeSubdivision(mesh){
+ const n=mesh.vertices.length/2;
+ if(!Number.isInteger(n)||n<3||n>4096||mesh.uvs.length!==2*n||mesh.indices.length<3||mesh.indices.length%3||mesh.indices.length>6144||[...mesh.vertices,...mesh.uvs].some(v=>!Number.isFinite(v)))throw Error("Mesh refinement budget or attributes");
+ const edges=[],lookup=new Map(),indices=[];
+ const midpoint=(a,b)=>{
+  const key=Math.min(a,b)+":"+Math.max(a,b);
+  if(!lookup.has(key)){
+   if(n+edges.length>=4096)throw Error("Refined vertex budget");
+   lookup.set(key,n+edges.length);edges.push([Math.min(a,b),Math.max(a,b)]);
+  }
+  return lookup.get(key);
+ };
+ for(let i=0;i<mesh.indices.length;i+=3){
+  const [a,b,c]=mesh.indices.slice(i,i+3);
+  if([a,b,c].some(v=>!Number.isInteger(v)||v<0||v>=n)||new Set([a,b,c]).size!==3)throw Error("Invalid triangle");
+  const v=mesh.vertices,area=(v[b*2]-v[a*2])*(v[c*2+1]-v[a*2+1])-(v[b*2+1]-v[a*2+1])*(v[c*2]-v[a*2]);
+  if(!Number.isFinite(area)||Math.abs(area)<1e-10)throw Error("Degenerate triangle");
+  const ab=midpoint(a,b),bc=midpoint(b,c),ca=midpoint(c,a);
+  indices.push(a,ab,ca,ab,b,bc,ca,bc,c,ab,bc,ca);
+ }
+ return {mesh:{vertices:transferEdgeAttributes(mesh.vertices,n,edges),uvs:transferEdgeAttributes(mesh.uvs,n,edges),indices},edges};
+}
+export function transferEdgeAttributes(values,n,edges){
+ if(values.length!==n*2||values.some(v=>!Number.isFinite(v)))throw Error("Keyform attribute mismatch");
+ const result=values.slice();
+ for(const [a,b] of edges){
+  if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b<0||a>=n||b>=n)throw Error("Invalid source edge");
+  result.push(values[2*a]*.5+values[2*b]*.5,values[2*a+1]*.5+values[2*b+1]*.5);
+ }
+ return result;
+}

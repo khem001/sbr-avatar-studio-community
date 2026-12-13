@@ -558,6 +558,34 @@ try{
  const cp=JSON.parse((await readSplit(-1,collapsed.descriptorBytes,collapsed)).toString("utf8")).model.parts.find(p=>p.id==="refine_fixture");
  assert.deepEqual(cp.mesh,testPart.mesh);assert.deepEqual(cp.warps,testPart.warps);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ // Whole-layer transfer on the actual split-backed editor; undo exact data.
+ {
+  await page.locator("summary").filter({hasText:"Advanced rig tools"}).click();
+  await page.getByLabel("SBR mesh part",{exact:true}).selectOption("refine_fixture");
+  await page.locator("summary").filter({hasText:"Refine layer topology"}).click();
+  page.once("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"Refine whole layer",exact:true}).click();
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+  const info=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(info.state,"ready");
+  const got=JSON.parse((await readSplit(-1,info.descriptorBytes,info)).toString("utf8")).model;
+  const layer=got.parts.find(p=>p.id==="refine_fixture");
+  const expected=structuredClone(testPart),transfer=a=>[...a,...[[0,1],[1,2],[0,2]].flatMap(([i,j])=>[(a[i*2]+a[j*2])*.5,(a[i*2+1]+a[j*2+1])*.5])];
+  expected.mesh={vertices:transfer(expected.mesh.vertices),uvs:transfer(expected.mesh.uvs),indices:[0,3,5,3,1,4,5,4,2,3,4,5]};
+  for(const w of expected.warps)for(const f of w.keyforms)f.offsets=transfer(f.offsets);
+  assert.deepEqual(layer,expected);
+  assert.deepEqual(got.parts.filter(p=>p.id!=="refine_fixture"),fixture.model.parts.filter(p=>p.id!=="refine_fixture"));
+  await page.evaluate(()=>window.sbrIkiSplitEnd());
+  await page.getByRole("button",{name:"Undo",exact:true}).click();
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+  const restored=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(restored.state,"ready");
+  const restoredModel=JSON.parse((await readSplit(-1,restored.descriptorBytes,restored)).toString("utf8")).model;
+  assert.deepEqual(restoredModel.parts,fixture.model.parts);
+  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ }
  const topo=async edit=>{
   await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
   const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));

@@ -23,3 +23,5 @@ export function moveLayerBlock(parts:Pick<import("@ikijs/format").IkiPart,"id"|"
 export function customExpressionChannels(model:IkiModel):import("@ikijs/format").IkiParameter[];
 export function customExpressionFromPose(model:IkiModel,id:string,description:string,fadeIn:number,fadeOut:number,pose:Record<string,number>):import("@ikijs/format").IkiExpression;
 export function partialKeyforms<T extends import("@ikijs/format").IkiWarp|import("@ikijs/format").IkiGrid2DWarp>(warp:T,neutral:Record<string,number>,operation:"strength"|"insertX"|"insertY",strength?:number):T;
+export function edgeSubdivision(mesh:IkiMesh):{mesh:IkiMesh;edges:[number,number][]};
+export function transferEdgeAttributes(values:number[],n:number,edges:[number,number][]):number[];

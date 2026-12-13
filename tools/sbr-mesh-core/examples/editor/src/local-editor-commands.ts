@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
@@ -359,6 +359,55 @@ export class SetCustomExpression implements EditCommand{
  }
 }
 // Local part-only operation; no shared deformer or unrelated driver edits.
+/** Refine a complete existing layer conformingly, retaining every authored
+ * vertex and transferring all UV/offset attributes to shared edge midpoints.
+ * No new art or guessed correspondence outside the original triangles. */
+export class RefineLayerTopology implements EditCommand{
+ readonly label="Refine layer topology";private before?:MeshState;private baseBefore?:number[];
+ constructor(private partId:string){}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),p=doc.findPart(this.partId),mesh=p.mesh;
+  if(!mesh)throw Error("Mesh unavailable");
+  const {mesh:nextMesh,edges}=edgeSubdivision(mesh),n=mesh.vertices.length/2;
+  const before=structuredClone(meshState(p)),next=structuredClone(before);
+  next.mesh=nextMesh;
+  const frames=[...(next.warps??[]).flatMap(w=>w.keyforms),...(next.warp2d?.keyforms2d??[])];
+  if(frames.length>256||frames.length*nextMesh.vertices.length>262144)throw Error("Transferred keyform budget");
+  for(const frame of frames)frame.offsets=transferEdgeAttributes(frame.offsets,n,edges);
+  const base=doc.captureBaseMeshUvs(p.id);doc.restoreBaseMeshUvs(p.id,base);
+  if(!base)throw Error("Base UV history unavailable");
+  const nextBase=transferEdgeAttributes(base,n,edges);
+  const candidate={...m,parts:m.parts.map(part=>part===p?{...p,...next}:part)};
+  const relevant=landingParameterIds(m,p),scoped={...m,parameters:m.parameters.filter(d=>relevant.has(d.id))};
+  const poses=new Map<string,Record<string,number>>();
+  const add=(v:Record<string,number>)=>{const key=JSON.stringify(Object.entries(v).sort());if(!poses.has(key)){if(poses.size>=2048)throw Error("Topology proof pose budget");poses.set(key,v);}};
+  add({});
+  for(const v of foldPoses(scoped))add(v.values);
+  for(const v of meshPointPoses(m,p.id))add(v);
+  for(const d of scoped.parameters)if(d.min!==d.max)add({[d.id]:(d.min+d.max)/2});
+  if(poses.size*nextMesh.vertices.length>2_000_000)throw Error("Topology proof work budget");
+  const protectedMask=!!p.clip||!!p.occlusion||m.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id));
+  const tolerance=protectedMask?.002:.01;
+  for(const values of poses.values()){
+   const a=landParts(m,values,[p.id]).get(p.id),b=landParts(candidate,values,[p.id]).get(p.id);
+   if(!a||!b||a.length!==mesh.vertices.length||b.length!==nextMesh.vertices.length)throw Error("Topology landing unavailable");
+   for(let i=0;i<b.length/2;i++){
+    const edge=i<n?undefined:edges[i-n];
+    const x=edge?(a[edge[0]*2]+a[edge[1]*2])*.5:a[i*2],y=edge?(a[edge[0]*2+1]+a[edge[1]*2+1])*.5:a[i*2+1];
+    const err=Math.hypot(x-b[i*2],y-b[i*2+1]);
+    if(!Number.isFinite(err)||err>tolerance)throw Error("Topology refinement changes rendered geometry; retain the existing mesh");
+   }
+  }
+  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"topology:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  if(report.offenders.length)throw Error("Transferred keyform fold gate");
+  this.before??=before;this.baseBefore??=base.slice();
+  installMesh(p,structuredClone(next));doc.restoreBaseMeshUvs(p.id,nextBase);
+ }
+ invert(doc:EditorDocument){
+  if(!this.before||!this.baseBefore)throw Error("Topology history missing");
+  installMesh(doc.findPart(this.partId),structuredClone(this.before));doc.restoreBaseMeshUvs(this.partId,this.baseBefore.slice());
+ }
+}
 export class RebuildPartKeyforms implements EditCommand{
  readonly label="Partial keyform rebuild";private before?:MeshState;private after?:MeshState;
  constructor(private target:KeyTarget,private operation:"strength"|"insertX"|"insertY",private strength=1){}
