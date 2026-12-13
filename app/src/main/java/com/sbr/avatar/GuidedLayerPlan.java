@@ -5,7 +5,7 @@ import java.util.*;
 import org.json.*;
 /** A draft from observed landmarks plus a proposed body seed, not semantic segmentation. */
 final class GuidedLayerPlan {
- private static JSONArray point(float[] p,int tag){return new JSONArray().put(p[0]).put(p[1]).put(tag);}
+ private static JSONArray point(float[] p,int tag)throws JSONException{return new JSONArray().put(p[0]).put(p[1]).put(tag);}
  private static JSONObject layer(String role,float[] yes,float[]... no)throws JSONException{
   JSONArray points=new JSONArray().put(point(yes,1));for(float[] v:no)points.put(point(v,0));return new JSONObject().put("role",role).put("points",points);
  }
