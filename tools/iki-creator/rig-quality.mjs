@@ -505,3 +505,17 @@ export function agentModelReviewPlan(model){
  const roles=[["head",["ParamAngleX","ParamAngleY"]],["blink",["ParamEyeLOpen","ParamEyeROpen"]],["mouth",["ParamMouthOpenY","ParamMouthForm"]],["body",["ParamBodyAngleX","ParamBodyAngleY","ParamBodyAngleZ"]]];
  return {counts,channels:roles.map(([name,ids])=>({name,declared:ids.filter(id=>byId.has(id))})),cases};
 }
+
+// Bit-packed aligned alpha evidence; retain antialiased pixels, not just boxes.
+export function sourceAlphaFootprint(rgba,width,height){
+ if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>4096||height>4096||rgba.length!==width*height*4)throw Error("Invalid alpha source");
+ const bits=new Uint8Array(Math.ceil(width*height/8));let count=0,solid=0;
+ for(let i=0;i<width*height;i++){const a=rgba[i*4+3];if(a>0){bits[i>>3]|=1<<(i&7);count++;if(a>=128)solid++;}}
+ return {width,height,bits,count,solid};
+}
+export function sourceAlphaOverlap(part,mask){
+ if(part.width!==mask.width||part.height!==mask.height||part.bits.length!==mask.bits.length)throw Error("Alpha canvas mismatch");
+ let pixels=0;
+ for(let i=0;i<part.bits.length;i++){let v=part.bits[i]&mask.bits[i];v=v-((v>>>1)&0x55);v=(v&0x33)+((v>>>2)&0x33);pixels+=(v+(v>>>4))&0x0f;}
+ return {pixels,coverage:part.count?pixels/part.count:0};
+}

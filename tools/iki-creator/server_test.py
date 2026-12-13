@@ -12,6 +12,19 @@ class Roles(unittest.TestCase):
     def test_fail_closed(self):
         for source in ["eyewhite","wings","undefined"]:
             with self.assertRaises(ValueError):role(source)
+    def test_additional_aliases_and_lip_sets(self):
+        for source,expected in [("Front   Hair","hair_front"),("hairfront","hair_front"),("eye white L","eye_L"),("irisR","iris_R")]:
+            self.assertEqual(role(source),expected)
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp)/"lips.psd"
+            psd=PSDImage.new(mode="RGBA",size=(128,128),depth=8)
+            for name,x,y,w,h in [("face",30,20,68,70),("eyewhite-r",38,45,16,10),("eyewhite-l",74,45,16,10),("mouth_inner",56,70,16,8),("lip_lower",56,74,16,4),("lip_upper",56,70,16,4)]:
+                psd.create_pixel_layer(Image.new("RGBA",(w,h),(200,100,60,255)),name=name,top=y,left=x,opacity=255)
+            psd.save(p)
+            self.assertIn("mouth_inner.png",{l["name"] for l in prepare_layers(p)["layers"]})
+            psd.create_pixel_layer(Image.new("RGBA",(16,8),(200,100,60,255)),name="mouth",top=70,left=56,opacity=255)
+            psd.save(p)
+            with self.assertRaisesRegex(ValueError,"mixed lip set"):prepare_layers(p)
     def test_gpu_profiles(self):
         for profile,script in [("slow","inference_psd_quantized.py"),("blockswap","inference_psd_blockswap.py"),("balanced","inference_psd.py")]:
             cmd,timeout=inference_command(Path("/repo"),"python",Path("in.png"),Path("out"),profile)

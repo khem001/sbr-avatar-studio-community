@@ -200,6 +200,16 @@ const ALIASES: Record<string, string> = {
   eyebrow_R: "brow_R",
   eye_white_L: "eye_L",
   eye_white_R: "eye_R",
+  eyewhite_L: "eye_L", eyewhite_R: "eye_R",
+  eyel: "eye_L", eyer: "eye_R",
+  irisl: "iris_L", irisr: "iris_R",
+  irides_L: "iris_L", irides_R: "iris_R",
+  eyelash_L: "lash_L", eyelash_R: "lash_R",
+  browl: "brow_L", browr: "brow_R",
+  hairf: "hair_front", hairb: "hair_back",
+  hairfront: "hair_front", hairback: "hair_back",
+  front_hair: "hair_front", back_hair: "hair_back",
+  skin: "body",
 };
 
 /** The role a file name names: without its extension, lower-cased, hyphens
@@ -212,7 +222,7 @@ function roleOf(fileName: string): string {
     .toLowerCase()
     .replace(/[-\s]+/g, "_")
     .replace(/_([lr])$/, (_, s: string) => `_${s.toUpperCase()}`);
-  return ALIASES[role] ?? role;
+  return Object.prototype.hasOwnProperty.call(ALIASES,role) ? ALIASES[role] : role;
 }
 
 /** An arm hangs from the body's shoulder (`arms.ts`): throws on an arm role

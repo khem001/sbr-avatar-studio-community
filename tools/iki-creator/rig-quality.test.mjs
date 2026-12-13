@@ -240,3 +240,17 @@ test("agent review uses only declared channels, bounds values and deduplicates p
  for(const c of plan.cases)for(const [id,v] of Object.entries(c.pose)){const p=model.parameters.find(p=>p.id===id);assert.ok(p&&v>=p.min&&v<=p.max);}
  assert.deepEqual(agentModelReviewPlan({parts:[],parameters:[]}).cases,[{name:"neutral",pose:{}}]);
 });
+
+test("source alpha evidence distinguishes overlapping bounds from shared pixels",async()=>{
+ const {sourceAlphaFootprint,sourceAlphaOverlap}=await import("./rig-quality.mjs");
+ const a=new Uint8Array(4*4*4),b=new Uint8Array(a.length);
+ for(const i of [0,3,12,15])a[4*i+3]=255;
+ for(const i of [5,6,9,10])b[4*i+3]=255;
+ const mask=sourceAlphaFootprint(a,4,4),part=sourceAlphaFootprint(b,4,4);
+ assert.equal(mask.count,4);assert.equal(sourceAlphaOverlap(part,mask).pixels,0);
+ b[3]=1;const faint=sourceAlphaFootprint(b,4,4);
+ assert.equal(faint.solid,4);assert.equal(faint.count,5);
+ assert.deepEqual(sourceAlphaOverlap(faint,mask),{pixels:1,coverage:.2});
+ assert.throws(()=>sourceAlphaFootprint(a,4,3));
+ assert.throws(()=>sourceAlphaOverlap(mask,sourceAlphaFootprint(new Uint8Array(4*3*4),4,3)));
+});

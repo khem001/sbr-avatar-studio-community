@@ -6,7 +6,7 @@ final class IkiPsdRoles {
  static final Set<String> REQUIRED=Set.of("face","eye_L","eye_R");
  private static final Set<String> CANONICAL=Set.of("face","nose","mouth","mouth_open","mouth_inner","mouth_tongue","mouth_teeth","lip_lower","lip_upper","body","hair_back","hair_front","hair_side_L","hair_side_R","arm_L","arm_R","forearm_pose_L","forearm_pose_R","eye_L","eye_R","iris_L","iris_R","pupil_L","pupil_R","highlight_L","highlight_R","lash_L","lash_R","lash_lower_L","lash_lower_R","brow_L","brow_R","blush_L","blush_R");
  static String role(String raw)throws IOException{
-  String n=raw.trim().toLowerCase(Locale.ROOT).replace(' ','_').replace('-','_');
+  String n=raw.trim().toLowerCase(Locale.ROOT).replaceAll("[-_\\s]+","_");
   if(n.equals("background")||n.equals("bg"))return null;
   String canonical=n.replaceFirst("_l$","_L").replaceFirst("_r$","_R");
   if(CANONICAL.contains(canonical)||canonical.matches("extra_(body|ear|head|face)_[A-Za-z0-9_]{1,50}"))return canonical;
@@ -30,6 +30,11 @@ final class IkiPsdRoles {
   throw new IOException("PSD role requires manual preparation: "+raw);
  }
  static void require(Set<String> roles)throws IOException{
-  if(!roles.containsAll(REQUIRED)||(!roles.contains("mouth")&&!roles.containsAll(Set.of("mouth_inner","lip_lower","lip_upper"))))throw new IOException("PSD requires face, two eyes and mouth/lip layers");
+  if(!roles.containsAll(REQUIRED))throw new IOException("PSD requires face and two eyes");
+  Set<String> lips=Set.of("mouth_inner","lip_lower","lip_upper");
+  boolean partial=lips.stream().anyMatch(roles::contains);
+  if(partial){
+   if(!roles.containsAll(lips)||roles.contains("mouth")||roles.contains("mouth_open"))throw new IOException("Incomplete or mixed lip set");
+  }else if(!roles.contains("mouth")||roles.contains("mouth_tongue")||roles.contains("mouth_teeth"))throw new IOException("Mouth or complete lip set required");
  }
 }

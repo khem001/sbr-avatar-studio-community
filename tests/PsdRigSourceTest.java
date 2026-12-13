@@ -43,6 +43,11 @@ public final class PsdRigSourceTest {
   try{PsdRigSource.read(new ByteArrayInputStream(fixture(false,false,new String[]{"face","eyewhite-l","eyewhite-r","mouth"})));throw new AssertionError("legacy parser changed");}catch(IOException expected){}
   ok(IkiPsdRoles.role("eyewhite-l").equals("eye_L")&&IkiPsdRoles.role("neck").equals("extra_body_neck")&&IkiPsdRoles.role("iris_R").equals("iris_R"));
   ok(IkiPsdRoles.role("eyewear").equals("extra_head_eyewear"));
+  ok(IkiPsdRoles.role("Front   Hair").equals("hair_front"));
+  IkiPsdRoles.require(Set.of("face","eye_L","eye_R","mouth_inner","lip_lower","lip_upper","mouth_teeth"));
+  for(Set<String> bad:Arrays.asList(Set.of("face","eye_L","eye_R","mouth","lip_upper"),Set.of("face","eye_L","eye_R","mouth","mouth_teeth"),Set.of("face","eye_L","eye_R","mouth_inner","lip_upper"))){
+   try{IkiPsdRoles.require(bad);throw new AssertionError("Invalid lip set accepted");}catch(IOException expected){}
+  }
   ok(IkiPsdRoles.role("topwear").equals("extra_body_topwear"));
   ok(IkiPsdRoles.role("ears-l").equals("extra_ear_ears_L"));
   try{IkiPsdRoles.role("unknown");throw new AssertionError("unsupported layer accepted");}catch(IOException expected){}

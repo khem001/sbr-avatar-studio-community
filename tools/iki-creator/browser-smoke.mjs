@@ -320,6 +320,20 @@ try{
  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
  assert.equal((await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision,originalState.revision);
  assert.deepEqual(decode(await readExport()),model,"Rejected source must preserve the previous rig");
+ // Eye crop bounds overlap the iris, but neither painted strip intersects
+ // the iris. Real alpha inspection must reject before the rig is replaced.
+ const hollow=await page.evaluate(()=>{
+  const c=document.createElement("canvas");c.width=c.height=256;
+  const ctx=c.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(139,92,5,22);ctx.fillRect(172,92,5,22);
+  return c.toDataURL("image/png").split(",")[1];
+ });
+ selectedBundle=structuredClone(bundle);
+ selectedBundle.layers.find(l=>l.name==="eye_L.png").png=hollow;
+ assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+ await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state==="rejected",{},{timeout:60000});
+ assert.match((await page.evaluate(()=>window.sbrIkiNativeImportStatus())).error,/no shared alpha pixels/);
+ assert.equal((await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision,originalState.revision);
+ assert.deepEqual(decode(await readExport()),model);
  // Retry with the original valid bundle, proving the failed import did not
  // poison the shared importer or replace its existing provenance.
  selectedBundle=bundle;

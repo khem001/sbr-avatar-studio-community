@@ -27,3 +27,7 @@ export function edgeSubdivision(mesh:IkiMesh):{mesh:IkiMesh;edges:[number,number
 export function transferEdgeAttributes(values:number[],n:number,edges:[number,number][]):number[];
 export function rectangularCoverage(mesh:IkiMesh,uv:import("@ikijs/format").IkiUvRect):boolean;
 export function agentModelReviewPlan(model:IkiModel):{counts:Record<string,number>;channels:{name:string;declared:string[]}[];cases:{name:string;pose:Record<string,number>}[]};
+
+export interface SourceAlphaFootprint {width:number;height:number;bits:Uint8Array;count:number;solid:number}
+export function sourceAlphaFootprint(rgba:ArrayLike<number>,width:number,height:number):SourceAlphaFootprint;
+export function sourceAlphaOverlap(part:SourceAlphaFootprint,mask:SourceAlphaFootprint):{pixels:number;coverage:number};

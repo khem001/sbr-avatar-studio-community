@@ -20,8 +20,10 @@ BODY={"body","skin","neck","topwear","bottomwear","legwear","footwear","neckwear
 FACE={"ears","earl","earr","ears-l","ears-r","beard"}
 HAIR={"headwear","earwear","earwear-l","earwear-r"}
 def role(name):
-    n=name.lower().strip().replace("_","-")
+    n=re.sub(r"[-_\s]+","-",name.lower().strip())
     if n in DIRECT:return DIRECT[n]
+    aliases={"front-hair":"hair_front","back-hair":"hair_back","hairfront":"hair_front","hairback":"hair_back","irisl":"iris_L","irisr":"iris_R","eye-white-l":"eye_L","eye-white-r":"eye_R"}
+    if n in aliases:return aliases[n]
     canonical=n.replace("-","_")
     canonical=re.sub(r"_([lr])$",lambda m:"_"+m[1].upper(),canonical)
     if re.fullmatch(r"extra_(body|ear|head|face)_[a-z0-9_]{1,48}(?:_[LR])?",canonical):return canonical
@@ -68,8 +70,14 @@ def prepare_layers(psd_path):
         canvas=grouped[r]
         canvas.alpha_composite(image,(layer.left,layer.top))
         if r.startswith("extra_"):warnings.append(name+" retained as independent attached mesh")
-    missing={"face","eye_L","eye_R","mouth"}-grouped.keys()
+    missing={"face","eye_L","eye_R"}-grouped.keys()
     if missing:raise ValueError("Missing required roles: "+", ".join(sorted(missing)))
+    lips={"mouth_inner","lip_lower","lip_upper"}
+    present=lips.intersection(grouped)
+    if present:
+        if present!=lips or {"mouth","mouth_open"}.intersection(grouped):raise ValueError("Incomplete or mixed lip set")
+    elif "mouth" not in grouped or {"mouth_tongue","mouth_teeth"}.intersection(grouped):
+        raise ValueError("Mouth or complete lip set required")
     # Verify actual screen-side geometry, not suffix guesses.
     left=grouped["eye_L"].getchannel("A").getbbox()
     right=grouped["eye_R"].getchannel("A").getbbox()

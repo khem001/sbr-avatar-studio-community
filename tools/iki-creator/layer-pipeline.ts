@@ -1,6 +1,6 @@
 import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LocalTextureAsset,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
-import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole,sourceAlphaFootprint,sourceAlphaOverlap} from "./rig-quality.mjs";
 import type {IkiMesh} from "@ikijs/format";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
 import {LIMITS,pngSize,splitTextureBudget} from "./limits.mjs";
@@ -11,19 +11,36 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
  const roles=parseLayerRoles(files.map(f=>f.name)),byName=new Map(roles.map(r=>[r.fileName,r.role]));
  const measurer=createLayerSetMeasurer({width:w,height:h});
  const extras:ExtraLayer[]=[];
+ // Keep only bit-packed masks for explicit clipped roles. At most one bit
+ // per admitted source pixel; decoded RGBA remains sequential.
+ const alpha=new Map<string,ReturnType<typeof sourceAlphaFootprint>>();
+ const pairs:[string,string][]=[];
+ for(const side of ["L","R"])for(const name of ["iris","pupil","highlight"])pairs.push([name+"_"+side,"eye_"+side]);
+ pairs.push(["mouth_tongue","mouth_inner"],["mouth_teeth","mouth_inner"]);
+ const needed=new Set(pairs.flat());
  for(const file of files){
   status("วัด Layer: "+file.name);
   const bitmap=await createImageBitmap(file,options);
   try{
    if(bitmap.width!==w||bitmap.height!==h)throw Error("Decoded canvas dimensions changed: "+file.name);
    const role=byName.get(file.name)!,rgba=bitmapRgba(bitmap);
+   if(needed.has(role))alpha.set(role,sourceAlphaFootprint(rgba,w,h));
    if(role.startsWith("extra_")){
     const bbox=detectAlphaBbox(rgba,w,h);if(!bbox)throw Error("Empty layer: "+file.name);
     extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h,...((isFlexibleAccessory(role)||namedChainRole(role)||articulatedLimbRole(role))?{mesh:accessoryMesh(rgba,w,h,bbox)}:{})});
    }else if(!measurer.add({fileName:file.name,role,rgba}))throw Error("Empty layer: "+file.name);
   }finally{bitmap.close();}
  }
- return {...measurer.finish(),extras};
+ const measured=measurer.finish();
+ for(const [part,mask] of pairs){
+  const a=alpha.get(part),b=alpha.get(mask);
+  if(!a)continue;
+  if(!b)throw Error("Source alignment: "+part+" requires "+mask);
+  const overlap=sourceAlphaOverlap(a,b);
+  if(overlap.pixels===0)throw Error("Source alignment: "+part+" does not overlap "+mask+" (no shared alpha pixels)");
+ }
+ alpha.clear();
+ return {...measured,extras};
 }
 export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasurement,status:(s:string)=>void,blobBacked=false){
  const layers=[...measurement.layers,...measurement.extras];
