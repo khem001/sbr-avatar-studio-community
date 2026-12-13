@@ -5,10 +5,10 @@ const hash="a".repeat(64),newHash="b".repeat(64),img="c".repeat(64);
 const model={model_id:"Test.sbrmesh3",sha256:hash},caps={agent:true,write:true,publish:true};
 const receipt=(p,result)=>({protocol:"sbr-avatar-local/1",source:"android-local",status:"ok",request_id:p.request_id,operation:p.operation,result});
 const plan={agent_protocol:"sbr-iki-agent/1",model_id:model.model_id,model_sha256:hash,report:{ok:true,protocol:"sbr-agent-review/1",visualReview:"required",cases:[{name:"neutral",pose:{}},{name:"yaw_left",pose:{ParamAngleX:-30}}]},native_registry:{split_write_negotiated:true,publish_granted:true,edit_operations:["part.order"]}};
-function review(geometry="passed"){
+function review(geometry="passed",nativePlan=plan){
  let {task,request}=nextAgentStep(createAgentTask({id:"qa",model,capabilities:caps}));
  assert.throws(()=>nextAgentStep(task));assert.throws(()=>acceptNativeReceipt(task,{status:"ok"}));
- task=acceptNativeReceipt(task,receipt(request,plan));
+ task=acceptNativeReceipt(task,receipt(request,nativePlan));
  ({task,request}=nextAgentStep(task));
  task=acceptNativeReceipt(task,receipt(request,{model_id:model.model_id,model_sha256:hash,report:{ok:true,protocol:"sbr-agent-review/1",geometry,testedPoses:85,visualReview:"required"}}));
  for(const c of plan.report.cases){
@@ -46,4 +46,17 @@ test("creation requires grants and matching source; checkpoint survives serializ
  const b={model_id:model.model_id,sha256:newHash,storage:"split",source_sha256:hash,render_ready:true,active_model_changed:false};
  assert.throws(()=>acceptNativeReceipt(saved,receipt(request,{...b,source_sha256:newHash})));
  assert.equal(acceptNativeReceipt(saved,receipt(request,b)).phase,"plan");
+});
+
+test("advanced agent edits require the explicit native rig capability and existing write grants",()=>{
+ const edit={type:"part.blend",id:"face",mode:"screen"};
+ const nativePlan=advanced=>({...plan,native_registry:{...plan.native_registry,advanced_rig_negotiated:advanced,edit_operations:["part.order","part.blend","eval"]}});
+ assert.throws(()=>decideAgentReview(review("passed",nativePlan(false)),{accept:false,edits:[edit]}));
+ const {request}=decideAgentReview(review("passed",nativePlan(true)),{accept:false,edits:[edit]});
+ assert.equal(request.operation,"iki.edit");assert.deepEqual(request.args.edits,[edit]);
+ assert.throws(()=>decideAgentReview(review("passed",nativePlan(true)),{accept:false,edits:[{type:"eval"}]}));
+ for(const key of ["split_write_negotiated","publish_granted"]){
+  const noGrant=nativePlan(true);noGrant.native_registry[key]=false;
+  assert.throws(()=>decideAgentReview(review("passed",noGrant),{accept:false,edits:[edit]}));
+ }
 });

@@ -99,7 +99,7 @@ try{
   assert.equal(plan.capabilities.remote,"not_negotiated");assert.equal(plan.capabilities.imageInference,"not_verified");
   assert.ok(plan.cases.some(c=>c.name==="yaw_left"));
   assert.deepEqual(plan.advancedOperations,["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"]);
-  assert.equal(plan.legacyOperations.length,13);
+  assert.deepEqual(plan.legacyOperations,state.operations);
   assert.ok(plan.advancedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   // An old session, revision, unknown op or extra field must never edit.
   for(const request of [
