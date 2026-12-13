@@ -16,7 +16,7 @@ import java.util.zip.*;
 
 /** Foreground manual selection. Source bitmap is immutable; exports are separate aligned layers. */
 public final class ImageCutoutActivity extends Activity {
- private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106,IMPORT_DEPTH=107,EXPORT_STRUCTURE=108;
+ private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106,IMPORT_DEPTH=107,EXPORT_STRUCTURE=108,IMPORT_DEPTH_MODEL=109,EXPORT_FACE_HINTS=110;
  private static final long INPUT_MAX=24L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private volatile boolean closed,cancelled;private boolean busy;
@@ -24,6 +24,7 @@ public final class ImageCutoutActivity extends Activity {
  private SamLayerBatch.Snapshot batchSnapshot;
  private String batchRegistration,guidedToken,guidedSource,guidedModel;
  private String guidedModelHash,structureReport;
+ private String faceHints;
  private Bitmap source,result,originalSource;private byte[] mask,backgroundMask;
  private boolean inpaintResult;
  private final ArrayList<Float> points=new ArrayList<>(),legacyPromptPoints=new ArrayList<>(),legacyPromptLabels=new ArrayList<>();
@@ -186,7 +187,7 @@ public final class ImageCutoutActivity extends Activity {
     runOnUiThread(()->{
      if(closed||cancelled){s.recycle();removeWork(next);return;}
      Bitmap old=source,backup=originalSource;invalidateResult();source=s.source;originalSource=s.original;backgroundMask=s.background;
-     work=next;readyZip=null;batchReady=null;batchSnapshot=null;batchRegistration=null;structureReport=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
+     work=next;faceHints=null;readyZip=null;batchReady=null;batchSnapshot=null;batchRegistration=null;structureReport=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
      copyPoints(points,s.polygon);copyPoints(legacyPromptPoints,s.sam);copyPoints(legacyPromptLabels,s.labels);samCache.clear();pointMode=Math.max(0,Math.min(2,s.mode));pointModeSelector.setSelection(pointMode);invert.setChecked(s.inverted);feather.setProgress(s.feather);stageSelector.setSelection(s.stage);kind.setSelection(s.kind);
      result=s.result;mask=s.mask;inpaintResult=s.inpaint;showResult=s.preview;restoring=false;resetZoom();updateProjectLabel();refreshLayers();
      if(old!=null)old.recycle();if(backup!=null&&backup!=old)backup.recycle();
@@ -228,7 +229,7 @@ public final class ImageCutoutActivity extends Activity {
    // The previous working set is discarded only after a successful decode.
    for(String k:AlignedRigSource.ORDER)Files.deleteIfExists(new File(work,k+".png").toPath());
    Files.deleteIfExists(new File(work,"aligned.zip").toPath());
-   final Bitmap next=loaded;runOnUiThread(()->{if(closed){next.recycle();return;}Bitmap previous=source,backup=originalSource;source=next;samCache.clear();originalSource=null;projectId=projectName=null;projectRevision=0;updateProjectLabel();resetZoom();backgroundMask=null;readyZip=null;clearBatch();points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();if(previous!=null)previous.recycle();if(backup!=null&&backup!=previous)backup.recycle();refreshLayers();});delivered=true;
+   final Bitmap next=loaded;runOnUiThread(()->{if(closed){next.recycle();return;}Bitmap previous=source,backup=originalSource;source=next;faceHints=null;samCache.clear();originalSource=null;projectId=projectName=null;projectRevision=0;updateProjectLabel();resetZoom();backgroundMask=null;readyZip=null;clearBatch();points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();if(previous!=null)previous.recycle();if(backup!=null&&backup!=previous)backup.recycle();refreshLayers();});delivered=true;
    return "ภาพ "+loaded.getWidth()+" × "+loaded.getHeight()+" · แตะตามขอบชิ้นส่วน (ใช้พิกัดพิกเซลเดิม)";
   }finally{tmp.delete();if(!delivered&&loaded!=null)loaded.recycle();}
  });}
@@ -260,7 +261,7 @@ public final class ImageCutoutActivity extends Activity {
    }finally{tmp.delete();if(decoded!=null)decoded.recycle();}
   });
  }
- private void resetSourceMasks(){clearBatch();samCache.clear();backgroundMask=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();}
+ private void resetSourceMasks(){faceHints=null;clearBatch();samCache.clear();backgroundMask=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();}
  private void adoptInpaint(){
   if(!inpaintResult||result==null){status.setText("ต้องสร้างผล Inpainting ก่อน");return;}
   new AlertDialog.Builder(this).setTitle("ใช้ผลเติมภาพเป็นภาพทำงาน?").setMessage("เปลี่ยนเฉพาะภาพทำงานโดยรักษาต้นฉบับไว้ในหน่วยความจำ · ล้าง Mask และจุดเลือกเดิม · เลเยอร์ที่เก็บไว้ไม่ถูกเปลี่ยนและต้องตรวจความสอดคล้องเอง").setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ผล",(d,v)->{
@@ -277,7 +278,7 @@ public final class ImageCutoutActivity extends Activity {
  private void samModels(){
   PinnedSamModels models=new PinnedSamModels(new File(getFilesDir(),"pinned-sam-v1"));
   PinnedSamModels.Kind[] types=PinnedSamModels.Kind.values();
-  String[] labels={"MobileSAM Encoder","MobileSAM Decoder","ISNet พื้นหลัง","MI-GAN เติมภาพ (ทดลองส่วนตัว)"};
+  String[] labels={"MobileSAM Encoder","MobileSAM Decoder","ISNet พื้นหลัง","MI-GAN เติมภาพ (ทดลองส่วนตัว)","Depth Anything V2 Small (ทดลอง)"};
   String[] items=new String[types.length];
   for(int i=0;i<items.length;i++)items[i]=labels[i]+(models.file(types[i]).isFile()?" · พบไฟล์":" · ยังไม่มี");
   new AlertDialog.Builder(this).setTitle("โมเดล AI ในเครื่อง").setItems(items,(d,i)->{
@@ -285,7 +286,7 @@ public final class ImageCutoutActivity extends Activity {
    new AlertDialog.Builder(this).setTitle(labels[i]).setMessage(k.name+"\nต้องตรง SHA-256 · ไม่มีส่งภาพหรือดาวน์โหลดอัตโนมัติ · ตรวจสิทธิ์ไฟล์ก่อนใช้")
     .setItems(new String[]{"นำเข้า ONNX","เปิดแหล่งโมเดล"},(dd,j)->{
      if(!idle())return;
-     if(j==0){int req=new int[]{IMPORT_SAM_ENCODER,IMPORT_SAM_DECODER,IMPORT_ISNET,IMPORT_MIGAN}[i];startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),req);}
+     if(j==0){int req=new int[]{IMPORT_SAM_ENCODER,IMPORT_SAM_DECODER,IMPORT_ISNET,IMPORT_MIGAN,IMPORT_DEPTH_MODEL}[i];startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),req);}
      else try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(k.url)));}catch(ActivityNotFoundException e){status.setText("เปิดเบราว์เซอร์ไม่ได้");}
     }).setNegativeButton("ปิด",null).show();
   }).setNegativeButton("ปิด",null).show();
@@ -328,6 +329,7 @@ public final class ImageCutoutActivity extends Activity {
   String phase=guidedModel!=null?"บันทึกโมเดลแล้ว · "+guidedModel:batchSnapshot!=null?(batchRegistration!=null?"ชุด Layer ยืนยันแล้ว · พร้อมเปิด Creator":"แยก Layer แล้ว · ต้องตรวจภาพ"):source!=null?"พร้อมนำเข้าแผน JSON":"ยังไม่ได้เปิดภาพ";
   ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
   if(source!=null){
+   names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
    names.add("1 · นำเข้าแผนแยก Layer");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
   }else{names.add("1 · เปิดภาพ");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),PICK));}
   names.add("งานที่บันทึกไว้ / ทำต่อ");actions.add(this::batchRecovery);
@@ -340,12 +342,26 @@ public final class ImageCutoutActivity extends Activity {
   names.add("ข้อมูลแผนและหลักฐานสำหรับ GPT");actions.add(this::batchAgentTools);
   new AlertDialog.Builder(this).setTitle("One Click · "+phase).setItems(names.toArray(new String[0]),(d,i)->{if(idle())actions.get(i).run();}).setNegativeButton("ปิด",null).show();
  }
+ private void faceHintTools(){
+  final Bitmap src=source;if(src==null)return;
+  new AlertDialog.Builder(this).setTitle("AI · จุดใบหน้าจากภาพ").setItems(new String[]{"วิเคราะห์ใบหน้าในเครื่อง","ส่งออกผลจุดใบหน้า JSON สำหรับ GPT"},(d,i)->{
+   if(!idle()||source!=src)return;
+   if(i==1){if(faceHints==null){status.setText("วิเคราะห์ใบหน้าก่อน");return;}createFile(EXPORT_FACE_HINTS,"application/json","SBR-face-hints.json");return;}
+   job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจจุดใบหน้าด้วย MediaPipe",()->{
+    samCache.clear();String sha=LayerSourceIdentity.pixels(src.getWidth(),src.getHeight(),(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
+    org.json.JSONObject result=FaceHintInference.run(this,src,()->closed||cancelled).put("source_sha256",sha);
+    final String json=result.toString();check();runOnUiThread(()->{if(!closed&&!cancelled&&source==src)faceHints=json;});
+    return "พบจุดใบหน้า "+result.getJSONArray("landmarks").length()+" จุด · ตรวจภาพและส่งออกให้ GPT · ไม่ใช่ผลแยก Layer";
+   });
+  }).setNegativeButton("ปิด",null).show();
+ }
  private void structureTools(){
   if(batchSnapshot==null)return;
-  new AlertDialog.Builder(this).setTitle("โครงสร้าง Layer · 2.5D").setItems(new String[]{"ดูจุดยึดและชิ้นส่วนที่ซ้อนกัน","นำเข้า Depth PNG จากภาพเดียวกัน","ส่งออกรายงานโครงสร้าง JSON"},(d,i)->{
+  new AlertDialog.Builder(this).setTitle("โครงสร้าง Layer · 2.5D").setItems(new String[]{"ดูจุดยึดและชิ้นส่วนที่ซ้อนกัน","AI วิเคราะห์ Depth ในเครื่อง","นำเข้า Depth PNG จากภาพเดียวกัน","ส่งออกรายงานโครงสร้าง JSON"},(d,i)->{
    if(!idle()||batchSnapshot==null)return;
-   if(i==1){startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_DEPTH);return;}
-   if(i==2){createFile(EXPORT_STRUCTURE,"application/json","SBR-layer-structure.json");return;}
+   if(i==1){runLocalDepth();return;}
+   if(i==2){startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_DEPTH);return;}
+   if(i==3){createFile(EXPORT_STRUCTURE,"application/json","SBR-layer-structure.json");return;}
    try{
     org.json.JSONObject info=structureJson();
     org.json.JSONArray orders=info.getJSONArray("depth_order_candidates"),edges=info.getJSONArray("candidate_attachments"),overlaps=info.getJSONArray("overlaps");
@@ -370,6 +386,16 @@ public final class ImageCutoutActivity extends Activity {
    .setNegativeButton("ยกเลิก",null).setNeutralButton("มืด = ใกล้",(d,v)->{if(idle()&&batchSnapshot==snap)analyzeDepth(uri,snap,false);})
    .setPositiveButton("สว่าง = ใกล้",(d,v)->{if(idle()&&batchSnapshot==snap)analyzeDepth(uri,snap,true);}).show();
  }
+ private void runLocalDepth(){
+  final SamLayerBatch.Snapshot snap=batchSnapshot;final Bitmap src=source;if(snap==null||src==null||snap.source!=src)return;
+  job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังประเมินความลึกด้วย AI",()->{
+   samCache.clear();String expected=new org.json.JSONObject(snap.reportJson).getString("source_sha256");
+   String actual=LayerSourceIdentity.pixels(src.getWidth(),src.getHeight(),(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
+   if(!expected.equals(actual))throw new IOException("Depth source changed");
+   byte[] depth=DepthInference.run(this,src,()->closed||cancelled,this::aiProgress);
+   return publishDepthReview(snap,depth,true,"local_pinned_model",DepthMath.SHA);
+  });
+ }
  private void analyzeDepth(Uri uri,SamLayerBatch.Snapshot snap,boolean brightNear){
   job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังวิเคราะห์ Depth และ Layer",()->{
    int w=snap.plan.width,h=snap.plan.height;File tmp=File.createTempFile("depth-",".tmp",work);
@@ -384,6 +410,12 @@ public final class ImageCutoutActivity extends Activity {
     try{
      for(int y=0;y<h;y++){check();bitmap.getPixels(row,0,w,0,y,w,1);for(int x=0;x<w;x++){int v=row[x],r=(v>>>16)&255;if((v>>>24)!=255||r!=((v>>>8)&255)||r!=(v&255))throw new IOException("Depth ต้องเป็น PNG เทาทึบ");depth[y*w+x]=(byte)r;}}
     }finally{bitmap.recycle();}
+    return publishDepthReview(snap,depth,brightNear,"user_confirmed_not_verified",null);
+   }finally{tmp.delete();}
+  });
+ }
+ private String publishDepthReview(SamLayerBatch.Snapshot snap,byte[] depth,boolean brightNear,String alignment,String modelHash)throws Exception{
+    int w=snap.plan.width,h=snap.plan.height;int[] row=new int[w];
     String depthHash=LayerSourceIdentity.mask(w,h,depth,()->closed||cancelled);
     if(!snap.bundleHash.equals(MeshRevision.hashIkiSource(new FileInputStream(snap.bundle))))throw new IOException("Layer bundle changed");
     ArrayList<LayerAlphaReview.Stats> stats=new ArrayList<>();
@@ -392,11 +424,10 @@ public final class ImageCutoutActivity extends Activity {
      Bitmap b=BitmapFactory.decodeFile(f.getPath());if(b==null)throw new IOException("Layer decode");
      try{if(b.getWidth()!=w||b.getHeight()!=h)throw new IOException("Layer canvas");LayerAlphaReview.Stats s=new LayerAlphaReview.Stats(e.getKey(),w,h);for(int y=0;y<h;y++){check();b.getPixels(row,0,w,0,y,w,1);s.row(y,row);}stats.add(s);}finally{b.recycle();}
     }
-    org.json.JSONObject report=LayerStructureReview.analyze(stats,depth,brightNear,()->closed||cancelled).put("depth_sha256",depthHash).put("alignment","user_confirmed_not_verified");
+    org.json.JSONObject report=LayerStructureReview.analyze(stats,depth,brightNear,()->closed||cancelled).put("depth_sha256",depthHash).put("alignment",alignment);
+    if(modelHash!=null)report.put("depth_model_sha256",modelHash).put("depth","local_depth_anything_v2_small").put("preprocessing","fixed_518_letterbox_bilinear_p2_p98_pilot");
     final String json=report.toString();check();runOnUiThread(()->{if(!closed&&!cancelled&&batchSnapshot==snap)structureReport=json;});
     return "วิเคราะห์ Depth แล้ว · "+report.getJSONArray("depth_order_candidates").length()+" คู่ที่อาจอยู่หน้า–หลัง · เปิดรายงานเพื่อตรวจ";
-   }finally{tmp.delete();}
-  });
  }
  private void reviewBatchImages(){
   final SamLayerBatch.Snapshot snap=batchSnapshot;if(snap==null)return;
@@ -623,7 +654,9 @@ public final class ImageCutoutActivity extends Activity {
   }
   if(res!=RESULT_OK||data==null||data.getData()==null||busy)return;Uri uri=data.getData();
   if(req==PICK){load(uri);return;}
+  if(req==IMPORT_DEPTH_MODEL){importPinned(uri,PinnedSamModels.Kind.DEPTH);return;}
   if(req==IMPORT_DEPTH){confirmDepth(uri);return;}
+  if(req==EXPORT_FACE_HINTS){final String json=faceHints;final Bitmap src=source;if(json==null||src==null)return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกจุดใบหน้า",()->{String sha=LayerSourceIdentity.pixels(src.getWidth(),src.getHeight(),(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);if(!sha.equals(new org.json.JSONObject(json).getString("source_sha256")))throw new IOException("Face hint source changed");check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return "ส่งออกจุดใบหน้าแล้ว";});return;}
   if(req==EXPORT_STRUCTURE){if(batchSnapshot==null)return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกรายงานโครงสร้าง",()->{String json=structureJson().toString();check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return "ส่งออกรายงานโครงสร้างแล้ว";});return;}
   if(req==IMPORT_LAYER_PLAN||req==IMPORT_REPAIR_PLAN){importLayerPlan(uri,req==IMPORT_REPAIR_PLAN);return;}
   if(req==EXPORT_LAYER_IDENTITY||req==EXPORT_LAYER_REGISTRATION){exportAgentJson(uri,req==EXPORT_LAYER_IDENTITY);return;}

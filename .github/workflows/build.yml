@@ -157,11 +157,13 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.LayerAlphaReviewTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LayerSourceIdentity.java tests/LayerSourceIdentityTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.LayerSourceIdentityTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/SamMaskMath.java app/src/main/java/com/sbr/avatar/SamEmbeddingCache.java app/src/main/java/com/sbr/avatar/PinnedSamModels.java app/src/main/java/com/sbr/avatar/AnimeMaskMath.java app/src/main/java/com/sbr/avatar/InpaintMath.java tests/SamMaskMathTest.java tests/PinnedSamModelsTest.java tests/AnimeMaskMathTest.java tests/InpaintMathTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/SamMaskMath.java app/src/main/java/com/sbr/avatar/SamEmbeddingCache.java app/src/main/java/com/sbr/avatar/PinnedSamModels.java app/src/main/java/com/sbr/avatar/AnimeMaskMath.java app/src/main/java/com/sbr/avatar/InpaintMath.java app/src/main/java/com/sbr/avatar/DepthMath.java app/src/main/java/com/sbr/avatar/FaceHintMath.java tests/DepthMathTest.java tests/FaceHintMathTest.java tests/SamMaskMathTest.java tests/PinnedSamModelsTest.java tests/AnimeMaskMathTest.java tests/InpaintMathTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.SamMaskMathTest
           java -cp /tmp/sbr-tests com.sbr.avatar.PinnedSamModelsTest
           java -cp /tmp/sbr-tests com.sbr.avatar.AnimeMaskMathTest
           java -cp /tmp/sbr-tests com.sbr.avatar.InpaintMathTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.DepthMathTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.FaceHintMathTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LegacyImageProjectV1.java tests/LegacyImageProjectV1Test.java
           java -cp /tmp/sbr-tests com.sbr.avatar.LegacyImageProjectV1Test
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/ImportedMaskTest.java

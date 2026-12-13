@@ -4,7 +4,7 @@ import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.function.BooleanSupplier;
 
-/** Four exact image artifacts only; keeps the existing MobileSAM storage path and API. */
+/** Exact pinned image artifacts; keeps the existing MobileSAM storage path and API. */
 final class PinnedSamModels {
  static final long MAX=40L*1024*1024;
  static final Object LOCK=new Object();
@@ -14,7 +14,8 @@ final class PinnedSamModels {
   ENCODER("encoder.onnx",SamMaskMath.ENC_SHA,SamMaskMath.ENC_URL,MAX),
   DECODER("decoder.onnx",SamMaskMath.DEC_SHA,SamMaskMath.DEC_URL,MAX),
   BACKGROUND("isnetis.onnx",AnimeMaskMath.SHA,AnimeMaskMath.URL,200L*1024*1024),
-  INPAINT("migan_pipeline_v2.onnx",InpaintMath.SHA,InpaintMath.URL,MAX);
+  INPAINT("migan_pipeline_v2.onnx",InpaintMath.SHA,InpaintMath.URL,MAX),
+  DEPTH("depth-anything-v2-small.onnx",DepthMath.SHA,DepthMath.URL,128L*1024*1024);
   final String name,sha,url;final long limit;
   Kind(String name,String sha,String url,long limit){this.name=name;this.sha=sha;this.url=url;this.limit=limit;}
  }
