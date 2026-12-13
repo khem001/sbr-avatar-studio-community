@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 
 import { GridOverlay } from "./GridOverlay";
 import { androidHost, bindSbrPlayer, sbrIsPaused } from "./sbr-native";
-import { applyCanvasMeshEdit, meshDropDelta, Reviewed, SetMotionClip, validateMotionDraft, sampleMotionPose } from "./local-editor-commands";
+import { applyCanvasMeshEdit, meshDropDelta, Reviewed, SetMotionClip, validateMotionDraft, sampleMotionPose, MotionRuntimeSession, reviewMotionRuntime, type MotionRuntimeOptions } from "./local-editor-commands";
 import { modelToScreen, screenToModel } from "./overlay-math";
 import { PivotOverlay } from "./PivotOverlay";
 import { useEditorStore } from "./store";
@@ -255,18 +255,22 @@ function MotionTimeline({playerRef,active,setActive,blocked}:PreviewProps&{activ
  const [name,setName]=useState(""),[description,setDescription]=useState(""),[duration,setDuration]=useState("2"),[fadeIn,setFadeIn]=useState("0"),[fadeOut,setFadeOut]=useState("0");
  const [curves,setCurves]=useState<IkiMotionCurve[]>([]),[parameter,setParameter]=useState(""),[time,setTime]=useState(0),[value,setValue]=useState("0"),[interpolation,setInterpolation]=useState<"linear"|"smooth">("smooth");
  const [playing,setPlaying]=useState(false),[message,setMessage]=useState("");
+ const [runtime,setRuntime]=useState<{clip:IkiMotionClip;options:MotionRuntimeOptions}|null>(null);
+ const [repeat,setRepeat]=useState(1),[loop,setLoop]=useState("Idle"),[expression,setExpression]=useState(""),[nextClip,setNextClip]=useState("");
+ const [runtimeProgress,setRuntimeProgress]=useState(""),[runtimeReport,setRuntimeReport]=useState<ReturnType<typeof reviewMotionRuntime>|null>(null);
+ const options=():MotionRuntimeOptions=>({repeat,loop,expression,next:nextClip});
  const group="sbr_"+name,track=curves.find(c=>c.parameter===parameter),length=Number(duration);
  const physics=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
  const available=model.parameters.filter(p=>!physics.has(p.id)),descriptor=available.find(p=>p.id===parameter);
  const draft=():IkiMotionClip=>({description,duration:length,fadeIn:Number(fadeIn),fadeOut:Number(fadeOut),curves});
  const validLength=Number.isFinite(length)&&length>=.1&&length<=30;
- const stop=()=>{setPlaying(false);setActive(false);};
+ const stop=()=>{setPlaying(false);setRuntime(null);setActive(false);};
  useEffect(()=>{stop();setCurves([]);setParameter("");setName("");setDescription("");setDuration("2");setFadeIn("0");setFadeOut("0");setTime(0);},[doc]);
- useEffect(()=>{if(blocked||!active)setPlaying(false);},[blocked,active]);
- useEffect(()=>{setPlaying(false);},[revision,generation]);
+ useEffect(()=>{if(blocked||!active){setPlaying(false);setRuntime(null);}},[blocked,active]);
+ useEffect(()=>{setPlaying(false);setRuntime(null);setRuntimeReport(null);},[revision,generation]);
  // Playback is raw authored curve review; it does not compose runtime idle or physics.
  useEffect(()=>{
-  if(!active||blocked||!validLength||!playing)return;
+  if(!active||blocked||!validLength||!playing||runtime)return;
   let raf=0,last:number|undefined,t=time;
   function tick(now:number){
    if(!sbrIsPaused()&&last!==undefined)t=Math.min(length,t+Math.min(.1,(now-last)/1000));
@@ -274,17 +278,45 @@ function MotionTimeline({playerRef,active,setActive,blocked}:PreviewProps&{activ
    if(t>=length){setPlaying(false);return;}raf=requestAnimationFrame(tick);
   }
   raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);
- },[active,blocked,playing,length]);
+ },[active,blocked,playing,length,runtime]);
  useEffect(()=>{
-  const player=playerRef.current;if(!active||blocked||!player)return;
+  const player=playerRef.current;if(!active||blocked||!player||runtime)return;
   const ids=curves.map(c=>c.parameter),defaults=new Map(player.getParameters().map(p=>[p.id,p.default]));
   return()=>{const state=useEditorStore.getState();for(const id of ids)if(defaults.has(id))player.setParameter(id,state.params[id]??defaults.get(id)!);};
- },[active,blocked,curves,playerRef,generation,revision]);
+ },[active,blocked,curves,playerRef,generation,revision,runtime]);
  useEffect(()=>{
-  const player=playerRef.current;if(!active||blocked||!player||sbrIsPaused())return;
+  const player=playerRef.current;if(!active||blocked||!player||runtime||sbrIsPaused())return;
   try{for(const [id,v] of Object.entries(sampleMotionPose(validateMotionDraft(model,draft()),time)))player.setParameter(id,v);}
   catch(e){setMessage(String(e));stop();}
- },[active,blocked,curves,time,duration,description,fadeIn,fadeOut,generation,revision,playerRef]);
+ },[active,blocked,curves,time,duration,description,fadeIn,fadeOut,generation,revision,playerRef,runtime]);
+ useEffect(()=>{
+  const player=playerRef.current;if(!runtime||!active||blocked||!player)return;
+  let frame=0,last:number|undefined,lastReport=-1;
+  const defaults=new Map(player.getParameters().map(p=>[p.id,p.default]));
+  const restore=()=>{if(playerRef.current!==player)return;const state=useEditorStore.getState();for(const [id,value] of defaults)player.setParameter(id,state.params[id]??value);};
+  try{
+   const run=new MotionRuntimeSession(model,runtime.clip,runtime.options,(id,value)=>player.setParameter(id,value));
+   function tick(now:number){
+    try{
+     if(sbrIsPaused()){last=undefined;frame=requestAnimationFrame(tick);return;}
+     run.step(last===undefined?0:now-last);last=now;
+     if(run.done||run.elapsed-lastReport>=.2){lastReport=run.elapsed;setRuntimeProgress(run.completed+" clips · "+run.elapsed.toFixed(1)+" s");}
+     if(run.done){setMessage("Runtime preview completed · author pose restored");stop();return;}
+     frame=requestAnimationFrame(tick);
+    }catch(e){setMessage(String(e));stop();}
+   }
+   frame=requestAnimationFrame(tick);
+  }catch(e){setMessage(String(e));stop();}
+  return()=>{cancelAnimationFrame(frame);restore();};
+ },[runtime,active,blocked,doc,revision,generation,playerRef]);
+ function startRuntime(){
+  try{const clip=validateMotionDraft(model,draft()),o=options();new MotionRuntimeSession(model,clip,o);setPlaying(false);setRuntimeReport(null);setRuntimeProgress("Starting runtime");setRuntime({clip,options:o});setActive(true);setMessage("");}
+  catch(e){setMessage(String(e));stop();}
+ }
+ function checkRuntime(){
+  try{stop();setRuntimeReport(reviewMotionRuntime(model,validateMotionDraft(model,draft()),options()));setMessage("Runtime sampled · visual review required");}
+  catch(e){setRuntimeReport(null);setMessage(String(e));}
+ }
  function load(g:string){
   stop();const clip=model.motions?.[g]?.[0];if(!clip)return;
   setName(g.startsWith("sbr_")?g.slice(4):"");setDescription(clip.description);setDuration(String(clip.duration));setFadeIn(String(clip.fadeIn??Math.min(.4,clip.duration/2)));setFadeOut(String(clip.fadeOut??Math.min(.4,clip.duration/2)));
@@ -300,7 +332,7 @@ function MotionTimeline({playerRef,active,setActive,blocked}:PreviewProps&{activ
    setCurves(next);setMessage("");
   }catch(e){setMessage(String(e));}
  }
- function preview(play:boolean){try{validateMotionDraft(model,draft());if(play&&time>=length)setTime(0);setActive(true);setPlaying(play);setMessage("");}catch(e){setMessage(String(e));stop();}}
+ function preview(play:boolean){try{setRuntime(null);validateMotionDraft(model,draft());if(play&&time>=length)setTime(0);setActive(true);setPlaying(play);setMessage("");}catch(e){setMessage(String(e));stop();}}
  function save(remove=false){
   try{
    stop();const exists=!!model.motions?.[group];if((remove||exists)&&!window.confirm("Change custom motion? Undo restores previous clip."))return;
@@ -314,12 +346,23 @@ function MotionTimeline({playerRef,active,setActive,blocked}:PreviewProps&{activ
  return <details style={{padding:"4px 12px",fontSize:12,maxHeight:"36%",overflowY:"auto"}} onToggle={e=>{if(!e.currentTarget.open)stop();}}>
   <summary>Motion timeline</summary>
   <fieldset disabled={blocked} style={{border:0,padding:0,margin:0}}>
-   <small>Author keyframes on existing parameters. Raw curve preview only; runtime blends and physics require separate review.</small>
+   <small>Author keyframes on existing parameters. Raw curve preview and separate runtime playback use the same engine.</small>
    <select aria-label="SBR motion load" value="" onChange={e=>load(e.target.value)}><option value="">Load clip / copy preset</option>{Object.entries(model.motions??{}).filter(([,v])=>v.length===1).map(([g])=><option key={g} value={g}>{g}</option>)}</select>
    <div style={{display:"flex",gap:6,flexWrap:"wrap"}}><label>Name sbr_<input aria-label="SBR motion name" value={name} onChange={e=>{stop();setName(e.target.value);}}/></label><label>Description<input aria-label="SBR motion description" value={description} onChange={e=>{stop();setDescription(e.target.value);}}/></label></div>
    <div style={{display:"flex",gap:6,flexWrap:"wrap"}}><label>Duration s<input aria-label="SBR motion duration" type="number" min=".1" max="30" step=".1" value={duration} onChange={e=>{stop();setDuration(e.target.value);setTime(0);}}/></label><label>Fade in<input type="number" min="0" step=".1" value={fadeIn} onChange={e=>{stop();setFadeIn(e.target.value);}}/></label><label>Fade out<input type="number" min="0" step=".1" value={fadeOut} onChange={e=>{stop();setFadeOut(e.target.value);}}/></label></div>
-   <label>Time {time.toFixed(3)} s <input aria-label="SBR motion time" type="range" min={0} max={validLength?length:1} step=".001" value={Math.min(time,validLength?length:1)} onChange={e=>{setPlaying(false);setTime(Number(e.target.value));}} style={{width:"65%"}}/></label>
+   <label>Time {time.toFixed(3)} s <input aria-label="SBR motion time" type="range" min={0} max={validLength?length:1} step=".001" value={Math.min(time,validLength?length:1)} onChange={e=>{if(runtime)stop();setPlaying(false);setTime(Number(e.target.value));}} style={{width:"65%"}}/></label>
    <div style={{display:"flex",gap:4,flexWrap:"wrap"}}><button type="button" onClick={()=>preview(false)}>Preview frame</button><button type="button" onClick={()=>preview(true)}>Play motion</button><button type="button" onClick={stop}>Stop motion</button></div>
+   <details onToggle={e=>{if(!e.currentTarget.open&&runtime)stop();}}>
+    <summary>Runtime playback and review</summary>
+    <small>Plays with real IkiMotion idle, fades, expressions and physics. Repeat is preview-only, not a saved loop. Follow-up starts after the previous one-shot completes.</small>
+    <label>Repeat <select aria-label="SBR runtime repeat" value={repeat} onChange={e=>{stop();setRuntimeReport(null);setRepeat(Number(e.target.value));}}>{[1,2,3].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+    <label>Idle loop <select aria-label="SBR runtime loop" value={loop} onChange={e=>{stop();setRuntimeReport(null);setLoop(e.target.value);}}>{[...new Set(["Idle",...Object.keys(model.loops??{})])].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+    <label>Expression <select aria-label="SBR runtime expression" value={expression} onChange={e=>{stop();setRuntimeReport(null);setExpression(e.target.value);}}><option value="">None</option>{(model.expressions??[]).map(e=><option key={e.id} value={e.id}>{e.id}</option>)}</select></label>
+    <label>Next clip <select aria-label="SBR runtime next" value={nextClip} onChange={e=>{stop();setRuntimeReport(null);setNextClip(e.target.value);}}><option value="">None</option>{Object.keys(model.motions??{}).map(g=><option key={g} value={g}>{g}</option>)}</select></label>
+    <div><button type="button" onClick={startRuntime}>Play runtime</button><button type="button" onClick={stop}>Stop runtime</button><button type="button" onClick={checkRuntime}>Review runtime</button></div>
+    <div aria-label="SBR runtime progress">{runtimeProgress}</div>
+    {runtimeReport&&<div aria-label="SBR runtime report">{runtimeReport.geometry} · {runtimeReport.frames} frames · {runtimeReport.testedPoses} sampled poses · {runtimeReport.completedClips} clips · {runtimeReport.physicsOutputs} physics outputs · visual review required{runtimeReport.issues.map(s=><div key={s}>{s}</div>)}</div>}
+   </details>
    <select aria-label="SBR motion parameter" value={parameter} onChange={e=>{stop();setParameter(e.target.value);const p=available.find(p=>p.id===e.target.value);setValue(String(p?useEditorStore.getState().params[p.id]??p.default:0));setInterpolation(curves.find(c=>c.parameter===e.target.value)?.interpolation??"smooth");}}><option value="">Select parameter</option>{available.map(p=><option key={p.id} value={p.id}>{p.name??p.id}</option>)}</select>
    <input aria-label="SBR motion key value" type="number" min={descriptor?.min} max={descriptor?.max} step="any" value={value} onChange={e=>setValue(e.target.value)}/>
    <select aria-label="SBR motion interpolation" value={interpolation} onChange={e=>{stop();setInterpolation(e.target.value as typeof interpolation);}}><option value="smooth">Smooth</option><option value="linear">Linear</option></select>

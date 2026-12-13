@@ -106,6 +106,7 @@ try{
   assert.deepEqual(plan.poseOperations,["parameter.create","keyform.create2d","keyform.pose_batch"]);
   assert.deepEqual(plan.physicsOperations,["physics.tune_batch"]);
   assert.deepEqual(plan.motionOperations,["motion.set_clip","motion.delete_clip"]);
+  assert.equal(plan.motionReview,"sbrIkiMotionReview");
   assert.ok(plan.detailedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   assert.ok(plan.advancedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   // An old session, revision, unknown op or extra field must never edit.
@@ -153,6 +154,21 @@ try{
   await page.getByRole("button",{name:"Preview frame",exact:true}).click();
   assert.deepEqual(decode(await readExport()).motions.sbr_test,[clip]);
   await page.getByRole("button",{name:"Stop motion",exact:true}).click();
+  await page.locator("summary").filter({hasText:"Runtime playback and review"}).click();
+  await page.getByLabel("SBR runtime repeat",{exact:true}).selectOption("2");
+  await page.getByRole("button",{name:"Review runtime",exact:true}).click();
+  assert.match(await page.getByLabel("SBR runtime report",{exact:true}).innerText(),/2 clips/);
+  await page.getByRole("button",{name:"Play runtime",exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[aria-label="SBR runtime progress"]')?.textContent?.includes("clips"));
+  await page.getByRole("button",{name:"Stop runtime",exact:true}).click();
+  assert.deepEqual(decode(await readExport()).motions.sbr_test,[clip]);
+  const st=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const q={session:st.session,revision:st.revision,clip,options:{repeat:2,loop:"Idle",expression:"",next:"Nod"}};
+  const review=await page.evaluate(q=>window.sbrIkiMotionReview(q),q);
+  assert.ok(review.ok,JSON.stringify(review));assert.equal(review.completedClips,3);assert.ok(review.testedPoses>1&&review.frames>60&&review.testedPoses<=122);
+  assert.equal((await page.evaluate(q=>window.sbrIkiMotionReview({...q,revision:q.revision+1}),q)).ok,false);
+  assert.equal((await page.evaluate(q=>window.sbrIkiMotionReview({...q,options:{...q.options,repeat:4}}),q)).ok,false);
+  assert.deepEqual(decode(await readExport()).motions.sbr_test,[clip]);
   await page.locator("summary").filter({hasText:"Motion timeline"}).click();
   const deleted=await editMotion({type:"motion.delete_clip",group:"sbr_test"});assert.ok(deleted.ok,JSON.stringify(deleted));
   assert.deepEqual(decode(await readExport()),model);

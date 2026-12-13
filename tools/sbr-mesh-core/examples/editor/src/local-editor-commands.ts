@@ -2,7 +2,7 @@
 import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart,IkiExpression,IkiMotionClip,IkiMotionCurve} from "@ikijs/format";
 import {pngSize,LIMITS,splitTextureBudget} from "./sbr-limits.mjs";
-import {checkFolds,foldPoses,landParts,curveSlopes,sampleCurve} from "@ikijs/engine";
+import {checkFolds,foldPoses,landParts,curveSlopes,sampleCurve,IkiMotion,ParameterStore} from "@ikijs/engine";
 import {useEditorStore} from "./store";
 import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
@@ -700,6 +700,71 @@ export function sampleMotionPose(clip:IkiMotionClip,time:number):Record<string,n
  const t=Math.max(0,Math.min(clip.duration,time));
  return Object.fromEntries(clip.curves.map(c=>[c.parameter,sampleCurve(c.keys,t,c.interpolation==="linear"?undefined:curveSlopes(c.keys))]));
 }
+export type MotionRuntimeOptions={repeat:number;loop:string;expression:string;next:string};
+export function parseMotionRuntimeOptions(value:unknown):MotionRuntimeOptions{
+ const a=obj(value);exact(a,["repeat","loop","expression","next"]);
+ const optional=(v:unknown)=>{if(typeof v!=="string"||v.length>128)throw Error("Invalid runtime selection");return v;};
+ return {repeat:int(a.repeat,1,3),loop:id(a.loop),expression:optional(a.expression),next:optional(a.next)};
+}
+/** Preview-only driver. Same motion player as live; no model mutation or additional renderer. */
+export class MotionRuntimeSession{
+ readonly model:IkiModel;readonly store:ParameterStore;readonly driver:IkiMotion;
+ readonly duration:number;readonly outputs:Set<string>;readonly peaks:Record<string,number>=Object.create(null);
+ private readonly sequence:string[];private position=0;private tailStart:number|null=null;private clock=0;private first=true;
+ frames=0;completed=0;done=false;
+ constructor(model:IkiModel,draft:IkiMotionClip,options:MotionRuntimeOptions,private sink?:(id:string,value:number)=>void){
+  const clip=validateMotionDraft(model,draft),o=parseMotionRuntimeOptions(options);
+  if(model.parameters.length>128||model.parts.length>128||(model.deformers?.length??0)>128)throw Error("Runtime review model budget");
+  if(o.loop!=="Idle"&&!Object.prototype.hasOwnProperty.call(model.loops??{},o.loop))throw Error("Loop unavailable");
+  if(o.expression&&!model.expressions?.some(e=>e.id===o.expression))throw Error("Expression unavailable");
+  const next=o.next&&Object.prototype.hasOwnProperty.call(model.motions??{},o.next)?model.motions![o.next][0]:undefined;
+  if(o.next&&!next)throw Error("Follow-up clip unavailable");
+  if(next&&(!Number.isFinite(next.duration)||next.duration<.1||next.duration>30||next.curves.length>32||next.curves.reduce((n,c)=>n+c.keys.length,0)>512))throw Error("Follow-up clip budget");
+  this.duration=clip.duration*o.repeat+(next?.duration??0);
+  if(this.duration>60)throw Error("Runtime sequence exceeds 60 seconds");
+  let group="sbr_runtime_preview";while(Object.prototype.hasOwnProperty.call(model.motions??{},group))group+="_";
+  this.model={...model,motions:{...model.motions,[group]:[clip]}};
+  this.sequence=Array.from({length:o.repeat},()=>group);if(next)this.sequence.push(o.next);
+  this.store=new ParameterStore(model.parameters);
+  this.outputs=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
+  const declared=new Set(model.parameters.map(p=>p.id)),defaults=new Map(model.parameters.map(p=>[p.id,p.default]));
+  this.driver=new IkiMotion(this.model,id=>this.store.get(id),(id,v)=>{
+   if(!declared.has(id))return;
+   if(!Number.isFinite(v))throw Error("Nonfinite runtime parameter: "+id);
+   this.store.set(id,v);const value=this.store.get(id);
+   if(this.outputs.has(id))this.peaks[id]=Math.max(this.peaks[id]??0,Math.abs(value-(defaults.get(id)??0)));
+   this.sink?.(id,value);
+  });
+  if(!this.driver.setLoop(o.loop)||o.expression&&!this.driver.playExpression(o.expression)||!this.driver.playMotion(this.sequence[0],0))throw Error("Runtime start rejected");
+  for(const p of model.parameters)this.sink?.(p.id,this.store.get(p.id));
+ }
+ get elapsed(){return this.clock/1000;}
+ step(deltaMs:number){
+  if(this.done)return;
+  if(!Number.isFinite(deltaMs)||deltaMs<0)throw Error("Invalid runtime clock");
+  this.clock+=this.first?0:Math.min(100,deltaMs);this.first=false;
+  this.driver.update(1+this.clock);this.frames++;
+  if(!this.driver.activeMotion()&&this.tailStart===null){
+   this.completed++;this.position++;
+   if(this.position<this.sequence.length){
+    if(!this.driver.playMotion(this.sequence[this.position],0))throw Error("Runtime transition rejected");
+   }else this.tailStart=this.clock;
+  }
+  if(this.tailStart!==null&&this.clock-this.tailStart>=1000)this.done=true;
+  if(this.clock>(this.duration+5)*1000)throw Error("Runtime sequence did not complete");
+ }
+ pose():Record<string,number>{return Object.fromEntries(this.model.parameters.map(p=>[p.id,this.store.get(p.id)]));}
+}
+export function reviewMotionRuntime(model:IkiModel,clip:IkiMotionClip,options:MotionRuntimeOptions){
+ const run=new MotionRuntimeSession(model,clip,options);
+ const poses:{name:string;values:Record<string,number>}[]=[];
+ const stride=Math.max(1,Math.ceil((run.duration+5)*60/120));
+ const limit=Math.ceil((run.duration+5)*60)+2;
+ for(let i=0;i<limit&&!run.done;i++){run.step(1000/60);if(i%stride===0||run.done)poses.push({name:"runtime:"+i,values:run.pose()});}
+ if(!run.done)throw Error("Runtime review did not complete");
+ const report=checkFolds(model,{poses,expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+ return {geometry:report.offenders.length?"issues":"passed",frames:run.frames,testedPoses:report.poses,completedClips:run.completed,physicsOutputs:run.outputs.size,physicsPeak:run.peaks,issues:report.offenders.slice(0,20).map(x=>x.target.kind+":"+x.target.id+":"+x.kind),visualReview:"required" as const};
+}
 export class SetMotionClip implements EditCommand{
  readonly label="Custom motion";private before?:IkiModel["motions"];private captured=false;
  constructor(private group:string,private draft?:IkiMotionClip,private replace=false){this.draft=draft?structuredClone(draft):undefined;}
@@ -1243,7 +1308,16 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,motionOperations:motionAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,motionOperations:motionAgentOps,motionReview:"sbrIkiMotionReview",...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+   }catch(e){return failure(e);}
+  },
+  sbrIkiMotionReview:(input:unknown)=>{
+   try{
+    if(reviewBusy)throw Error("Review already running");
+    const q=obj(input);exact(q,["session","revision","clip","options"]);
+    if(new TextEncoder().encode(JSON.stringify(q)).length>8192)throw Error("Request exceeds budget");
+    const s=identity(q);
+    return {ok:true,protocol:"sbr-motion-runtime-review/1",session,revision:s.revision,localOnly:true,...reviewMotionRuntime(s.doc.getModel(),parseMotionDraft(q.clip),parseMotionRuntimeOptions(q.options))};
    }catch(e){return failure(e);}
   },
   sbrIkiAgentApply:(input:unknown)=>{
