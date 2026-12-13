@@ -16,7 +16,7 @@ import java.util.zip.*;
 
 /** Foreground manual selection. Source bitmap is immutable; exports are separate aligned layers. */
 public final class ImageCutoutActivity extends Activity {
- private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97;
+ private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99;
  private static final long INPUT_MAX=24L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private volatile boolean closed,cancelled;private boolean busy;
@@ -76,6 +76,8 @@ public final class ImageCutoutActivity extends Activity {
   stages=new LinearLayout[4];for(int i=0;i<4;i++)stages[i]=column(controls);
   LinearLayout bg=stages[0],sel=stages[1],fill=stages[2],output=stages[3];
   label(bg,"นำเข้า Mask ที่ตรงกับขนาดภาพต้นฉบับ",18);
+  btn(bg,"แยกพื้นหลัง AI · ISNet",this::runBackground);
+  btn(bg,"จัดการโมเดลภาพ AI",this::samModels);
   btn(bg,"นำเข้า Mask",()->new AlertDialog.Builder(this).setTitle("ประเภท Mask").setItems(new String[]{"PNG ขาว–ดำ","Alpha จาก PNG"},(d,n)->{if(idle())pickMask(n==1);}).setNegativeButton("ยกเลิก",null).show());
   label(bg,"ขาว = เก็บ · ดำ = ตัด · Alpha โปร่งใส = ตัด · ไม่ปรับขนาดหรือพิกัดอัตโนมัติ",13);
   btn(bg,"ดู Mask พื้นหลังล่าสุด",()->{if(backgroundMask==null||source==null){status.setText("ยังไม่มี Mask พื้นหลัง");return;}final Bitmap src=source;final byte[] a=backgroundMask;invalidateResult();job(DiagnosticLog.Event.IMAGE_MASK_PREVIEW,"กำลังแสดง Mask พื้นหลัง",()->applyMask(src,a,"Mask พื้นหลัง"));});
@@ -92,15 +94,16 @@ public final class ImageCutoutActivity extends Activity {
   btn(samTools,"ย้อนจุด AI ล่าสุด",()->{int n=legacyPromptLabels.size();if(n>0){legacyPromptLabels.remove(n-1);legacyPromptPoints.remove(2*n-1);legacyPromptPoints.remove(2*n-2);invalidateResult();}});
   btn(samTools,"ล้างจุด AI",()->{legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();});
   btn(samTools,"สร้าง Mask ด้วย MobileSAM",this::runSam);
-  btn(samTools,"โมเดล MobileSAM",this::samModels);
+  btn(samTools,"จัดการโมเดลภาพ AI",this::samModels);
   btn(samTools,"คืน RAM ผลวิเคราะห์ภาพ",()->{samCache.clear();status.setText("ล้าง embedding แล้ว");});
   invert=new CheckBox(this);invert.setText("กลับด้าน Polygon");polyTools.addView(invert);invert.setOnCheckedChangeListener((b,v)->{if(!restoring)invalidateResult();});
   featherLabel=label(polyTools,"Feather 0 px",14);feather=new SeekBar(this);feather.setMax(ImageMaskEngine.MAX_FEATHER);polyTools.addView(feather);
   feather.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){featherLabel.setText("Feather "+v+" px");if(user)invalidateResult();}});
   btn(polyTools,"สร้าง Polygon Mask",this::render);
   label(polyTools,"แตะขอบอย่างน้อย 3 จุด สูงสุด 128 จุด",12);
-  label(fill,"ภาพทำงาน / ผลเติมเดิม",18);
-  label(fill,"ใช้ผลภาพจากเครื่องมือภายนอก · ผลเติมที่บันทึกไว้เดิมยังเปิดได้",13);
+  label(fill,"ภาพทำงาน / เติมส่วนที่เลือก",18);
+  label(fill,"สร้าง Mask ของพื้นที่ที่จะเติมก่อน · AI สร้างพิกเซลใหม่ ไม่ใช่การกู้ภาพต้นฉบับ · ทดลองส่วนตัวเท่านั้น",13);
+  btn(fill,"เติมพื้นที่ที่เลือก · MI-GAN",this::runInpaint);
   btn(fill,"ใช้ผลเติมเป็นภาพทำงาน",this::adoptInpaint);
   btn(fill,"คืนภาพต้นฉบับ",this::restoreOriginal);
 
@@ -268,18 +271,52 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void samModels(){
   PinnedSamModels models=new PinnedSamModels(new File(getFilesDir(),"pinned-sam-v1"));
-  new AlertDialog.Builder(this).setTitle("MobileSAM · โมเดลเฉพาะที่รองรับ").setMessage((models.present()?"พบไฟล์ทั้งคู่ (ตรวจ SHA ก่อนรัน)":"ต้องนำเข้า Encoder และ Decoder ทั้งคู่")+"\nไม่มีดาวน์โหลดหรือส่งภาพอัตโนมัติ")
-   .setItems(new String[]{"นำเข้า Encoder","นำเข้า Decoder","เปิดแหล่งโมเดล Encoder","เปิดแหล่งโมเดล Decoder"},(d,i)->{
-    if(!idle())return;
-    if(i<2)startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream"),i==0?IMPORT_SAM_ENCODER:IMPORT_SAM_DECODER);
-    else try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(i==2?SamMaskMath.ENC_URL:SamMaskMath.DEC_URL)));}catch(ActivityNotFoundException e){status.setText("เปิดเบราว์เซอร์ไม่ได้");}
-   }).setNegativeButton("ปิด",null).show();
+  PinnedSamModels.Kind[] types=PinnedSamModels.Kind.values();
+  String[] labels={"MobileSAM Encoder","MobileSAM Decoder","ISNet พื้นหลัง","MI-GAN เติมภาพ (ทดลองส่วนตัว)"};
+  String[] items=new String[types.length];
+  for(int i=0;i<items.length;i++)items[i]=labels[i]+(models.file(types[i]).isFile()?" · พบไฟล์":" · ยังไม่มี");
+  new AlertDialog.Builder(this).setTitle("โมเดล AI ในเครื่อง").setItems(items,(d,i)->{
+   if(!idle())return;PinnedSamModels.Kind k=types[i];
+   new AlertDialog.Builder(this).setTitle(labels[i]).setMessage(k.name+"\nต้องตรง SHA-256 · ไม่มีส่งภาพหรือดาวน์โหลดอัตโนมัติ · ตรวจสิทธิ์ไฟล์ก่อนใช้")
+    .setItems(new String[]{"นำเข้า ONNX","เปิดแหล่งโมเดล"},(dd,j)->{
+     if(!idle())return;
+     if(j==0){int req=new int[]{IMPORT_SAM_ENCODER,IMPORT_SAM_DECODER,IMPORT_ISNET,IMPORT_MIGAN}[i];startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),req);}
+     else try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(k.url)));}catch(ActivityNotFoundException e){status.setText("เปิดเบราว์เซอร์ไม่ได้");}
+    }).setNegativeButton("ปิด",null).show();
+  }).setNegativeButton("ปิด",null).show();
  }
- private void importSam(Uri uri,boolean encoder){
+ private void importPinned(Uri uri,PinnedSamModels.Kind k){
   job(DiagnosticLog.Event.AI_MODEL_IMPORT,"กำลังตรวจโมเดล",()->{
-   try(InputStream in=getContentResolver().openInputStream(uri)){new PinnedSamModels(new File(getFilesDir(),"pinned-sam-v1")).install(encoder,in,()->closed||cancelled);}
+   try(InputStream in=getContentResolver().openInputStream(uri)){new PinnedSamModels(new File(getFilesDir(),"pinned-sam-v1")).install(k,in,()->closed||cancelled);}
    samCache.clear();return "บันทึกโมเดลที่ตรง SHA-256 แล้ว";
   });
+ }
+ private void aiProgress(String msg){runOnUiThread(()->{if(!closed&&!cancelled)status.setText(msg);});}
+ private void runBackground(){
+  if(source==null){status.setText("นำเข้าภาพก่อน");return;}
+  final Bitmap src=source;
+  job(DiagnosticLog.Event.IMAGE_ISNET,"ISNet",()->{
+   samCache.clear();
+   byte[] alpha=AnimeMaskInference.run(this,src,()->closed||cancelled,this::aiProgress);
+   String msg=applyMask(src,alpha,"ISNet · Soft Alpha");
+   runOnUiThread(()->{if(!closed&&!cancelled&&source==src)backgroundMask=alpha;});
+   return msg;
+  });
+ }
+ private void runInpaint(){
+  if(source==null||mask==null||result==null||inpaintResult){status.setText("สร้าง Mask ของพื้นที่ที่จะเติมก่อน");return;}
+  new AlertDialog.Builder(this).setTitle("เติมภาพในพื้นที่ Mask?").setMessage("สร้างภาพใหม่เฉพาะพื้นที่ Mask ตั้งแต่ 128 ขึ้นไป ไม่เกิน 50% ของภาพ · พื้นที่นอก Mask คงเดิม · ทดลองส่วนตัว ไม่รับประกันรายละเอียดเดิม")
+   .setNegativeButton("ยกเลิก",null).setPositiveButton("เติมภาพ",(d,v)->{
+    if(!idle()||source==null||mask==null||inpaintResult)return;
+    final Bitmap src=source;final byte[] selected=mask;
+    job(DiagnosticLog.Event.IMAGE_INPAINT,"MI-GAN",()->{
+     byte[] hole=InpaintMath.hole(selected,src.getWidth(),src.getHeight(),()->closed||cancelled);
+     samCache.clear();
+     Bitmap out=InpaintInference.run(this,src,hole,()->closed||cancelled,this::aiProgress);
+     runOnUiThread(()->{if(closed||cancelled||source!=src){out.recycle();return;}invalidateResult();result=out;mask=hole;inpaintResult=true;showResult=true;updateImageUsage();canvas.invalidate();});
+     return "เติมภาพแล้ว · ตรวจผลก่อนใช้เป็นภาพทำงาน";
+    });
+   }).show();
  }
  private void runSam(){
   if(source==null||!legacyPromptLabels.contains(1f)){status.setText("นำเข้าภาพและแตะจุด + ก่อน");return;}
@@ -358,7 +395,7 @@ public final class ImageCutoutActivity extends Activity {
  });}
  @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null||busy)return;Uri uri=data.getData();
   if(req==PICK){load(uri);return;}
-  if(req==IMPORT_SAM_ENCODER||req==IMPORT_SAM_DECODER){importSam(uri,req==IMPORT_SAM_ENCODER);return;}
+  if(req>=IMPORT_SAM_ENCODER&&req<=IMPORT_MIGAN){importPinned(uri,PinnedSamModels.Kind.values()[req-IMPORT_SAM_ENCODER]);return;}
   if(req==IMPORT_GRAY_MASK||req==IMPORT_ALPHA_MASK){importMask(uri,req==IMPORT_ALPHA_MASK);return;}
   if(req==ZIP){final File zip=readyZip;readyZip=null;if(zip==null||!zip.isFile())return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออก ZIP",()->{try(InputStream in=new FileInputStream(zip);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){check();out.write(b,0,n);}}finally{zip.delete();}return "ส่งออก ZIP แล้ว · นำเข้าใน Creator > ZIP layers";});return;}
   if((req==PNG||req==MASK)&&result!=null&&mask!=null){final Bitmap bitmap=result;final byte[] alpha=mask;

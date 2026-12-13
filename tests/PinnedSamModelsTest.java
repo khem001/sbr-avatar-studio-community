@@ -10,6 +10,12 @@ public final class PinnedSamModelsTest {
   try{
    try{m.install(true,new ByteArrayInputStream(data),()->false);throw new AssertionError("wrong model accepted");}catch(IOException expected){}
    if(m.present()||m.file(true).exists()||dir.list().length!=0)throw new AssertionError("unverified file committed");
+   for(PinnedSamModels.Kind k:PinnedSamModels.Kind.values()){
+    try{m.install(k,new ByteArrayInputStream(data),()->false);throw new AssertionError("wrong pinned model accepted");}catch(IOException expected){}
+    if(m.file(k).exists())throw new AssertionError("unverified artifact");
+    try{m.verify(k,()->false);throw new AssertionError("missing model verified");}catch(IOException expected){}
+   }
+   if(dir.list().length!=0)throw new AssertionError("temporary files left");
    try{PinnedSamModels.digest(new ByteArrayInputStream(data),null,2,()->false);throw new AssertionError("limit");}catch(IOException expected){}
    try{PinnedSamModels.digest(new ByteArrayInputStream(data),null,3,()->true);throw new AssertionError("cancel");}catch(InterruptedIOException expected){}
   }finally{for(File f:dir.listFiles())f.delete();dir.delete();}
