@@ -252,8 +252,17 @@ public final class HubQueueService extends ContextWrapper {
       if(!BuildConfig.IKI_CREATOR_ENABLED||!allow.getAsBoolean())throw new IOException("Iki creator unavailable");
       boolean agent=HubLocalCommands.ikiAgentSupported(directHealth,id);
       boolean agentWrite=HubLocalCommands.ikiAgentWriteSupported(directHealth,id);
+      boolean checkpoint=HubLocalCommands.ikiAgentCheckpointSupported(directHealth,id);
       if(HubLocalCommands.ikiAgentOperation(op)){
        if(!agent)throw new IOException("Iki agent capability not negotiated");
+       if("iki.agent_checkpoint".equals(op)){
+        if(!checkpoint)throw new IOException("Agent checkpoint capability not negotiated");
+        HubLocalCommands.Request original=HubLocalCommands.checkpointOriginal(args);
+        if(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted())throw new IOException("Publication permission required");
+        JSONObject report=replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
+        if(!allow.getAsBoolean()||(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted()))throw new IOException("Checkpoint permission revoked");
+        return report.put("checkpoint_protocol",HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
+       }
        if("iki.agent_list".equals(op)){
         ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model))ids.add(model);
         int offset=args.getInt("offset");JSONArray rows=new JSONArray();
@@ -270,7 +279,7 @@ public final class HubQueueService extends ContextWrapper {
        JSONObject report=IkiRemoteEditor.agent(HubQueueService.this,file,"iki.agent_review".equals(op),allow);
        if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model changed or permission revoked");
        boolean split=IkiSplitModel.isArchive(file),canEdit=credentials.publishGranted()&&(!split||agentWrite);
-       JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes():new JSONArray()).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true);
+       JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes():new JSONArray()).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true).put("checkpoint_negotiated",checkpoint);
        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
       }
       if("iki.list".equals(op)){

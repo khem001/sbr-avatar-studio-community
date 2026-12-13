@@ -40,6 +40,9 @@ public class HubLocalCommandsTest {
    health.put("avatar_iki_agent_write_protocol",HubLocalCommands.AGENT_WRITE_PROTOCOL);
    check(HubLocalCommands.ikiAgentWriteSupported(health,"qa"));check(!HubLocalCommands.ikiAgentWriteSupported(health,"other"));
    check(HubLocalCommands.ikiEditTypes().length()==11);
+   check(!HubLocalCommands.ikiAgentCheckpointSupported(health,"qa"));
+   health.put("avatar_iki_agent_checkpoint_protocol",HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
+   check(HubLocalCommands.ikiAgentCheckpointSupported(health,"qa"));check(!HubLocalCommands.ikiAgentCheckpointSupported(health,"other"));
    check(HubReplayCache.tracked("iki.create")&&HubReplayCache.tracked("iki.edit"));
    health.put("avatar_iki_agent_protocol","wrong");check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));health.put("avatar_iki_agent_protocol",HubLocalCommands.AGENT_PROTOCOL);
    health.put("avatar_iki_protocol","wrong");check(!HubLocalCommands.ikiAgentSupported(health,"qa"));check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
@@ -62,6 +65,16 @@ public class HubLocalCommandsTest {
    reject(req("iki.prepare_layers",new JSONObject().put("layers",new JSONArray().put(layer).put(layer)),1100));
    JSONObject create=new JSONObject().put("source_sha256","a".repeat(64));
    check(HubLocalCommands.parse(req("iki.create",create,1100),1000).op.equals("iki.create"));
+   JSONObject original=new JSONObject(req("iki.create",create,900)).put("request_id","old-create");
+   JSONObject checkpoint=new JSONObject().put("original",original);
+   HubLocalCommands.Request recovery=HubLocalCommands.parse(req("iki.agent_checkpoint",checkpoint,1100),1000);
+   check(HubLocalCommands.checkpointOriginal(recovery.args).id.equals("old-create"));
+   check(!HubReplayCache.tracked(recovery.op)&&!HubLocalCommands.ikiWritesModel(recovery.op));
+   boolean refused=false;try{HubLocalCommands.execute(recovery,1001,images,rigs,models);}catch(IOException e){refused=true;}check(refused);
+   check(HubLocalCommands.execute(recovery,1001,images,rigs,models,"qa",true,()->true).getJSONObject("result").getString("operation").equals("iki.agent_checkpoint"));
+   reject(req("iki.agent_checkpoint",new JSONObject().put("original",new JSONObject(req("iki.agent_list",page,900))),1100));
+   reject(req("iki.agent_checkpoint",new JSONObject().put("original",new JSONObject(req("iki.agent_checkpoint",checkpoint,900))),1100));
+   reject(req("iki.agent_checkpoint",new JSONObject().put("original",new JSONObject(req("iki.create",create,0))),1100));
    reject(req("iki.create",new JSONObject().put("source_sha256","bad"),1100));
    JSONObject preview=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","a".repeat(64)).put("pose",new JSONObject());
    check(HubLocalCommands.parse(req("iki.preview",preview,1100),1000).op.equals("iki.preview"));

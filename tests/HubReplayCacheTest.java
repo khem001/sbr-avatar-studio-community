@@ -14,11 +14,21 @@ public final class HubReplayCacheTest {
   File root=Files.createTempDirectory("mutation-ledger").toFile();String scope="avatar.creator";long now=1000;
   try{
    HubReplayCache cache=new HubReplayCache(root);HubLocalCommands.Request r=request("a","QA",now);
+   check(cache.checkpoint("device",scope,r,now).getString("state").equals("missing"));check(root.list().length==0);
    check(cache.begin("device",scope,r,now)==null);
+   JSONObject pending=new HubReplayCache(root).checkpoint("device",scope,r,now+1);
+   check(pending.getString("state").equals("uncertain")&&!pending.getBoolean("retry_authorized")&&!pending.has("native_receipt"));
+   reject(()->cache.checkpoint("device",scope,request("a","Changed",now),now+1));
+   reject(()->cache.checkpoint("device","avatar.read",r,now+1));
    reject(()->new HubReplayCache(root).begin("device",scope,r,now+1));
    reject(()->new HubReplayCache(root).begin("device",scope,request("a","Changed",now),now+1));
    reject(()->cache.complete("device",scope,r,receipt(r).put("request_id","different")));
    cache.complete("device",scope,r,receipt(r));
+   JSONObject done=new HubReplayCache(root).checkpoint("device",scope,r,now+121);
+   check(done.getString("state").equals("native_completed")&&done.getJSONObject("native_receipt").toString().equals(receipt(r).toString())&&!done.getBoolean("retry_authorized"));
+   check(cache.checkpoint("other",scope,r,now+2).getString("state").equals("missing"));
+   check(cache.checkpoint("device",scope,r,now+720).getString("state").equals("expired"));
+   check(root.list().length==1);
    check(new HubReplayCache(root).begin("device",scope,r,now+2).getJSONObject("result").getInt("revision")==1);
    reject(()->cache.begin("device","avatar.read",r,now+2));
    reject(()->cache.begin("device",scope,request("a","Changed",now),now+2));

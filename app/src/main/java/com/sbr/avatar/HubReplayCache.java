@@ -85,6 +85,25 @@ final class HubReplayCache {
    return null;
   }
  }
+ /** Read an existing mutation intent/receipt without starting or replaying it.
+  * Missing/expired evidence never authorizes repeating a mutation. */
+ JSONObject checkpoint(String installation,String scope,HubLocalCommands.Request r,long now)throws Exception{
+  if(!tracked(r.op)||now<0)throw new IOException("Checkpoint identity");
+  synchronized(HubReplayCache.class){
+   File f=path(installation,r);
+   JSONObject report=new JSONObject().put("original_request_id",r.id).put("operation",r.op).put("original_expires_at",r.expires).put("retry_authorized",false);
+   if(r.expires>now&&r.expires-now>HubLocalCommands.MAX_TTL)throw new IOException("Checkpoint expiry");
+   if(now>=r.expires&&now-r.expires>=GRACE)return report.put("state","expired");
+   if(!root.exists())return report.put("state","missing");
+   if(!root.isDirectory()||Files.isSymbolicLink(root.toPath()))throw new IOException("Mutation storage unavailable");
+   if(!Files.exists(f.toPath(),LinkOption.NOFOLLOW_LINKS))return report.put("state","missing");
+   JSONObject j=read(f);
+   if(!fingerprint(scope,r).equals(j.getString("fingerprint")))throw new IOException("Mutation identity conflict");
+   if(!"done".equals(j.getString("state")))return report.put("state","uncertain");
+   JSONObject result=j.getJSONObject("result");validateResult(r,result);
+   return report.put("state","native_completed").put("native_receipt",result);
+  }
+ }
  private static void validateResult(HubLocalCommands.Request r,JSONObject result)throws Exception{
   if(result==null||!HubLocalCommands.PROTOCOL.equals(result.optString("protocol"))||!r.id.equals(result.optString("request_id"))||!r.op.equals(result.optString("operation"))||!"android-local".equals(result.optString("source"))||!"ok".equals(result.optString("status"))||!(result.opt("result") instanceof JSONObject)||result.toString().getBytes(StandardCharsets.UTF_8).length>MAX_RECEIPT)throw new IOException("Mutation receipt invalid");
  }

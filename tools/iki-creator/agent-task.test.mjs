@@ -1,0 +1,49 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createAgentTask,nextAgentStep,acceptNativeReceipt,recordVerifiedImage,decideAgentReview,reconcileAgentTask} from "./agent-task.mjs";
+const hash="a".repeat(64),newHash="b".repeat(64),img="c".repeat(64);
+const model={model_id:"Test.sbrmesh3",sha256:hash},caps={agent:true,write:true,publish:true};
+const receipt=(p,result)=>({protocol:"sbr-avatar-local/1",source:"android-local",status:"ok",request_id:p.request_id,operation:p.operation,result});
+const plan={agent_protocol:"sbr-iki-agent/1",model_id:model.model_id,model_sha256:hash,report:{ok:true,protocol:"sbr-agent-review/1",visualReview:"required",cases:[{name:"neutral",pose:{}},{name:"yaw_left",pose:{ParamAngleX:-30}}]},native_registry:{split_write_negotiated:true,publish_granted:true,edit_operations:["part.order"]}};
+function review(geometry="passed"){
+ let {task,request}=nextAgentStep(createAgentTask({id:"qa",model,capabilities:caps}));
+ assert.throws(()=>nextAgentStep(task));assert.throws(()=>acceptNativeReceipt(task,{status:"ok"}));
+ task=acceptNativeReceipt(task,receipt(request,plan));
+ ({task,request}=nextAgentStep(task));
+ task=acceptNativeReceipt(task,receipt(request,{model_id:model.model_id,model_sha256:hash,report:{ok:true,protocol:"sbr-agent-review/1",geometry,testedPoses:85,visualReview:"required"}}));
+ for(const c of plan.report.cases){
+  ({task,request}=nextAgentStep(task));
+  assert.deepEqual(request.args.pose,c.pose);
+  const b={model_id:model.model_id,model_sha256:hash,mime_type:"image/png",sha256:img,total_bytes:100,pose:c.pose};
+  task=acceptNativeReceipt(task,receipt(request,b));
+  assert.throws(()=>recordVerifiedImage(task,{sha256:hash,bytes:100}));
+  assert.equal(nextAgentStep(task).request,null);
+  task=recordVerifiedImage(task,{sha256:img,bytes:100});
+ }
+ return task;
+}
+test("plan, geometry, verified previews, explicit visual decision",()=>{
+ const task=review();assert.equal(task.phase,"visual_required");
+ assert.equal(decideAgentReview(task,{accept:true}).task.phase,"reviewed");
+ assert.throws(()=>decideAgentReview(review("issues"),{accept:true}));
+});
+test("bounded edit and immutable lineage; missing receipt never retries",()=>{
+ const {task,request}=decideAgentReview(review(),{accept:false,edits:[{type:"part.order",id:"face",value:2}]});
+ const base={checkpoint_protocol:"sbr-iki-agent-checkpoint/1",original_request_id:request.request_id,operation:request.operation,retry_authorized:false};
+ const uncertain=reconcileAgentTask(task,{...base,state:"uncertain"});
+ assert.throws(()=>nextAgentStep(uncertain));assert.equal(uncertain.pending.request_id,request.request_id);
+ const output={model_id:"New.sbrmesh3",sha256:newHash,storage:"split",parent_model_id:model.model_id,parent_sha256:hash,active_model_changed:false,render_ready:true};
+ assert.throws(()=>acceptNativeReceipt(task,receipt(request,{...output,parent_sha256:newHash})));
+ const recovered=reconcileAgentTask(task,{...base,state:"native_completed",native_receipt:receipt(request,output)});
+ assert.equal(recovered.phase,"plan");assert.equal(recovered.model.sha256,newHash);
+ assert.equal(recovered.captures.length,0);assert.equal(recovered.round,1);
+ assert.throws(()=>decideAgentReview(review(),{accept:false,edits:[{type:"eval"}]}));
+});
+test("creation requires grants and matching source; checkpoint survives serialization",()=>{
+ assert.throws(()=>createAgentTask({id:"qa",source_sha256:hash,capabilities:{agent:true}}));
+ const {task,request}=nextAgentStep(createAgentTask({id:"qa",source_sha256:hash,capabilities:caps}));
+ const saved=JSON.parse(JSON.stringify(task));
+ const b={model_id:model.model_id,sha256:newHash,storage:"split",source_sha256:hash,render_ready:true,active_model_changed:false};
+ assert.throws(()=>acceptNativeReceipt(saved,receipt(request,{...b,source_sha256:newHash})));
+ assert.equal(acceptNativeReceipt(saved,receipt(request,b)).phase,"plan");
+});
