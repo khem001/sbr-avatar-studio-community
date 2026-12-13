@@ -40,7 +40,30 @@ final class HubLocalCommands {
  }
  static final String AGENT_PROTOCOL="sbr-iki-agent/1",AGENT_WRITE_PROTOCOL="sbr-iki-agent-write/1",AGENT_CHECKPOINT_PROTOCOL="sbr-iki-agent-checkpoint/1";
  private static final List<String> IKI_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"));
+ static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1";
+ private static final List<String> ADVANCED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"));
  static JSONArray ikiEditTypes(){return new JSONArray(IKI_EDIT_TYPES);}
+ static JSONArray ikiEditTypes(boolean advanced){JSONArray out=ikiEditTypes();if(advanced)for(String type:ADVANCED_EDIT_TYPES)out.put(type);return out;}
+ static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type);}
+ static boolean ikiAdvancedSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&AGENT_ADVANCED_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"));}
+ static void requireAdvancedCapability(JSONArray edits,boolean negotiated)throws Exception{
+  for(int i=0;i<edits.length();i++)if(advancedEdit(string(edits.getJSONObject(i),"type",40))&&!negotiated)throw new IOException("Advanced rig capability not negotiated");
+ }
+ private static void validateAdvancedEdit(JSONObject edit,String type)throws Exception{
+  // Exact transport shape; the shared JS command validates values, bounds,
+  // model-specific eligibility, geometry, and rollback before mutation.
+  switch(type){
+   case "mesh.refine_layer":keys(edit,"type","id");break;
+   case "keyform.rebuild":keys(edit,"type","target","operation","strength");keys(edit.getJSONObject("target"),"kind","id","axis");break;
+   case "keyform.motion_weight":keys(edit,"type","target","point","radius","strength","paired");keys(edit.getJSONObject("target"),"kind","id","axis");break;
+   case "part.mask":keys(edit,"type","id","mode","sources","parameter","amounts","replace");break;
+   case "part.blend":keys(edit,"type","id","mode");break;
+   case "part.mask_group_order":keys(edit,"type","id","direction","grouped");break;
+   case "part.attachment":keys(edit,"type","id","parent","strength","weighted","replace");break;
+   case "part.sway":keys(edit,"type","id","root","strength");break;
+   default:throw new IOException("Advanced rig edit");
+  }
+ }
  static boolean ikiAgentWriteSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&AGENT_WRITE_PROTOCOL.equals(health.optString("avatar_iki_agent_write_protocol"));}
  static boolean ikiAgentCheckpointSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&AGENT_CHECKPOINT_PROTOCOL.equals(health.optString("avatar_iki_agent_checkpoint_protocol"));}
  static boolean ikiAgentOperation(String op){return "iki.agent_checkpoint".equals(op)||"iki.agent_list".equals(op)||"iki.agent_plan".equals(op)||"iki.agent_review".equals(op);}
@@ -76,7 +99,7 @@ final class HubLocalCommands {
    case "iki.create":keys(args,"source_sha256");if(!MeshRevision.validHash(string(args,"source_sha256",64)))throw new IOException("Source hash");break;
    case "iki.edit":keys(args,"model_id","sha256","edits");ikiIdentity(args);
     JSONArray edits=args.getJSONArray("edits");if(edits.length()<1||edits.length()>16)throw new IOException("Edit count");
-    for(int i=0;i<edits.length();i++){JSONObject edit=edits.getJSONObject(i);String type=string(edit,"type",40);if(!IKI_EDIT_TYPES.contains(type))throw new IOException("Iki edit type");}break;
+    for(int i=0;i<edits.length();i++){JSONObject edit=edits.getJSONObject(i);String type=string(edit,"type",40);if(advancedEdit(type))validateAdvancedEdit(edit,type);else if(!IKI_EDIT_TYPES.contains(type))throw new IOException("Iki edit type");}break;
    case "iki.prepare_layers":keys(args,"layers");JSONArray list=args.getJSONArray("layers");if(list.length()<1||list.length()>32)throw new IOException("Layer count");
     Set<String> names=new HashSet<>();for(int i=0;i<list.length();i++){JSONObject row=list.getJSONObject(i);keys(row,"name","sha256");String n=string(row,"name",84);if(!n.matches("[A-Za-z0-9_]{1,80}\\.png")||!names.add(n.toLowerCase(Locale.ROOT))||!MeshRevision.validHash(string(row,"sha256",64)))throw new IOException("Layer identity");}break;
    default:throw new IOException("Iki operation");

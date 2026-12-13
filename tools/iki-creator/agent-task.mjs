@@ -4,6 +4,7 @@ const HASH=/^[a-f0-9]{64}$/;
 const ID=/^[A-Za-z0-9_-]{1,64}$/;
 const WRITES=new Set(["iki.prepare_layers","iki.create","iki.edit"]);
 const EDITS=new Set(["part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"]);
+const ADVANCED_EDITS=new Set(["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"]);
 const copy=x=>JSON.parse(JSON.stringify(x));
 function requireThat(ok,message){if(!ok)throw Error(message);}
 function modelRef(model){requireThat(model&&typeof model.model_id==="string"&&model.model_id.length<=100&&model.model_id.length>0&&HASH.test(model.sha256),"Invalid model identity");return {model_id:model.model_id,sha256:model.sha256};}
@@ -60,7 +61,7 @@ export function acceptNativeReceipt(task,receipt){
   bind(b,s.model);requireThat(b.agent_protocol==="sbr-iki-agent/1"&&b.report?.ok===true&&b.report.protocol==="sbr-agent-review/1"&&b.report.visualReview==="required","Invalid plan receipt");
   s.cases=validCases(b.report.cases);
   const r=b.native_registry;
-  s.registry=r?.split_write_negotiated===true&&r.publish_granted===true&&Array.isArray(r.edit_operations)?r.edit_operations.filter(x=>EDITS.has(x)):[];
+  s.registry=r?.split_write_negotiated===true&&r.publish_granted===true&&Array.isArray(r.edit_operations)?r.edit_operations.filter(x=>EDITS.has(x)||(r.advanced_rig_negotiated===true&&ADVANCED_EDITS.has(x))):[];
   s.phase="review";break;
  }
  case "iki.agent_review":

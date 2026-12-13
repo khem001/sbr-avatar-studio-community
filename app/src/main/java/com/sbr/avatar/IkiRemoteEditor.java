@@ -113,15 +113,25 @@ final class IkiRemoteEditor {
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
   ready(base);
  }
- private void run(File dest,JSONArray edits)throws Exception{
+ private void run(File dest,JSONArray edits,boolean advanced)throws Exception{
+  HubLocalCommands.requireAdvancedCapability(edits,advanced);
   if(allowSplitRead&&!splitOutput)throw new IOException("Read-only agent renderer");
   open();JSONObject current=ready(-1);
   for(int i=0;i<edits.length();i++){
-   JSONObject q=new JSONObject().put("op","apply").put("session",current.getString("session")).put("revision",current.getLong("revision")).put("edit",edits.getJSONObject(i));
-   // Remote data is JSON quoted, never executable source.
-   Object raw=eval("window.sbrIkiLocalCommand(JSON.parse("+JSONObject.quote(q.toString())+"))");
+   check();JSONObject edit=edits.getJSONObject(i);
+   String type=edit.getString("type");
+   boolean useAdvanced=HubLocalCommands.advancedEdit(type);
+   JSONObject q=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision")).put("edit",edit);
+   if(!useAdvanced)q.put("op","apply");
+   // Only two fixed bundled entry points. Remote data is JSON quoted, never executable source.
+   String method=useAdvanced?"sbrIkiAgentApply":"sbrIkiLocalCommand";
+   Object raw=eval("window."+method+"?window."+method+"(JSON.parse("+JSONObject.quote(q.toString())+")):null");
    if(!(raw instanceof JSONObject)||!((JSONObject)raw).optBoolean("ok"))throw new IOException("Iki edit rejected");
+   JSONObject result=(JSONObject)raw;
+   if(!current.getString("session").equals(result.optString("session"))||result.optLong("revision",-1)<=current.getLong("revision")||!result.optBoolean("localOnly"))throw new IOException("Iki edit receipt mismatch");
+   if(useAdvanced&&(!"sbr-agent-review/1".equals(result.optString("protocol"))||!type.equals(result.optString("operation"))))throw new IOException("Advanced rig receipt mismatch");
    current=ready(current.getLong("revision"));
+   if(result.getLong("revision")!=current.getLong("revision")||!result.getString("session").equals(current.getString("session")))throw new IOException("Iki rendered revision mismatch");
   }
   if(splitOutput){
    check();
@@ -185,9 +195,13 @@ final class IkiRemoteEditor {
  private void dispose(){CompletableFuture<Void> done=new CompletableFuture<>();MAIN.post(()->{try{close();}finally{done.complete(null);}});try{done.get(3,TimeUnit.SECONDS);}catch(Exception ignored){}finally{IkiSplitModel current=archive;archive=null;if(current!=null)try{current.close();}catch(IOException ignored){}}}
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,BooleanSupplier permit)throws Exception{render(c,input,create,edits,dest,false,permit);}
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,BooleanSupplier permit)throws Exception{
+  render(c,input,create,edits,dest,splitOutput,false,permit);
+ }
+ static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  if(advanced&&!splitOutput)throw new IOException("Advanced rig requires negotiated split write");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,splitOutput,splitOutput,permit);
-  try{job.run(dest,edits);}
+  try{job.run(dest,edits,advanced);}
   finally{job.dispose();}
  }
 }

@@ -40,6 +40,16 @@ public class HubLocalCommandsTest {
    health.put("avatar_iki_agent_write_protocol",HubLocalCommands.AGENT_WRITE_PROTOCOL);
    check(HubLocalCommands.ikiAgentWriteSupported(health,"qa"));check(!HubLocalCommands.ikiAgentWriteSupported(health,"other"));
    check(HubLocalCommands.ikiEditTypes().length()==11);
+   check(!HubLocalCommands.ikiAdvancedSupported(health,"qa"));
+   health.put("avatar_iki_agent_rig_protocol","wrong");check(!HubLocalCommands.ikiAdvancedSupported(health,"qa"));
+   health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_ADVANCED_PROTOCOL);
+   check(HubLocalCommands.ikiAdvancedSupported(health,"qa"));check(!HubLocalCommands.ikiAdvancedSupported(health,"other"));
+   check(HubLocalCommands.ikiEditTypes(true).length()==19);
+   JSONArray advancedEdits=new JSONArray().put(new JSONObject().put("type","part.blend").put("id","face").put("mode","screen"));
+   boolean noAdvanced=false;try{HubLocalCommands.requireAdvancedCapability(advancedEdits,false);}catch(IOException e){noAdvanced=true;}check(noAdvanced);
+   HubLocalCommands.requireAdvancedCapability(advancedEdits,true);
+   health.put("avatar_iki_agent_write_protocol","wrong");check(!HubLocalCommands.ikiAdvancedSupported(health,"qa"));
+   health.put("avatar_iki_agent_write_protocol",HubLocalCommands.AGENT_WRITE_PROTOCOL);
    check(!HubLocalCommands.ikiAgentCheckpointSupported(health,"qa"));
    health.put("avatar_iki_agent_checkpoint_protocol",HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
    check(HubLocalCommands.ikiAgentCheckpointSupported(health,"qa"));check(!HubLocalCommands.ikiAgentCheckpointSupported(health,"other"));
@@ -83,6 +93,8 @@ public class HubLocalCommandsTest {
    check(HubLocalCommands.parse(req("iki.edit",edit,1100),1000).op.equals("iki.edit"));
    edit.put("model_id","SBR Avatar.sbrmesh3");check(HubLocalCommands.parse(req("iki.edit",edit,1100),1000).op.equals("iki.edit"));
    reject(req("iki.inspect",new JSONObject().put("model_id","../bad.sbrmesh3").put("sha256","a".repeat(64)).put("offset",0),1100));
+   edit.put("edits",advancedEdits);check(HubLocalCommands.parse(req("iki.edit",edit,1100),1000).op.equals("iki.edit"));
+   edit.put("edits",new JSONArray().put(new JSONObject().put("type","part.blend").put("id","face").put("mode","screen").put("script","bad")));reject(req("iki.edit",edit,1100));
    edit.put("edits",new JSONArray().put(new JSONObject().put("type","eval")));reject(req("iki.edit",edit,1100));
    reject(req("project.delete",empty,1100));reject(req("project.list",new JSONObject().put("path","/"),1100));reject(req("model.inspect",new JSONObject().put("model_id","../a.sbrmesh"),1100));
    reject(req("project.list",empty,1000));reject(req("project.list",empty,1601));reject("x".repeat(8193));
