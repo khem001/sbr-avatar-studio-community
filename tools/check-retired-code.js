@@ -10,9 +10,26 @@ for(const p of java){
  }
  if(path.basename(p)==='MainActivity.java')assert(!/\bprivate\s+void\s+source\s*\(/.test(source),'retired source button helper');
 }
-const retired=/\b(?:AiModelBank|AiModelCenterActivity|AiModelFiles|AnimeMaskInference|AnimeMaskMath|SamMaskInference|SamMaskMath|SamEmbeddingCache|InpaintInference|InpaintMath|ImageAiRuntime|LEGACY_IMAGE_AI|InochiAssets)\b/;
-for(const p of java)assert(!retired.test(fs.readFileSync(p,'utf8')),'retired image runtime reference in '+path.relative(root,p));
-assert(!retired.test(fs.readFileSync(path.join(root,'AndroidManifest.xml'),'utf8')),'retired activity');
+// MobileSAM was deliberately restored as a narrow, pinned local adapter.
+// The retired general model manager and other old inference paths remain banned.
+const retired=/\b(?:AiModelBank|AiModelCenterActivity|AiModelFiles|AnimeMaskInference|AnimeMaskMath|InpaintInference|InpaintMath|ImageAiRuntime|LEGACY_IMAGE_AI|InochiAssets)\b/;
+const sam=/\b(?:SamMaskInference|SamMaskMath|SamEmbeddingCache|PinnedSamModels)\b/;
+const samDir=path.join(root,'java/com/sbr/avatar');
+const samAllowed=new Set(['SamMaskInference.java','SamMaskMath.java','SamEmbeddingCache.java','PinnedSamModels.java','ImageCutoutActivity.java'].map(n=>path.join(samDir,n)));
+for(const p of java){
+ const source=fs.readFileSync(p,'utf8');
+ assert(!retired.test(source),'retired image runtime reference in '+path.relative(root,p));
+ assert(!sam.test(source)||samAllowed.has(p),'MobileSAM outside the approved local editor boundary: '+path.relative(root,p));
+}
+const manifest=fs.readFileSync(path.join(root,'AndroidManifest.xml'),'utf8');
+assert(!retired.test(manifest)&&!sam.test(manifest),'retired or unapproved AI activity');
+for(const p of samAllowed)assert(fs.existsSync(p),'missing pinned MobileSAM path: '+p);
+const samAdapter=fs.readFileSync(path.join(samDir,'SamMaskInference.java'),'utf8');
+assert(samAdapter.includes('models.verify(true,cancel)')&&samAdapter.includes('models.verify(false,cancel)'),'MobileSAM must verify both models');
+assert(samAdapter.includes('synchronized(PinnedSamModels.LOCK)'),'MobileSAM must serialize inference');
+const samStore=fs.readFileSync(path.join(samDir,'PinnedSamModels.java'),'utf8');
+assert(samStore.includes('SamMaskMath.ENC_SHA')&&samStore.includes('SamMaskMath.DEC_SHA')&&samStore.includes('expected(encoder).equals(digest('),'MobileSAM digest gate missing');
+assert(!/\b(?:HttpsURLConnection|HttpURLConnection|DownloadManager)\b/.test(samStore+'\n'+samAdapter),'unexpected MobileSAM downloader');
 for(const p of java){
  const source=fs.readFileSync(p,'utf8'),name=path.basename(p);
  if(name!=='RendererHost.java'){
