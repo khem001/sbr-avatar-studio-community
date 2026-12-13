@@ -4,7 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 
@@ -191,7 +191,11 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
         deformer="sbrAutoAnchor_"+chain.key;
         if(!model.deformers?.some(d=>d.id===deformer)){
           const root=measured.extras.find(l=>l.role===chain.ids[0])!.bbox;
-          const px=root.x+root.w/2-w/2,py=h/2-root.y;
+          const layout=chain.directional?directionalChainLayout(chain.ids.map(id=>{
+            const b=measured.extras.find(l=>l.role===id)!.bbox;
+            return {x:b.x+b.w/2-w/2,y:h/2-b.y-b.h/2,width:b.w,height:b.h};
+          })):undefined;
+          const px=layout?.[0].pivot.x??(root.x+root.w/2-w/2),py=layout?.[0].pivot.y??(h/2-root.y);
           if(px<minX||px>maxX||py<minY||py>maxY)throw Error("Tail chain root outside body grid: "+chain.key);
           (model.deformers??=[]).push({id:deformer,parent:body.id,pivot:{x:px,y:py}});
         }
@@ -230,7 +234,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   for(const chain of chains){
     status("Checking physics chain: "+chain.key);
     // Draft only: failure leaves the previous imported document untouched.
-    new AddHangingChain(chain.ids,chain.body?P.BodyAngleZ:P.AngleZ).apply(doc);
+    new AddHangingChain(chain.ids,chain.body?P.BodyAngleZ:P.AngleZ,chain.directional===true).apply(doc);
     await new Promise<void>(resolve=>setTimeout(resolve,0));
   }
   const candidate=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);

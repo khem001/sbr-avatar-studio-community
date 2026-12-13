@@ -1,6 +1,7 @@
 import {landParts,HairChainMotion,ParameterStore} from "@ikijs/engine";
 import {StandardParameter as P,type IkiModel,type IkiPart,type IkiMatrixDeformer,type IkiPhysicsChain} from "@ikijs/format";
 import type {EditorDocument,EditCommand} from "@ikijs/editor";
+import {directionalChainLayout} from "./rig-quality.mjs";
 
 const MAX_SEGMENTS=3,MAX_CHAINS=8,MAX_OUTPUTS=24;
 export function eligiblePart(model:IkiModel,p:IkiPart){
@@ -25,7 +26,7 @@ function install(m:IkiModel,g:Graph){m.parts=g.parts;m.deformers=g.deformers;m.p
 function movement(a:Float32Array,b:Float32Array){let max=0;if(a.length!==b.length)throw Error("Mesh length changed");for(let j=0;j<a.length;j+=2)max=Math.max(max,Math.hypot(a[j]-b[j],a[j+1]-b[j+1]));return max;}
 export class AddHangingChain implements EditCommand{
  readonly label="Create hanging chain";private previous?:Graph;private next?:Graph;
- constructor(private ids:string[],private driverParameter:string=P.AngleZ){this.ids=[...ids];}
+ constructor(private ids:string[],private driverParameter:string=P.AngleZ,private directional=false){this.ids=[...ids];}
  apply(doc:EditorDocument){
   const m=doc.getModel();
   if(this.next){install(m,this.next);return;}
@@ -37,7 +38,8 @@ export class AddHangingChain implements EditCommand{
   const chainCount=m.physicsChains?.length??0,outputs=(m.physicsChains??[]).reduce((n,c)=>n+c.segments.length,0);
   if(chainCount>=MAX_CHAINS||outputs+parts.length>MAX_OUTPUTS||m.parameters.length+parts.length>256||(m.deformers?.length??0)+parts.length>128)throw Error("Chain budget exceeded");
   const boxes=parts.map(bounds);
-  for(let j=1;j<boxes.length;j++){
+  const layout=this.directional?directionalChainLayout(boxes.map(b=>({x:b.x,y:(b.top+b.bottom)/2,width:b.width,height:b.height}))):undefined;
+  for(let j=1;!layout&&j<boxes.length;j++){
    const a=boxes[j-1],b=boxes[j];
    // Only downward, adjacent, separated pieces. No automatic cutting or
    // reparenting of a whole warped hair sheet.
@@ -45,14 +47,14 @@ export class AddHangingChain implements EditCommand{
   }
   const used=new Set([...m.parts.map(p=>p.id),...(m.deformers??[]).map(d=>d.id),...m.parameters.map(p=>p.id),...(m.physics??[]).map(r=>r.id),...(m.physicsChains??[]).map(c=>c.id)]);
   const unique=(prefix:string)=>{let n=1,id=prefix+n;while(used.has(id))id=prefix+(++n);used.add(id);return id;};
-  const chain:IkiPhysicsChain={id:unique("sbr_hang_"),anchorDeformer:anchor,gravity:{angle:-90,strength:5},segments:[]};
+  const chain:IkiPhysicsChain={id:unique("sbr_hang_"),anchorDeformer:anchor,gravity:{angle:-90,strength:layout?1.5:5},segments:[]};
   const deformers:IkiMatrixDeformer[]=[],parameters=[...m.parameters],reparent=new Map<string,string>();
   let parent=anchor;
   for(let j=0;j<parts.length;j++){
    const id=unique("sbr_chain_"),param=unique("SBR_ChainAngle_"),b=boxes[j],max=parts.length===1?18:12;
    parameters.push({id:param,name:"Hanging "+parts[j].id,min:-max,max,default:0});
-   deformers.push({id,parent,pivot:{x:b.x,y:b.top},bindings:[{parameter:param,channel:"rotate",from:-max,to:max}]});
-   chain.segments.push({output:{parameter:param,scale:1},restAngle:j===0?-90:0,mass:1,stiffness:14-j*2,damping:5-j*.5});
+   deformers.push({id,parent,pivot:layout?.[j].pivot??{x:b.x,y:b.top},bindings:[{parameter:param,channel:"rotate",from:-max,to:max}]});
+   chain.segments.push({output:{parameter:param,scale:1},restAngle:layout?.[j].restAngle??(j===0?-90:0),mass:1,stiffness:14-j*2,damping:5-j*.5});
    reparent.set(parts[j].id,id);parent=id;
   }
   const previous=snapshot(m),next:Graph={parts:m.parts.map(p=>reparent.has(p.id)?{...p,deformer:reparent.get(p.id)}:p),deformers:[...(m.deformers??[]),...deformers],parameters,physicsChains:[...(m.physicsChains??[]),chain]};
@@ -66,19 +68,22 @@ export class AddHangingChain implements EditCommand{
    const store=new ParameterStore(checked.parameters),roll=checked.parameters.find(p=>p.id===this.driverParameter);
    if(!roll||roll.max===roll.min)throw Error("จุดยึดต้องตอบสนองต่อการเอียงหัว");
    const driver=new HairChainMotion([chain],checked.parameters,checked.deformers??[],id=>store.get(id),(id,v)=>store.set(id,v));
-   let peak=0,visible=0;
+   const baseline=new ParameterStore(checked.parameters);
+   const baselineDriver=layout?new HairChainMotion([chain],checked.parameters,checked.deformers??[],id=>baseline.get(id),(id,v)=>baseline.set(id,v)):undefined;
+   let peak=0,visible=0,response=0;
    for(let step=0;step<=120;step++){
-    store.set(roll.id,step<10?roll.default:step<70?roll.max:roll.default);
+    store.set(roll.id,step<10?roll.default:step<40?roll.max:step<70&&layout?roll.min:step<70?roll.max:roll.default);
     driver.update(step*1000/60);
+    baselineDriver?.update(step*1000/60);
     const values=Object.fromEntries(chain.segments.map(s=>[s.output.parameter,store.get(s.output.parameter)]));
-    for(const v of Object.values(values))peak=Math.max(peak,Math.abs(v));
+    for(const [id,v] of Object.entries(values)){peak=Math.max(peak,Math.abs(v));response=Math.max(response,Math.abs(v-baseline.get(id)));}
     if(step%10===0){
      // Evaluate the isolated physics output at the neutral head pose.
      const moved=landParts(checked,values,this.ids);
      for(const id of this.ids)visible=Math.max(visible,movement(after.get(id)!,moved.get(id)!));
     }
    }
-   if(driver.resets.some(n=>n>0)||!Number.isFinite(peak)||visible<.1||peak<.1)throw Error("Chain ไม่ตอบสนองหรือไม่เสถียรในการทดสอบเบื้องต้น");
+   if(driver.resets.some(n=>n>0)||baselineDriver?.resets.some(n=>n>0)||!Number.isFinite(peak)||visible<.1||peak<.1||(layout&&response<.05))throw Error("Chain ไม่ตอบสนองหรือไม่เสถียรในการทดสอบเบื้องต้น");
    this.previous=previous;this.next=next;
   }catch(e){install(m,previous);throw e;}
  }

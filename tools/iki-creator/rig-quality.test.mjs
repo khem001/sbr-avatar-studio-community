@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -52,4 +52,15 @@ test("named chain groups are deterministic and refuse incomplete groups",()=>{
  assert.throws(()=>namedChainGroups([a+"1",a+"3"]),/consecutive/);
  assert.throws(()=>namedChainGroups([a+"1",a+"1"]),/Duplicate/);
  assert.deepEqual(namedChainGroups(["extra_body_tail_down","extra_head_pin"]),[]);
+});
+
+test("directional paths infer root, seam and rest angles without assuming downward",()=>{
+ const box=(x,y)=>({x,y,width:10,height:10});
+ const up=directionalChainLayout([box(0,0),box(0,10)]);
+ assert.deepEqual(up,[{pivot:{x:0,y:-5},restAngle:90},{pivot:{x:0,y:5},restAngle:0}]);
+ const arc=directionalChainLayout([box(0,0),box(8,8),box(8,18)]);
+ assert.ok(Math.abs(arc[0].restAngle-45)<1e-8);assert.ok(arc[1].restAngle>0);
+ assert.throws(()=>directionalChainLayout([box(0,0),box(50,0)]),/not adjacent/);
+ assert.throws(()=>directionalChainLayout([box(0,0),box(0,10),box(0,0)]),/doubles back/);
+ assert.deepEqual(namedChainGroups(["extra_head_hair_path_arc_2","extra_head_hair_path_arc_1"]),[{key:"extra_head_hair_path_arc",body:false,ids:["extra_head_hair_path_arc_1","extra_head_hair_path_arc_2"],directional:true}]);
 });

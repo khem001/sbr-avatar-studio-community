@@ -111,10 +111,10 @@ export function attachmentWarps(source,part,axes){
 export function namedChainGroups(roles){
  const groups=new Map();
  for(const role of roles){
-  const m=/^(extra_head_hair_chain|extra_body_tail_chain)_([a-z][a-z0-9]{0,15})_([1-3])$/.exec(role);
+  const m=/^(extra_head_hair_(?:chain|path)|extra_body_tail_(?:chain|path))_([a-z][a-z0-9]{0,15})_([1-3])$/.exec(role);
   if(!m)continue;
   const key=m[1]+"_"+m[2],n=Number(m[3]);
-  const g=groups.get(key)??{key,body:m[1]==="extra_body_tail_chain",members:new Map()};
+  const g=groups.get(key)??{key,body:m[1].startsWith("extra_body_"),directional:m[1].endsWith("_path"),members:new Map()};
   if(g.members.has(n))throw Error("Duplicate chain segment: "+role);
   g.members.set(n,role);groups.set(key,g);
  }
@@ -122,6 +122,30 @@ export function namedChainGroups(roles){
  return [...groups.values()].sort((a,b)=>a.key.localeCompare(b.key)).map(g=>{
   const ids=[...g.members.keys()].sort((a,b)=>a-b);
   if(ids.length<2||ids.some((n,i)=>n!==i+1))throw Error("Named chain requires consecutive segments 1–2 or 1–3: "+g.key);
-  return {key:g.key,body:g.body,ids:ids.map(n=>g.members.get(n))};
+  return {key:g.key,body:g.body,ids:ids.map(n=>g.members.get(n)),...(g.directional?{directional:true}:{})};
+ });
+}
+
+export function directionalChainLayout(boxes){
+ if(boxes.length<2||boxes.length>3||boxes.some(b=>![b.x,b.y,b.width,b.height].every(Number.isFinite)||b.width<=0||b.height<=0))throw Error("Invalid directional chain geometry");
+ const dirs=[],seams=[];
+ const edge=(b,d)=>Math.min(d.x===0?Infinity:b.width/(2*Math.abs(d.x)),d.y===0?Infinity:b.height/(2*Math.abs(d.y)));
+ for(let i=1;i<boxes.length;i++){
+  const a=boxes[i-1],b=boxes[i],dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+  if(len<1e-6)throw Error("Coincident chain centers");
+  const d={x:dx/len,y:dy/len},ra=edge(a,d),rb=edge(b,d);
+  if(len<Math.max(ra,rb)*.65||len>ra+rb+Math.min(Math.max(a.width,a.height),Math.max(b.width,b.height))*.25)throw Error("Directional chain segments not adjacent");
+  if(dirs.length&&d.x*dirs.at(-1).x+d.y*dirs.at(-1).y<-.25)throw Error("Directional chain doubles back");
+  dirs.push(d);
+  seams.push({x:(a.x+d.x*ra+b.x-d.x*rb)/2,y:(a.y+d.y*ra+b.y-d.y*rb)/2});
+ }
+ const first=boxes[0],last=boxes.at(-1),d0=dirs[0],dn=dirs.at(-1),r0=edge(first,d0),rn=edge(last,dn);
+ const points=[{x:first.x-d0.x*r0,y:first.y-d0.y*r0},...seams,{x:last.x+dn.x*rn,y:last.y+dn.y*rn}];
+ let prev=0;
+ return points.slice(0,-1).map((p,i)=>{
+  const q=points[i+1];if(Math.hypot(q.x-p.x,q.y-p.y)<1e-6)throw Error("Collapsed chain segment");
+  const a=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI;
+  const restAngle=((a-prev+540)%360)-180;prev=a;
+  return {pivot:p,restAngle};
  });
 }

@@ -58,7 +58,10 @@ try{
    ["extra_head_hair_chain_lock_2",196,88,5,12,"#4b3750"],
    ["extra_head_hair_chain_lock_1",196,66,5,12,"#4b3750"],
    ["extra_body_tail_chain_fox_1",174,196,6,12,"#a87b65"],
-   ["extra_body_tail_chain_fox_2",174,218,6,12,"#a87b65"]
+   ["extra_body_tail_chain_fox_2",174,218,6,12,"#a87b65"],
+   ["extra_body_tail_path_arc_1",151,199,10,10,"#a87b65"],
+   ["extra_body_tail_path_arc_2",167,183,10,10,"#a87b65"],
+   ["extra_body_tail_path_arc_3",167,164,10,10,"#a87b65"]
   ]){
    const c=document.createElement("canvas");c.width=c.height=256;
    const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
@@ -152,6 +155,15 @@ try{
   assert.equal(root.parent,body?"sbrAutoAnchor_extra_body_tail_chain_fox":"headDeformer");
   if(body)assert.ok(first.order<model.parts.find(p=>p.id==="body").order);
  }
+ // An upward/diagonal three-piece tail has explicit non-downward rest angles.
+ const arcParts=[1,2,3].map(n=>model.parts.find(p=>p.id==="extra_body_tail_path_arc_"+n));
+ const arcNodes=arcParts.map(p=>model.deformers.find(d=>d.id===p.deformer));
+ const arc=model.physicsChains.find(c=>c.anchorDeformer==="sbrAutoAnchor_extra_body_tail_path_arc");
+ assert.ok(arc);assert.equal(arc.segments.length,3);assert.equal(arc.gravity.strength,1.5);
+ assert.ok(arc.segments[0].restAngle>0&&arc.segments[0].restAngle<90);
+ assert.ok(Math.abs(arc.segments[1].restAngle)>5);
+ assert.equal(arcNodes[1].parent,arcNodes[0].id);assert.equal(arcNodes[2].parent,arcNodes[1].id);
+ assert.deepEqual(arcNodes[0].pivot,model.deformers.find(d=>d.id===arc.anchorDeformer).pivot);
  // Explicit animal roles: opposite root directions and two lag inputs.
  for(const [id,ear] of [["extra_ear_fox_ear_L",true],["extra_body_tail_down",false]]){
   const part=model.parts.find(p=>p.id===id),parameter="SbrSway_"+id;
