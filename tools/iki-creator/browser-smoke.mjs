@@ -887,13 +887,20 @@ try{
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
  assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
  // Real runtime applies two expressions to fresh tracked parameters.
+ assert.ok((await page.evaluate(()=>window.sbrListExpressions())).includes("smile"));
  assert.equal(await page.evaluate(()=>window.sbrSetExpressionMix([{id:"smile",weight:.25},{id:"laugh",weight:.5}])),true);
- await page.waitForFunction(()=>{const a=window.sbrIkiExpressionState().applied;return Math.abs(a.ParamMouthForm-.625)<.005&&Math.abs(a.ParamEyeLOpen-.5)<.005;},{},{timeout:10000});
+ await page.waitForFunction(()=>{const s=window.sbrIkiExpressionState();return s.progress>0&&s.progress<1&&s.applied.ParamMouthForm>0&&s.applied.ParamMouthForm<.625;},{},{timeout:10000});
+ const heldMix=await page.evaluate(()=>{window.sbrSetTrackingHold(true);return window.sbrIkiExpressionState();});
+ await page.waitForTimeout(120);
+ assert.deepEqual(await page.evaluate(()=>window.sbrIkiExpressionState()),heldMix);
+ await page.evaluate(()=>window.sbrSetTrackingHold(false));
+ await page.waitForFunction(()=>{const s=window.sbrIkiExpressionState(),a=s.applied;return s.progress===1&&Math.abs(a.ParamMouthForm-.625)<.005&&Math.abs(a.ParamEyeLOpen-.5)<.005;},{},{timeout:10000});
  assert.equal(await page.evaluate(()=>window.sbrSetExpressionMix([{id:"smile",weight:2}])),false);
  assert.equal(await page.evaluate(()=>window.sbrSetExpressionMix([{id:"smile",weight:.5},{id:"smile",weight:.5}])),false);
  await page.evaluate(()=>window.setPose(0,0,0,1,0,.37,0));
  await page.waitForFunction(()=>{const s=window.sbrIkiExpressionState();return s.applied.ParamEyeLOpen<.01&&s.applied.ParamEyeROpen>.49&&!Object.hasOwn(s.applied,"ParamMouthOpenY")&&Math.abs(window.sbrIkiMotionState().current[5]-.37)<.01;},{},{timeout:10000});
  assert.equal(await page.evaluate(()=>window.sbrSetExpressionMix([])),true);
+ await page.waitForFunction(()=>{const s=window.sbrIkiExpressionState();return s.progress>0&&s.progress<1&&s.applied.ParamEyeROpen>.5&&s.applied.ParamEyeROpen<1;},{},{timeout:10000});
  await page.waitForFunction(()=>Object.keys(window.sbrIkiExpressionState().applied).length===0);
  await page.evaluate(()=>{window.setPose(20,-10,8,1,0,.8,.5,.4,-.4,.3,-.3);window.sbrSetView(120,0,0,"bust");});
  await page.waitForTimeout(250);

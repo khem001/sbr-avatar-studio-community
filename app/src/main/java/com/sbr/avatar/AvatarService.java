@@ -78,11 +78,48 @@ public class AvatarService extends LifecycleService {
     private ImageAnalysis analysis;
     static volatile String status="หยุดแล้ว";
     static volatile boolean running=false;
+    static volatile String[] liveExpressionIds=new String[0];
+    static volatile String liveExpressionSession="";
+    private void clearLiveExpressions(){liveExpressionIds=new String[0];liveExpressionSession="";}
     static volatile String activeModel="";
     static volatile float[] latestPose=null;
     private static class TrackingState { final float[] smooth=new float[20]; boolean first=true,wasHeld=false; long last=0,lastResult=0,filterAt=0; float cost=0,fps=0; final float[] neutral=new float[5]; final NeutralCalibration calibration=new NeutralCalibration(); int epoch=-1; long request=0; }
+    private void loadLiveExpressions(){
+        clearLiveExpressions();final WebView target=web;
+        if(target==null||!IkiRuntimeRenderer.attached(target))return;
+        final String token=java.util.UUID.randomUUID().toString();
+        target.evaluateJavascript("window.sbrListExpressions?window.sbrListExpressions():[]",value->{
+            if(dead||!running||!ready||target!=web)return;
+            try{
+                org.json.JSONArray arr=new org.json.JSONArray(value);
+                java.util.ArrayList<String> ids=new java.util.ArrayList<>();
+                for(int i=0;i<Math.min(32,arr.length());i++){
+                    String id=arr.getString(i);if(!id.isEmpty()&&id.length()<=128&&!ids.contains(id))ids.add(id);
+                }
+                liveExpressionIds=ids.toArray(new String[0]);liveExpressionSession=token;
+            }catch(Exception e){clearLiveExpressions();}
+        });
+    }
+    private void setLiveExpressionMix(Intent intent){
+        if(dead||!running||!ready||hidden||web==null||streamFinalizing||liveExpressionSession.isEmpty()||!liveExpressionSession.equals(intent.getStringExtra("expression_session"))){
+            Toast.makeText(this,"เซสชันสีหน้าไม่พร้อม · เปิดตัวเลือกใหม่",Toast.LENGTH_SHORT).show();return;
+        }
+        String[] ids=intent.getStringArrayExtra("expression_ids");int strength=intent.getIntExtra("expression_strength",100);
+        if(ids==null||ids.length>4||strength<0||strength>100)return;
+        try{
+            org.json.JSONArray payload=new org.json.JSONArray();java.util.HashSet<String> seen=new java.util.HashSet<>();
+            for(String id:ids){
+                if(!java.util.Arrays.asList(liveExpressionIds).contains(id)||!seen.add(id))return;
+                org.json.JSONObject item=new org.json.JSONObject();item.put("id",id);item.put("weight",strength/100.0);payload.put(item);
+            }
+            final WebView target=web;final String session=liveExpressionSession;
+            target.evaluateJavascript("window.sbrSetExpressionMix?window.sbrSetExpressionMix("+payload.toString()+"):false",value->{
+                if(target==web&&session.equals(liveExpressionSession)&&!dead)Toast.makeText(this,"true".equals(value)?"ปรับสีหน้าแล้ว":"โมเดลไม่รับสีหน้าที่เลือก",Toast.LENGTH_SHORT).show();
+            });
+        }catch(Exception e){Toast.makeText(this,"ส่งสีหน้าไม่สำเร็จ",Toast.LENGTH_SHORT).show();}
+    }
     private void rendererReady(){
-        if(dead||!running||ready)return;ready=true;diagSessionStart=SystemClock.uptimeMillis();diagSample=0;diagTicket=-1;diagPeakPss=0;diagPeakThermal=0;lastPssSample=0;if(streamMode){if(stream!=null)stream.enable();streamStatus=stream==null?"กำลังบันทึก":stream.description();}else refreshBounds(true);lastRenderCount=-1;lastRenderSample=0;lastRenderCap=-1;
+        if(dead||!running||ready)return;ready=true;diagSessionStart=SystemClock.uptimeMillis();diagSample=0;diagTicket=-1;diagPeakPss=0;diagPeakThermal=0;lastPssSample=0;if(streamMode){if(stream!=null)stream.enable();streamStatus=stream==null?"กำลังบันทึก":stream.description();}else refreshBounds(true);lastRenderCount=-1;lastRenderSample=0;lastRenderCap=-1;loadLiveExpressions();
         if(demoMode){status="โหมดจำลอง";main.removeCallbacks(demoLoop);main.post(demoLoop);}
         else{status="กำลังเปิดกล้อง";lastFrame=SystemClock.uptimeMillis();main.removeCallbacks(watchdog);main.postDelayed(watchdog,2000);startCamera();}
     }
@@ -146,6 +183,7 @@ public class AvatarService extends LifecycleService {
     private final Runnable demoLoop=new Runnable(){public void run(){if(dead)return;if(hidden){main.postDelayed(this,250);return;}double t=SystemClock.uptimeMillis()/1000.0,b=t%4<.15?1:0;pose(new float[]{(float)Math.sin(t)*18,0,(float)Math.sin(t*.7)*5,(float)b,(float)b,(float)((Math.sin(t*8)+1)*.3),.35f,(float)Math.sin(t*.8)*.6f,(float)Math.sin(t*.4)*.35f,.2f,.2f,(float)((Math.sin(t*3)+1)*.2),.1f,0,(float)Math.sin(t)*35,45,-(float)Math.sin(t)*35,-45,.3f,.3f});main.postDelayed(this,50);}};
     @Override public int onStartCommand(Intent intent,int flags,int id){super.onStartCommand(intent,flags,id);if(intent==null||"STOP".equals(intent.getAction())){if(streamMode&&stream!=null)finishStream();else if(!streamFinalizing){overlayVoiceToken="";stopSelf();}return START_NOT_STICKY;}String action=intent.getAction();
         if("START_STREAM".equals(action)){if(BackgroundVoiceService.busy){streamStatus="หยุดเสียง AI เบื้องหลังก่อนบันทึก";if(!running&&!streamFinalizing)stopSelf();return START_NOT_STICKY;}if(!running&&!streamFinalizing)startStream(intent);return START_NOT_STICKY;}
+        if("SET_EXPRESSION_MIX".equals(action)){if(!running){if(!streamFinalizing)stopSelf();return START_NOT_STICKY;}setLiveExpressionMix(intent);return START_NOT_STICKY;}
         if(streamMode){if("CALIBRATE".equals(action)&&running&&faceSession&&ready){calibrationStatus="มองตรง ปิดปากตามธรรมชาติ และอยู่นิ่งประมาณ 1 วินาที";calibrationRequest=SystemClock.uptimeMillis();}return START_NOT_STICKY;}
         if("TOGGLE_LOCK".equals(action)||"TOGGLE_VISIBILITY".equals(action)||"CALIBRATE".equals(action)||"RESET_CALIBRATION".equals(action)||"UPDATE_VIEW".equals(action)||"DOCK_BOTTOM".equals(action)||"RESET_POSITION".equals(action)||"CENTER_POSITION".equals(action)){
             if(!running||web==null){stopSelf();return START_NOT_STICKY;}
@@ -405,6 +443,6 @@ public class AvatarService extends LifecycleService {
         FaceLandmarker old=tracker;tracker=null;UpperTracking oldUpper=upper;upper=null;
         if(old!=null||oldUpper!=null)executor.execute(()->{try{if(old!=null)old.close();}finally{if(oldUpper!=null)oldUpper.close();}});
     }
-    private void removeOverlay(){geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}RendererHost.release(old);}}
+    private void removeOverlay(){clearLiveExpressions();geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}RendererHost.release(old);}}
     @Override public void onDestroy(){telemetryWeb=null;DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_STOP,DiagnosticLog.Outcome.OK);dead=true;overlayVoiceToken="";running=false;if(streamMode){streamActive=false;if(stream!=null){streamFinalizing=true;stream.close();stream=null;}}faceSession=false;overlayHidden=false;overlayLocked=false;calibrationStatus="";latestPose=null;activeModel="";if(status.startsWith("กำลังจับใบหน้า")||status.equals("กำลังเปิดกล้อง")||status.startsWith("ไม่พบ")||status.equals("โหมดจำลอง"))status="หยุดแล้ว";main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();executor.shutdown();if(power!=null&&thermalListener!=null)try{power.removeThermalStatusListener(thermalListener);}catch(Exception ignored){}actualFps=0;mouthOutput=0;inferenceMs=0;renderFps=-1;renderCap=0;heatLimited=false;removeOverlay();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

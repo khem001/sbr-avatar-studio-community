@@ -192,6 +192,7 @@ public class MainActivity extends Activity {
         if(fixedStudio)sessionBar.addView(start,new LinearLayout.LayoutParams(0,-2,1));else add(sessionBar,start,8);
         lockControl=button("ล็อกตัวละคร",false,()->sendControl("TOGGLE_LOCK"));add(statusCard,lockControl,8);
         hideControl=button("ซ่อนตัวละคร",false,()->sendControl("TOGGLE_VISIBILITY"));add(statusCard,hideControl,8);
+        action(statusCard,"สีหน้าระหว่างใช้งาน",false,this::liveExpressionDialog);
         LinearLayout detail=advanced(statusCard,"ปรับเทียบและจัดตำแหน่ง");
         action(detail,"เริ่มใหม่ / ใช้ค่าล่าสุด",false,()->{if(AvatarService.running&&!AvatarService.streamActive&&!AvatarService.streamFinalizing)startAvatar(false);else toast("เริ่มตัวละครก่อน");});
         calibration=button("ปรับเทียบใบหน้า",false,()->sendControl("CALIBRATE"));add(detail,calibration,8);
@@ -441,6 +442,7 @@ public class MainActivity extends Activity {
         streamToggle=button("เริ่มบันทึก",true,()->{if(AvatarService.streamActive)sendControl("STOP");else requestStream();});add(session,streamToggle,10);
         action(session,"ส่งออก MP4 ล่าสุด",false,this::exportStream);
         LinearLayout sessionMore=advanced(session,"เครื่องมือระหว่างบันทึก");
+        action(sessionMore,"สีหน้าระหว่างบันทึก",false,this::liveExpressionDialog);
         action(sessionMore,"ปรับเทียบใบหน้า",false,()->{if(AvatarService.streamActive&&AvatarService.faceSession)sendControl("CALIBRATE");else toast("เริ่มบันทึกพร้อมกล้องก่อน");});
         LinearLayout scene=card(content);add(scene,text("Game Capture + Avatar",17,INK,true),10);
         add(scene,text("โมเดล: "+ModelLibrary.label(selectedModel()),15,INK,false),8);
@@ -544,6 +546,27 @@ public class MainActivity extends Activity {
         int[] tracking={0,1,3,3,5};String key=ModelDisplay.key(selectedModel(),true);
         prefs.edit().putInt("performanceProfile",mode).putInt("trackingQualityRC9",tracking[mode]).putBoolean("body",false).putBoolean("hands",false).putBoolean("physics",mode>1).putInt(key+"fps",PerformanceBudget.FPS_INDEX[mode]).putInt(key+"dpr",PerformanceBudget.QUALITY_INDEX[mode]).apply();
         showTab(2);toast("ใช้โปรไฟล์แล้ว · เริ่มใหม่ใน Studio");
+    }
+    private void liveExpressionDialog(){
+        if(!AvatarService.running||AvatarService.overlayHidden||AvatarService.streamFinalizing){toast("เริ่มและแสดงตัวละครก่อน");return;}
+        final String[] ids=AvatarService.liveExpressionIds.clone();final String session=AvatarService.liveExpressionSession;
+        if(session.isEmpty()||ids.length==0){toast("โมเดลยังไม่พร้อมหรือไม่มีสีหน้าที่รองรับ");return;}
+        final boolean[] selected=new boolean[ids.length];final java.util.ArrayList<String> chosen=new java.util.ArrayList<>();
+        LinearLayout box=column();box.setPadding(dp(20),dp(8),dp(20),0);
+        TextView strength=text("ความเข้ม 100%",14,INK,true);box.addView(strength);
+        SeekBar slider=new SeekBar(this);slider.setMax(100);slider.setProgress(100);box.addView(slider);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int value,boolean user){strength.setText("ความเข้ม "+value+"%");}});
+        new AlertDialog.Builder(this).setTitle("ผสมสีหน้า · สูงสุด 4 แบบ")
+          .setMultiChoiceItems(ids,selected,(d,index,checked)->{
+            if(checked&&chosen.size()>=4){((AlertDialog)d).getListView().setItemChecked(index,false);selected[index]=false;toast("เลือกได้สูงสุด 4 แบบ");return;}
+            selected[index]=checked;if(checked)chosen.add(ids[index]);else chosen.remove(ids[index]);
+          }).setView(box).setNegativeButton("ยกเลิก",null)
+          .setNeutralButton("คืนสีหน้าปกติ",(d,w)->sendLiveExpressions(session,new String[0],0))
+          .setPositiveButton("ใช้สีหน้า",(d,w)->sendLiveExpressions(session,chosen.toArray(new String[0]),slider.getProgress())).show();
+    }
+    private void sendLiveExpressions(String session,String[] ids,int strength){
+        if(!AvatarService.running||!session.equals(AvatarService.liveExpressionSession)){toast("เซสชันเปลี่ยนแล้ว · เปิดตัวเลือกใหม่");return;}
+        try{startService(new Intent(this,AvatarService.class).setAction("SET_EXPRESSION_MIX").putExtra("expression_session",session).putExtra("expression_ids",ids).putExtra("expression_strength",strength));}catch(Exception e){toast("ส่งคำสั่งไม่สำเร็จ");}
     }
     private void sendControl(String action){
         if(!AvatarService.running){toast("เริ่มตัวละครก่อน");return;}
