@@ -712,3 +712,61 @@ export function sourceAlphaOverlap(part,mask){
  for(let i=0;i<part.bits.length;i++){let v=part.bits[i]&mask.bits[i];v=v-((v>>>1)&0x55);v=(v&0x33)+((v>>>2)&0x33);pixels+=(v+(v>>>4))&0x0f;}
  return {pixels,coverage:part.count?pixels/part.count:0};
 }
+
+
+// Bounded one-channel motion transfer. No inferred semantic correspondence,
+// hidden pixels, live glue constraints or extrapolation outside source triangles.
+export function transferPartMotion(source,target,parameter,neutral,mode,links,strength,replace){
+ const plain=p=>p.mesh&&p.mesh.vertices.length>=6&&p.mesh.vertices.length<=1250&&p.mesh.indices.length<=3456&&p.width>0&&p.height>0&&!p.warp2d&&!p.bindings?.length&&(p.transform.rotation??0)===0&&(p.transform.scaleX??1)===1&&(p.transform.scaleY??1)===1;
+ if(source.id===target.id||!plain(source)||!plain(target)||source.deformer!==target.deformer||!Number.isFinite(neutral)||!Number.isFinite(strength)||strength<=0||strength>1||typeof replace!=="boolean"||!Array.isArray(links)||!["seam","surface"].includes(mode))throw Error("Incompatible motion transfer");
+ const src=source.warps?.filter(w=>w.parameter===parameter)??[],dst=target.warps?.filter(w=>w.parameter===parameter)??[];
+ if(src.length!==1||dst.length>1||dst.length&&!replace)throw Error("Select source channel and explicitly replace existing motion");
+ const a=src[0],b=dst[0],sv=source.mesh.vertices,tv=target.mesh.vertices;
+ function valid(w,n){
+  return w.keyforms.length>=2&&w.keyforms.length<=128&&w.keyforms.every((f,i)=>Number.isFinite(f.value)&&(!i||f.value>w.keyforms[i-1].value)&&f.offsets.length===n&&f.offsets.every(Number.isFinite))&&w.keyforms.some(f=>f.value===neutral&&f.offsets.every(v=>v===0));
+ }
+ if(!valid(a,sv.length)||b&&(!valid(b,tv.length)||b.keyforms.length!==a.keyforms.length||b.keyforms.some((f,i)=>f.value!==a.keyforms[i].value)))throw Error("Transfer requires matching authored stops and zero neutral");
+ if(a.keyforms.length*tv.length>160000)throw Error("Transfer work budget");
+ const mapped=[];
+ if(mode==="seam"){
+  if(!links.length||links.length>64)throw Error("Seam link budget");
+  const seen=new Set();
+  for(const {source:si,target:ti,weight} of links){
+   if(!Number.isSafeInteger(si)||!Number.isSafeInteger(ti)||si<0||ti<0||si*2+1>=sv.length||ti*2+1>=tv.length||seen.has(ti)||!Number.isFinite(weight)||weight<=0||weight>1)throw Error("Invalid or duplicate seam link");
+   seen.add(ti);
+   const dx=source.transform.x+sv[si*2]*source.width-target.transform.x-tv[ti*2]*target.width;
+   const dy=source.transform.y+sv[si*2+1]*source.height-target.transform.y-tv[ti*2+1]*target.height;
+   if(!Number.isFinite(dx)||!Number.isFinite(dy)||Math.hypot(dx,dy)>.05)throw Error("Seam vertices must already meet at rest");
+   mapped.push({ti,ids:[si],weights:[1],weight:weight*strength});
+  }
+ }else{
+  if(links.length)throw Error("Surface mode does not take seam links");
+  for(let ti=0;ti<tv.length/2;ti++){
+   const x=tv[ti*2],y=tv[ti*2+1];let hit;
+   for(let k=0;k<source.mesh.indices.length;k+=3){
+    const ids=source.mesh.indices.slice(k,k+3),[i,j,l]=ids.map(v=>v*2);
+    const bx=sv[j]-sv[i],by=sv[j+1]-sv[i+1],cx=sv[l]-sv[i],cy=sv[l+1]-sv[i+1],det=bx*cy-by*cx;
+    if(!Number.isFinite(det)||det<=1e-10)throw Error("Invalid source triangle");
+    const u=((x-sv[i])*cy-(y-sv[i+1])*cx)/det,v=(bx*(y-sv[i+1])-by*(x-sv[i]))/det;
+    if(u>=-1e-9&&v>=-1e-9&&u+v<=1+1e-9){
+     const weights=[Math.max(0,1-u-v),Math.max(0,u),Math.max(0,v)],sum=weights.reduce((a,b)=>a+b,0);
+     hit={ti,ids,weights:weights.map(w=>w/sum),weight:strength};break;
+    }
+   }
+   if(!hit)throw Error("Target vertex outside source surface");
+   mapped.push(hit);
+  }
+ }
+ const keyforms=a.keyforms.map((f,k)=>{
+  const offsets=b?b.keyforms[k].offsets.slice():tv.map(()=>0);
+  for(const {ti,ids,weights,weight} of mapped)for(let axis=0;axis<2;axis++){
+   let v=ids.reduce((sum,si,i)=>sum+f.offsets[si*2+axis]*weights[i],0);
+   if(mode==="seam")v*=axis?source.height/target.height:source.width/target.width;
+   const j=ti*2+axis;offsets[j]=weight===1?v:offsets[j]+weight*(v-offsets[j]);
+  }
+  return {value:f.value,offsets};
+ });
+ const next={parameter,keyforms},warps=b?(target.warps??[]).map(w=>w===b?next:w):[...(target.warps??[]),next];
+ if(!attachmentGradientSafe(target.mesh,warps))throw Error("Transfer exceeds combined deformation budget");
+ return warps;
+}

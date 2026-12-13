@@ -60,3 +60,10 @@ test("advanced agent edits require the explicit native rig capability and existi
   assert.throws(()=>decideAgentReview(review("passed",noGrant),{accept:false,edits:[edit]}));
  }
 });
+
+test("transfer requires all three native rig capability levels",()=>{
+ const edit={type:"keyform.transfer",source:"face",target:"hair",parameter:"p",mode:"surface",links:[],strength:1,replace:false};
+ const nativePlan=(a,d,t)=>({...plan,native_registry:{...plan.native_registry,advanced_rig_negotiated:a,detailed_rig_negotiated:d,transfer_rig_negotiated:t,edit_operations:["keyform.transfer"]}});
+ for(const [a,d,t] of [[true,true,false],[true,false,true],[false,true,true]])assert.throws(()=>decideAgentReview(review("passed",nativePlan(a,d,t)),{accept:false,edits:[edit]}));
+ assert.deepEqual(decideAgentReview(review("passed",nativePlan(true,true,true)),{accept:false,edits:[edit]}).request.args.edits,[edit]);
+});

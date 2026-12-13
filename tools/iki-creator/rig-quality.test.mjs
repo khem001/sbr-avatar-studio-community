@@ -375,3 +375,20 @@ test("motion weight brush keeps neutral and locked roots; mirrored point must be
  assert.throws(()=>motionBrushWeights(points,2,.001));
  assert.throws(()=>partialKeyforms(warp,{k:0},"strength",.5,[1]));
 });
+
+test("bounded surface transfer interpolates authored motion and seam weights preserve unselected points",async()=>{
+ const {transferPartMotion}=await import("./rig-quality.mjs");
+ const mesh={vertices:[-.5,-.5,.5,-.5,0,.5],indices:[0,1,2]};
+ const source={id:"source",width:20,height:20,transform:{x:0,y:0},mesh,warps:[{parameter:"p",keyforms:[{value:-1,offsets:[-.01,0,-.02,0,-.03,0]},{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[.01,0,.02,0,.03,0]}]}]};
+ const target={id:"target",width:20,height:20,transform:{x:0,y:0},mesh:{vertices:[...mesh.vertices,0,-.1],indices:[0,1,3,1,2,3,2,0,3]}};
+ const before=structuredClone({source,target});
+ const surface=transferPartMotion(source,target,"p",0,"surface",[],1,false);
+ assert.ok(Math.abs(surface[0].keyforms[2].offsets[6]-.021)<1e-12);
+ assert.deepEqual(surface[0].keyforms[1].offsets,new Array(8).fill(0));
+ const seam=transferPartMotion(source,target,"p",0,"seam",[{source:1,target:1,weight:.5}],1,false);
+ assert.deepEqual(seam[0].keyforms[2].offsets,[0,0,.01,0,0,0,0,0]);
+ assert.deepEqual({source,target},before);
+ assert.throws(()=>transferPartMotion(source,{...target,transform:{x:1,y:0}},"p",0,"seam",[{source:1,target:1,weight:1}],1,false));
+ assert.throws(()=>transferPartMotion(source,{...target,warps:seam},"p",0,"surface",[],1,false));
+ assert.throws(()=>transferPartMotion(source,{...target,mesh:{...target.mesh,vertices:[...mesh.vertices,2,2]}},"p",0,"surface",[],1,false));
+});

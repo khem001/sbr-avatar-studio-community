@@ -50,6 +50,14 @@ public class HubLocalCommandsTest {
    check(HubLocalCommands.ikiAdvancedSupported(health,"qa")&&HubLocalCommands.ikiDetailedSupported(health,"qa"));
    check(!HubLocalCommands.ikiDetailedSupported(health,"other"));
    check(HubLocalCommands.ikiEditTypes(true,true).length()==22);
+   check(!HubLocalCommands.ikiTransferSupported(health,"qa"));
+   health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_TRANSFER_PROTOCOL);
+   check(HubLocalCommands.ikiAdvancedSupported(health,"qa")&&HubLocalCommands.ikiDetailedSupported(health,"qa")&&HubLocalCommands.ikiTransferSupported(health,"qa"));
+   check(!HubLocalCommands.ikiTransferSupported(health,"other"));check(HubLocalCommands.ikiEditTypes(true,true,true).length()==23);
+   JSONArray transferEdits=new JSONArray().put(new JSONObject().put("type","keyform.transfer"));
+   boolean noTransfer=false;try{HubLocalCommands.requireAdvancedCapability(transferEdits,true,true,false);}catch(IOException e){noTransfer=true;}check(noTransfer);
+   HubLocalCommands.requireAdvancedCapability(transferEdits,true,true,true);
+   health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_DETAILED_PROTOCOL);
    JSONArray detailedEdits=new JSONArray().put(new JSONObject().put("type","mesh.smooth").put("id","face").put("points",new JSONArray().put(4)).put("strength",0.5));
    boolean noDetailed=false;try{HubLocalCommands.requireAdvancedCapability(detailedEdits,true,false);}catch(IOException e){noDetailed=true;}check(noDetailed);
    HubLocalCommands.requireAdvancedCapability(detailedEdits,true,true);

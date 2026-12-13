@@ -254,6 +254,7 @@ public final class HubQueueService extends ContextWrapper {
       boolean agentWrite=HubLocalCommands.ikiAgentWriteSupported(directHealth,id);
       boolean advanced=HubLocalCommands.ikiAdvancedSupported(directHealth,id);
       boolean detailed=HubLocalCommands.ikiDetailedSupported(directHealth,id);
+      boolean transfer=HubLocalCommands.ikiTransferSupported(directHealth,id);
       boolean checkpoint=HubLocalCommands.ikiAgentCheckpointSupported(directHealth,id);
       if(HubLocalCommands.ikiAgentOperation(op)){
        if(!agent)throw new IOException("Iki agent capability not negotiated");
@@ -281,7 +282,7 @@ public final class HubQueueService extends ContextWrapper {
        JSONObject report=IkiRemoteEditor.agent(HubQueueService.this,file,"iki.agent_review".equals(op),allow);
        if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model changed or permission revoked");
        boolean split=IkiSplitModel.isArchive(file),canEdit=credentials.publishGranted()&&(!split||agentWrite);
-       JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes(advanced,detailed):new JSONArray()).put("detailed_rig_negotiated",detailed&&canEdit).put("advanced_rig_negotiated",advanced&&canEdit).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true).put("checkpoint_negotiated",checkpoint);
+       JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes(advanced,detailed,transfer):new JSONArray()).put("transfer_rig_negotiated",transfer&&canEdit).put("detailed_rig_negotiated",detailed&&canEdit).put("advanced_rig_negotiated",advanced&&canEdit).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true).put("checkpoint_negotiated",checkpoint);
        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
       }
       if("iki.list".equals(op)){
@@ -327,7 +328,7 @@ public final class HubQueueService extends ContextWrapper {
        if(!publish.getAsBoolean())throw new IOException("Publication permission required");
        boolean create="iki.create".equals(op);String parent=create?null:args.getString("model_id"),parentHash=create?null:args.getString("sha256");
        JSONArray edits=create?new JSONArray():args.getJSONArray("edits");
-       HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed);
+       HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer);
        String source=create?args.getString("source_sha256"):ModelLibrary.ikiSourceHash(HubQueueService.this,parent);
        File input=create?IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source):ModelLibrary.ikiFile(HubQueueService.this,parent);
        if(!create&&IkiSplitModel.isArchive(input)&&!agentWrite)throw new IOException("Split model requires negotiated write protocol");
@@ -335,7 +336,7 @@ public final class HubQueueService extends ContextWrapper {
        File dir=new File(getFilesDir(),"models");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Model directory");
        File temp=File.createTempFile("iki-remote-",".tmp",dir);
        try{
-        IkiRemoteEditor.render(HubQueueService.this,input,create,edits,temp,agentWrite,advanced,detailed,publish);
+        IkiRemoteEditor.render(HubQueueService.this,input,create,edits,temp,agentWrite,advanced,detailed,transfer,publish);
         if(IkiSplitModel.isArchive(temp)!=agentWrite||!publish.getAsBoolean())throw new IOException("Unexpected output or publication permission");
         String hash=MeshRevision.hashIkiFile(temp);
         String model=ModelLibrary.storeIki(HubQueueService.this,temp,credentials.publishRights(),parent,parentHash,source,publish);

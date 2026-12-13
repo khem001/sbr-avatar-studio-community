@@ -41,3 +41,5 @@ export function sourceSeamCenter(parent:SourceSeamProfile|undefined,child:Source
 export function limbSeamStops(part:Pick<import("@ikijs/format").IkiPart,"width"|"height"|"transform">,pivot:{x:number;y:number},parameter:Pick<import("@ikijs/format").IkiParameter,"min"|"max"|"default">):number[];
 
 export function bakeAccessoryAttachment(source:import("@ikijs/format").IkiPart,part:import("@ikijs/format").IkiPart,axes:string[],strength:number,multiAnchor:boolean):import("@ikijs/format").IkiWarp[];
+
+export function transferPartMotion(source:import("@ikijs/format").IkiPart,target:import("@ikijs/format").IkiPart,parameter:string,neutral:number,mode:"seam"|"surface",links:{source:number;target:number;weight:number}[],strength:number,replace:boolean):import("@ikijs/format").IkiWarp[];

@@ -8,13 +8,14 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
 const advancedAgentOps=["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"] as const;
 const detailedAgentOps=["mesh.points","mesh.smooth","keyform.points"] as const;
-const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps] as const;
+const transferAgentOps=["keyform.transfer"] as const;
+const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps,...transferAgentOps] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -343,6 +344,43 @@ export class BakeAccessoryAttachment implements EditCommand{
   if(this.before.warps===undefined)delete p.warps;else p.warps=structuredClone(this.before.warps);
  }
 }
+export class TransferPartMotion implements EditCommand{
+ readonly label="Transfer part motion";
+ private before?:{warps:IkiPart["warps"]};
+ constructor(private source:string,private target:string,private parameter:string,private mode:"seam"|"surface",private links:{source:number;target:number;weight:number}[],private strength:number,private replace:boolean){this.links=links.map(v=>({...v}));}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),p=doc.findPart(this.target),source=doc.findPart(this.source),driver=m.parameters.find(v=>v.id===this.parameter);
+  const protectedPart=(q:IkiPart)=>!!q.clip||!!q.occlusion||m.parts.some(v=>v.clip?.masks.includes(q.id)||v.occlusion?.by.includes(q.id));
+  // First increment: independent non-mask siblings; no new parameter or
+  // physics output manipulation. Source and target are never reparented.
+  if(!driver||protectedPart(p)||protectedPart(source)||m.physicsChains?.some(c=>c.segments.some(s=>s.output.parameter===driver.id)))throw Error("Unsupported transfer driver or mask dependency");
+  const next=transferPartMotion(source,p,driver.id,driver.default,this.mode,this.links,this.strength,this.replace);
+  if(JSON.stringify(next)===JSON.stringify(p.warps))throw Error("Motion is unchanged");
+  const candidate={...m,parts:m.parts.map(q=>q===p?{...p,warps:next}:q)};
+  const ids=[p.id,source.id],a=landParts(m,{},ids),b=landParts(candidate,{},ids);
+  for(const id of ids){const old=a.get(id),now=b.get(id);if(!old||!now||old.length!==now.length||old.some((v,i)=>!Number.isFinite(now[i])||Math.abs(v-now[i])>.002))throw Error("Transfer changes neutral landing");}
+  const poses=new Map<string,Record<string,number>>();
+  const add=(values:Record<string,number>)=>{const key=JSON.stringify(Object.entries(values).sort());if(!poses.has(key)){if(poses.size>=512)throw Error("Transfer pose budget");poses.set(key,values);}};
+  add({});for(const part of [p,source])for(const values of meshPointPoses(m,part.id))add(values);
+  const frames=next.find(w=>w.parameter===driver.id)!.keyforms;
+  const values=frames.flatMap((f,i)=>i?[(frames[i-1].value+f.value)/2,f.value]:[f.value]);
+  for(const v of values){
+   const pose={[driver.id]:v};add(pose);
+   if(this.mode==="seam"&&this.strength===1&&this.links.some(l=>l.weight===1)){
+    const landed=landParts(candidate,pose,ids),sv=landed.get(source.id),tv=landed.get(p.id);
+    if(!sv||!tv)throw Error("Seam landing unavailable");
+    for(const l of this.links)if(l.weight===1&&Math.hypot(sv[l.source*2]-tv[l.target*2],sv[l.source*2+1]-tv[l.target*2+1])>.06)throw Error("Seam landing differs");
+   }
+  }
+  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  if(report.offenders.length)throw Error("Transfer fold gate");
+  this.before??={warps:structuredClone(p.warps)};p.warps=next;
+ }
+ invert(doc:EditorDocument){
+  if(!this.before)throw Error("Transfer history missing");
+  const p=doc.findPart(this.target);if(this.before.warps===undefined)delete p.warps;else p.warps=structuredClone(this.before.warps);
+ }
+}
 function bool(v:unknown){if(typeof v!=="boolean")throw Error("Expected boolean");return v;}
 function partTarget(v:unknown):KeyTarget{
  const t=obj(v);exact(t,["kind","id","axis"]);
@@ -350,7 +388,13 @@ function partTarget(v:unknown):KeyTarget{
 }
 // Reuse the reviewed manual commands; no new rig engine, network or grants.
 function buildAdvancedAgent(a:Record<string,unknown>):EditCommand{
- switch(one(a.type,[...advancedAgentOps,...detailedAgentOps] as const)){
+ switch(one(a.type,[...advancedAgentOps,...detailedAgentOps,...transferAgentOps] as const)){
+ case "keyform.transfer":{
+  exact(a,["type","source","target","parameter","mode","links","strength","replace"]);
+  if(!Array.isArray(a.links)||a.links.length>64)throw Error("Transfer link budget");
+  const links=a.links.map(v=>{const l=obj(v);exact(l,["source","target","weight"]);return {source:int(l.source,0,624),target:int(l.target,0,624),weight:num(l.weight,0,1)};});
+  return new TransferPartMotion(id(a.source),id(a.target),id(a.parameter),one(a.mode,["seam","surface"]),links,num(a.strength,0,1),bool(a.replace));
+ }
  case "mesh.points":{
   exact(a,["type","id","moves"]);if(!Array.isArray(a.moves)||!a.moves.length||a.moves.length>64)throw Error("Mesh move budget");
   return new MoveMeshPoints(id(a.id),a.moves.map(v=>{const m=obj(v);exact(m,["point","dx","dy"]);return {point:int(m.point,0,4095),dx:num(m.dx,-.025,.025),dy:num(m.dy,-.025,.025)};}));
@@ -983,7 +1027,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
    }catch(e){return failure(e);}
   },
   sbrIkiAgentApply:(input:unknown)=>{
@@ -993,7 +1037,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     if(new TextEncoder().encode(JSON.stringify(q)).length>8192)throw Error("Request exceeds budget");
     const s=identity(q),m=s.doc.getModel(),edit=obj(q.edit);
     const type=one(edit.type,agentOps);
-    const advanced=([...advancedAgentOps,...detailedAgentOps] as readonly string[]).includes(type);
+    const advanced=([...advancedAgentOps,...detailedAgentOps,...transferAgentOps] as readonly string[]).includes(type);
     const command=advanced?buildAdvancedAgent(edit):build(edit);
     const extra=["mesh.point","mesh.refine","mesh.coarsen","part.sway","mesh.points","mesh.smooth"].includes(type)?meshPointPoses(m,id(edit.id)):type==="keyform.point"||type==="keyform.points"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
     // Same reviewed transaction and undo history as manual tools.
