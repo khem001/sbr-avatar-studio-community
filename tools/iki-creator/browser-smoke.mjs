@@ -105,6 +105,7 @@ try{
   assert.deepEqual(plan.templateOperations,["keyform.transfer_batch","keyform.create"]);
   assert.deepEqual(plan.poseOperations,["parameter.create","keyform.create2d","keyform.pose_batch"]);
   assert.deepEqual(plan.physicsOperations,["physics.tune_batch"]);
+  assert.deepEqual(plan.motionOperations,["motion.set_clip","motion.delete_clip"]);
   assert.ok(plan.detailedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   assert.ok(plan.advancedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   // An old session, revision, unknown op or extra field must never edit.
@@ -135,6 +136,25 @@ try{
   assert.ok(preview.r.ok,JSON.stringify(preview.r));assert.ok(Buffer.from(preview.chunk,"base64").subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));
   assert.equal((await page.evaluate(q=>window.sbrIkiAgentPreview({...q,case:"missing"}),q)).ok,false);
   assert.deepEqual(decode(await readExport()),model,"Agent review must not mutate the model");
+ }
+ // Authored motion uses the existing format and one reviewed local command.
+ {
+  const p=model.parameters.find(p=>p.id==="ParamAngleX");assert.ok(p);
+  const clip={description:"Timeline QA",duration:1,fadeIn:0,fadeOut:0,curves:[{parameter:p.id,interpolation:"smooth",keys:[[0,p.default],[.5,p.default],[1,p.default]]}]};
+  async function editMotion(edit){await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);const s=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));return page.evaluate(q=>window.sbrIkiAgentApply(q),{session:s.session,revision:s.revision,edit});}
+  assert.equal((await editMotion({type:"motion.set_clip",group:"Nod",clip,replace:true})).ok,false);
+  assert.equal((await editMotion({type:"motion.set_clip",group:"sbr_test",clip:{...clip,curves:[{...clip.curves[0],keys:[[0,p.max+1]]}]},replace:false})).ok,false);
+  const added=await editMotion({type:"motion.set_clip",group:"sbr_test",clip,replace:false});assert.ok(added.ok,JSON.stringify(added));
+  assert.deepEqual(decode(await readExport()).motions.sbr_test,[clip]);
+  assert.equal((await editMotion({type:"motion.set_clip",group:"sbr_test",clip,replace:false})).ok,false);
+  await page.locator("summary").filter({hasText:"Motion timeline"}).click();
+  await page.getByLabel("SBR motion load",{exact:true}).selectOption("sbr_test");
+  await page.getByRole("button",{name:"Preview frame",exact:true}).click();
+  assert.deepEqual(decode(await readExport()).motions.sbr_test,[clip]);
+  await page.getByRole("button",{name:"Stop motion",exact:true}).click();
+  await page.locator("summary").filter({hasText:"Motion timeline"}).click();
+  const deleted=await editMotion({type:"motion.delete_clip",group:"sbr_test"});assert.ok(deleted.ok,JSON.stringify(deleted));
+  assert.deepEqual(decode(await readExport()),model);
  }
  // Existing Creator preview uses weighted expressions without editing the rig.
  await page.locator("summary").filter({hasText:"Expression mix preview"}).click();

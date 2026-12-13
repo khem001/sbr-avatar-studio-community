@@ -1,8 +1,8 @@
 // Local editor proof only. Never advertise as a remotely callable Hub operation.
 import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
-import type {IkiModel,IkiPart,IkiExpression} from "@ikijs/format";
+import type {IkiModel,IkiPart,IkiExpression,IkiMotionClip,IkiMotionCurve} from "@ikijs/format";
 import {pngSize,LIMITS,splitTextureBudget} from "./sbr-limits.mjs";
-import {checkFolds,foldPoses,landParts} from "@ikijs/engine";
+import {checkFolds,foldPoses,landParts,curveSlopes,sampleCurve} from "@ikijs/engine";
 import {useEditorStore} from "./store";
 import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
@@ -18,7 +18,8 @@ const transferAgentOps=["keyform.transfer"] as const;
 const templateAgentOps=["keyform.transfer_batch","keyform.create"] as const;
 const poseAgentOps=["parameter.create","keyform.create2d","keyform.pose_batch"] as const;
 const physicsAgentOps=["physics.tune_batch"] as const;
-const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps,...physicsAgentOps] as const;
+const motionAgentOps=["motion.set_clip","motion.delete_clip"] as const;
+const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps,...physicsAgentOps,...motionAgentOps] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -526,7 +527,9 @@ function transferJob(a:Record<string,unknown>):MotionTransferJob{
  return {source:id(a.source),target:id(a.target),parameter:id(a.parameter),mode:one(a.mode,["seam","surface"]),links,strength:num(a.strength,0,1),replace:bool(a.replace)};
 }
 function buildAdvancedAgent(a:Record<string,unknown>):EditCommand{
- switch(one(a.type,[...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps,...physicsAgentOps] as const)){
+ switch(one(a.type,[...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps,...physicsAgentOps,...motionAgentOps] as const)){
+ case "motion.set_clip":exact(a,["type","group","clip","replace"]);return new SetMotionClip(id(a.group),parseMotionDraft(a.clip),bool(a.replace));
+ case "motion.delete_clip":exact(a,["type","group"]);return new SetMotionClip(id(a.group));
  case "physics.tune_batch":{
   exact(a,["type","jobs"]);if(!Array.isArray(a.jobs)||!a.jobs.length||a.jobs.length>16)throw Error("Physics batch budget");
   return new TunePhysicsBatch(a.jobs.map(v=>{const j=obj(v);exact(j,["kind","id","segment","field","value"]);return {kind:one(j.kind,["spring","chain"]),id:id(j.id),segment:int(j.segment,-1,127),field:one(j.field,["mass","stiffness","damping","scale","restAngle","gravityAngle","gravityStrength","jointLimit"]),value:num(j.value,-360,360)};}));
@@ -663,6 +666,65 @@ export class MoveMaskGroup implements EditCommand{
  }
 }
 // Only user-owned sbr_ presets. No change to imported or built-in entries.
+// Same format and interpolation as the runtime, limited to one-shot authored clips.
+export function parseMotionDraft(value:unknown):IkiMotionClip{
+ const a=obj(value);exact(a,["description","duration","fadeIn","fadeOut","curves"]);
+ const duration=num(a.duration,.1,30);
+ if(typeof a.description!=="string"||!a.description.trim()||a.description.length>200)throw Error("Motion description");
+ if(!Array.isArray(a.curves)||!a.curves.length||a.curves.length>12)throw Error("Motion track budget");
+ let total=0;
+ const curves:IkiMotionCurve[]=a.curves.map(value=>{
+  const t=obj(value);exact(t,["parameter","interpolation","keys"]);
+  if(!Array.isArray(t.keys)||t.keys.length<1||t.keys.length>32||(total+=t.keys.length)>128)throw Error("Motion key budget");
+  let previous=-1;
+  const keys:[number,number][]=t.keys.map(k=>{
+   if(!Array.isArray(k)||k.length!==2)throw Error("Invalid motion key");
+   const time=num(k[0],0,duration);if(time<=previous||previous>=0&&time-previous<.001)throw Error("Keys must be ordered and at least 1 ms apart");previous=time;
+   return [time,num(k[1],-100000,100000)];
+  });
+  return {parameter:id(t.parameter),interpolation:one(t.interpolation,["linear","smooth"]),keys};
+ });
+ if(new Set(curves.map(c=>c.parameter)).size!==curves.length)throw Error("Duplicate motion track");
+ return {description:a.description,duration,fadeIn:num(a.fadeIn,0,duration),fadeOut:num(a.fadeOut,0,duration),curves};
+}
+export function validateMotionDraft(model:IkiModel,clip:IkiMotionClip):IkiMotionClip{
+ const parsed=parseMotionDraft(clip);
+ const physics=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
+ for(const c of parsed.curves){
+  const p=model.parameters.find(p=>p.id===c.parameter);
+  if(!p||physics.has(c.parameter)||c.keys.some(k=>k[1]<p.min||k[1]>p.max))throw Error("Unknown, physics-owned or out-of-range track: "+c.parameter);
+ }
+ return parsed;
+}
+export function sampleMotionPose(clip:IkiMotionClip,time:number):Record<string,number>{
+ const t=Math.max(0,Math.min(clip.duration,time));
+ return Object.fromEntries(clip.curves.map(c=>[c.parameter,sampleCurve(c.keys,t,c.interpolation==="linear"?undefined:curveSlopes(c.keys))]));
+}
+export class SetMotionClip implements EditCommand{
+ readonly label="Custom motion";private before?:IkiModel["motions"];private captured=false;
+ constructor(private group:string,private draft?:IkiMotionClip,private replace=false){this.draft=draft?structuredClone(draft):undefined;}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),motions=m.motions??{},exists=Object.prototype.hasOwnProperty.call(motions,this.group);
+  if(!/^sbr_[a-z0-9][a-z0-9_]{0,39}$/.test(this.group))throw Error("Only custom sbr_ motion groups");
+  if(!this.draft&&!exists)throw Error("Motion not found");
+  if(this.draft&&exists&&(!this.replace||motions[this.group].length!==1))throw Error("Explicit replacement of one custom clip required");
+  if(this.draft&&!exists&&Object.keys(motions).length>=32)throw Error("Motion group budget");
+  const next={...motions};
+  if(this.draft){
+   const clip=validateMotionDraft(m,this.draft);
+   const times=new Set<number>(Array.from({length:33},(_,i)=>i*clip.duration/32));
+   for(const c of clip.curves)for(let i=0;i<c.keys.length;i++){times.add(c.keys[i][0]);if(i>0)times.add((c.keys[i-1][0]+c.keys[i][0])/2);}
+   if(times.size>300)throw Error("Motion review budget");
+   const report=checkFolds(m,{poses:[...times].map((t,i)=>({name:"motion:"+i,values:sampleMotionPose(clip,t)})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+   if(report.offenders.length)throw Error("Motion pose fold gate: "+report.offenders.length);
+   next[this.group]=[clip];
+  }else delete next[this.group];
+  if(!this.captured){this.before=m.motions===undefined?undefined:structuredClone(m.motions);this.captured=true;}
+  m.motions=next;
+  try{doc.toIkiModel();}catch(e){this.invert(doc);throw e;}
+ }
+ invert(doc:EditorDocument){if(!this.captured)throw Error("Motion history missing");if(this.before===undefined)delete doc.getModel().motions;else doc.getModel().motions=structuredClone(this.before);}
+}
 export class SetCustomExpression implements EditCommand{
  readonly label="Custom expression";private previous?:IkiExpression[];private captured=false;
  constructor(private id:string,private draft?:{description:string;fadeIn:number;fadeOut:number;pose:Record<string,number>},private replace=false){this.draft=draft?structuredClone(draft):undefined;}
@@ -1181,7 +1243,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,motionOperations:motionAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
    }catch(e){return failure(e);}
   },
   sbrIkiAgentApply:(input:unknown)=>{
@@ -1191,7 +1253,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     if(new TextEncoder().encode(JSON.stringify(q)).length>8192)throw Error("Request exceeds budget");
     const s=identity(q),m=s.doc.getModel(),edit=obj(q.edit);
     const type=one(edit.type,agentOps);
-    const advanced=([...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps,...physicsAgentOps] as readonly string[]).includes(type);
+    const advanced=([...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps,...physicsAgentOps,...motionAgentOps] as readonly string[]).includes(type);
     const command=advanced?buildAdvancedAgent(edit):build(edit);
     const extra=["mesh.point","mesh.refine","mesh.coarsen","part.sway","mesh.points","mesh.smooth"].includes(type)?meshPointPoses(m,id(edit.id)):type==="keyform.point"||type==="keyform.points"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
     // Same reviewed transaction and undo history as manual tools.
