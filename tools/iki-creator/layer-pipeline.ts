@@ -27,7 +27,7 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
    if(needed.has(role))alpha.set(role,sourceAlphaFootprint(rgba,w,h));
    if(role.startsWith("extra_")){
     const bbox=detectAlphaBbox(rgba,w,h);if(!bbox)throw Error("Empty layer: "+file.name);
-    extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h,...((isFlexibleAccessory(role)||namedChainRole(role)||articulatedLimbRole(role))?{mesh:accessoryMesh(rgba,w,h,bbox)}:{})});
+    extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h,...((isFlexibleAccessory(role)||namedChainRole(role)||articulatedLimbRole(role))?{mesh:accessoryMesh(rgba,w,h,bbox,isFlexibleAccessory(role)&&!namedChainRole(role)&&!articulatedLimbRole(role))}:{})});
    }else if(!measurer.add({fileName:file.name,role,rgba}))throw Error("Empty layer: "+file.name);
   }finally{bitmap.close();}
  }

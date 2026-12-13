@@ -254,3 +254,25 @@ test("source alpha evidence distinguishes overlapping bounds from shared pixels"
  assert.throws(()=>sourceAlphaFootprint(a,4,3));
  assert.throws(()=>sourceAlphaOverlap(mask,sourceAlphaFootprint(new Uint8Array(4*3*4),4,3)));
 });
+
+test("adaptive accessory mesh selects boundary density only when coverage improves",()=>{
+ const w=96,h=96,box={x:0,y:0,w,h},rgba=image(w,h,(x,y)=>Math.abs(x-y)<=1?255:0);
+ const base=accessoryMesh(rgba,w,h,box),next=accessoryMesh(rgba,w,h,box,true);
+ const area=m=>{let total=0;for(let i=0;i<m.indices.length;i+=3){
+  const [a,b,c]=m.indices.slice(i,i+3).map(k=>m.vertices.slice(k*2,k*2+2));
+  const v=((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))/2;
+  assert.ok(v>0);total+=v;
+ }return total;};
+ assert.ok(area(next)<=area(base)*.95);
+ assert.ok(next.indices.length<=base.indices.length*2&&next.vertices.length/2<=625);
+ assert.deepEqual(next,accessoryMesh(rgba,w,h,box,true));
+ assert.ok(next.vertices.some((v,i)=>i%2===1&&v===.5)&&next.vertices.some((v,i)=>i%2===1&&v===-.5));
+ // Test all corners of every painted pixel (not just its centre).
+ const tris=Array.from({length:next.indices.length/3},(_,i)=>next.indices.slice(i*3,i*3+3).map(k=>next.uvs.slice(k*2,k*2+2)));
+ const covered=(u,v)=>tris.some(q=>{const signs=q.map((p,j)=>(q[(j+1)%3][0]-p[0])*(v-p[1])-(q[(j+1)%3][1]-p[1])*(u-p[0]));return signs.every(n=>n<=1e-9)||signs.every(n=>n>=-1e-9);});
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(rgba[(y*w+x)*4+3])for(const dx of [0,1])for(const dy of [0,1])assert.ok(covered((x+dx)/w,(y+dy)/h));
+ const solid=image(w,h,()=>255);
+ assert.deepEqual(accessoryMesh(solid,w,h,box,true),accessoryMesh(solid,w,h,box));
+ const tiny=image(8,16,()=>255),small={x:0,y:0,w:8,h:16};
+ assert.deepEqual(accessoryMesh(tiny,8,16,small,true),accessoryMesh(tiny,8,16,small));
+});

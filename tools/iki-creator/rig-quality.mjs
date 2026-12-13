@@ -15,37 +15,82 @@ export function isFlexibleAccessory(role) {
   return animalSwayKind(role)!==null || /^extra_(head|ear|body)_(earring|earrings|earwear|ribbon|hair_ribbon|hair_tassel|tassel|scarf|necktie|tie)(?:_[LR])?$/.test(role);
 }
 
-export function accessoryMesh(rgba,width,height,bbox) {
+export function accessoryMesh(rgba,width,height,bbox,adaptive=false) {
   const {x,y,w,h}=bbox;
   if(![width,height,x,y,w,h].every(Number.isSafeInteger)||width<1||height<1||width>4096||height>4096||x<0||y<0||w<1||h<1||x+w>width||y+h>height||rgba.length!==width*height*4)throw Error("Invalid accessory mesh source");
-  // Give the quadratic sway field enough vertical samples even for a narrow ribbon.
   const cols=Math.max(1,Math.min(24,Math.ceil(w/24)));
   const rows=Math.max(4,Math.min(24,Math.ceil(h/16)));
-  const active=new Uint8Array(cols*rows);
-  // A pixel has area, not just a centre. Include its full footprint and a
-  // one-pixel guard for interpolation / antialiasing. Keep faint alpha too.
-  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
-    if(rgba[((y+j)*width+x+i)*4+3]===0)continue;
-    const c0=Math.max(0,Math.floor((i-1)*cols/w)),c1=Math.min(cols-1,Math.floor((i+2)*cols/w));
-    const r0=Math.max(0,Math.floor((j-1)*rows/h)),r1=Math.min(rows-1,Math.floor((j+2)*rows/h));
-    for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++)active[r*cols+c]=1;
-  }
-  const vertices=[],uvs=[],indices=[],used=new Map();
-  function at(r,c){
-    const key=r*(cols+1)+c;
-    if(!used.has(key)){
-      used.set(key,vertices.length/2);
-      const u=c/cols,v=r/rows;
-      vertices.push(u-.5,.5-v);uvs.push(u,v);
+  const uniform=n=>Array.from({length:n+1},(_,i)=>i/n);
+  const alpha=(i,j)=>rgba[((y+j)*width+x+i)*4+3]!==0;
+  const useAdaptive=adaptive&&Math.max(w,h)>=64;
+  const sx=new Uint32Array(cols),sy=new Uint32Array(rows);
+  // Rank intervals by actual internal alpha transitions, not crop size alone.
+  // A transition on an existing grid line needs no additional split there.
+  function collectTransitions(i,j,visible){
+    if(i>0&&visible!==alpha(i-1,j)){
+      const t=i*cols/w,k=Math.floor(t);
+      if(k<cols&&t-k>1e-8)sx[k]++;
     }
-    return used.get(key);
+    if(j>0&&visible!==alpha(i,j-1)){
+      const t=j*rows/h,k=Math.floor(t);
+      if(k<rows&&t-k>1e-8)sy[k]++;
+    }
   }
-  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)if(active[r*cols+c]){
-    const tl=at(r,c),tr=at(r,c+1),bl=at(r+1,c),br=at(r+1,c+1);
-    indices.push(bl,br,tl,tl,br,tr);
+  function build(xs,ys,baseline){
+    const nc=xs.length-1,nr=ys.length-1,active=new Uint8Array(nc*nr);
+    function guard(stops,size,uniformAxis){
+      const n=stops.length-1,result=[];
+      const cell=p=>{
+        if(uniformAxis)return Math.max(0,Math.min(n-1,Math.floor(p*n/size)));
+        const u=p/size;let lo=0,hi=n;
+        while(lo+1<hi){const m=(lo+hi)>>1;if(stops[m]<=u)lo=m;else hi=m;}
+        return lo;
+      };
+      for(let i=0;i<size;i++)result.push([cell(i-1),cell(i+2)]);
+      return result;
+    }
+    const gx=guard(xs,w,baseline),gy=guard(ys,h,baseline);
+    for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+      const visible=alpha(i,j);
+      if(baseline&&useAdaptive)collectTransitions(i,j,visible);
+      if(!visible)continue;
+      // Preserve every nonzero-alpha pixel's complete footprint and a guard.
+      for(let r=gy[j][0];r<=gy[j][1];r++)for(let c=gx[i][0];c<=gx[i][1];c++)active[r*nc+c]=1;
+    }
+    const vertices=[],uvs=[],indices=[],used=new Map();let area=0;
+    function at(r,c){
+      const key=r*(nc+1)+c;
+      if(!used.has(key)){
+        used.set(key,vertices.length/2);
+        const u=xs[c],v=ys[r];
+        vertices.push(u-.5,.5-v);uvs.push(u,v);
+      }
+      return used.get(key);
+    }
+    for(let r=0;r<nr;r++)for(let c=0;c<nc;c++)if(active[r*nc+c]){
+      const tl=at(r,c),tr=at(r,c+1),bl=at(r+1,c),br=at(r+1,c+1);
+      indices.push(bl,br,tl,tl,br,tr);
+      area+=(xs[c+1]-xs[c])*(ys[r+1]-ys[r]);
+    }
+    if(!indices.length)throw Error("Empty accessory mesh");
+    return {mesh:{vertices,uvs,indices},area};
   }
-  if(!indices.length)throw Error("Empty accessory mesh");
-  return {vertices,uvs,indices};
+  const xs=uniform(cols),ys=uniform(rows),base=build(xs,ys,true);
+  if(!useAdaptive)return base.mesh;
+  function refine(stops,scores,size){
+    const n=stops.length-1;
+    if(size/n<8||n>=24)return stops;
+    const selected=Array.from(scores,(score,i)=>({score,i})).filter(v=>v.score>0)
+      .sort((a,b)=>b.score-a.score||a.i-b.i).slice(0,Math.min(4,24-n));
+    return [...stops,...selected.map(({i})=>(stops[i]+stops[i+1])/2)].sort((a,b)=>a-b);
+  }
+  const rx=refine(xs,sx,w),ry=refine(ys,sy,h);
+  if(rx.length===xs.length&&ry.length===ys.length)return base.mesh;
+  // Global conforming axes avoid T-junctions. The original stops remain,
+  // including the end rows used by sway roots. Bound refinement cost and
+  // require a measurable reduction in covered (mostly transparent) area.
+  const candidate=build(rx,ry,false);
+  return candidate.area<=base.area*.95&&candidate.mesh.indices.length<=base.mesh.indices.length*2?candidate.mesh:base.mesh;
 }
 
 export function headIntermediatePoses(model,axes) {
