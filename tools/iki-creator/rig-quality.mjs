@@ -258,6 +258,45 @@ export function limbJointPivots(boxes){
  return pivots;
 }
 
+// Source alpha bands are compact evidence for explicitly named joints.
+export function sourceSeamProfile(rgba,width,height,bbox){
+ const {x,y,w,h}=bbox;
+ if(![width,height,x,y,w,h].every(Number.isSafeInteger)||width<1||height<1||width>4096||height>4096||x<0||y<0||w<1||h<1||x+w>width||y+h>height||rgba.length!==width*height*4)throw Error("Invalid seam source");
+ const band=Math.max(1,Math.min(32,Math.ceil(h*.25)));
+ const top=new Uint8Array(w),bottom=new Uint8Array(w);
+ for(let j=0;j<band;j++)for(let i=0;i<w;i++){
+  if(rgba[((y+j)*width+x+i)*4+3]>=128)top[i]++;
+  if(rgba[((y+h-1-j)*width+x+i)*4+3]>=128)bottom[i]++;
+ }
+ return {x,w,band,top,bottom};
+}
+export function sourceSeamCenter(parent,child){
+ if(!parent||!child)return null;
+ const valid=p=>Number.isSafeInteger(p.x)&&p.x>=0&&Number.isSafeInteger(p.w)&&p.w>0&&p.x+p.w<=4096&&Number.isSafeInteger(p.band)&&p.band>=1&&p.band<=32&&p.top.length===p.w&&p.bottom.length===p.w;
+ if(!valid(parent)||!valid(child))throw Error("Invalid seam profile");
+ const left=Math.max(parent.x,child.x),right=Math.min(parent.x+parent.w,child.x+child.w),width=right-left;
+ if(width<4)return null;
+ // Compare real solid-alpha support in the two seam bands. Ignore isolated
+ // antialias/noise and avoid choosing between two disjoint strong contacts.
+ const runs=[];let run=null;
+ for(let x=left;x<right;x++){
+  const weight=Math.min(parent.bottom[x-parent.x]/parent.band,child.top[x-child.x]/child.band);
+  if(weight>=.25){
+   if(!run)run={start:x,end:x+1,mass:0,moment:0};
+   run.end=x+1;run.mass+=weight;run.moment+=(x+.5)*weight;
+  }else if(run){runs.push(run);run=null;}
+ }
+ if(run)runs.push(run);
+ runs.sort((a,b)=>b.mass-a.mass||a.start-b.start);
+ const best=runs[0];
+ if(!best||best.end-best.start<Math.max(2,Math.ceil(width*.2))||best.mass<width*.1||(runs[1]&&runs[1].mass>=best.mass*.5))return null;
+ const center=(left+right)/2,proposal=best.moment/best.mass;
+ // A modest horizontal correction; do not guess anatomical depth, vertical
+ // joint height, or topology. The existing pose/fold proof still decides.
+ const limit=width*.25;
+ return Math.max(center-limit,Math.min(center+limit,proposal));
+}
+
 // The actual landing path reads only the part and its ancestor chain.
 export function landingParameterIds(model,part){
  const ids=new Set();

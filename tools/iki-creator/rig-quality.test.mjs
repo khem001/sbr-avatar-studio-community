@@ -276,3 +276,20 @@ test("adaptive accessory mesh selects boundary density only when coverage improv
  const tiny=image(8,16,()=>255),small={x:0,y:0,w:8,h:16};
  assert.deepEqual(accessoryMesh(tiny,8,16,small,true),accessoryMesh(tiny,8,16,small));
 });
+
+test("explicit limb seam uses painted support, bounds shift and falls back for ambiguity",async()=>{
+ const {sourceSeamProfile,sourceSeamCenter}=await import("./rig-quality.mjs");
+ const w=24,h=32,box={x:0,y:0,w,h};
+ const profile=fn=>sourceSeamProfile(image(w,h,fn),w,h,box);
+ const parent=profile((x,y)=>y<24||x>=14?255:0),child=profile((x,y)=>y>=8||x>=14?255:0);
+ assert.equal(parent.band,8);assert.equal(sourceSeamCenter(parent,child),18);
+ assert.equal(sourceSeamCenter(profile(()=>255),profile(()=>255)),12);
+ assert.equal(sourceSeamCenter(parent,profile(x=>x<6?255:0)),null);
+ const two=profile(x=>x<6||x>=18?255:0);
+ assert.equal(sourceSeamCenter(two,two),null);
+ assert.equal(sourceSeamCenter(parent,profile(()=>1)),null);
+ assert.equal(sourceSeamCenter(undefined,child),null);
+ const offset=sourceSeamProfile(image(32,32,()=>255),32,32,{x:8,y:0,w:24,h:32});
+ assert.equal(sourceSeamCenter(profile(()=>255),offset),16);
+ assert.throws(()=>sourceSeamProfile(new Uint8Array(4),w,h,box));
+});

@@ -4,7 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 
@@ -193,6 +193,16 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   const limbNodes=new Map<string,{deformer:string;anchor:string;parameter:string}>();
   const extraByRole=new Map(measured.extras.map(l=>[l.role,l.bbox]));
   const box=(b:{x:number;y:number;w:number;h:number})=>({x:b.x+b.w/2-w/2,y:h/2-b.y-b.h/2,width:b.w,height:b.h});
+  const sourcePivots=(roles:string[],boxes:ReturnType<typeof box>[])=>{
+    const pivots=limbJointPivots(boxes);
+    for(let i=1;i<roles.length;i++){
+      const center=sourceSeamCenter(measured.seams.get(roles[i-1]),measured.seams.get(roles[i]));
+      // Ignore subpixel jitter in otherwise symmetric art. Preserve original
+      // vertical seam, parent chain and full existing landing/fold checks.
+      if(center!==null&&Math.abs(center-w/2-pivots[i].x)>=.5)pivots[i].x=center-w/2;
+    }
+    return pivots;
+  };
   function joint(role:string,parent:string,pivot:{x:number;y:number},parameter:string,name:string,range:[number,number],anchor:string,sign=1){
     if(model.parameters.length>=LIMITS.parameters||(model.deformers?.length??0)>=128)throw Error("Limb rig budget");
     const deformer="sbrLimb_"+role;
@@ -207,7 +217,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       if(!extraByRole.has(roles[0])||!extraByRole.has(roles[1])||present.length<2)throw Error("Leg needs thigh and shin: "+side);
       const body=model.deformers?.find(d=>d.id==="bodyWarp"&&d.kind==="warp");
       if(!body||body.kind!=="warp")throw Error("Leg needs body anchor");
-      const pivots=limbJointPivots(present.map(r=>box(extraByRole.get(r)!)));
+      const pivots=sourcePivots(present,present.map(r=>box(extraByRole.get(r)!)));
       const {points,cols,rows}=body.grid,root=pivots[0];
       if(root.x<points[0]||root.x>points[cols*2]||root.y>points[1]||root.y<points[rows*(cols+1)*2+1])throw Error("Hip pivot outside body grid: "+side);
       let parent=body.id;
@@ -222,7 +232,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       const arm=byRole.get("arm_"+side);
       if(!arm||!model.deformers?.some(d=>d.id==="forearmDeformer_"+side))throw Error("Hand needs existing arm: "+side);
       if(byRole.has("forearm_pose_"+side))throw Error("Separate hand cannot use a swapped forearm pose: "+side);
-      const pivot=limbJointPivots([box(arm),box(handBox)])[1];
+      const pivot=sourcePivots(["arm_"+side,hand],[box(arm),box(handBox)])[1];
       joint(hand,"forearmDeformer_"+side,pivot,"SbrWrist_"+side,"Wrist "+side,[-25,25],"before:forearm_"+side);
     }
   }
