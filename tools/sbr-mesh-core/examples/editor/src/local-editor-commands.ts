@@ -15,7 +15,8 @@ const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.widt
 const advancedAgentOps=["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"] as const;
 const detailedAgentOps=["mesh.points","mesh.smooth","keyform.points"] as const;
 const transferAgentOps=["keyform.transfer"] as const;
-const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps,...transferAgentOps] as const;
+const templateAgentOps=["keyform.transfer_batch","keyform.create"] as const;
+const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -344,17 +345,17 @@ export class BakeAccessoryAttachment implements EditCommand{
   if(this.before.warps===undefined)delete p.warps;else p.warps=structuredClone(this.before.warps);
  }
 }
-export class TransferPartMotion implements EditCommand{
- readonly label="Transfer part motion";
- private before?:{warps:IkiPart["warps"]};
- constructor(private source:string,private target:string,private parameter:string,private mode:"seam"|"surface",private links:{source:number;target:number;weight:number}[],private strength:number,private replace:boolean){this.links=links.map(v=>({...v}));}
- apply(doc:EditorDocument){
-  const m=doc.getModel(),p=doc.findPart(this.target),source=doc.findPart(this.source),driver=m.parameters.find(v=>v.id===this.parameter);
+export type MotionTransferJob={source:string;target:string;parameter:string;mode:"seam"|"surface";links:{source:number;target:number;weight:number}[];strength:number;replace:boolean};
+// Plan against a disposable candidate. The document is untouched until every
+// requested transfer, neutral landing and combined sampled fold gate succeeds.
+function planPartMotion(m:IkiModel,job:MotionTransferJob){
+  const p=m.parts.find(v=>v.id===job.target),source=m.parts.find(v=>v.id===job.source),driver=m.parameters.find(v=>v.id===job.parameter);
+  if(!p||!source)throw Error("Transfer part missing");
   const protectedPart=(q:IkiPart)=>!!q.clip||!!q.occlusion||m.parts.some(v=>v.clip?.masks.includes(q.id)||v.occlusion?.by.includes(q.id));
   // First increment: independent non-mask siblings; no new parameter or
   // physics output manipulation. Source and target are never reparented.
   if(!driver||protectedPart(p)||protectedPart(source)||m.physicsChains?.some(c=>c.segments.some(s=>s.output.parameter===driver.id)))throw Error("Unsupported transfer driver or mask dependency");
-  const next=transferPartMotion(source,p,driver.id,driver.default,this.mode,this.links,this.strength,this.replace);
+  const next=transferPartMotion(source,p,driver.id,driver.default,job.mode,job.links,job.strength,job.replace);
   if(JSON.stringify(next)===JSON.stringify(p.warps))throw Error("Motion is unchanged");
   const candidate={...m,parts:m.parts.map(q=>q===p?{...p,warps:next}:q)};
   const ids=[p.id,source.id],a=landParts(m,{},ids),b=landParts(candidate,{},ids);
@@ -366,19 +367,79 @@ export class TransferPartMotion implements EditCommand{
   const values=frames.flatMap((f,i)=>i?[(frames[i-1].value+f.value)/2,f.value]:[f.value]);
   for(const v of values){
    const pose={[driver.id]:v};add(pose);
-   if(this.mode==="seam"&&this.strength===1&&this.links.some(l=>l.weight===1)){
+   if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
     const landed=landParts(candidate,pose,ids),sv=landed.get(source.id),tv=landed.get(p.id);
     if(!sv||!tv)throw Error("Seam landing unavailable");
-    for(const l of this.links)if(l.weight===1&&Math.hypot(sv[l.source*2]-tv[l.target*2],sv[l.source*2+1]-tv[l.target*2+1])>.06)throw Error("Seam landing differs");
+    for(const l of job.links)if(l.weight===1&&Math.hypot(sv[l.source*2]-tv[l.target*2],sv[l.source*2+1]-tv[l.target*2+1])>.06)throw Error("Seam landing differs");
    }
   }
   const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
   if(report.offenders.length)throw Error("Transfer fold gate");
-  this.before??={warps:structuredClone(p.warps)};p.warps=next;
+  return next;
+}
+export class TransferPartMotionBatch implements EditCommand{
+ readonly label:string="Transfer motion channels";
+ private before?:{id:string;warps:IkiPart["warps"]}[];
+ constructor(private jobs:MotionTransferJob[]){this.jobs=structuredClone(jobs);}
+ apply(doc:EditorDocument){
+  const m=doc.getModel();
+  if(!this.jobs.length||this.jobs.length>8)throw Error("Transfer batch budget");
+  const targets=new Set(this.jobs.map(j=>j.target)),keys=new Set<string>(),drivers=new Set<string>();
+  for(const job of this.jobs){
+   const key=JSON.stringify([job.target,job.parameter]);
+   if(targets.has(job.source)||keys.has(key))throw Error("Dependent or duplicate transfer");
+   keys.add(key);drivers.add(job.parameter);
+  }
+  let candidate:IkiModel={...m,parts:m.parts.slice()};
+  for(const job of this.jobs){
+   const next=planPartMotion(candidate,job);
+   candidate={...candidate,parts:candidate.parts.map(p=>p.id===job.target?{...p,warps:next}:p)};
+  }
+  const poses: {name:string;values:Record<string,number>}[]=[{name:"transfer-neutral",values:{}}];
+  const channels=m.parameters.filter(p=>drivers.has(p.id));
+  for(let i=0;i<channels.length;i++)for(let j=i+1;j<channels.length;j++){
+   const a=channels[i],b=channels[j];
+   for(const x of [a.min,a.max])for(const y of [b.min,b.max])poses.push({name:"transfer-pair:"+poses.length,values:{[a.id]:x,[b.id]:y}});
+  }
+  if(poses.length>128)throw Error("Combined transfer pose budget");
+  const report=checkFolds(candidate,{poses,expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  if(report.offenders.length)throw Error("Combined transfer fold gate");
+  // Ensure full-weight seams also hold at sampled combined driver extrema.
+  for(const job of this.jobs)if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
+   for(const {values} of poses){
+    const landed=landParts(candidate,values,[job.source,job.target]),a=landed.get(job.source),b=landed.get(job.target);
+    if(!a||!b||job.links.some(l=>l.weight===1&&Math.hypot(a[l.source*2]-b[l.target*2],a[l.source*2+1]-b[l.target*2+1])>.06))throw Error("Combined seam landing differs");
+   }
+  }
+  this.before??=[...targets].map(id=>({id,warps:structuredClone(doc.findPart(id).warps)}));
+  for(const id of targets)doc.findPart(id).warps=candidate.parts.find(p=>p.id===id)!.warps;
  }
  invert(doc:EditorDocument){
   if(!this.before)throw Error("Transfer history missing");
-  const p=doc.findPart(this.target);if(this.before.warps===undefined)delete p.warps;else p.warps=structuredClone(this.before.warps);
+  for(const row of this.before){const p=doc.findPart(row.id);if(row.warps===undefined)delete p.warps;else p.warps=structuredClone(row.warps);}
+ }
+}
+export class TransferPartMotion extends TransferPartMotionBatch{
+ readonly label="Transfer part motion";
+ constructor(source:string,target:string,parameter:string,mode:"seam"|"surface",links:MotionTransferJob["links"],strength:number,replace:boolean){super([{source,target,parameter,mode,links,strength,replace}]);}
+}
+// Author a new empty 1D channel on an existing driver. Subsequent existing
+// point/bulk-point edits supply actual offsets, never guessed motion.
+export class CreatePartKeyform implements EditCommand{
+ readonly label="Create part keyform channel";
+ private before?:{warps:IkiPart["warps"]};
+ constructor(private partId:string,private parameter:string,private stops:number[]){this.stops=stops.slice();}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),p=doc.findPart(this.partId),d=m.parameters.find(v=>v.id===this.parameter);
+  if(!d||!p.mesh||p.mesh.vertices.length>8192||p.warp2d||p.bindings?.some(b=>b.parameter===this.parameter)||p.warps?.some(w=>w.parameter===this.parameter)||(p.warps?.length??0)>=8)throw Error("Choose an unused compatible part channel");
+  if(m.physicsChains?.some(c=>c.segments.some(s=>s.output.parameter===d.id)))throw Error("Physics output channel unavailable");
+  if(this.stops.length<2||this.stops.length>16||this.stops.length*p.mesh.vertices.length>65536||this.stops.some((v,i)=>!Number.isFinite(v)||v<d.min||v>d.max||i>0&&v<=this.stops[i-1])||!this.stops.includes(d.default))throw Error("Stops must be ordered, in range and include neutral");
+  this.before??={warps:structuredClone(p.warps)};
+  p.warps=[...(p.warps??[]),{parameter:d.id,keyforms:this.stops.map(value=>({value,offsets:p.mesh!.vertices.map(()=>0)}))}];
+ }
+ invert(doc:EditorDocument){
+  if(!this.before)throw Error("Keyform creation history missing");
+  const p=doc.findPart(this.partId);if(this.before.warps===undefined)delete p.warps;else p.warps=structuredClone(this.before.warps);
  }
 }
 function bool(v:unknown){if(typeof v!=="boolean")throw Error("Expected boolean");return v;}
@@ -387,13 +448,19 @@ function partTarget(v:unknown):KeyTarget{
  return {kind:one(t.kind,["part"]),id:id(t.id),axis:int(t.axis,-1,255)};
 }
 // Reuse the reviewed manual commands; no new rig engine, network or grants.
+function transferJob(a:Record<string,unknown>):MotionTransferJob{
+ exact(a,["source","target","parameter","mode","links","strength","replace"]);
+ if(!Array.isArray(a.links)||a.links.length>64)throw Error("Transfer link budget");
+ const links=a.links.map(v=>{const l=obj(v);exact(l,["source","target","weight"]);return {source:int(l.source,0,624),target:int(l.target,0,624),weight:num(l.weight,0,1)};});
+ return {source:id(a.source),target:id(a.target),parameter:id(a.parameter),mode:one(a.mode,["seam","surface"]),links,strength:num(a.strength,0,1),replace:bool(a.replace)};
+}
 function buildAdvancedAgent(a:Record<string,unknown>):EditCommand{
- switch(one(a.type,[...advancedAgentOps,...detailedAgentOps,...transferAgentOps] as const)){
+ switch(one(a.type,[...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps] as const)){
+ case "keyform.transfer_batch":exact(a,["type","jobs"]);if(!Array.isArray(a.jobs)||!a.jobs.length||a.jobs.length>8)throw Error("Transfer batch budget");return new TransferPartMotionBatch(a.jobs.map(v=>transferJob(obj(v))));
+ case "keyform.create":exact(a,["type","id","parameter","stops"]);if(!Array.isArray(a.stops)||a.stops.length<2||a.stops.length>16)throw Error("Keyform stops budget");return new CreatePartKeyform(id(a.id),id(a.parameter),a.stops.map(v=>num(v,-100000,100000)));
  case "keyform.transfer":{
   exact(a,["type","source","target","parameter","mode","links","strength","replace"]);
-  if(!Array.isArray(a.links)||a.links.length>64)throw Error("Transfer link budget");
-  const links=a.links.map(v=>{const l=obj(v);exact(l,["source","target","weight"]);return {source:int(l.source,0,624),target:int(l.target,0,624),weight:num(l.weight,0,1)};});
-  return new TransferPartMotion(id(a.source),id(a.target),id(a.parameter),one(a.mode,["seam","surface"]),links,num(a.strength,0,1),bool(a.replace));
+  const {type:_,...job}=a;return new TransferPartMotionBatch([transferJob(job)]);
  }
  case "mesh.points":{
   exact(a,["type","id","moves"]);if(!Array.isArray(a.moves)||!a.moves.length||a.moves.length>64)throw Error("Mesh move budget");
@@ -1027,7 +1094,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
    }catch(e){return failure(e);}
   },
   sbrIkiAgentApply:(input:unknown)=>{
@@ -1037,7 +1104,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     if(new TextEncoder().encode(JSON.stringify(q)).length>8192)throw Error("Request exceeds budget");
     const s=identity(q),m=s.doc.getModel(),edit=obj(q.edit);
     const type=one(edit.type,agentOps);
-    const advanced=([...advancedAgentOps,...detailedAgentOps,...transferAgentOps] as readonly string[]).includes(type);
+    const advanced=([...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps] as readonly string[]).includes(type);
     const command=advanced?buildAdvancedAgent(edit):build(edit);
     const extra=["mesh.point","mesh.refine","mesh.coarsen","part.sway","mesh.points","mesh.smooth"].includes(type)?meshPointPoses(m,id(edit.id)):type==="keyform.point"||type==="keyform.points"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
     // Same reviewed transaction and undo history as manual tools.

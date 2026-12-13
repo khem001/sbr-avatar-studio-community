@@ -67,3 +67,10 @@ test("transfer requires all three native rig capability levels",()=>{
  for(const [a,d,t] of [[true,true,false],[true,false,true],[false,true,true]])assert.throws(()=>decideAgentReview(review("passed",nativePlan(a,d,t)),{accept:false,edits:[edit]}));
  assert.deepEqual(decideAgentReview(review("passed",nativePlan(true,true,true)),{accept:false,edits:[edit]}).request.args.edits,[edit]);
 });
+
+test("template operations require all prior capability levels and explicit template gate",()=>{
+ const edit={type:"keyform.create",id:"face",parameter:"p",stops:[-1,0,1]};
+ const nativePlan=t=>({...plan,native_registry:{...plan.native_registry,advanced_rig_negotiated:true,detailed_rig_negotiated:true,transfer_rig_negotiated:true,template_rig_negotiated:t,edit_operations:["keyform.create","keyform.transfer_batch"]}});
+ assert.throws(()=>decideAgentReview(review("passed",nativePlan(false)),{accept:false,edits:[edit]}));
+ assert.deepEqual(decideAgentReview(review("passed",nativePlan(true)),{accept:false,edits:[edit]}).request.args.edits,[edit]);
+});

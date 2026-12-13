@@ -62,7 +62,7 @@ export function acceptNativeReceipt(task,receipt){
   bind(b,s.model);requireThat(b.agent_protocol==="sbr-iki-agent/1"&&b.report?.ok===true&&b.report.protocol==="sbr-agent-review/1"&&b.report.visualReview==="required","Invalid plan receipt");
   s.cases=validCases(b.report.cases);
   const r=b.native_registry;
-  s.registry=r?.split_write_negotiated===true&&r.publish_granted===true&&Array.isArray(r.edit_operations)?r.edit_operations.filter(x=>EDITS.has(x)||(r.advanced_rig_negotiated===true&&(ADVANCED_EDITS.has(x)||(r.detailed_rig_negotiated===true&&(DETAILED_EDITS.has(x)||(r.transfer_rig_negotiated===true&&x==="keyform.transfer")))))):[];
+  s.registry=r?.split_write_negotiated===true&&r.publish_granted===true&&Array.isArray(r.edit_operations)?r.edit_operations.filter(x=>EDITS.has(x)||(r.advanced_rig_negotiated===true&&(ADVANCED_EDITS.has(x)||(r.detailed_rig_negotiated===true&&(DETAILED_EDITS.has(x)||(r.transfer_rig_negotiated===true&&(x==="keyform.transfer"||(r.template_rig_negotiated===true&&["keyform.transfer_batch","keyform.create"].includes(x))))))))):[];
   s.phase="review";break;
  }
  case "iki.agent_review":

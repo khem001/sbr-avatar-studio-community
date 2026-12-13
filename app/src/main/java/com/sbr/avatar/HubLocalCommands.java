@@ -40,32 +40,39 @@ final class HubLocalCommands {
  }
  static final String AGENT_PROTOCOL="sbr-iki-agent/1",AGENT_WRITE_PROTOCOL="sbr-iki-agent-write/1",AGENT_CHECKPOINT_PROTOCOL="sbr-iki-agent-checkpoint/1";
  private static final List<String> IKI_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"));
- static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1",AGENT_DETAILED_PROTOCOL="sbr-iki-agent-rig/2",AGENT_TRANSFER_PROTOCOL="sbr-iki-agent-rig/3";
+ static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1",AGENT_DETAILED_PROTOCOL="sbr-iki-agent-rig/2",AGENT_TRANSFER_PROTOCOL="sbr-iki-agent-rig/3",AGENT_TEMPLATE_PROTOCOL="sbr-iki-agent-rig/4";
  private static final List<String> DETAILED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.points","mesh.smooth","keyform.points"));
  private static final List<String> ADVANCED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"));
  static JSONArray ikiEditTypes(){return new JSONArray(IKI_EDIT_TYPES);}
  static JSONArray ikiEditTypes(boolean advanced){JSONArray out=ikiEditTypes();if(advanced)for(String type:ADVANCED_EDIT_TYPES)out.put(type);return out;}
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed){JSONArray out=ikiEditTypes(advanced);if(advanced&&detailed)for(String type:DETAILED_EDIT_TYPES)out.put(type);return out;}
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer){JSONArray out=ikiEditTypes(advanced,detailed);if(advanced&&detailed&&transfer)out.put("keyform.transfer");return out;}
- static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type);}
- static boolean ikiTransferSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&AGENT_TRANSFER_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"));}
+ static boolean templateEdit(String type){return "keyform.transfer_batch".equals(type)||"keyform.create".equals(type);}
+ static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template){JSONArray out=ikiEditTypes(advanced,detailed,transfer);if(advanced&&detailed&&transfer&&template)out.put("keyform.transfer_batch").put("keyform.create");return out;}
+ static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type);}
+ static boolean ikiTemplateSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&AGENT_TEMPLATE_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"));}
+ static boolean ikiTransferSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_TRANSFER_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiTemplateSupported(health,installation));}
  static boolean ikiDetailedSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_DETAILED_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiTransferSupported(health,installation));}
  static boolean ikiAdvancedSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_ADVANCED_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiDetailedSupported(health,installation));}
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated)throws Exception{
   requireAdvancedCapability(edits,negotiated,false);
  }
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed)throws Exception{requireAdvancedCapability(edits,negotiated,detailed,false);}
- static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer)throws Exception{
+ static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer)throws Exception{requireAdvancedCapability(edits,negotiated,detailed,transfer,false);}
+ static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template)throws Exception{
   for(int i=0;i<edits.length();i++){
    String type=string(edits.getJSONObject(i),"type",40);
-   if(advancedEdit(type)&&(!negotiated||(DETAILED_EDIT_TYPES.contains(type)&&!detailed)||("keyform.transfer".equals(type)&&(!detailed||!transfer))))throw new IOException("Rig capability not negotiated");
+   if(advancedEdit(type)&&(!negotiated||(DETAILED_EDIT_TYPES.contains(type)&&!detailed)||("keyform.transfer".equals(type)&&(!detailed||!transfer))||(templateEdit(type)&&(!detailed||!transfer||!template))))throw new IOException("Rig capability not negotiated");
   }
  }
+ private static void validateTransferLinks(JSONObject edit)throws Exception{JSONArray links=edit.getJSONArray("links");if(links.length()>64)throw new IOException("Transfer links");for(int i=0;i<links.length();i++)keys(links.getJSONObject(i),"source","target","weight");}
  private static void validateAdvancedEdit(JSONObject edit,String type)throws Exception{
   // Exact transport shape; the shared JS command validates values, bounds,
   // model-specific eligibility, geometry, and rollback before mutation.
   switch(type){
-   case "keyform.transfer":keys(edit,"type","source","target","parameter","mode","links","strength","replace");JSONArray links=edit.getJSONArray("links");if(links.length()>64)throw new IOException("Transfer links");for(int i=0;i<links.length();i++)keys(links.getJSONObject(i),"source","target","weight");break;
+   case "keyform.transfer":keys(edit,"type","source","target","parameter","mode","links","strength","replace");validateTransferLinks(edit);break;
+   case "keyform.transfer_batch":keys(edit,"type","jobs");JSONArray jobs=edit.getJSONArray("jobs");if(jobs.length()<1||jobs.length()>8)throw new IOException("Transfer batch");for(int i=0;i<jobs.length();i++){JSONObject job=jobs.getJSONObject(i);keys(job,"source","target","parameter","mode","links","strength","replace");validateTransferLinks(job);}break;
+   case "keyform.create":keys(edit,"type","id","parameter","stops");JSONArray stops=edit.getJSONArray("stops");if(stops.length()<2||stops.length()>16)throw new IOException("Keyform stops");break;
    case "mesh.points":keys(edit,"type","id","moves");JSONArray moves=edit.getJSONArray("moves");if(moves.length()<1||moves.length()>64)throw new IOException("Mesh moves");for(int i=0;i<moves.length();i++)keys(moves.getJSONObject(i),"point","dx","dy");break;
    case "mesh.smooth":keys(edit,"type","id","points","strength");JSONArray points=edit.getJSONArray("points");if(points.length()<1||points.length()>64)throw new IOException("Smooth points");break;
    case "keyform.points":keys(edit,"type","target","frame","changes");keys(edit.getJSONObject("target"),"kind","id","axis");JSONArray changes=edit.getJSONArray("changes");if(changes.length()<1||changes.length()>64)throw new IOException("Keyform changes");for(int i=0;i<changes.length();i++)keys(changes.getJSONObject(i),"component","value");break;

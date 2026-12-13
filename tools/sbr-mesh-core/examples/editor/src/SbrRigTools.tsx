@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotion, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotionBatch, CreatePartKeyform, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint, SetKeyPoints } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
@@ -19,6 +19,8 @@ export function SbrRigTools(){
  const [keySelection,setKeySelection]=useState("");
  const [transferSource,setTransferSource]=useState(""),[transferTarget,setTransferTarget]=useState(""),[transferParameter,setTransferParameter]=useState(""),[transferMode,setTransferMode]=useState<"surface"|"seam">("surface"),[transferStrength,setTransferStrength]=useState("100"),[transferLinks,setTransferLinks]=useState("");
  const transferPart=model.parts.find(p=>p.id===transferSource);
+ const [newChannelPart,setNewChannelPart]=useState(""),[newChannelParameter,setNewChannelParameter]=useState(""),[newChannelStops,setNewChannelStops]=useState("");
+ const newChannelDriver=model.parameters.find(p=>p.id===newChannelParameter);
  const [partialStrength,setPartialStrength]=useState("100");
  const [brushRadius,setBrushRadius]=useState("20"),[brushStrength,setBrushStrength]=useState("50"),[brushPaired,setBrushPaired]=useState(false);
  const target=targets.find(t=>JSON.stringify(t)===targetKey);
@@ -153,15 +155,25 @@ export function SbrRigTools(){
    <details><summary>Refine layer topology</summary><small>Split every triangle into four; transfer all existing keyforms and UVs. Original boundary and motion are checked before applying. Adds vertices, not new art.</small><button type="button" disabled={mesh.indices.length>6144||mesh.vertices.length>=8192} onClick={()=>{if(meshPart&&window.confirm("Refine only this layer and transfer its keyforms? Undo restores the old mesh."))apply(new RefineLayerTopology(meshPart.id));}}>Refine whole layer</button></details></>}
   </fieldset>
   <details><summary>Motion transfer / seam links</summary>
-   <small>Transfer one authored 1D channel between compatible mesh siblings. Surface uses normalized triangle interpolation. Seam requires matching rest vertices; enter source:target:weightPercent pairs. Bake only, not live glue.</small>
+   <small>Transfer selected authored 1D channels between compatible mesh siblings. Surface uses normalized triangle interpolation. Seam requires matching rest vertices; enter source:target:weightPercent pairs. Bake only, not live glue.</small>
    <fieldset disabled={busy}>
     <label>Source<select aria-label="SBR transfer source" value={transferSource} onChange={e=>{setTransferSource(e.target.value);setTransferParameter("");setTransferTarget("");setTransferLinks("");}}><option value="">Select</option>{model.parts.filter(p=>p.mesh&&p.warps?.length).map(p=><option key={p.id}>{p.id}</option>)}</select></label>
     <label>Target<select aria-label="SBR transfer target" value={transferTarget} onChange={e=>setTransferTarget(e.target.value)}><option value="">Select</option>{model.parts.filter(p=>p.mesh&&p.id!==transferSource&&p.deformer===transferPart?.deformer).map(p=><option key={p.id}>{p.id}</option>)}</select></label>
-    <label>Channel<select aria-label="SBR transfer parameter" value={transferParameter} onChange={e=>setTransferParameter(e.target.value)}><option value="">Select</option>{transferPart?.warps?.map(w=><option key={w.parameter}>{w.parameter}</option>)}</select></label>
+    <label>Channel<select aria-label="SBR transfer parameter" value={transferParameter} onChange={e=>setTransferParameter(e.target.value)}><option value="">Select</option>{(transferPart?.warps?.length??0)>1&&<option value="__all__">All authored channels</option>}{transferPart?.warps?.map(w=><option key={w.parameter}>{w.parameter}</option>)}</select></label>
     <label>Mode<select value={transferMode} onChange={e=>setTransferMode(e.target.value as "seam"|"surface")}><option value="surface">Surface</option><option value="seam">Seam links</option></select></label>
     {transferMode==="seam"&&<label>Links<input aria-label="SBR transfer links" placeholder="0:0:100, 1:1:50" value={transferLinks} onChange={e=>setTransferLinks(e.target.value)}/></label>}
     <label>Strength (%)<input type="number" min="1" max="100" value={transferStrength} onChange={e=>setTransferStrength(e.target.value)}/></label>
-    <button type="button" disabled={!transferSource||!transferTarget||!transferParameter} onClick={()=>{try{const links=transferMode==="surface"?[]:transferLinks.trim().split(/[,\s]+/).map(s=>{const a=s.split(":");if(a.length!==3||a.some(v=>!v.trim()))throw Error("Invalid seam links");const [source,target,weight]=a.map(Number);return {source,target,weight:weight/100};});if(window.confirm("Bake selected motion channel? Undo restores previous keyforms."))apply(new TransferPartMotion(transferSource,transferTarget,transferParameter,transferMode,links,number(transferStrength)/100,true));}catch(e){setMessage(String(e));}}}>Bake motion transfer</button>
+    <button type="button" disabled={!transferSource||!transferTarget||!transferParameter} onClick={()=>{try{const links=transferMode==="surface"?[]:transferLinks.trim().split(/[,\s]+/).map(s=>{const a=s.split(":");if(a.length!==3||a.some(v=>!v.trim()))throw Error("Invalid seam links");const [source,target,weight]=a.map(Number);return {source,target,weight:weight/100};});const parameters=transferParameter==="__all__"?(transferPart?.warps??[]).map(w=>w.parameter):[transferParameter];if(window.confirm("Bake selected motion channels? Undo restores previous keyforms."))apply(new TransferPartMotionBatch(parameters.map(parameter=>({source:transferSource,target:transferTarget,parameter,mode:transferMode,links,strength:number(transferStrength)/100,replace:true}))));}catch(e){setMessage(String(e));}}}>Bake motion transfer</button>
+   </fieldset>
+  </details>
+  <details><summary>Create keyform channel</summary>
+   <small>Create a neutral empty 1D channel using an existing parameter. Edit offsets with the existing keyform tools afterwards.</small>
+   <fieldset disabled={busy}>
+    <label>Part<select aria-label="SBR new channel part" value={newChannelPart} onChange={e=>{setNewChannelPart(e.target.value);setNewChannelParameter("");setNewChannelStops("");}}><option value="">Select</option>{meshParts.map(p=><option key={p.id}>{p.id}</option>)}</select></label>
+    <label>Parameter<select aria-label="SBR new channel parameter" value={newChannelParameter} onChange={e=>{setNewChannelParameter(e.target.value);setNewChannelStops("");}}><option value="">Select</option>{model.parameters.filter(p=>p.min<p.max&&!model.parts.find(q=>q.id===newChannelPart)?.warps?.some(w=>w.parameter===p.id)).map(p=><option key={p.id}>{p.id}</option>)}</select></label>
+    {newChannelDriver&&<small>Range {newChannelDriver.min} to {newChannelDriver.max}; neutral {newChannelDriver.default}. Blank stops use min / neutral / max.</small>}
+    <label>Stops<input aria-label="SBR new channel stops" value={newChannelStops} placeholder="Optional comma-separated values" onChange={e=>setNewChannelStops(e.target.value)}/></label>
+    <button type="button" disabled={!newChannelPart||!newChannelDriver} onClick={()=>{try{if(!newChannelDriver)return;const stops=newChannelStops.trim()?newChannelStops.trim().split(/[,\s]+/).map(Number):[...new Set([newChannelDriver.min,newChannelDriver.default,newChannelDriver.max])];apply(new CreatePartKeyform(newChannelPart,newChannelDriver.id,stops));}catch(e){setMessage(String(e));}}}>Create empty channel</button>
    </fieldset>
   </details>
   <fieldset disabled={busy}><legend>Layer compositing</legend>
