@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
@@ -357,6 +357,44 @@ export class SetCustomExpression implements EditCommand{
   const m=doc.getModel();
   if(this.previous===undefined)delete m.expressions;else m.expressions=structuredClone(this.previous);
  }
+}
+// Local part-only operation; no shared deformer or unrelated driver edits.
+export class RebuildPartKeyforms implements EditCommand{
+ readonly label="Partial keyform rebuild";private before?:MeshState;private after?:MeshState;
+ constructor(private target:KeyTarget,private operation:"strength"|"insertX"|"insertY",private strength=1){}
+ apply(doc:EditorDocument){
+  if(this.target.kind!=="part")throw Error("Choose a part-local keyform");
+  const m=doc.getModel(),p=doc.findPart(this.target.id),info=keyInfo(m,this.target);
+  if(!p.mesh||!info)throw Error("Keyform unavailable");
+  const before=structuredClone(meshState(p)),next=structuredClone(before);
+  const neutral=Object.fromEntries(m.parameters.map(p=>[p.id,p.default]));
+  if(this.target.axis===-1){
+   if(!next.warp2d)throw Error("Missing 2D keyform");
+   next.warp2d=partialKeyforms(next.warp2d,neutral,this.operation,this.strength);
+  }else{
+   const w=next.warps?.[this.target.axis];if(!w)throw Error("Missing 1D keyform");
+   next.warps![this.target.axis]=partialKeyforms(w,neutral,this.operation,this.strength);
+  }
+  const candidate={...m,parts:m.parts.map(part=>part===p?{...p,...next}:part)};
+  const updated=keyInfo(candidate,this.target);
+  if(!updated)throw Error("New keyform budget");
+  const relevant=landingParameterIds(m,p),scoped={...m,parameters:m.parameters.filter(d=>relevant.has(d.id))};
+  const poses=new Map<string,Record<string,number>>();
+  const add=(v:Record<string,number>)=>{const k=JSON.stringify(Object.entries(v).sort());if(!poses.has(k)){if(poses.size>=2048)throw Error("Partial review pose budget");poses.set(k,v);}};
+  add({});for(const v of info.poses)add(v);for(const v of updated.poses)add(v);
+  for(const v of foldPoses(scoped))add(v.values);
+  for(const v of meshPointPoses(m,p.id))add(v);
+  // Neutral must land identically even if the original neutral offsets
+  // are nonzero. Refinement must also preserve all sampled motion.
+  for(const values of this.operation==="strength"?[{}]:poses.values()){
+   const a=landParts(m,values,[p.id]).get(p.id),b=landParts(candidate,values,[p.id]).get(p.id);
+   if(!a||!b||a.length!==b.length||a.some((v,i)=>Math.abs(v-b[i])>.002||!Number.isFinite(b[i])))throw Error("Partial keyform landing changed unexpectedly");
+  }
+  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"partial:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  if(report.offenders.length)throw Error("Partial keyform fold gate: "+report.offenders.length);
+  this.before??=before;this.after=next;installMesh(p,structuredClone(next));
+ }
+ invert(doc:EditorDocument){if(!this.before||!this.after)throw Error("Partial keyform history missing");installMesh(doc.findPart(this.target.id),structuredClone(this.before));}
 }
 export class Reviewed implements EditCommand{
  readonly label:string;

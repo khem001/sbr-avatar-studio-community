@@ -318,6 +318,27 @@ try{
  await page.getByRole("button",{name:"Delete custom expression",exact:true}).click();
  assert.deepEqual(decode(await readExport()),beforeCustom);
  await page.locator("summary").filter({hasText:"Custom expressions"}).click();
+ // Refine one existing part-local motion channel without changing the rest.
+ const partialBefore=decode(await readExport());
+ await page.getByLabel("SBR keyform",{exact:true}).selectOption(JSON.stringify({kind:"part",id:swayId,axis:0}));
+ await page.locator("summary").filter({hasText:"Partial re-rig"}).click();
+ await page.getByRole("button",{name:"Insert intermediate X / 1D stops",exact:true}).click();
+ const refined=decode(await readExport()),expectedRefined=structuredClone(partialBefore);
+ const sourceWarp=expectedRefined.parts.find(p=>p.id===swayId).warps[0];
+ sourceWarp.keyforms=sourceWarp.keyforms.flatMap((f,i,a)=>i===a.length-1?[f]:[f,{value:f.value+(a[i+1].value-f.value)/2,offsets:f.offsets.map((v,j)=>v+(a[i+1].offsets[j]-v)*.5)}]);
+ assert.deepEqual(refined,expectedRefined);
+ await page.getByLabel("SBR partial strength",{exact:true}).fill("50");
+ page.once("dialog",d=>d.accept());
+ await page.getByRole("button",{name:"Apply partial strength",exact:true}).click();
+ const expectedStrength=structuredClone(expectedRefined),sw=expectedStrength.parts.find(p=>p.id===swayId).warps[0],rest=sw.keyforms.find(f=>f.value===0).offsets;
+ sw.keyforms=sw.keyforms.map(f=>({...f,offsets:f.offsets.map((v,i)=>v===rest[i]?v:rest[i]+(v-rest[i])*.5)}));
+ assert.deepEqual(decode(await readExport()),expectedStrength);
+ // Restore via existing source import used below; first undo both operations.
+ await page.getByRole("button",{name:"Undo",exact:true}).click();
+ assert.deepEqual(decode(await readExport()),expectedRefined);
+ await page.getByRole("button",{name:"Undo",exact:true}).click();
+ assert.deepEqual(decode(await readExport()),partialBefore);
+ await page.locator("summary").filter({hasText:"Partial re-rig"}).click();
  await page.getByLabel("SBR sway layer",{exact:true}).selectOption(swayId);
  await page.getByLabel("SBR sway root",{exact:true}).fill("90");
  assert.equal(await page.getByRole("button",{name:"Rebuild sway anchor"}).isDisabled(),true);

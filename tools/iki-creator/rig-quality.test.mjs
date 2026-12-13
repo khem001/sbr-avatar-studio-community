@@ -189,3 +189,18 @@ test("custom expressions capture only supported facial channels without replacin
  assert.throws(()=>customExpressionFromPose(model,"sbr_soft","Soft",.2,.4,{ParamCheek:.5}),/channel/);
  assert.throws(()=>customExpressionFromPose(model,"sbr_soft","Soft",.2,.4,{ParamMouthForm:0}),/Change at least/);
 });
+
+test("partial keyform rebuild preserves neutral and interpolates new stops",async()=>{
+ const {partialKeyforms}=await import("./rig-quality.mjs");
+ const w={parameter:"x",keyforms:[{value:-1,offsets:[-2,3]},{value:0,offsets:[1,2]},{value:1,offsets:[4,5]}]};
+ const before=structuredClone(w),refined=partialKeyforms(w,{x:0},"insertX");
+ assert.deepEqual(refined.keyforms.map(f=>f.value),[-1,-.5,0,.5,1]);
+ assert.deepEqual(refined.keyforms[1].offsets,[-.5,2.5]);
+ assert.deepEqual(partialKeyforms(w,{x:0},"strength",0).keyforms.map(f=>f.offsets),[[1,2],[1,2],[1,2]]);
+ assert.deepEqual(w,before);
+ const g={parameter:"x",parameterY:"y",valuesX:[-1,0,1],valuesY:[0,1],keyforms2d:Array.from({length:6},(_,i)=>({offsets:[i,i*2]}))};
+ assert.deepEqual(partialKeyforms(g,{x:0,y:0},"insertY").keyforms2d[4].offsets,[2.5,5]);
+ assert.deepEqual(partialKeyforms(g,{x:0,y:0},"insertX").keyforms2d[1].offsets,[.5,1]);
+ assert.throws(()=>partialKeyforms(w,{x:.1},"strength",.5),/neutral/);
+ assert.throws(()=>partialKeyforms(w,{x:0},"strength",2),/Strength/);
+});

@@ -368,3 +368,32 @@ export function customExpressionFromPose(model,id,description,fadeIn,fadeOut,pos
  if(!parameters.length)throw Error("Change at least one eligible facial parameter");
  return {id,description:description.trim(),fadeIn,fadeOut,parameters};
 }
+
+// Rebuild only an existing authored part-local channel.
+export function partialKeyforms(warp,neutral,operation,strength=1){
+ const two="keyforms2d" in warp,frames=two?warp.keyforms2d:warp.keyforms;
+ const xs=two?warp.valuesX:frames.map(f=>f.value),ys=two?warp.valuesY:[0];
+ const n=frames[0]?.offsets.length;
+ if(!n||n>8192||frames.length>128||frames.length!==xs.length*ys.length||frames.some(f=>f.offsets.length!==n||f.offsets.some(v=>!Number.isFinite(v))))throw Error("Keyform budget or shape");
+ const ix=xs.indexOf(neutral[warp.parameter]),iy=two?ys.indexOf(neutral[warp.parameterY]):0;
+ if(ix<0||iy<0)throw Error("An authored neutral stop is required");
+ const rest=frames[iy*xs.length+ix].offsets;
+ if(operation==="strength"){
+  if(!Number.isFinite(strength)||strength<0||strength>1.25)throw Error("Strength must be 0–125%");
+  const changed=frames.map(f=>({...f,offsets:f.offsets.map((v,i)=>v===rest[i]?v:rest[i]+(v-rest[i])*strength)}));
+  return two?{...warp,keyforms2d:changed}:{...warp,keyforms:changed};
+ }
+ if(!["insertX","insertY"].includes(operation)||!two&&operation==="insertY")throw Error("Unsupported refinement axis");
+ const split=a=>a.flatMap((v,i)=>i===a.length-1?[v]:[v,v+(a[i+1]-v)/2]);
+ const nx=operation==="insertX"?split(xs):xs.slice(),ny=operation==="insertY"?split(ys):ys.slice();
+ if(nx.length*ny.length>128||nx.length*ny.length*n>262144||nx.length>65||ny.length>65)throw Error("Refinement keyform budget");
+ const lerp=(a,b)=>a.map((v,i)=>v+(b[i]-v)*.5);
+ const result=[];
+ for(let y=0;y<ny.length;y++)for(let x=0;x<nx.length;x++){
+  const ox=operation==="insertX"?Math.floor(x/2):x,oy=operation==="insertY"?Math.floor(y/2):y;
+  const a=frames[oy*xs.length+ox].offsets;
+  const offsets=operation==="insertX"&&x%2?lerp(a,frames[oy*xs.length+ox+1].offsets):operation==="insertY"&&y%2?lerp(a,frames[(oy+1)*xs.length+ox].offsets):a.slice();
+  result.push(two?{offsets}:{value:nx[x],offsets});
+ }
+ return two?{...warp,valuesX:nx,valuesY:ny,keyforms2d:result}:{...warp,keyforms:result};
+}

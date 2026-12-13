@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
@@ -16,6 +16,7 @@ export function SbrRigTools(){
  void revision;
  const targets=keyTargets(model), [targetKey,setTarget]=useState(""),[frame,setFrame]=useState(0),[point,setPoint]=useState(0),[axis,setAxis]=useState(0);
  const [keyValue,setKeyValue]=useState("");
+ const [partialStrength,setPartialStrength]=useState("100");
  const target=targets.find(t=>JSON.stringify(t)===targetKey);
  const info=target?keyInfo(model,target):undefined;
  const fi=Math.min(frame,Math.max(0,(info?.frames.length??1)-1)), pi=Math.min(point,Math.max(0,(info?.points.length??2)/2-1));
@@ -149,7 +150,14 @@ export function SbrRigTools(){
    <label>Point<input aria-label="SBR point" type="number" min={0} max={info.points.length/2-1} value={pi} onChange={e=>{setPoint(Math.max(0,Math.floor(Number(e.target.value)||0)));setKeyValue("");}}/></label>
    <label>Axis<select value={axis} onChange={e=>{setAxis(Number(e.target.value));setKeyValue("");}}><option value={0}>X</option><option value={1}>Y</option></select></label>
    <label>Offset (current {current?.toFixed(5)})<input aria-label="SBR key offset" type="number" step="any" value={keyValue} onChange={e=>setKeyValue(e.target.value)}/></label>
-   <button type="button" disabled={!Number.isFinite(number(keyValue))} onClick={()=>{apply(new SetKeyPoint(target,fi,pi*2+axis,number(keyValue)),info.poses);setKeyValue("");}}>Apply keyform point</button></>}
+   <button type="button" disabled={!Number.isFinite(number(keyValue))} onClick={()=>{apply(new SetKeyPoint(target,fi,pi*2+axis,number(keyValue)),info.poses);setKeyValue("");}}>Apply keyform point</button>
+   {target.kind==="part"&&<details><summary>Partial re-rig</summary>
+    <small>Only this keyform channel changes. Neutral, mesh, texture, other channels and shared deformers are preserved. Inserting intermediate stops does not create new motion until edited.</small>
+    <label>Motion strength (%)<input aria-label="SBR partial strength" type="number" min={0} max={125} value={partialStrength} onChange={e=>setPartialStrength(e.target.value)}/></label>
+    <button type="button" disabled={!Number.isFinite(number(partialStrength))||number(partialStrength)<0||number(partialStrength)>125} onClick={()=>{if(window.confirm("Rebuild only this channel's motion strength? Undo restores it."))apply(new RebuildPartKeyforms(target,"strength",number(partialStrength)/100));}}>Apply partial strength</button>
+    <button type="button" onClick={()=>apply(new RebuildPartKeyforms(target,"insertX"))}>Insert intermediate X / 1D stops</button>
+    {target.axis===-1&&<button type="button" onClick={()=>apply(new RebuildPartKeyforms(target,"insertY"))}>Insert intermediate Y stops</button>}
+   </details>}</>}
   </fieldset>
   {swayParts.length>0&&<fieldset disabled={busy}><legend>Generated accessory sway</legend>
    <small>Rebuild only the selected sway keyform. Other keyforms and the spring are preserved. Use the existing Physics Rigs panel for spring coefficients.</small>

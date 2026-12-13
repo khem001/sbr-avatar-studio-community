@@ -22,3 +22,4 @@ export function sharedMaskGroup(model:IkiModel,targetId:string):string[];
 export function moveLayerBlock(parts:Pick<import("@ikijs/format").IkiPart,"id"|"order">[],ids:string[],direction:"front"|"back"):{id:string;order:number}[];
 export function customExpressionChannels(model:IkiModel):import("@ikijs/format").IkiParameter[];
 export function customExpressionFromPose(model:IkiModel,id:string,description:string,fadeIn:number,fadeOut:number,pose:Record<string,number>):import("@ikijs/format").IkiExpression;
+export function partialKeyforms<T extends import("@ikijs/format").IkiWarp|import("@ikijs/format").IkiGrid2DWarp>(warp:T,neutral:Record<string,number>,operation:"strength"|"insertX"|"insertY",strength?:number):T;
