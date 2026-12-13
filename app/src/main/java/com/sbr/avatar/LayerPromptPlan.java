@@ -14,7 +14,11 @@ final class LayerPromptPlan{
  final int width,height;final boolean useBackground;final List<Layer> layers;
  private LayerPromptPlan(int w,int h,boolean bg,List<Layer> layers){width=w;height=h;useBackground=bg;this.layers=Collections.unmodifiableList(layers);}
  static void keys(JSONObject o,String... names)throws IOException{
-  if(!o.keySet().equals(new HashSet<>(Arrays.asList(names))))throw new IOException("Unexpected plan fields");
+  // Android's org.json exposes keys(), not the desktop-only keySet().
+  Set<String> actual=new HashSet<>();
+  Iterator<String> it=o.keys();
+  while(it.hasNext())actual.add(it.next());
+  if(!actual.equals(new HashSet<>(Arrays.asList(names))))throw new IOException("Unexpected plan fields");
  }
  static int integer(JSONObject o,String k)throws Exception{
   Object v=o.get(k);if(!(v instanceof Number))throw new IOException("Expected integer: "+k);

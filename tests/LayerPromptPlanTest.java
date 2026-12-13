@@ -13,6 +13,10 @@ public final class LayerPromptPlanTest{
   reject(s.replace("[10,20,1]","[10,20,0]"));reject(s.replace("[10,20,1]","[100,20,1]"));reject(s.replace("[10,20,1]","[10,20,2]"));
   reject(s.replace("\"useBackground\":false","\"useBackground\":\"false\""));
   reject(s.replace("\"width\":100","\"extra\":1,\"width\":100"));reject(s+"{}");
+  reject(s.replace("\"useBackground\":false,",""));
+  reject(s.replace("\"role\":\"body\"","\"extra\":\"body\""));
+  reject(s.replace("\"role\":\"body\"","\"role\":\"body\",\"extra\":true"));
+  LayerPromptPlan.keys(new org.json.JSONObject("{\"b\":2,\"a\":1}"),"a","b");
   System.out.println("Layer prompt roles, bounds, required parts, and schema passed");
  }
 }
