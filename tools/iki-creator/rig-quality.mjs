@@ -345,3 +345,26 @@ export function moveLayerBlock(parts,ids,direction){
  if(result.every((p,i)=>p.id===ordered[i].id))return parts.map(p=>({id:p.id,order:p.order}));
  return result.map((p,i)=>({id:p.id,order:i}));
 }
+
+// Capture a facial preset against authored neutral, never current tracking output.
+export function customExpressionChannels(model){
+ const facial=new Set(["ParamMouthForm","ParamEyeLOpen","ParamEyeROpen","ParamEyeLSmile","ParamEyeRSmile","ParamBrowLY","ParamBrowRY","ParamBrowLAngle","ParamBrowRAngle","ParamCheek"]);
+ const outputs=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
+ return model.parameters.filter(p=>facial.has(p.id)&&!outputs.has(p.id)&&p.min<p.max&&(!/^ParamEye[LR]Open$/.test(p.id)||p.min===0&&p.default>0));
+}
+export function customExpressionFromPose(model,id,description,fadeIn,fadeOut,pose){
+ if(!/^sbr_[a-z0-9][a-z0-9_]{0,39}$/.test(id)||typeof description!=="string"||!description.trim()||description.length>160||![fadeIn,fadeOut].every(v=>Number.isFinite(v)&&v>=0&&v<=2))throw Error("Invalid custom expression metadata");
+ const allowed=new Map(customExpressionChannels(model).map(p=>[p.id,p]));
+ const parameters=[];
+ for(const [key,v] of Object.entries(pose)){
+  const p=allowed.get(key);
+  if(!p||!Number.isFinite(v)||v<p.min||v>p.max)throw Error("Invalid expression channel or value: "+key);
+  if(Math.abs(v-p.default)<1e-8)continue;
+  if(/^ParamEye[LR]Open$/.test(key)){
+   if(v>p.default)throw Error("Eye openness cannot exceed neutral in a live expression");
+   parameters.push({parameter:key,value:v/p.default,blend:"multiply"});
+  }else parameters.push({parameter:key,value:v-p.default,blend:"add"});
+ }
+ if(!parameters.length)throw Error("Change at least one eligible facial parameter");
+ return {id,description:description.trim(),fadeIn,fadeOut,parameters};
+}

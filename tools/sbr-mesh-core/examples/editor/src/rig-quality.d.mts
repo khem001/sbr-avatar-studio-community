@@ -20,3 +20,5 @@ export function bodyBalancePlan(width:number,legs:{hip:{x:number;y:number};ankle
 export function maskEditState(model:IkiModel,targetId:string,mode:"none"|"clip"|"occlusion",sources:string[],parameterId?:string,amounts?:number[]):Pick<import("@ikijs/format").IkiPart,"clip"|"occlusion">;
 export function sharedMaskGroup(model:IkiModel,targetId:string):string[];
 export function moveLayerBlock(parts:Pick<import("@ikijs/format").IkiPart,"id"|"order">[],ids:string[],direction:"front"|"back"):{id:string;order:number}[];
+export function customExpressionChannels(model:IkiModel):import("@ikijs/format").IkiParameter[];
+export function customExpressionFromPose(model:IkiModel,id:string,description:string,fadeIn:number,fadeOut:number,pose:Record<string,number>):import("@ikijs/format").IkiExpression;

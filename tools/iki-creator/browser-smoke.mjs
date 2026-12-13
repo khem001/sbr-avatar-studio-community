@@ -297,6 +297,27 @@ try{
  // Tune one generated sway preset through the real Advanced rig UI.
  const swayId="extra_head_ribbon";
  await page.locator("summary").filter({hasText:"Advanced rig tools"}).click();
+ // Create a facial preset without modifying textures, geometry or built-ins.
+ const beforeCustom=decode(await readExport());
+ await page.locator("summary").filter({hasText:"Custom expressions"}).click();
+ await page.getByLabel("SBR custom expression name",{exact:true}).fill("soft");
+ await page.getByLabel("SBR custom expression description",{exact:true}).fill("Soft smile");
+ await page.getByLabel("SBR custom value ParamMouthForm",{exact:true}).fill("0.5");
+ await page.getByRole("button",{name:"Save custom expression",exact:true}).click();
+ const expectedCustom=structuredClone(beforeCustom);
+ const mouth=beforeCustom.parameters.find(p=>p.id==="ParamMouthForm");
+ expectedCustom.expressions.push({id:"sbr_soft",description:"Soft smile",fadeIn:.4,fadeOut:.4,parameters:[{parameter:"ParamMouthForm",value:.5-mouth.default,blend:"add"}]});
+ assert.deepEqual(decode(await readExport()),expectedCustom);
+ await page.locator("summary").filter({hasText:"Expression mix preview"}).click();
+ await page.getByLabel("SBR expression choice",{exact:true}).selectOption("sbr_soft");
+ await page.getByRole("button",{name:"Add expression",exact:true}).click();
+ assert.deepEqual(decode(await readExport()),expectedCustom);
+ await page.getByRole("button",{name:"Clear expression mix",exact:true}).click();
+ await page.locator("summary").filter({hasText:"Expression mix preview"}).click();
+ page.once("dialog",d=>d.accept());
+ await page.getByRole("button",{name:"Delete custom expression",exact:true}).click();
+ assert.deepEqual(decode(await readExport()),beforeCustom);
+ await page.locator("summary").filter({hasText:"Custom expressions"}).click();
  await page.getByLabel("SBR sway layer",{exact:true}).selectOption(swayId);
  await page.getByLabel("SBR sway root",{exact:true}).fill("90");
  assert.equal(await page.getByRole("button",{name:"Rebuild sway anchor"}).isDisabled(),true);

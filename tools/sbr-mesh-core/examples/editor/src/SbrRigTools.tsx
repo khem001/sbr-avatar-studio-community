@@ -1,11 +1,11 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
 import { useEditorStore } from "./store";
-import { sharedMaskGroup } from "./rig-quality.mjs";
+import { sharedMaskGroup,customExpressionChannels,customExpressionFromPose } from "./rig-quality.mjs";
 
 export function SbrRigTools(){
  const doc=useEditorStore(s=>s.doc);
@@ -28,6 +28,31 @@ export function SbrRigTools(){
  const anchor=candidates.find(p=>p.id===root);
  const siblings=candidates.filter(p=>p.deformer===anchor?.deformer&&p.id!==root);
  const [message,setMessage]=useState("");
+ const facial=customExpressionChannels(model),customs=(model.expressions??[]).filter(e=>/^sbr_[a-z0-9][a-z0-9_]{0,39}$/.test(e.id));
+ const [customId,setCustomId]=useState(""),[customDescription,setCustomDescription]=useState("");
+ const [customIn,setCustomIn]=useState("0.4"),[customOut,setCustomOut]=useState("0.4");
+ const [customPose,setCustomPose]=useState<Record<string,number>>({});
+ const customKey="sbr_"+customId;
+ const existingCustom=customs.find(e=>e.id===customKey);
+ const customDraft={description:customDescription,fadeIn:Number(customIn),fadeOut:Number(customOut),pose:customPose};
+ function loadCustom(id:string){
+  const e=customs.find(e=>e.id===id);if(!e)return;
+  setCustomId(id.slice(4));setCustomDescription(e.description);setCustomIn(String(e.fadeIn??.4));setCustomOut(String(e.fadeOut??.4));
+  const pose:Record<string,number>={};
+  for(const term of e.parameters){
+   const p=facial.find(p=>p.id===term.parameter);if(!p)continue;
+   pose[p.id]=Math.max(p.min,Math.min(p.max,term.blend==="multiply"?p.default*term.value:term.blend==="overwrite"?term.value:p.default+term.value));
+  }
+  setCustomPose(pose);
+ }
+ function saveCustom(){
+  try{
+   if(!customIn.trim()||!customOut.trim())throw Error("Enter fade times");
+   customExpressionFromPose(model,customKey,customDescription,customDraft.fadeIn,customDraft.fadeOut,customPose);
+   if(existingCustom&&!window.confirm("Replace this custom expression? Undo restores it."))return;
+   apply(new SetCustomExpression(customKey,customDraft,!!existingCustom),[customPose]);
+  }catch(e){setMessage(String(e));}
+ }
  const [maskTarget,setMaskTarget]=useState(""),[maskMode,setMaskMode]=useState<"none"|"clip"|"occlusion">("clip");
  const [maskSources,setMaskSources]=useState<string[]>([]),[maskSource,setMaskSource]=useState(""),[maskParam,setMaskParam]=useState("");
  const [maskAmounts,setMaskAmounts]=useState(["0","0","1"]);
@@ -101,6 +126,21 @@ export function SbrRigTools(){
     <button type="button" disabled={!validMask} onClick={()=>{if((maskPart.clip||maskPart.occlusion)&&!window.confirm("Replace or remove the existing mask? Undo restores it."))return;apply(new SetPartMask(maskTarget,maskMode,maskSources,maskParam,maskAmounts.map(Number)));}}>Apply layer mask</button>
    </>}
   </fieldset>
+  {facial.length>0&&<details><summary>Custom expressions</summary>
+   <fieldset disabled={busy}>
+    <small>Set facial values relative to neutral. Eye closure preserves live blinking; head, gaze, lip-sync and physics stay independent. Save, then use the existing expression mix preview.</small>
+    {customs.length>0&&<label>Load custom<select aria-label="SBR load custom expression" value={existingCustom?.id??""} onChange={e=>loadCustom(e.target.value)}><option value="">Select saved custom</option>{customs.map(e=><option key={e.id} value={e.id}>{e.id}</option>)}</select></label>}
+    <label>Name (sbr_)<input aria-label="SBR custom expression name" value={customId} maxLength={40} onChange={e=>setCustomId(e.target.value)}/></label>
+    <label>Description<input aria-label="SBR custom expression description" value={customDescription} maxLength={160} onChange={e=>setCustomDescription(e.target.value)}/></label>
+    <label>Fade in (s)<input aria-label="SBR custom fade in" type="number" min={0} max={2} step=".1" value={customIn} onChange={e=>setCustomIn(e.target.value)}/></label>
+    <label>Fade out (s)<input aria-label="SBR custom fade out" type="number" min={0} max={2} step=".1" value={customOut} onChange={e=>setCustomOut(e.target.value)}/></label>
+    <button type="button" onClick={()=>{const params=useEditorStore.getState().params;setCustomPose(Object.fromEntries(facial.map(p=>[p.id,Math.max(p.min,Math.min(/^ParamEye[LR]Open$/.test(p.id)?p.default:p.max,params[p.id]??p.default))])));}}>Capture current facial sliders</button>
+    {facial.map(p=><label key={p.id}>{p.name??p.id}<input aria-label={"SBR custom value "+p.id} type="number" min={p.min} max={/^ParamEye[LR]Open$/.test(p.id)?p.default:p.max} step="any" value={customPose[p.id]??p.default} onChange={e=>{if(e.target.value.trim()&&Number.isFinite(Number(e.target.value)))setCustomPose({...customPose,[p.id]:Number(e.target.value)});}}/></label>)}
+    <button type="button" onClick={saveCustom}>Save custom expression</button>
+    <button type="button" onClick={()=>{setCustomId("");setCustomDescription("");setCustomIn("0.4");setCustomOut("0.4");setCustomPose({});}}>New / clear form</button>
+    {existingCustom&&<button type="button" onClick={()=>{if(window.confirm("Delete this custom expression? Undo restores it."))apply(new SetCustomExpression(customKey));}}>Delete custom expression</button>}
+   </fieldset>
+  </details>}
   <fieldset disabled={busy}><legend>Existing keyform points</legend>
    <label>Keyform<select aria-label="SBR keyform" value={target?targetKey:""} onChange={e=>{setTarget(e.target.value);setFrame(0);setPoint(0);setKeyValue("");}}>
     <option value="">Select authored keyform</option>{targets.map(t=><option key={JSON.stringify(t)} value={JSON.stringify(t)}>{t.id} / {t.axis===-1?"2D":t.axis}</option>)}

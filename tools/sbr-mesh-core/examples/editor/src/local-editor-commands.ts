@@ -1,6 +1,6 @@
 // Local editor proof only. Never advertise as a remotely callable Hub operation.
 import {EditorDocument,createGridMesh,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
-import type {IkiModel,IkiPart} from "@ikijs/format";
+import type {IkiModel,IkiPart,IkiExpression} from "@ikijs/format";
 import {pngSize,LIMITS,splitTextureBudget} from "./sbr-limits.mjs";
 import {checkFolds,foldPoses,landParts} from "@ikijs/engine";
 import {useEditorStore} from "./store";
@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
@@ -332,6 +332,30 @@ export class MoveMaskGroup implements EditCommand{
  invert(doc:EditorDocument){
   if(!this.previous)throw Error("Order history missing");
   for(const row of this.previous)doc.findPart(row.id).order=row.order;
+ }
+}
+// Only user-owned sbr_ presets. No change to imported or built-in entries.
+export class SetCustomExpression implements EditCommand{
+ readonly label="Custom expression";private previous?:IkiExpression[];private captured=false;
+ constructor(private id:string,private draft?:{description:string;fadeIn:number;fadeOut:number;pose:Record<string,number>},private replace=false){this.draft=draft?structuredClone(draft):undefined;}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),list=m.expressions??[],index=list.findIndex(e=>e.id===this.id);
+  if(!/^sbr_[a-z0-9][a-z0-9_]{0,39}$/.test(this.id))throw Error("Only custom sbr_ expressions can be changed");
+  if(!this.draft&&index<0)throw Error("Custom expression not found");
+  if(this.draft&&index>=0&&!this.replace)throw Error("Confirm replacement of existing expression");
+  if(this.draft&&index<0&&list.length>=32)throw Error("Expression budget reached");
+  const next=list.slice();
+  if(this.draft){
+   const e=customExpressionFromPose(m,this.id,this.draft.description,this.draft.fadeIn,this.draft.fadeOut,this.draft.pose);
+   if(index<0)next.push(e);else next[index]=e;
+  }else next.splice(index,1);
+  if(!this.captured){this.previous=m.expressions===undefined?undefined:structuredClone(m.expressions);this.captured=true;}
+  m.expressions=next;
+ }
+ invert(doc:EditorDocument){
+  if(!this.captured)throw Error("Expression history missing");
+  const m=doc.getModel();
+  if(this.previous===undefined)delete m.expressions;else m.expressions=structuredClone(this.previous);
  }
 }
 export class Reviewed implements EditCommand{

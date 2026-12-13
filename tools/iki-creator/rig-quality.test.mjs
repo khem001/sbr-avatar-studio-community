@@ -178,3 +178,14 @@ test("shared mask moves existing consumers too, not the mask source or other mas
  assert.deepEqual(ids,["brow_L","brow_R","pin","ribbon"]);
  assert.deepEqual(moveLayerBlock(parts,ids,"back").map(p=>p.id),["brow_L","brow_R","pin","ribbon","face","other","hidden","mixed"]);
 });
+
+test("custom expressions capture only supported facial channels without replacing tracking",async()=>{
+ const {customExpressionChannels,customExpressionFromPose}=await import("./rig-quality.mjs");
+ const model={parameters:[{id:"ParamMouthForm",min:-1,max:1,default:0},{id:"ParamEyeLOpen",min:0,max:1,default:1},{id:"ParamMouthOpenY",min:0,max:1,default:0},{id:"ParamCheek",min:0,max:1,default:0}],physics:[{output:{parameter:"ParamCheek"}}]};
+ assert.deepEqual(customExpressionChannels(model).map(p=>p.id),["ParamMouthForm","ParamEyeLOpen"]);
+ assert.deepEqual(customExpressionFromPose(model,"sbr_soft","Soft",.2,.4,{ParamMouthForm:.5,ParamEyeLOpen:.6}).parameters,[{parameter:"ParamMouthForm",value:.5,blend:"add"},{parameter:"ParamEyeLOpen",value:.6,blend:"multiply"}]);
+ assert.throws(()=>customExpressionFromPose(model,"smile","Soft",.2,.4,{ParamMouthForm:.5}),/metadata/);
+ assert.throws(()=>customExpressionFromPose(model,"sbr_soft","Soft",.2,.4,{ParamMouthOpenY:.5}),/channel/);
+ assert.throws(()=>customExpressionFromPose(model,"sbr_soft","Soft",.2,.4,{ParamCheek:.5}),/channel/);
+ assert.throws(()=>customExpressionFromPose(model,"sbr_soft","Soft",.2,.4,{ParamMouthForm:0}),/Change at least/);
+});
