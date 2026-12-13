@@ -478,3 +478,30 @@ export function rectangularCoverage(mesh,uv){
   return near(end,.5);
  });
 }
+
+// Read-only review; declared parameters are not proof of visible motion.
+export function agentModelReviewPlan(model){
+ const byId=new Map(model.parameters.map(p=>[p.id,p]));
+ const cases=[],seen=new Set();
+ const add=(name,requested)=>{
+  const pose={};
+  for(const [id,position] of Object.entries(requested)){
+   const p=byId.get(id);if(!p||p.min===p.max)continue;
+   pose[id]=position===-1?p.min:position===1?p.max:p.default+(position<0?p.default-p.min:p.max-p.default)*position;
+   if(pose[id]===p.default)delete pose[id];
+  }
+  const k=JSON.stringify(Object.entries(pose).sort(([a],[b])=>a.localeCompare(b)));
+  if(!seen.has(k)){seen.add(k);cases.push({name,pose});}
+ };
+ add("neutral",{});
+ add("yaw_left",{ParamAngleX:-1});add("yaw_right",{ParamAngleX:1});
+ add("pitch_up",{ParamAngleY:1});add("pitch_down",{ParamAngleY:-1});
+ add("left_up",{ParamAngleX:-1,ParamAngleY:1});add("right_down",{ParamAngleX:1,ParamAngleY:-1});
+ add("blink",{ParamEyeLOpen:-1,ParamEyeROpen:-1});
+ add("mouth_open",{ParamMouthOpenY:1});add("smile",{ParamMouthForm:1});
+ add("body_turn",{ParamBodyAngleX:1,ParamBodyAngleZ:-1});
+ add("combined",{ParamAngleX:.5,ParamAngleY:-.5,ParamMouthOpenY:.7,ParamMouthForm:.5});
+ const counts={parts:model.parts.length,meshes:model.parts.filter(p=>p.mesh).length,vertices:model.parts.reduce((n,p)=>n+(p.mesh?.vertices.length??0)/2,0),triangles:model.parts.reduce((n,p)=>n+(p.mesh?p.mesh.indices.length/3:2),0),parameters:model.parameters.length,deformers:model.deformers?.length??0,springs:model.physics?.length??0,chains:model.physicsChains?.length??0,expressions:model.expressions?.length??0,textures:model.textures?.length??0};
+ const roles=[["head",["ParamAngleX","ParamAngleY"]],["blink",["ParamEyeLOpen","ParamEyeROpen"]],["mouth",["ParamMouthOpenY","ParamMouthForm"]],["body",["ParamBodyAngleX","ParamBodyAngleY","ParamBodyAngleZ"]]];
+ return {counts,channels:roles.map(([name,ids])=>({name,declared:ids.filter(id=>byId.has(id))})),cases};
+}

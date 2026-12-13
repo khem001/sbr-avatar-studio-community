@@ -228,3 +228,15 @@ test("rectangular coverage permits conforming refinement but rejects holes and s
  const moved=structuredClone(mesh);moved.uvs[0]+=.01;assert.equal(rectangularCoverage(moved,uv),false);
  const trimmed=structuredClone(mesh);trimmed.vertices[0]+=.1;trimmed.uvs[0]+=.03;assert.equal(rectangularCoverage(trimmed,uv),false);
 });
+
+test("agent review uses only declared channels, bounds values and deduplicates poses",async()=>{
+ const {agentModelReviewPlan}=await import("./rig-quality.mjs");
+ const model={parts:[{id:"face",mesh:{vertices:[0,0,1,0,0,1],indices:[0,1,2]}}],parameters:[{id:"ParamAngleX",min:-20,max:30,default:5},{id:"ParamEyeLOpen",min:0,max:1,default:1}]};
+ const plan=agentModelReviewPlan(model);
+ assert.equal(plan.counts.vertices,3);assert.equal(plan.counts.triangles,1);assert.equal(plan.cases[0].name,"neutral");
+ assert.deepEqual(plan.cases.find(c=>c.name==="blink").pose,{ParamEyeLOpen:0});
+ assert.deepEqual(plan.cases.find(c=>c.name==="yaw_left").pose,{ParamAngleX:-20});
+ assert.equal(new Set(plan.cases.map(c=>JSON.stringify(c.pose))).size,plan.cases.length);
+ for(const c of plan.cases)for(const [id,v] of Object.entries(c.pose)){const p=model.parameters.find(p=>p.id===id);assert.ok(p&&v>=p.min&&v<=p.max);}
+ assert.deepEqual(agentModelReviewPlan({parts:[],parameters:[]}).cases,[{name:"neutral",pose:{}}]);
+});

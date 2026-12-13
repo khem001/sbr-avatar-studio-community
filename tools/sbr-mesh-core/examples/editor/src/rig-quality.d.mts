@@ -26,3 +26,4 @@ export function partialKeyforms<T extends import("@ikijs/format").IkiWarp|import
 export function edgeSubdivision(mesh:IkiMesh):{mesh:IkiMesh;edges:[number,number][]};
 export function transferEdgeAttributes(values:number[],n:number,edges:[number,number][]):number[];
 export function rectangularCoverage(mesh:IkiMesh,uv:import("@ikijs/format").IkiUvRect):boolean;
+export function agentModelReviewPlan(model:IkiModel):{counts:Record<string,number>;channels:{name:string;declared:string[]}[];cases:{name:string;pose:Record<string,number>}[]};

@@ -89,6 +89,32 @@ try{
  const model=decode(await readExport());
  assert.deepEqual(await page.evaluate(()=>window.sbrIkiNativeImportStatus()),{state:"committed",source:sourceToken});
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
+ // Agent review uses actual geometry and renderer, without mutating model.
+ {
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const q={session:state.session,revision:state.revision};
+  const plan=await page.evaluate(q=>window.sbrIkiAgentPlan(q),q);
+  assert.ok(plan.ok,JSON.stringify(plan));assert.equal(plan.counts.parts,model.parts.length);
+  assert.equal(plan.capabilities.remote,"not_negotiated");assert.equal(plan.capabilities.imageInference,"not_verified");
+  assert.ok(plan.cases.some(c=>c.name==="yaw_left"));
+  assert.equal((await page.evaluate(q=>window.sbrIkiAgentPlan({...q,revision:q.revision+1}),q)).ok,false);
+  const result=await page.evaluate(async q=>{
+   const first=window.sbrIkiAgentReview(q),busy=await window.sbrIkiAgentReview(q);
+   return {review:await first,busy};
+  },q);
+  assert.equal(result.busy.ok,false);assert.ok(result.review.ok,JSON.stringify(result.review));
+  assert.equal(result.review.geometry,"passed");assert.ok(result.review.testedPoses>=85);
+  assert.equal(result.review.visualReview,"required");
+  const preview=await page.evaluate(q=>{
+   const r=window.sbrIkiAgentPreview({...q,case:"yaw_left"});
+   const chunk=r.ok?window.sbrIkiPreviewChunk(0,Math.min(r.bytes,24576)):null;
+   window.sbrIkiPreviewEnd();return {r,chunk};
+  },q);
+  assert.ok(preview.r.ok,JSON.stringify(preview.r));assert.ok(Buffer.from(preview.chunk,"base64").subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));
+  assert.equal((await page.evaluate(q=>window.sbrIkiAgentPreview({...q,case:"missing"}),q)).ok,false);
+  assert.deepEqual(decode(await readExport()),model,"Agent review must not mutate the model");
+ }
  // Existing Creator preview uses weighted expressions without editing the rig.
  await page.locator("summary").filter({hasText:"Expression mix preview"}).click();
  for(const id of ["smile","laugh"]){

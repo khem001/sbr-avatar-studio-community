@@ -8,8 +8,8 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage} from "./rig-quality.mjs";
-import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses} from "./sbr-bounded-rig";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan} from "./rig-quality.mjs";
+import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
@@ -760,6 +760,53 @@ async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:E
 export function installLocalEditorCommands(available:()=>boolean,previewReady:(revision:number)=>boolean){
  let replacing=false;
  const ready=(s:ReturnType<typeof useEditorStore.getState>)=>available()&&!replacing&&!s.importing&&!s.capture&&previewReady(s.revision);
+ // Local-only agent review; no network provider or new remote grant.
+ let reviewBusy=false;
+ const identity=(q:Record<string,unknown>)=>{
+  const s=useEditorStore.getState();
+  if(q.session!==session||q.revision!==s.revision||!ready(s)||Object.keys(s.partTextures).length)throw Error("Stale or busy editor");
+  if(!s.doc.getModel().parts.length)throw Error("No loaded model");
+  return s;
+ };
+ const failure=(e:unknown)=>({ok:false,error:String(e).slice(0,512),localOnly:true});
+ Object.assign(window,{
+  sbrIkiAgentPlan:(input:unknown)=>{
+   try{
+    const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
+    return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
+     capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
+     operations:ops,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+   }catch(e){return failure(e);}
+  },
+  sbrIkiAgentReview:async(input:unknown)=>{
+   if(reviewBusy)return failure("Review already running");
+   try{
+    const q=obj(input);exact(q,["session","revision"]);const before=identity(q);
+    reviewBusy=true;
+    const unchanged=()=>{const now=identity(q);if(now.doc!==before.doc||now.importSeq!==before.importSeq)throw Error("Document changed during review");};
+    try{
+     validateSbrDocument(before.doc,false);
+     const result=await reviewRigQuality(before.doc.getModel(),()=>unchanged());
+     unchanged();
+     return {ok:true,protocol:"sbr-agent-review/1",session,revision:before.revision,localOnly:true,
+      geometry:result.issues.length?"issues":"passed",testedPoses:result.poses,issueCount:result.issues.length,issues:result.issues.slice(0,24).map(v=>v.slice(0,240)),
+      visualReview:"required",deviceQA:"not_verified"};
+    }finally{reviewBusy=false;}
+   }catch(e){return failure(e);}
+  },
+  sbrIkiAgentPreview:(input:unknown)=>{
+   try{
+    const q=obj(input);exact(q,["session","revision","case"]);const s=identity(q);
+    if(reviewBusy)throw Error("Review already running");
+    const selected=agentModelReviewPlan(s.doc.getModel()).cases.find(c=>c.name===q.case);
+    if(!selected)throw Error("Unknown review pose");
+    const begin=(window as unknown as {sbrIkiPreviewBegin?:(pose:Record<string,number>)=>number}).sbrIkiPreviewBegin;
+    if(!begin)throw Error("Local preview unavailable");
+    const bytes=begin(selected.pose);if(!bytes)throw Error("Actual renderer preview failed");
+    return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,case:selected.name,pose:selected.pose,bytes,visualReview:"required"};
+   }catch(e){return failure(e);}
+  }
+ });
  Object.assign(window,{sbrIkiLocalReplaceTexture:async(input:unknown,file:File)=>{
   if(replacing)return {ok:false,error:"Editor busy"};
   try{

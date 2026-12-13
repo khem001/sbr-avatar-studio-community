@@ -29,6 +29,24 @@ export function SbrRigTools(){
  const anchor=candidates.find(p=>p.id===root);
  const siblings=candidates.filter(p=>p.deformer===anchor?.deformer&&p.id!==root);
  const [message,setMessage]=useState("");
+ const [reviewBusy,setReviewBusy]=useState(false),[reviewNote,setReviewNote]=useState("");
+ const [reviewResult,setReviewResult]=useState<{revision:number;geometry:string;testedPoses:number;issueCount:number;issues:string[]}|null>(null);
+ async function runAgentReview(){
+  if(reviewBusy)return;
+  const bridge=window as unknown as {
+   sbrIkiLocalCommand?:(q:unknown)=>{ok:boolean;session:string;revision:number;ready:boolean};
+   sbrIkiAgentReview?:(q:unknown)=>Promise<{ok:boolean;revision:number;geometry:string;testedPoses:number;issueCount:number;issues:string[];error?:string}>;
+  };
+  setReviewResult(null);setReviewNote("");setReviewBusy(true);
+  try{
+   const state=bridge.sbrIkiLocalCommand?.({op:"inspect",offset:0});
+   if(!state?.ok||!state.ready||!bridge.sbrIkiAgentReview)throw Error("Editor review unavailable");
+   const result=await bridge.sbrIkiAgentReview({session:state.session,revision:state.revision});
+   if(!result.ok)throw Error(result.error??"Review failed");
+   setReviewResult(result);
+  }catch(e){setReviewNote(String(e));}
+  finally{setReviewBusy(false);}
+ }
  const facial=customExpressionChannels(model),customs=(model.expressions??[]).filter(e=>/^sbr_[a-z0-9][a-z0-9_]{0,39}$/.test(e.id));
  const [customId,setCustomId]=useState(""),[customDescription,setCustomDescription]=useState("");
  const [customIn,setCustomIn]=useState("0.4"),[customOut,setCustomOut]=useState("0.4");
@@ -96,6 +114,13 @@ export function SbrRigTools(){
  }
  function number(value:string){return value.trim()?Number(value):NaN;}
  return <details className="sbr-rig-tools"><summary>Advanced rig tools</summary>
+  <details><summary>Agent review</summary>
+   <small>Run geometric quality review on this revision. Actual visual quality and device performance still require review. No image upload or remote command.</small>
+   <button type="button" disabled={busy||reviewBusy||!model.parts.length} onClick={()=>void runAgentReview()}>{reviewBusy?"Reviewing…":"Review current rig"}</button>
+   {reviewNote&&<p role="status">{reviewNote}</p>}
+   {reviewResult&&<p role="status">{reviewResult.revision===revision?("Geometry "+reviewResult.geometry+" · "+reviewResult.testedPoses+" poses · "+reviewResult.issueCount+" affected targets. Visual review required."):"Review is stale · model changed"}</p>}
+   {reviewResult?.revision===revision&&reviewResult.issues.length>0&&<ul>{reviewResult.issues.map(issue=><li key={issue}>{issue}</li>)}</ul>}
+  </details>
   <fieldset disabled={busy}><legend>Mesh rest point (preserve rig)</legend>
    <small>Move an existing vertex by a small amount, not regenerate the mesh. UVs, triangle indices and authored keyforms remain unchanged.</small>
    <label>Part<select aria-label="SBR mesh part" value={meshPart?meshId:""} onChange={e=>{setMeshId(e.target.value);setVertex(0);setDx("");setDy("");}}><option value="">Select mesh</option>{meshParts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
