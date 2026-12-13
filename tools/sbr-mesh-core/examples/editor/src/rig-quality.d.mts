@@ -16,3 +16,4 @@ export function limbJointPivots(boxes:{x:number;y:number;width:number;height:num
 export function landingParameterIds(model:IkiModel,part:import("@ikijs/format").IkiPart):Set<string>;
 export function limbSeamWarp(part:import("@ikijs/format").IkiPart,pivot:{x:number;y:number},parameter:import("@ikijs/format").IkiParameter,sign:number):import("@ikijs/format").IkiWarp;
 export function limbMotionPoses(model:IkiModel,groups:string[][],bodyRoll:string):Record<string,number>[];
+export function bodyBalancePlan(width:number,legs:{hip:{x:number;y:number};ankle:{x:number;y:number}}[]):{shift:number;angles:number[]};

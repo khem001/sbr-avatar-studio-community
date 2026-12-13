@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots,landingParameterIds,limbSeamWarp,limbMotionPoses} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots,landingParameterIds,limbSeamWarp,limbMotionPoses,bodyBalancePlan} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -134,4 +134,16 @@ test("limb stress poses combine local joints and roll without unrelated cross pr
  const poses=limbMotionPoses({parameters:params},[["a","b","c"]],"roll");
  assert.equal(poses.length,81);assert.ok(poses.some(p=>p.a===-1&&p.b===1&&p.c===0&&p.roll===1));
  assert.ok(poses.every(p=>!("other" in p)));
+});
+
+test("bilateral balance bounds displacement by shorter leg and torso width",()=>{
+ const legs=[{hip:{x:-20,y:0},ankle:{x:-20,y:-40}},{hip:{x:20,y:0},ankle:{x:20,y:-60}}];
+ const p=bodyBalancePlan(100,legs);
+ assert.equal(p.shift,3);assert.ok(p.angles[0]>p.angles[1]&&p.angles[0]<5);
+ for(let i=0;i<legs.length;i++){
+  const len=legs[i].hip.y-legs[i].ankle.y;
+  assert.ok(Math.abs(p.shift-len*Math.sin(p.angles[i]*Math.PI/180))<.02);
+ }
+ assert.throws(()=>bodyBalancePlan(100,legs.slice(0,1)),/Invalid/);
+ assert.throws(()=>bodyBalancePlan(100,[legs[0],{hip:{x:0,y:0},ankle:{x:0,y:5}}]),/Invalid/);
 });

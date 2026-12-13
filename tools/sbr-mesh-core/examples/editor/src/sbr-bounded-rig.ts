@@ -4,7 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 
@@ -67,7 +67,12 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
     if(model.parameters.some(p=>p.id==="SbrKnee_"+side))groups.push(["SbrHip_"+side,"SbrKnee_"+side,"SbrAnkle_"+side]);
     if(model.parameters.some(p=>p.id==="SbrWrist_"+side))groups.push([side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight,"SbrWrist_"+side]);
   }
-  for(const values of limbMotionPoses(model,groups,P.BodyAngleZ))add(values);
+  const limbPoses=limbMotionPoses(model,groups,P.BodyAngleZ);
+  const balance=model.parameters.find(p=>p.id==="SbrBodyBalance");
+  for(const values of limbPoses){
+    add(values);
+    if(balance)for(const v of [balance.min,balance.max])add({...values,[balance.id]:v});
+  }
   for(const values of headIntermediatePoses(model,[P.AngleX,P.AngleY]))add(values);
   const poses=[...all.values()];
   const failures=new Map<string,string>();
@@ -218,6 +223,30 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       joint(hand,"forearmDeformer_"+side,pivot,"SbrWrist_"+side,"Wrist "+side,[-25,25],"before:forearm_"+side);
     }
   }
+  // Explicit bilateral stance only. Single-leg and bust rigs retain their
+  // original behavior. Use the existing body lattice and hip matrices.
+  const balanceLegs=["L","R"].map(side=>{
+    const hip=limbNodes.get("extra_body_thigh_"+side),ankle=limbNodes.get("extra_body_foot_"+side);
+    const hd=model.deformers?.find(d=>d.id===hip?.deformer),ad=model.deformers?.find(d=>d.id===ankle?.deformer);
+    return hd&&hd.kind!=="warp"&&ad&&ad.kind!=="warp"?{hd,ad}:undefined;
+  });
+  let stanceShift=0;
+  if(balanceLegs.every(l=>l!==undefined)){
+    const legs=balanceLegs.map(l=>l!);
+    const body=model.deformers?.find(d=>d.id==="bodyWarp"&&d.kind==="warp");
+    const torso=original.find(p=>p.id==="body");
+    if(!body||body.kind!=="warp"||!torso||body.warp2d)throw Error("Balance requires body lattice");
+    if(model.parameters.length>=LIMITS.parameters)throw Error("Balance parameter budget");
+    const plan=bodyBalancePlan(torso.width,legs.map(l=>({hip:l.hd.pivot,ankle:l.ad.pivot})));
+    stanceShift=plan.shift;
+    const parameter="SbrBodyBalance";
+    model.parameters.push({id:parameter,name:"Body Balance",min:-1,max:1,default:0});
+    (body.warps??=[]).push({parameter,keyforms:[-1,0,1].map(value=>({value,offsets:body.grid.points.map((_,i)=>i%2?0:value*plan.shift)}))});
+    for(let i=0;i<legs.length;i++){
+      const angle=plan.angles[i];
+      (legs[i].hd.bindings??=[]).push({parameter,channel:"rotate",from:angle,to:-angle});
+    }
+  }
   const groups=new Map<string,typeof original>();
   for(const layer of measured.extras){
     const b=layer.bbox,kind=layer.role.split("_")[1],chain=chainByRole.get(layer.role);
@@ -320,6 +349,22 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
         let parent=candidate.deformers?.find(d=>d.id===info.deformer)?.parent;
         while(parent&&parent!==node.deformer)parent=candidate.deformers?.find(d=>d.id===parent)?.parent;
         if(parent===node.deformer&&delta(rest.get(child)!,moved.get(child)!)<.1)throw Error("Limb child does not follow: "+child);
+      }
+    }
+  }
+  if(stanceShift){
+    status("Checking bilateral stance…");
+    const ids=["body","extra_body_foot_L","extra_body_foot_R"],rest=landParts(candidate,{},ids);
+    const centerX=(v:Float32Array)=>{let sum=0;for(let i=0;i<v.length;i+=2)sum+=v[i];return sum/(v.length/2);};
+    for(const value of [-1,1]){
+      const moved=landParts(candidate,{SbrBodyBalance:value},ids);
+      const shift=centerX(moved.get("body")!)-centerX(rest.get("body")!);
+      if(Math.abs(shift-value*stanceShift)>.05)throw Error("Balance torso shift mismatch");
+      // Approximate distal horizontal compensation at neutral joint angles,
+      // not a promise of fixed feet when other parameters are driven.
+      for(const id of ids.slice(1)){
+        const drift=Math.abs(centerX(moved.get(id)!)-centerX(rest.get(id)!));
+        if(drift>stanceShift*.65+.05)throw Error("Balance foot drift: "+id);
       }
     }
   }

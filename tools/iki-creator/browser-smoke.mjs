@@ -65,6 +65,9 @@ try{
    ["extra_body_thigh_R",70,190,8,12,"#403a65"],
    ["extra_body_shin_R",70,212,7,12,"#403a65"],
    ["extra_body_foot_R",67,227,10,5,"#403a65"],
+   ["extra_body_thigh_L",150,190,8,12,"#403a65"],
+   ["extra_body_shin_L",150,212,7,12,"#403a65"],
+   ["extra_body_foot_L",153,227,10,5,"#403a65"],
    ["arm_L",191,185,7,24,"#7565a0"],
    ["extra_body_hand_L",191,215,6,8,"#edc9ac"]
   ]){
@@ -108,6 +111,18 @@ try{
   }
  }
  assert.ok(!leg[0].warps?.some(w=>w.parameter==="SbrHip_R"));
+ const balance=model.parameters.find(p=>p.id==="SbrBodyBalance");
+ assert.ok(balance&&balance.min===-1&&balance.max===1&&balance.default===0);
+ const bw=model.deformers.find(d=>d.id==="bodyWarp").warps.find(w=>w.parameter===balance.id);
+ assert.deepEqual(bw.keyforms.map(f=>f.value),[-1,0,1]);
+ assert.ok(bw.keyforms[1].offsets.every(v=>v===0));
+ assert.ok(bw.keyforms[2].offsets.every((v,i)=>i%2?v===0:v>0));
+ for(const side of ["L","R"]){
+  const hip=model.deformers.find(d=>d.id==="sbrLimb_extra_body_thigh_"+side);
+  const b=hip.bindings.find(b=>b.parameter===balance.id);
+  assert.ok(b.from>0&&b.to===-b.from&&b.from<5);
+  assert.ok(hip.bindings.some(b=>b.parameter==="SbrHip_"+side));
+ }
  // New auto-rigs author half-turn poses in the original engine format.
  const headGrids=model.deformers.filter(d=>d.warp2d?.parameter==="ParamAngleX"&&d.warp2d?.parameterY==="ParamAngleY");
  assert.ok(headGrids.length>=3);

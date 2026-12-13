@@ -290,3 +290,13 @@ export function limbMotionPoses(model,groups,bodyRoll){
  }
  return [...out.values()];
 }
+
+// Bounded visual stance correction, not a physical balance or IK solver.
+export function bodyBalancePlan(width,legs){
+ if(!Number.isFinite(width)||width<=0||legs.length!==2||legs.some(l=>![l.hip.x,l.hip.y,l.ankle.x,l.ankle.y].every(Number.isFinite)||l.hip.y<=l.ankle.y))throw Error("Invalid balance geometry");
+ const lengths=legs.map(l=>l.hip.y-l.ankle.y);
+ // Small 2D stance shift; preserve independent manual joint controls.
+ const shift=Math.min(width*.035,Math.min(...lengths)*.075);
+ const angles=lengths.map(len=>Math.atan2(shift,len)*180/Math.PI);
+ return {shift,angles};
+}
