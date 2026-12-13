@@ -1,0 +1,25 @@
+package com.sbr.avatar;
+import java.util.Arrays;
+public final class UpperTrackingMathTest{
+ static void ok(boolean b){if(!b)throw new AssertionError();}
+ public static void main(String[] args){
+  TrackingFreshness f=new TrackingFreshness(2);ok(f.value(0,100,0)==0);
+  f.observe(0,75,100);f.observe(1,.7f,200);f.observe(0,Float.NaN,500);
+  ok(f.value(0,550,0)==75&&f.value(0,551,0)==0&&f.value(1,551,0)==.7f);
+  f.observe(0,20,99);ok(f.value(0,100,0)==75);f.clear();ok(f.value(1,200,0)==0);
+  ok(Float.isNaN(UpperTrackingMath.angle(.5f,.5f,.5f,.5f,1)));
+  ok(Math.abs(UpperTrackingMath.angle(.5f,.3f,.5f,.7f,1))<.001f);
+  ok(UpperTrackingMath.delta(-170,170)==20);
+  float[][] wrists={{.25f,.6f},{.75f,.6f}};
+  ok(Arrays.equals(UpperTrackingMath.assign(new float[][]{{.76f,.6f},{.24f,.6f}},wrists,1),new int[]{1,0}));
+  int[] duplicate=UpperTrackingMath.assign(new float[][]{{.25f,.6f},{.27f,.6f}},wrists,1);ok(duplicate[0]==0&&duplicate[1]==-1);
+  float[][] missing={{Float.NaN,Float.NaN},{Float.NaN,Float.NaN}};
+  ok(UpperTrackingMath.assign(new float[][]{{.5f,.5f}},missing,1)[0]==-1);
+  ok(UpperTrackingMath.assign(new float[][]{{.2f,.5f}},missing,1)[0]==0);
+  ok(UpperTrackingMath.assign(new float[][]{{.9f,.2f}},wrists,1)[0]==-1);
+  float[] x=new float[21],y=new float[21];Arrays.fill(x,.5f);Arrays.fill(y,.5f);ok(Float.isNaN(UpperTrackingMath.grip(x,y,1)));
+  for(int t:new int[]{8,12,16,20}){y[t-2]=.6f;y[t]=.65f;}
+  ok(UpperTrackingMath.grip(x,y,1)<.01f);
+  System.out.println("Tracking freshness, geometry, wrist assignment and grip passed");
+ }
+}

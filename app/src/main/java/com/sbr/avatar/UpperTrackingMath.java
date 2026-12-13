@@ -1,0 +1,47 @@
+package com.sbr.avatar;
+/** Conservative 2D geometry and bounded wrist association. No invented limb pose. */
+final class UpperTrackingMath {
+ static float clamp(float v,float lo,float hi){return Math.max(lo,Math.min(hi,v));}
+ static boolean point(float x,float y){return Float.isFinite(x)&&Float.isFinite(y)&&x>=-.25f&&x<=1.25f&&y>=-.25f&&y<=1.25f;}
+ static boolean aspect(float a){return Float.isFinite(a)&&a>=.25f&&a<=4f;}
+ static float distance(float ax,float ay,float bx,float by,float aspect){
+  if(!point(ax,ay)||!point(bx,by)||!aspect(aspect))return Float.NaN;
+  return (float)Math.hypot((ax-bx)*aspect,ay-by);
+ }
+ static float angle(float ax,float ay,float bx,float by,float aspect){
+  float span=distance(ax,ay,bx,by,aspect);if(!Float.isFinite(span)||span<.015f)return Float.NaN;
+  return (float)Math.toDegrees(Math.atan2(-(bx-ax)*aspect,by-ay));
+ }
+ static float delta(float a,float b){if(!Float.isFinite(a)||!Float.isFinite(b))return Float.NaN;float d=a-b;while(d>180)d-=360;while(d< -180)d+=360;return d;}
+ // Assign both hands jointly; never force a duplicate wrist to the opposite arm.
+ // Missing body wrist permits a screen-side fallback only if no body wrists are fresh.
+ static int[] assign(float[][] hands,float[][] wrists,float aspect){
+  if(hands.length>2||wrists.length!=2||!aspect(aspect))throw new IllegalArgumentException("Hand association");
+  boolean left=point(wrists[0][0],wrists[0][1]),right=point(wrists[1][0],wrists[1][1]);
+  float[][] cost=new float[2][2];
+  for(int h=0;h<hands.length;h++)for(int s=0;s<2;s++){
+   float x=hands[h][0],y=hands[h][1],v=Float.POSITIVE_INFINITY;
+   if(point(x,y)){
+    if(left||right){float d=distance(x,y,wrists[s][0],wrists[s][1],aspect);if(Float.isFinite(d)&&d<=.18f)v=d;}
+    else if((x<.46f&&s==0)||(x>.54f&&s==1))v=.12f;
+   }cost[h][s]=v;
+  }
+  int[] best={-1,-1};float bestCost=Float.POSITIVE_INFINITY;
+  for(int a=-1;a<2;a++)for(int b=-1;b<2;b++){
+   if(hands.length==0&&a!=-1||hands.length<2&&b!=-1||a>=0&&a==b)continue;
+   float v=(a<0?.20f:cost[0][a])+(b<0?.20f:cost[1][b]);
+   if(v<bestCost){bestCost=v;best[0]=a;best[1]=b;}
+  }
+  return best;
+ }
+ static float grip(float[] x,float[] y,float aspect){
+  if(x.length<21||y.length<21||!aspect(aspect))return Float.NaN;
+  float open=0;int valid=0;
+  for(int tip:new int[]{8,12,16,20}){
+   float base=distance(x[0],y[0],x[tip-2],y[tip-2],aspect),end=distance(x[0],y[0],x[tip],y[tip],aspect);
+   if(!Float.isFinite(base)||base<.01f||!Float.isFinite(end))continue;
+   open+=clamp((end/base-.8f)/.65f,0,1);valid++;
+  }
+  return valid>=3?1-open/valid:Float.NaN;
+ }
+}

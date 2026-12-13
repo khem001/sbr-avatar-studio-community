@@ -125,6 +125,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.PerformanceBudgetTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/TrackingContinuity.java tests/TrackingContinuityTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.TrackingContinuityTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/TrackingFreshness.java app/src/main/java/com/sbr/avatar/UpperTrackingMath.java tests/UpperTrackingMathTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.UpperTrackingMathTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/FacePoseMath.java app/src/main/java/com/sbr/avatar/NeutralCalibration.java tests/FacePoseMathTest.java tests/NeutralCalibrationTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.FacePoseMathTest
           java -cp /tmp/sbr-tests com.sbr.avatar.NeutralCalibrationTest
