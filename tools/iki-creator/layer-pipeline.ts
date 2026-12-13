@@ -1,6 +1,6 @@
 import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LocalTextureAsset,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
-import {accessoryMesh,isFlexibleAccessory,namedChainRole} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole} from "./rig-quality.mjs";
 import type {IkiMesh} from "@ikijs/format";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
 import {LIMITS,pngSize,splitTextureBudget} from "./limits.mjs";
@@ -19,7 +19,7 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
    const role=byName.get(file.name)!,rgba=bitmapRgba(bitmap);
    if(role.startsWith("extra_")){
     const bbox=detectAlphaBbox(rgba,w,h);if(!bbox)throw Error("Empty layer: "+file.name);
-    extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h,...((isFlexibleAccessory(role)||namedChainRole(role))?{mesh:accessoryMesh(rgba,w,h,bbox)}:{})});
+    extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h,...((isFlexibleAccessory(role)||namedChainRole(role)||articulatedLimbRole(role))?{mesh:accessoryMesh(rgba,w,h,bbox)}:{})});
    }else if(!measurer.add({fileName:file.name,role,rgba}))throw Error("Empty layer: "+file.name);
   }finally{bitmap.close();}
  }

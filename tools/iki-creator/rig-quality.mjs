@@ -196,3 +196,17 @@ export function newContactExcess(reference,current){
 export function namedChainRole(role){
  return /^(extra_head_hair_(?:chain|path)|extra_body_tail_(?:chain|path))_([a-z][a-z0-9]{0,15})_([1-3])$/.test(role);
 }
+
+export function articulatedLimbRole(role){return /^extra_body_(?:thigh|shin|foot|hand)_[LR]$/.test(role);}
+
+export function limbJointPivots(boxes){
+ if(boxes.length<2||boxes.length>3||boxes.some(b=>![b.x,b.y,b.width,b.height].every(Number.isFinite)||b.width<=0||b.height<=0))throw Error("Invalid limb geometry");
+ const pivots=[{x:boxes[0].x,y:boxes[0].y+boxes[0].height/2}];
+ for(let i=1;i<boxes.length;i++){
+  const a=boxes[i-1],b=boxes[i],bottom=a.y-a.height/2,top=b.y+b.height/2;
+  const left=Math.max(a.x-a.width/2,b.x-b.width/2),right=Math.min(a.x+a.width/2,b.x+b.width/2);
+  if(b.y>=a.y||right<=left||Math.abs(top-bottom)>Math.min(a.height,b.height)*.35)throw Error("Limb seam is not adjacent");
+  pivots.push({x:(left+right)/2,y:(top+bottom)/2});
+ }
+ return pivots;
+}

@@ -61,7 +61,12 @@ try{
    ["extra_body_tail_chain_fox_2",174,218,6,12,"#a87b65"],
    ["extra_body_tail_path_arc_1",151,199,10,10,"#a87b65"],
    ["extra_body_tail_path_arc_2",167,183,10,10,"#a87b65"],
-   ["extra_body_tail_path_arc_3",167,164,10,10,"#a87b65"]
+   ["extra_body_tail_path_arc_3",167,164,10,10,"#a87b65"],
+   ["extra_body_thigh_R",70,190,8,12,"#403a65"],
+   ["extra_body_shin_R",70,212,7,12,"#403a65"],
+   ["extra_body_foot_R",67,227,10,5,"#403a65"],
+   ["arm_L",191,185,7,24,"#7565a0"],
+   ["extra_body_hand_L",191,215,6,8,"#edc9ac"]
   ]){
    const c=document.createElement("canvas");c.width=c.height=256;
    const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
@@ -81,6 +86,17 @@ try{
  const model=decode(await readExport());
  assert.deepEqual(await page.evaluate(()=>window.sbrIkiNativeImportStatus()),{state:"committed",source:sourceToken});
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
+ // Body extensions share original body/forearm graph; no duplicate physics.
+ const leg=["thigh","shin","foot"].map(r=>model.parts.find(p=>p.id==="extra_body_"+r+"_R"));
+ const nodes=leg.map(p=>model.deformers.find(d=>d.id===p.deformer));
+ assert.equal(nodes[0].parent,"bodyWarp");assert.equal(nodes[1].parent,nodes[0].id);assert.equal(nodes[2].parent,nodes[1].id);
+ assert.ok(leg[2].order<leg[1].order&&leg[1].order<leg[0].order&&leg[0].order<model.parts.find(p=>p.id==="body").order);
+ for(const id of ["SbrHip_R","SbrKnee_R","SbrAnkle_R","SbrWrist_L"]){
+  const p=model.parameters.find(p=>p.id===id);assert.ok(p&&p.default===0&&p.max>0);
+ }
+ const hand=model.parts.find(p=>p.id==="extra_body_hand_L");
+ assert.equal(model.deformers.find(d=>d.id===hand.deformer).parent,"forearmDeformer_L");
+ assert.ok(model.parts.some(p=>p.id==="elbow_L"));
  // New auto-rigs author half-turn poses in the original engine format.
  const headGrids=model.deformers.filter(d=>d.warp2d?.parameter==="ParamAngleX"&&d.warp2d?.parameterY==="ParamAngleY");
  assert.ok(headGrids.length>=3);

@@ -1,10 +1,10 @@
 import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION, SHUT_BY } from "@ikijs/editor";
-import { checkFolds, foldPoses, type FoldPose } from "@ikijs/engine";
+import { checkFolds, foldPoses, landParts, type FoldPose } from "@ikijs/engine";
 import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 
@@ -175,12 +175,51 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   const original=model.parts.slice().sort((a,b)=>a.order-b.order);
   const chains=namedChainGroups(measured.extras.map(l=>l.role));
   const chainByRole=new Map(chains.flatMap(g=>g.ids.map(id=>[id,g] as const)));
+  // Explicit separate limb art; do not cut existing body or arm textures.
+  const limbNodes=new Map<string,{deformer:string;anchor:string;parameter:string}>();
+  const extraByRole=new Map(measured.extras.map(l=>[l.role,l.bbox]));
+  const box=(b:{x:number;y:number;w:number;h:number})=>({x:b.x+b.w/2-w/2,y:h/2-b.y-b.h/2,width:b.w,height:b.h});
+  function joint(role:string,parent:string,pivot:{x:number;y:number},parameter:string,name:string,range:[number,number],anchor:string,sign=1){
+    if(model.parameters.length>=LIMITS.parameters||(model.deformers?.length??0)>=128)throw Error("Limb rig budget");
+    const deformer="sbrLimb_"+role;
+    model.parameters.push({id:parameter,name,min:range[0],max:range[1],default:0});
+    (model.deformers??=[]).push({id:deformer,parent,pivot,bindings:[{parameter,channel:"rotate",from:sign*range[0],to:sign*range[1]}]});
+    limbNodes.set(role,{deformer,anchor,parameter});return deformer;
+  }
+  for(const side of ["L","R"]){
+    const roles=["thigh","shin","foot"].map(r=>"extra_body_"+r+"_"+side);
+    const present=roles.filter(r=>extraByRole.has(r));
+    if(present.length){
+      if(!extraByRole.has(roles[0])||!extraByRole.has(roles[1])||present.length<2)throw Error("Leg needs thigh and shin: "+side);
+      const body=model.deformers?.find(d=>d.id==="bodyWarp"&&d.kind==="warp");
+      if(!body||body.kind!=="warp")throw Error("Leg needs body anchor");
+      const pivots=limbJointPivots(present.map(r=>box(extraByRole.get(r)!)));
+      const {points,cols,rows}=body.grid,root=pivots[0];
+      if(root.x<points[0]||root.x>points[cols*2]||root.y>points[1]||root.y<points[rows*(cols+1)*2+1])throw Error("Hip pivot outside body grid: "+side);
+      let parent=body.id;
+      for(let i=0;i<present.length;i++){
+        const label=["Hip","Knee","Ankle"][i];
+        const range:[number,number]=i===0?[-18,18]:i===1?[0,30]:[-15,15];
+        parent=joint(present[i],parent,pivots[i],"Sbr"+label+"_"+side,label+" "+side,range,"before:body",side==="L"?1:-1);
+      }
+    }
+    const hand="extra_body_hand_"+side,handBox=extraByRole.get(hand);
+    if(handBox){
+      const arm=byRole.get("arm_"+side);
+      if(!arm||!model.deformers?.some(d=>d.id==="forearmDeformer_"+side))throw Error("Hand needs existing arm: "+side);
+      if(byRole.has("forearm_pose_"+side))throw Error("Separate hand cannot use a swapped forearm pose: "+side);
+      const pivot=limbJointPivots([box(arm),box(handBox)])[1];
+      joint(hand,"forearmDeformer_"+side,pivot,"SbrWrist_"+side,"Wrist "+side,[-25,25],"before:forearm_"+side);
+    }
+  }
   const groups=new Map<string,typeof original>();
   for(const layer of measured.extras){
     const b=layer.bbox,kind=layer.role.split("_")[1],chain=chainByRole.get(layer.role);
     const x=b.x+b.w/2-w/2,y=h/2-b.y-b.h/2;
     let deformer="headDeformer",anchor=kind==="ear"?"before:face":kind==="face"?"after:face":"top";
-    if(kind==="body"){
+    const limb=limbNodes.get(layer.role);
+    if(limb){deformer=limb.deformer;anchor=limb.anchor;}
+    else if(kind==="body"){
       const body=model.deformers?.find(d=>d.id==="bodyWarp"&&d.kind==="warp");
       if(!body||body.kind!=="warp")throw Error("Separate body layer requires a body/skin anchor: "+layer.fileName);
       const {points,cols,rows}=body.grid;
@@ -222,6 +261,9 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     }
     const group=groups.get(anchor)??[];group.push(part);groups.set(anchor,group);
   }
+  // Feet/shins draw behind their proximal segments regardless of input order.
+  const rank=(p:IkiPart)=>p.id.includes("_foot_")?0:p.id.includes("_shin_")?1:p.id.includes("_thigh_")?2:3;
+  const lower=groups.get("before:body");if(lower)lower.sort((a,b)=>rank(a)-rank(b));
   model.parts=original.flatMap(p=>[...(groups.get("before:"+p.id)??[]),p,...(groups.get("after:"+p.id)??[])]);
   model.parts.push(...(groups.get("top")??[]));
   if(model.parts.length!==original.length+measured.extras.length)throw Error("Supplemental draw order anchor missing");
@@ -238,6 +280,24 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     await new Promise<void>(resolve=>setTimeout(resolve,0));
   }
   const candidate=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
+  if(limbNodes.size){
+    status("Checking articulated limb movement…");
+    const ids=[...limbNodes.keys(),"face"],rest=landParts(candidate,{},ids);
+    const delta=(a:Float32Array,b:Float32Array)=>{let max=0;for(let i=0;i<a.length;i+=2)max=Math.max(max,Math.hypot(a[i]-b[i],a[i+1]-b[i+1]));return max;};
+    for(const [id,node] of limbNodes){
+      const part=candidate.parts.find(p=>p.id===id)!,landed=rest.get(id)!;
+      const expected=Float32Array.from(part.mesh!.vertices.map((v,i)=>i%2?part.transform.y+v*part.height:part.transform.x+v*part.width));
+      if(delta(landed,expected)>.05)throw Error("Limb rest pose moved: "+id);
+      const p=candidate.parameters.find(p=>p.id===node.parameter)!;
+      const moved=landParts(candidate,{[p.id]:p.max},ids);
+      if(delta(landed,moved.get(id)!)<.1||delta(rest.get("face")!,moved.get("face")!)>.01)throw Error("Limb motion check: "+id);
+      for(const [child,info] of limbNodes){
+        let parent=candidate.deformers?.find(d=>d.id===info.deformer)?.parent;
+        while(parent&&parent!==node.deformer)parent=candidate.deformers?.find(d=>d.id===parent)?.parent;
+        if(parent===node.deformer&&delta(rest.get(child)!,moved.get(child)!)<.1)throw Error("Limb child does not follow: "+child);
+      }
+    }
+  }
   const review=await reviewRigQuality(candidate,status);
   if(review.issues.length)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. "+review.issues.slice(0,4).join("; "));
   return doc;

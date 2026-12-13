@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -94,4 +94,12 @@ test("segmented chain uses occupied mesh without adding a second spring",()=>{
  assert.ok(namedChainRole("extra_body_tail_path_arc_3"));
  assert.equal(namedChainRole("extra_body_tail_down"),false);
  assert.equal(isFlexibleAccessory("extra_body_tail_path_arc_3"),false);
+});
+
+test("articulated limbs require ordered adjacent seams and retain original crop space",()=>{
+ const box=(x,y,width=10,height=20)=>({x,y,width,height});
+ assert.deepEqual(limbJointPivots([box(0,0),box(0,-18),box(3,-31,16,8)]),[{x:0,y:10},{x:0,y:-9},{x:0,y:-27.5}]);
+ assert.throws(()=>limbJointPivots([box(0,0),box(50,-20)]),/not adjacent/);
+ assert.throws(()=>limbJointPivots([box(0,0),box(0,20)]),/not adjacent/);
+ assert.ok(articulatedLimbRole("extra_body_hand_R"));assert.ok(articulatedLimbRole("extra_body_foot_L"));assert.equal(articulatedLimbRole("extra_body_scarf"),false);
 });

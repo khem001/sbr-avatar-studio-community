@@ -11,3 +11,5 @@ export function hullOverlapRatio(a:ArrayLike<number>,b:ArrayLike<number>):number
 export function chooseChainRange(parameters:{id:string;min:number;max:number}[],overlapAt:(values:Record<string,number>)=>number):number;
 export function newContactExcess(reference:number,current:number):number;
 export function namedChainRole(role:string):boolean;
+export function articulatedLimbRole(role:string):boolean;
+export function limbJointPivots(boxes:{x:number;y:number;width:number;height:number}[]):{x:number;y:number}[];
