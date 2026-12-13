@@ -13,6 +13,19 @@ public final class SamMaskMathTest{
   byte[] mask=SamMaskMath.binary(new float[]{1,-1,0,0.01f},2,2,()->false);ok((mask[0]&255)==255&&mask[1]==0&&mask[2]==0&&(mask[3]&255)==255);
   reject(()->SamMaskMath.binary(new float[]{0,0,0,0},2,2,()->false));reject(()->SamMaskMath.binary(new float[]{Float.NaN,1,1,1},2,2,()->false));reject(()->SamMaskMath.binary(new float[]{1,1,1,1},2,2,()->true));
   ok(SamMaskMath.known("prompt_mask",SamMaskMath.ENC_SHA)&&!SamMaskMath.known("background",SamMaskMath.DEC_SHA));
-  System.out.println("MobileSAM prompt geometry, preprocessing and mask tests passed");
+  SamEmbeddingCache cache=new SamEmbeddingCache();Object image=new Object(),other=new Object();long ticket=cache.ticket();
+  float[] embedding=new float[SamEmbeddingCache.ELEMENTS];embedding[0]=.25f;
+  ok(cache.get(ticket,image,SamMaskMath.ENC_SHA)==null);
+  ok(!cache.put(ticket,image,SamMaskMath.ENC_SHA,new float[1]));
+  ok(cache.put(ticket,image,SamMaskMath.ENC_SHA,embedding));
+  ok(cache.get(ticket,image,SamMaskMath.ENC_SHA)==embedding);
+  ok(cache.get(ticket,other,SamMaskMath.ENC_SHA)==null);
+  ok(cache.get(ticket,image,SamMaskMath.DEC_SHA)==null);
+  cache.clear();ok(cache.get(ticket,image,SamMaskMath.ENC_SHA)==null);
+  ok(!cache.put(ticket,image,SamMaskMath.ENC_SHA,embedding));
+  ok(cache.put(cache.ticket(),other,SamMaskMath.ENC_SHA,embedding));
+  ok(cache.get(cache.ticket(),image,SamMaskMath.ENC_SHA)==null);
+  ok(cache.get(cache.ticket(),other,SamMaskMath.ENC_SHA)==embedding);
+  System.out.println("MobileSAM prompt geometry, preprocessing, mask and embedding cache tests passed");
  }
 }

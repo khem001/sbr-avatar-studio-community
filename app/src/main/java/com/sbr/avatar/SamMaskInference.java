@@ -67,7 +67,7 @@ final class SamMaskInference {
     ImageMaskEngine.check(cancel);embedding=output(r,"image_embeddings",1,256,64,64);
    }
   }
-  ImageMaskEngine.check(cancel);cache.put(ticket,source,SamMaskMath.ENC_SHA);
+  ImageMaskEngine.check(cancel);cache.put(ticket,source,SamMaskMath.ENC_SHA,embedding);
   }else{progress.update("MobileSAM · ใช้ผลวิเคราะห์ภาพเดิม");}
   // Encoder has been closed; retain only the 4 MiB embedding.
   guard(context);ImageMaskEngine.check(cancel);progress.update("MobileSAM · Decoder");
