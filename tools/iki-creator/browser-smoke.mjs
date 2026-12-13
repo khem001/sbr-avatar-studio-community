@@ -343,11 +343,21 @@ try{
   if(await page.getByRole("button",{name:"Remove mask source hair_front",exact:true}).count())await page.getByRole("button",{name:"Remove mask source hair_front",exact:true}).click();
   await page.getByRole("button",{name:"Apply layer mask",exact:true}).click();
  }
- await page.getByLabel("SBR move mask group",{exact:true}).check();
+ // The authored face mask already has consumers (e.g. brows). A shared
+ // group includes those too, but not the face source itself. Establish the
+ // expected membership from the untouched baseline, not from the move result.
+ const priorConsumers=tuned.parts.filter(p=>p.clip?.masks.length===1&&p.clip.masks[0]==="face").map(p=>p.id);
+ assert.ok(priorConsumers.length>=1,"Fixture must exercise existing face-mask consumers");
+ const groupIds=new Set([...priorConsumers,"extra_head_pin","extra_head_ribbon"]);
  const grouped=decode(await readExport());
+ const expectedGrouped=structuredClone(tuned);
+ for(const id of ["extra_head_pin","extra_head_ribbon"])expectedGrouped.parts.find(p=>p.id===id).clip={masks:["face"]};
+ assert.deepEqual(grouped,expectedGrouped,"Only the two new clip assignments may change");
+ await page.getByLabel("SBR move mask group",{exact:true}).check();
+ const visibleMembers=await page.getByLabel("SBR mask group members",{exact:true}).textContent();
+ assert.deepEqual(visibleMembers.replace("Moving together: ","").split(", ").sort(),[...groupIds].sort());
  await page.getByRole("button",{name:"Move to back",exact:true}).click();
  const movedGroup=decode(await readExport()),ordered=[...grouped.parts].sort((a,b)=>a.order-b.order);
- const groupIds=new Set(["extra_head_pin","extra_head_ribbon"]);
  const sequence=[...ordered.filter(p=>groupIds.has(p.id)),...ordered.filter(p=>!groupIds.has(p.id))];
  const orderMap=new Map(sequence.map((p,i)=>[p.id,i]));
  const groupExpected=structuredClone(grouped);for(const p of groupExpected.parts)p.order=orderMap.get(p.id);

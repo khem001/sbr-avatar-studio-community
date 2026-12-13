@@ -36,7 +36,8 @@ export function SbrRigTools(){
  const physicsParams=new Set([...(model.physics??[]).map(r=>r.output.parameter),...chains.flatMap(c=>c.segments.map(s=>s.output.parameter))]);
  const maskParams=model.parameters.filter(p=>p.min<p.max&&!physicsParams.has(p.id));
  const maskParameter=maskParams.find(p=>p.id===maskParam);
- const groupCount=maskPart?sharedMaskGroup(model,maskPart.id).length:0;
+ const groupMembers=maskPart?sharedMaskGroup(model,maskPart.id):[];
+ const groupCount=groupMembers.length;
  const [groupOrder,setGroupOrder]=useState(false);
  const currentMask=maskPart?.clip?"Clip: "+maskPart.clip.masks.join(", "):maskPart?.occlusion?"Occlusion: "+maskPart.occlusion.by.join(", "):"None";
  const validMask=!!maskPart&&(maskMode==="none"||maskSources.length>0&&(maskMode==="clip"||!!maskParameter&&maskAmounts.every(v=>v.trim()&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=1)));
@@ -84,7 +85,8 @@ export function SbrRigTools(){
    {maskPart&&<>
     <small>Current: {currentMask}</small>
     <label>Blend<select aria-label="SBR layer blend" value={maskPart.blendMode??"normal"} onChange={e=>apply(new SetPartBlend(maskTarget,e.target.value as "normal"|"screen"))}><option value="normal">Normal</option><option value="screen">Screen (lighten)</option></select></label>
-    {groupCount>1&&<label><input type="checkbox" aria-label="SBR move mask group" checked={groupOrder} onChange={e=>setGroupOrder(e.target.checked)}/> Move shared mask group ({groupCount})</label>}
+    {groupCount>1&&<><label><input type="checkbox" aria-label="SBR move mask group" checked={groupOrder} onChange={e=>setGroupOrder(e.target.checked)}/> Move shared mask group ({groupCount})</label>
+    {groupOrder&&<small aria-label="SBR mask group members">Moving together: {groupMembers.join(", ")}</small>}</>}
     <div><button type="button" onClick={()=>apply(new MoveMaskGroup(maskTarget,"back",groupOrder&&groupCount>1))}>Move to back</button> <button type="button" onClick={()=>apply(new MoveMaskGroup(maskTarget,"front",groupOrder&&groupCount>1))}>Move to front</button></div>
     <label>Mode<select aria-label="SBR mask mode" value={maskMode} onChange={e=>setMaskMode(e.target.value as typeof maskMode)}><option value="clip">Clip inside</option><option value="occlusion">Hide behind</option><option value="none">Remove mask</option></select></label>
     {maskMode!=="none"&&<>

@@ -170,3 +170,10 @@ test("shared mask block keeps painter order and does not mutate other geometry",
  assert.deepEqual(model,old);
  assert.throws(()=>moveLayerBlock(model.parts,["bad"],"front"),/Invalid/);
 });
+
+test("shared mask moves existing consumers too, not the mask source or other mask modes",()=>{
+ const parts=[{id:"face",order:0},{id:"brow_L",order:1,clip:{masks:["face"]}},{id:"other",order:2},{id:"brow_R",order:3,clip:{masks:["face"]}},{id:"pin",order:4,clip:{masks:["face"]}},{id:"ribbon",order:5,clip:{masks:["face"]}},{id:"hidden",order:6,occlusion:{by:["face"]}},{id:"mixed",order:7,clip:{masks:["face","other"]}}];
+ const ids=sharedMaskGroup({parts},"pin");
+ assert.deepEqual(ids,["brow_L","brow_R","pin","ribbon"]);
+ assert.deepEqual(moveLayerBlock(parts,ids,"back").map(p=>p.id),["brow_L","brow_R","pin","ribbon","face","other","hidden","mixed"]);
+});
