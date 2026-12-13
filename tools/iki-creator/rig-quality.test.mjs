@@ -340,3 +340,19 @@ test("multi-anchor accessory transfers parent edge motion and releases its tip s
  const combined={...part,warps:[{parameter:"sway",keyforms:[{value:1,offsets:[0,0,0,0,1,0,1,0]}]}]};
  assert.deepEqual(attachmentWarps(source,combined,["x"],true),rigid);
 });
+
+test("explicit accessory bake scales selected channels without touching sway or source",async()=>{
+ const {bakeAccessoryAttachment}=await import("./rig-quality.mjs");
+ const mesh={vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],indices:[2,3,0,0,3,1]};
+ const source={id:"face",deformer:"headDeformer",width:100,height:100,transform:{x:0,y:0},mesh,warps:[{parameter:"ParamAngleX",keyforms:[{value:0,offsets:Array(8).fill(0)},{value:30,offsets:[-.05,0,.05,0,-.05,0,.05,0]}]}]};
+ const sway={parameter:"SbrSway_extra_head_ribbon",keyforms:[{value:0,offsets:Array(8).fill(0)},{value:1,offsets:[0,0,0,0,.02,0,.02,0]}]};
+ const part={id:"extra_head_ribbon",deformer:"headDeformer",width:20,height:40,transform:{x:0,y:0},mesh,warps:[sway]};
+ const snapshot=structuredClone({source,part});
+ const full=bakeAccessoryAttachment(source,part,["ParamAngleX"],1,true),half=bakeAccessoryAttachment(source,part,["ParamAngleX"],.5,true);
+ assert.deepEqual(full[0],sway);assert.deepEqual(half[0],sway);
+ assert.ok(full[1].keyforms[1].offsets.some(v=>Math.abs(v)>.01));
+ assert.deepEqual(half[1].keyforms,full[1].keyforms.map(f=>({...f,offsets:f.offsets.map(v=>v*.5)})));
+ assert.deepEqual({source,part},snapshot);
+ assert.throws(()=>bakeAccessoryAttachment(source,part,["ParamAngleY"],1,true),/compatible/);
+ assert.throws(()=>bakeAccessoryAttachment(source,part,["ParamAngleX"],1.1,true),/Invalid/);
+});

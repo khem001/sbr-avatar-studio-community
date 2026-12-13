@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
@@ -264,6 +264,46 @@ export class RebuildSupplementalSway implements EditCommand{
   const warp=doc.findPart(this.partId).warps?.find(w=>w.parameter==="SbrSway_"+this.partId);
   if(!warp||!this.before)throw Error("Sway history unavailable");
   warp.keyforms=structuredClone(this.before);
+ }
+}
+const HEAD_FOLLOW=["ParamAngleX","ParamAngleY"];
+const plainHeadMesh=(p:IkiPart)=>p.deformer==="headDeformer"&&!!p.mesh&&p.mesh.vertices.length<=1250&&!p.warp2d&&!p.bindings?.length&&(p.transform.rotation??0)===0&&(p.transform.scaleX??1)===1&&(p.transform.scaleY??1)===1;
+export function canBakeAttachment(model:IkiModel,p:IkiPart){
+ return model.generator?.tool==="SBR Iki Editor"&&isFlexibleAccessory(p.id)&&!p.id.startsWith("extra_body_")&&plainHeadMesh(p)&&!p.clip&&!p.occlusion&&!model.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id))&&(p.warps??[]).every(w=>HEAD_FOLLOW.includes(w.parameter)||w.parameter==="SbrSway_"+p.id)&&HEAD_FOLLOW.every(id=>model.parameters.some(v=>v.id===id&&v.default===0));
+}
+export function attachmentParents(model:IkiModel){
+ return model.parts.filter(p=>["face","hair_front","hair_back"].includes(p.id)&&plainHeadMesh(p)&&HEAD_FOLLOW.every(id=>p.warps?.some(w=>w.parameter===id&&w.keyforms.some(f=>f.value===0&&f.offsets.every(v=>v===0)))));
+}
+export class BakeAccessoryAttachment implements EditCommand{
+ readonly label="Bake accessory attachment";
+ private before?:{warps:IkiPart["warps"]};
+ constructor(private targetId:string,private parentId:string,private strength:number,private weighted:boolean){}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),p=doc.findPart(this.targetId),source=attachmentParents(m).find(q=>q.id===this.parentId);
+  if(!source||!canBakeAttachment(m,p))throw Error("Choose compatible generated head accessory and parent");
+  const next=bakeAccessoryAttachment(source,p,HEAD_FOLLOW,this.strength,this.weighted);
+  const candidate={...m,parts:m.parts.map(q=>q===p?{...p,warps:next}:q)};
+  const a=landParts(m,{},[p.id]).get(p.id),b=landParts(candidate,{},[p.id]).get(p.id);
+  if(!a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||Math.abs(v-b[i])>.002))throw Error("Attachment changes neutral pose");
+  // Bounded head grid plus independent sway extremes; compare actual full
+  // model landing before changing the editor document.
+  const axes=HEAD_FOLLOW.map(id=>m.parameters.find(v=>v.id===id)!);
+  const samples=axes.map(v=>[v.min,(v.min+v.default)/2,v.default,(v.default+v.max)/2,v.max]);
+  const poses:{name:string;values:Record<string,number>}[]=[];
+  const sway=m.parameters.find(v=>v.id==="SbrSway_"+p.id);
+  for(const x of samples[0])for(const y of samples[1])for(const v of sway?[sway.min,sway.default,sway.max]:[0]){
+   const values:Record<string,number>={[HEAD_FOLLOW[0]]:x,[HEAD_FOLLOW[1]]:y};if(sway)values[sway.id]=v;
+   poses.push({name:"attachment:"+poses.length,values});
+  }
+  const report=checkFolds(candidate,{poses,expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  if(report.offenders.length)throw Error("Attachment fold gate: "+report.offenders.length);
+  this.before??={warps:structuredClone(p.warps)};
+  p.warps=next;
+ }
+ invert(doc:EditorDocument){
+  if(!this.before)throw Error("Attachment history missing");
+  const p=doc.findPart(this.targetId);
+  if(this.before.warps===undefined)delete p.warps;else p.warps=structuredClone(this.before.warps);
  }
 }
 function build(a:Record<string,unknown>):EditCommand{

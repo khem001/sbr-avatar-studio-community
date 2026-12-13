@@ -37,3 +37,5 @@ export function sourceSeamProfile(rgba:ArrayLike<number>,width:number,height:num
 export function sourceSeamCenter(parent:SourceSeamProfile|undefined,child:SourceSeamProfile|undefined):number|null;
 
 export function limbSeamStops(part:Pick<import("@ikijs/format").IkiPart,"width"|"height"|"transform">,pivot:{x:number;y:number},parameter:Pick<import("@ikijs/format").IkiParameter,"min"|"max"|"default">):number[];
+
+export function bakeAccessoryAttachment(source:import("@ikijs/format").IkiPart,part:import("@ikijs/format").IkiPart,axes:string[],strength:number,multiAnchor:boolean):import("@ikijs/format").IkiWarp[];

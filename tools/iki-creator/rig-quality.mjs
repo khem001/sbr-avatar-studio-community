@@ -209,6 +209,18 @@ export function attachmentWarps(source,part,axes,multiAnchor=false){
  return attachmentGradientSafe(part.mesh,[...(part.warps??[]),...candidate])?candidate:result;
 }
 
+// Explicit local authoring: replace only the selected follow channels.
+// Scale the baked offsets, not the source mesh or its physics.
+export function bakeAccessoryAttachment(source,part,axes,strength,multiAnchor){
+ if(!Number.isFinite(strength)||strength<0||strength>1||typeof multiAnchor!=="boolean"||!Array.isArray(axes)||!axes.length||axes.length>2||new Set(axes).size!==axes.length||!axes.every(a=>a==="ParamAngleX"||a==="ParamAngleY"))throw Error("Invalid attachment settings");
+ const kept=(part.warps??[]).filter(w=>!axes.includes(w.parameter));
+ const follow=attachmentWarps(source,{...part,warps:kept},axes,multiAnchor);
+ if(follow.length!==axes.length)throw Error("Parent has no compatible neutral follow channels");
+ const scaled=follow.map(w=>({...w,keyforms:w.keyforms.map(f=>({value:f.value,offsets:f.offsets.map(v=>v*strength)}))}));
+ if(!attachmentGradientSafe(part.mesh,[...kept,...scaled]))throw Error("Attachment exceeds combined deformation budget");
+ return [...kept,...scaled];
+}
+
 export function namedChainGroups(roles){
  const groups=new Map();
  for(const role of roles){

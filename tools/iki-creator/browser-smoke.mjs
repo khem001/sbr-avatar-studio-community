@@ -397,6 +397,38 @@ try{
  // Tune one generated sway preset through the real Advanced rig UI.
  const swayId="extra_head_ribbon";
  await page.locator("summary").filter({hasText:"Advanced rig tools"}).click();
+ // Explicit local attachment edit, preserve all non-follow data and Undo.
+ {
+  const before=decode(await readExport());
+  await page.locator("summary").filter({hasText:"Accessory attachment"}).click();
+  await page.getByLabel("SBR attachment layer",{exact:true}).selectOption(swayId);
+  const parent=await page.getByLabel("SBR attachment parent",{exact:true}).locator("option").evaluateAll(options=>options.map(o=>o.value).find(v=>v==="hair_front")??options.find(o=>o.value)?.value);
+  assert.ok(parent);
+  await page.getByLabel("SBR attachment parent",{exact:true}).selectOption(parent);
+  await page.getByLabel("SBR attachment mode",{exact:true}).selectOption("rigid");
+  await page.getByLabel("SBR attachment strength",{exact:true}).fill("50");
+  page.once("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"Bake attachment",exact:true}).click();
+  const half=decode(await readExport()),target=half.parts.find(p=>p.id===swayId),prior=before.parts.find(p=>p.id===swayId);
+  const axes=["ParamAngleX","ParamAngleY"];
+  const follow=target.warps.filter(w=>axes.includes(w.parameter));
+  assert.equal(follow.length,2);
+  assert.ok(follow.some(w=>w.keyforms.some(f=>f.offsets.some(v=>Math.abs(v)>1e-6))));
+  for(const w of follow)for(const f of w.keyforms)assert.ok(f.offsets.every((v,i)=>Math.abs(v-f.offsets[i%2])<1e-10));
+  assert.deepEqual({...half,parts:half.parts.map(p=>p.id===swayId?{...p,warps:prior.warps}:p)},before);
+  await page.getByLabel("SBR attachment strength",{exact:true}).fill("100");
+  page.once("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"Bake attachment",exact:true}).click();
+  const full=decode(await readExport()),after=full.parts.find(p=>p.id===swayId);
+  for(const w of follow){
+   const f=after.warps.find(q=>q.parameter===w.parameter);
+   assert.deepEqual(w.keyforms,f.keyforms.map(k=>({...k,offsets:k.offsets.map(v=>v*.5)})));
+  }
+  assert.deepEqual(after.warps.filter(w=>!axes.includes(w.parameter)),prior.warps.filter(w=>!axes.includes(w.parameter)));
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(decode(await readExport()),half);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(decode(await readExport()),before);
+  await page.locator("summary").filter({hasText:"Accessory attachment"}).click();
+ }
  // Create a facial preset without modifying textures, geometry or built-ins.
  const beforeCustom=decode(await readExport());
  await page.locator("summary").filter({hasText:"Custom expressions"}).click();

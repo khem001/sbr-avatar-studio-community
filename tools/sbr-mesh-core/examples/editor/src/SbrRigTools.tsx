@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
@@ -92,6 +92,9 @@ export function SbrRigTools(){
   const at=(v:number)=>{const stops=oc!.stops;if(v<=stops[0].value)return stops[0].amount;for(let i=1;i<stops.length;i++)if(v<=stops[i].value){const a=stops[i-1],b=stops[i];return a.amount+(b.amount-a.amount)*(v-a.value)/(b.value-a.value);}return stops[stops.length-1].amount;};
   setMaskAmounts(oc&&par?[par.min,par.default,par.max].map(v=>String(at(v))):["0","0","1"]);
  }
+ const attachmentParts=model.parts.filter(p=>canBakeAttachment(model,p)),parents=attachmentParents(model);
+ const [attachId,setAttachId]=useState(""),[attachParent,setAttachParent]=useState(""),[attachStrength,setAttachStrength]=useState("100"),[attachMode,setAttachMode]=useState("weighted");
+ const validAttachment=attachmentParts.some(p=>p.id===attachId)&&parents.some(p=>p.id===attachParent)&&Number.isFinite(number(attachStrength))&&number(attachStrength)>=0&&number(attachStrength)<=100;
  const swayParts=model.parts.filter(p=>canRebuildSupplementalSway(model,p));
  const [swayId,setSwayId]=useState(""),[swayRoot,setSwayRoot]=useState("0"),[swayStrength,setSwayStrength]=useState("100");
  const swayPart=swayParts.find(p=>p.id===swayId);
@@ -185,6 +188,16 @@ export function SbrRigTools(){
     {target.axis===-1&&<button type="button" onClick={()=>apply(new RebuildPartKeyforms(target,"insertY"))}>Insert intermediate Y stops</button>}
    </details>}</>}
   </fieldset>
+  {attachmentParts.length>0&&parents.length>0&&<details><summary>Accessory attachment</summary>
+   <fieldset disabled={busy}>
+    <small>Bake head movement into an accessory. Weighted mode uses multiple root contacts when safe, otherwise center follow. This replaces only head X/Y keyforms, not texture or physics. Reapply after changing parent geometry.</small>
+    <label>Accessory<select aria-label="SBR attachment layer" value={attachId} onChange={e=>setAttachId(e.target.value)}><option value="">Select accessory</option>{attachmentParts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
+    <label>Parent<select aria-label="SBR attachment parent" value={attachParent} onChange={e=>setAttachParent(e.target.value)}><option value="">Select parent mesh</option>{parents.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
+    <label>Mode<select aria-label="SBR attachment mode" value={attachMode} onChange={e=>setAttachMode(e.target.value)}><option value="weighted">Weighted root</option><option value="rigid">Center follow</option></select></label>
+    <label>Follow strength (%)<input aria-label="SBR attachment strength" type="number" min={0} max={100} value={attachStrength} onChange={e=>setAttachStrength(e.target.value)}/></label>
+    <button type="button" disabled={!validAttachment} onClick={()=>{if(validAttachment&&window.confirm("Replace head X/Y follow keyforms for this accessory? Undo restores them."))apply(new BakeAccessoryAttachment(attachId,attachParent,number(attachStrength)/100,attachMode==="weighted"));}}>Bake attachment</button>
+   </fieldset>
+  </details>}
   {swayParts.length>0&&<fieldset disabled={busy}><legend>Generated accessory sway</legend>
    <small>Rebuild only the selected sway keyform. Other keyforms and the spring are preserved. Use the existing Physics Rigs panel for spring coefficients.</small>
    <label>Layer<select aria-label="SBR sway layer" value={swayPart?swayId:""} onChange={e=>{setSwayId(e.target.value);setSwayRoot("0");setSwayStrength("100");}}><option value="">Select accessory</option>{swayParts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
