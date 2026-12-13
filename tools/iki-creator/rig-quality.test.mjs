@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -31,4 +31,14 @@ test("accessory follows the authored anchor without deforming or moving at rest"
  assert.ok(frames[0].keyforms[1].offsets.every(v=>v===0));
  assert.ok(frames[0].keyforms[2].offsets.every((v,i)=>Math.abs(v-(i%2?0:1.5))<1e-9));
  assert.deepEqual(attachmentWarps(source,{...part,transform:{x:1000,y:0}},["x"]),[]);
+});
+
+test("animal presets require explicit orientation and preserve the root",()=>{
+ const ear="extra_ear_fox_ear_L",tail="extra_body_tail_down";
+ assert.equal(animalSwayKind(ear),"ear");assert.equal(animalSwayKind(tail),"tail");
+ assert.equal(animalSwayKind("extra_body_tail"),null);assert.equal(animalSwayKind("extra_ear_ear_L"),null);
+ assert.ok(isFlexibleAccessory(ear)&&isFlexibleAccessory(tail));
+ assert.equal(swayProgress(ear,-.5,0),0);assert.equal(swayProgress(ear,.5,0),1);
+ assert.equal(swayProgress(tail,.5,0),0);assert.equal(swayProgress(tail,-.5,0),1);
+ assert.equal(swayProgress(ear,-.3,.4),0);assert.equal(swayProgress(tail,.3,.4),0);
 });

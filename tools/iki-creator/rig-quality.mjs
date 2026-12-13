@@ -1,7 +1,18 @@
 // Conservative occupancy mesh for newly generated flexible accessories only.
 // Retains unit-square UVs and Iki's positive triangle winding; no second renderer.
+export function animalSwayKind(role){
+ if(/^extra_(?:ear|head)_(?:animal|fox|cat|wolf|rabbit)_ear_[LR]$/.test(role))return "ear";
+ if(/^extra_body_tail_down(?:_[LR])?$/.test(role))return "tail";
+ return null;
+}
+
+export function swayProgress(role,y,root){
+ const t=animalSwayKind(role)==="ear"?.5+y:.5-y;
+ return Math.max(0,Math.min(1,(t-root)/(1-root)));
+}
+
 export function isFlexibleAccessory(role) {
-  return /^extra_(head|ear|body)_(earring|earrings|earwear|ribbon|hair_ribbon|hair_tassel|tassel|scarf|necktie|tie)(?:_[LR])?$/.test(role);
+  return animalSwayKind(role)!==null || /^extra_(head|ear|body)_(earring|earrings|earwear|ribbon|hair_ribbon|hair_tassel|tassel|scarf|necktie|tie)(?:_[LR])?$/.test(role);
 }
 
 export function accessoryMesh(rgba,width,height,bbox) {
@@ -80,8 +91,8 @@ function anchorWeights(source,x,y){
 
 export function attachmentWarps(source,part,axes){
   if(!part.mesh||part.width<=0||part.height<=0)return [];
-  // Flexible pieces attach at the upper root, not their swinging tip.
-  const anchor=anchorWeights(source,part.transform.x,part.transform.y+part.height/2);
+  // Flexible pieces attach at their explicit root, not their swinging tip.
+  const anchor=anchorWeights(source,part.transform.x,part.transform.y+(animalSwayKind(part.id)==="ear"?-1:1)*part.height/2);
   if(!anchor)return [];
   const result=[];
   for(const parameter of axes){

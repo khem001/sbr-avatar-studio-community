@@ -4,7 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 
 // Bounded independent-phase stress sweep, not a Cartesian product of every
@@ -81,11 +81,12 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
 // Root is a fixed band measured from the original top (normalized y=.5).
 export function supplementalSwayFrames(part:IkiPart,root=0,strength=1){
   if(!part.mesh||!Number.isFinite(root)||root<0||root>.8||!Number.isFinite(strength)||strength<0||strength>1)throw Error("Invalid sway anchor or strength");
-  const extent=Math.min(.08,part.height*.07/part.width)*strength;
+  const animal=animalSwayKind(part.id);
+  const extent=Math.min(animal==="tail"?.16:.08,part.height*(animal==="tail"?.12:.07)/part.width)*strength;
   const mesh=part.mesh;
   return [-1,0,1].map(value=>({value,offsets:mesh.vertices.map((_,i)=>{
     if(i%2!==0||value===0)return 0;
-    const t=Math.max(0,Math.min(1,(.5-mesh.vertices[i+1]-root)/(1-root)));
+    const t=swayProgress(part.id,mesh.vertices[i+1],root);
     return value*extent*t*t;
   })}));
 }
@@ -117,7 +118,15 @@ function addSupplementalSway(model:IkiModel,part:IkiPart){
   model.parameters.push({id:parameter,name:"Sway "+part.id,min:-1,max:1,default:0});
   const body=part.id.startsWith("extra_body_"),driver=body?P.BodyAngleZ:P.AngleZ;
   if(!model.parameters.some(p=>p.id===driver))throw Error("Supplemental sway driver missing");
-  (model.physics??=[]).push({id:"sbrSpring_"+part.id,input:{parameter:driver,weight:1,mode:"lag"},output:{parameter,scale:.75},mass:1,stiffness:body?32:60,damping:body?5:7});
+  const animal=animalSwayKind(part.id);
+  if(animal){
+    const yaw=body?P.BodyAngleX:P.AngleX;
+    if(!model.parameters.some(p=>p.id===yaw))throw Error("Animal sway yaw driver missing");
+    (model.physics??=[]).push({id:"sbrSpring_"+part.id,inputs:[
+      {parameter:driver,weight:.65,mode:"lag"},
+      {parameter:yaw,weight:.35,mode:"lag"}
+    ],output:{parameter,scale:.75},mass:1,stiffness:animal==="ear"?75:24,damping:animal==="ear"?8:4.5});
+  }else (model.physics??=[]).push({id:"sbrSpring_"+part.id,input:{parameter:driver,weight:1,mode:"lag"},output:{parameter,scale:.75},mass:1,stiffness:body?32:60,damping:body?5:7});
 }
 
 export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false) {
@@ -176,9 +185,9 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       if(x-b.w/2>=minX&&x+b.w/2<=maxX&&y-b.h/2>=minY&&y+b.h/2<=maxY)deformer=body.id;
       else{
         deformer="sbrAnchor_"+layer.role;
-        (model.deformers??=[]).push({id:deformer,parent:body.id,pivot:{x:Math.max(minX,Math.min(maxX,x)),y:Math.max(minY,Math.min(maxY,y))}});
+        (model.deformers??=[]).push({id:deformer,parent:body.id,pivot:{x:Math.max(minX,Math.min(maxX,x)),y:Math.max(minY,Math.min(maxY,y+(animalSwayKind(layer.role)==="tail"?b.h/2:0)))}});
       }
-      anchor="after:body";
+      anchor=animalSwayKind(layer.role)==="tail"?"before:body":"after:body";
     }
     const part:typeof original[number]={id:layer.role,width:b.w,height:b.h,color:[1,1,1,1],transform:{x,y},order:0,deformer,
       mesh:layer.mesh??createGridMesh(Math.max(1,Math.min(24,Math.ceil(b.w/24))),Math.max(1,Math.min(24,Math.ceil(b.h/24))) )};

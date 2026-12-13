@@ -52,7 +52,9 @@ try{
    ["extra_head_pin",180,45,8,8,"#9933dd"],
    ["extra_head_ribbon",180,65,6,17,"#7733cc"],
    ["extra_ear_earring_R",60,127,4,13,"#ddbb33"],
-   ["extra_body_scarf",128,202,10,21,"#5555cc"]
+   ["extra_body_scarf",128,202,10,21,"#5555cc"],
+   ["extra_ear_fox_ear_L",170,25,10,16,"#b88865"],
+   ["extra_body_tail_down",218,223,7,23,"#a87b65"]
   ]){
    const c=document.createElement("canvas");c.width=c.height=256;
    const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
@@ -133,6 +135,26 @@ try{
   assert.ok(plus.offsets.some(v=>v>0));
  }
  assert.equal(model.parts.find(p=>p.id==="extra_head_pin").warps,undefined);
+ // Explicit animal roles: opposite root directions and two lag inputs.
+ for(const [id,ear] of [["extra_ear_fox_ear_L",true],["extra_body_tail_down",false]]){
+  const part=model.parts.find(p=>p.id===id),parameter="SbrSway_"+id;
+  assert.ok(part?.mesh);
+  const spring=model.physics.find(r=>r.output.parameter===parameter);
+  assert.ok(spring);
+  assert.deepEqual(spring.inputs,[
+   {parameter:ear?"ParamAngleZ":"ParamBodyAngleZ",weight:.65,mode:"lag"},
+   {parameter:ear?"ParamAngleX":"ParamBodyAngleX",weight:.35,mode:"lag"}
+  ]);
+  const warp=part.warps.find(w=>w.parameter===parameter),plus=warp.keyforms[2].offsets;
+  assert.ok(warp.keyforms[1].offsets.every(v=>v===0));
+  const extent=Math.min(ear?.08:.16,part.height*(ear?.07:.12)/part.width);
+  for(let i=0;i<part.mesh.vertices.length;i+=2){
+   const t=Math.max(0,Math.min(1,.5+(ear?1:-1)*part.mesh.vertices[i+1]));
+   assert.ok(Math.abs(plus[i]-extent*t*t)<1e-10);assert.equal(plus[i+1],0);
+  }
+  assert.ok(plus.some(v=>v>0));
+  if(!ear)assert.ok(part.order<model.parts.find(p=>p.id==="body").order);
+ }
  // A body-warp child retains its nonlinear attachment but has separate sway.
  const scarf=model.parts.find(p=>p.id==="extra_body_scarf"),scarfParam="SbrSway_"+scarf.id;
  assert.equal(scarf.deformer,"bodyWarp");
