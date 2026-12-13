@@ -32,6 +32,22 @@ public class HubLocalCommandsTest {
    boolean denied=false;try{HubLocalCommands.execute(iki,1001,images,rigs,models);}catch(IOException e){denied=true;}check(denied);
    check(HubLocalCommands.execute(iki,1001,images,rigs,models,"qa",true,()->true).getJSONObject("result").getString("operation").equals("iki.list"));
    reject(req("iki.list",new JSONObject().put("offset",-1),1100));
+   JSONObject health=new JSONObject().put("state","active").put("app_id","avatar").put("installation_id","qa").put("protocol","sbr-hub/1").put("avatar_queue_protocol","sbr-avatar-queue/1").put("avatar_iki_protocol","sbr-iki-editor/1");
+   check(!HubLocalCommands.ikiAgentSupported(health,"qa"));
+   health.put("avatar_iki_agent_protocol","sbr-iki-agent/1");check(HubLocalCommands.ikiAgentSupported(health,"qa"));check(!HubLocalCommands.ikiAgentSupported(health,"other"));
+   health.put("avatar_iki_protocol","wrong");check(!HubLocalCommands.ikiAgentSupported(health,"qa"));
+   JSONObject identity=new JSONObject().put("model_id","SBR Avatar.sbrmesh3").put("sha256","a".repeat(64));
+   for(String op:Arrays.asList("iki.agent_list","iki.agent_plan","iki.agent_review")){
+    JSONObject arg=op.endsWith("list")?page:identity;
+    HubLocalCommands.Request agent=HubLocalCommands.parse(req(op,arg,1100),1000);
+    check(HubLocalCommands.ikiOperation(op)&&!HubLocalCommands.ikiWritesModel(op)&&!HubReplayCache.tracked(op));
+    boolean noScope=false;try{HubLocalCommands.execute(agent,1001,images,rigs,models);}catch(IOException e){noScope=true;}check(noScope);
+    boolean revoked=false;try{HubLocalCommands.execute(agent,1001,images,rigs,models,"qa",true,()->false);}catch(IOException e){revoked=true;}check(revoked);
+    check(HubLocalCommands.execute(agent,1001,images,rigs,models,"qa",true,()->true).getJSONObject("result").getString("operation").equals(op));
+    JSONObject extra=new JSONObject(arg.toString()).put("script","arbitrary");reject(req(op,extra,1100));
+   }
+   reject(req("iki.agent_review",new JSONObject().put("model_id","../bad.sbrmesh3").put("sha256","a".repeat(64)),1100));
+   reject(req("iki.agent_plan",new JSONObject().put("model_id","SBR Avatar.sbrmesh3").put("sha256","bad"),1100));
    reject(req("iki.inspect",new JSONObject().put("model_id","../bad.iki").put("sha256","a".repeat(64)).put("offset",0),1100));
    JSONObject layer=new JSONObject().put("name","face.png").put("sha256","a".repeat(64));
    JSONObject input=new JSONObject().put("layers",new JSONArray().put(layer));

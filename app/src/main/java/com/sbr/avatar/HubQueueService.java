@@ -250,6 +250,26 @@ public final class HubQueueService extends ContextWrapper {
      public java.util.List<String> ids(){return ModelLibrary.localMeshIds(HubQueueService.this);}
      public JSONObject iki(String op,JSONObject args,java.util.function.BooleanSupplier allow)throws Exception{
       if(!BuildConfig.IKI_CREATOR_ENABLED||!allow.getAsBoolean())throw new IOException("Iki creator unavailable");
+      boolean agent=HubLocalCommands.ikiAgentSupported(directHealth,id);
+      if(HubLocalCommands.ikiAgentOperation(op)){
+       if(!agent)throw new IOException("Iki agent capability not negotiated");
+       if("iki.agent_list".equals(op)){
+        ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model))ids.add(model);
+        int offset=args.getInt("offset");JSONArray rows=new JSONArray();
+        for(int i=offset;i<Math.min(ids.size(),offset+16);i++){
+         if(!allow.getAsBoolean())throw new IOException("Permission");
+         String model=ids.get(i);File file=ModelLibrary.ikiFile(HubQueueService.this,model);
+         boolean split=IkiSplitModel.isArchive(file);
+         rows.put(new JSONObject().put("model_id",model).put("sha256",ModelLibrary.runtimeRightsHash(HubQueueService.this,model)).put("bytes",file.length()).put("storage",split?"split":"embedded").put("hash_verified",false).put("edit_candidate",!split));
+        }
+        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL).put("image_inference","not_verified").put("split_edit","not_supported").put("device_qa","not_verified");
+       }
+       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);
+       if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model revision conflict");
+       JSONObject report=IkiRemoteEditor.agent(HubQueueService.this,file,"iki.agent_review".equals(op),allow);
+       if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model changed or permission revoked");
+       return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",IkiSplitModel.isArchive(file)?"split":"embedded").put("report",report).put("active_model_changed",false);
+      }
       if("iki.list".equals(op)){
        ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model)&&!IkiSplitModel.isArchive(ModelLibrary.ikiFile(HubQueueService.this,model)))ids.add(model);
        int offset=args.getInt("offset");JSONArray rows=new JSONArray();for(int i=offset;i<Math.min(ids.size(),offset+16);i++){if(!allow.getAsBoolean())throw new IOException("Permission");String model=ids.get(i);rows.put(new JSONObject().put("model_id",model).put("sha256",ModelLibrary.runtimeRightsHash(HubQueueService.this,model)).put("bytes",ModelLibrary.ikiFile(HubQueueService.this,model).length()));}
@@ -279,12 +299,12 @@ public final class HubQueueService extends ContextWrapper {
       }
       if("iki.preview".equals(op)||"iki.preview_read".equals(op)){
        if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");
-       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);if(IkiSplitModel.isArchive(file))throw new IOException("Split model requires newer Connect protocol");
-       if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiModel(new FileInputStream(file)))||!allow.getAsBoolean())throw new IOException("Iki revision conflict");
+       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);if(IkiSplitModel.isArchive(file)&&!agent)throw new IOException("Split model requires negotiated agent protocol");
+       if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Iki revision conflict");
        String key=MeshRevision.hash(model+"\\n"+hash);long now=System.currentTimeMillis()/1000;
        if("iki.preview_read".equals(op))return ikiPreviewCache.read(key,1,args.getString("preview_sha256"),args.getInt("offset"),now).put("model_id",model).put("model_sha256",hash);
-       byte[] png=IkiRemoteEditor.preview(HubQueueService.this,file,args.getJSONObject("pose"),allow);
-       if(!allow.getAsBoolean())throw new IOException("Preview permission");
+       byte[] png=IkiRemoteEditor.preview(HubQueueService.this,file,args.getJSONObject("pose"),agent,allow);
+       if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Preview revision or permission");
        return ikiPreviewCache.put(key,1,png,System.currentTimeMillis()/1000).put("model_id",model).put("model_sha256",hash).put("pose",args.getJSONObject("pose")).put("physics_simulated",false);
       }
       if(HubLocalCommands.ikiWritesModel(op)){

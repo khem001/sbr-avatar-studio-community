@@ -23,12 +23,14 @@ import org.json.*;
 final class IkiRemoteEditor {
  private static final Handler MAIN=new Handler(Looper.getMainLooper());
  private static final String HOME="https://iki.sbr.invalid/iki/index.html?host=android";
- private final Context context;private final File input;private final boolean create;private final BooleanSupplier permit;
+ private final Context context;private final File input;private final boolean create,allowSplitRead;private final BooleanSupplier permit;
+ private volatile IkiSplitModel archive;
+ private String home=HOME;
  private final long deadline=SystemClock.elapsedRealtime()+180_000;
  private final CompletableFuture<Void> loaded=new CompletableFuture<>();
  private ImageReader reader;private VirtualDisplay display;private Presentation presentation;private WebView web;
  private volatile boolean closed;
- private IkiRemoteEditor(Context c,File input,boolean create,BooleanSupplier permit){context=c.getApplicationContext();this.input=input;this.create=create;this.permit=permit;}
+ private IkiRemoteEditor(Context c,File input,boolean create,boolean allowSplitRead,BooleanSupplier permit){context=c.getApplicationContext();this.input=input;this.create=create;this.allowSplitRead=allowSplitRead;this.permit=permit;}
  private boolean allowed(){
   return !closed&&permit.getAsBoolean()&&SystemClock.elapsedRealtime()<deadline;
  }
@@ -50,7 +52,7 @@ final class IkiRemoteEditor {
    presentation.setOnDismissListener(dialog->close());presentation.show();w.setLayout(-1,-1);
    web=RendererHost.create(presentation.getContext());web.getSettings().setBlockNetworkLoads(false);
    web.setWebViewClient(new WebViewClient(){
-    @Override public void onPageFinished(WebView v,String url){if(HOME.equals(url)&&allowed())loaded.complete(null);}
+    @Override public void onPageFinished(WebView v,String url){if(home.equals(url)&&allowed())loaded.complete(null);}
     @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
     @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){close();return true;}
     @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
@@ -59,13 +61,20 @@ final class IkiRemoteEditor {
      if("data".equals(u.getScheme()))return null;
      if(!"https".equals(u.getScheme())||!"iki.sbr.invalid".equals(u.getHost())||u.getPort()!=-1||!"GET".equals(r.getMethod())||p==null)return deny();
      try{
-      if(!r.isForMainFrame()&&p.equals(create?"/iki/local-layers":"/iki/local-model"))return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),new FileInputStream(input));
+      if(!r.isForMainFrame()&&u.getQuery()==null&&p.equals(create?"/iki/local-layers":"/iki/local-model")){
+       IkiSplitModel current=archive;
+       return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),current==null?new FileInputStream(input):current.descriptor());
+      }
+      if(!r.isForMainFrame()&&u.getQuery()==null&&p.matches("/iki/local-texture/[a-f0-9]{64}\\.png")){
+       IkiSplitModel current=archive;if(current==null||!allowed())return deny();
+       return new WebResourceResponse("image/png",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),current.texture(p.substring("/iki/local-texture/".length(),p.length()-4)));
+      }
       if(!p.equals("/iki/index.html")&&!p.matches("/iki/assets/[A-Za-z0-9_.-]+\\.(js|css)"))return deny();
       return new WebResourceResponse(p.endsWith(".js")?"application/javascript":p.endsWith(".css")?"text/css":"text/html","UTF-8",context.getAssets().open(p.substring(1)));
      }catch(Exception e){return deny();}
     }
    });
-   host.addView(web,new FrameLayout.LayoutParams(-1,-1));web.loadUrl(HOME);
+   host.addView(web,new FrameLayout.LayoutParams(-1,-1));web.loadUrl(home);
   }catch(Exception|OutOfMemoryError e){loaded.completeExceptionally(new IOException("Iki private renderer unavailable",e));close();}
  }
  private static WebResourceResponse deny(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
@@ -88,6 +97,15 @@ final class IkiRemoteEditor {
   }
  }
  private void open()throws Exception{
+  check();
+  if(!create&&IkiSplitModel.isArchive(input)){
+   if(!allowSplitRead)throw new IOException("Split model requires negotiated read capability");
+   boolean high=IkiCreatorActivity.highResources(context);
+   IkiSplitModel candidate=IkiSplitModel.open(input,()->!allowed());
+   try{candidate.requireDeviceBudget(high&&IkiCreatorActivity.highResources(context));check();archive=candidate;}
+   catch(Exception|OutOfMemoryError error){candidate.close();throw error;}
+   home=HOME+"&storage=split"+(high?"&ramTier=high":"");
+  }
   MAIN.post(this::start);await(loaded);
   Object initial=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
   if(!(initial instanceof JSONObject))throw new IOException("Iki command adapter missing");
@@ -96,6 +114,7 @@ final class IkiRemoteEditor {
   ready(base);
  }
  private void run(File dest,JSONArray edits)throws Exception{
+  if(allowSplitRead)throw new IOException("Read-only agent renderer");
   open();JSONObject current=ready(-1);
   for(int i=0;i<edits.length();i++){
    JSONObject q=new JSONObject().put("op","apply").put("session",current.getString("session")).put("revision",current.getLong("revision")).put("edit",edits.getJSONObject(i));
@@ -123,15 +142,40 @@ final class IkiRemoteEditor {
   finally{eval("window.sbrIkiPreviewEnd();true");}
   byte[] bytes=out.toByteArray();PngLayer.inspect(bytes);check();return bytes;
  }
- static byte[] preview(Context c,File input,JSONObject pose,BooleanSupplier permit)throws Exception{
+ static byte[] preview(Context c,File input,JSONObject pose,BooleanSupplier permit)throws Exception{return preview(c,input,pose,false,permit);}
+ static byte[] preview(Context c,File input,JSONObject pose,boolean allowSplitRead,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
-  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,permit);
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,allowSplitRead,permit);
   try{return job.capture(pose);}finally{job.dispose();}
  }
- private void dispose(){CompletableFuture<Void> done=new CompletableFuture<>();MAIN.post(()->{try{close();}finally{done.complete(null);}});try{done.get(3,TimeUnit.SECONDS);}catch(Exception ignored){}}
+ private JSONObject agent(boolean review)throws Exception{
+  open();JSONObject current=ready(-1);
+  JSONObject identity=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision"));
+  String q="JSON.parse("+JSONObject.quote(identity.toString())+")";
+  Object raw;
+  if(!review)raw=eval("window.sbrIkiAgentPlan?window.sbrIkiAgentPlan("+q+"):null");
+  else{
+   Object started=eval("(()=>{if(!window.sbrIkiAgentReview)return false;window.sbrNativeAgentResult=null;window.sbrIkiAgentReview("+q+").then(r=>{window.sbrNativeAgentResult=r},()=>{window.sbrNativeAgentResult={ok:false}});return true})()");
+   if(!Boolean.TRUE.equals(started))throw new IOException("Agent review unavailable");
+   do{check();raw=eval("window.sbrNativeAgentResult");if(raw==null||raw==JSONObject.NULL)Thread.sleep(250);}while(raw==null||raw==JSONObject.NULL);
+   eval("delete window.sbrNativeAgentResult;true");
+  }
+  if(!(raw instanceof JSONObject))throw new IOException("Agent result unavailable");
+  JSONObject result=(JSONObject)raw;
+  if(!result.optBoolean("ok")||!"sbr-agent-review/1".equals(result.optString("protocol"))||!identity.getString("session").equals(result.optString("session"))||identity.getLong("revision")!=result.optLong("revision",-1)||!result.optBoolean("localOnly"))throw new IOException("Agent result rejected");
+  check();
+  result.remove("session");result.put("editor_revision",result.getLong("revision"));result.remove("revision");
+  return result;
+ }
+ static JSONObject agent(Context c,File input,boolean review,BooleanSupplier permit)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,permit);
+  try{return job.agent(review);}finally{job.dispose();}
+ }
+ private void dispose(){CompletableFuture<Void> done=new CompletableFuture<>();MAIN.post(()->{try{close();}finally{done.complete(null);}});try{done.get(3,TimeUnit.SECONDS);}catch(Exception ignored){}finally{IkiSplitModel current=archive;archive=null;if(current!=null)try{current.close();}catch(IOException ignored){}}}
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
-  IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,permit);
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,false,permit);
   try{job.run(dest,edits);}
   finally{job.dispose();}
  }
