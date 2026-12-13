@@ -312,7 +312,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       for(const role of roles){
         const source=original.find(p=>p.id===role);
         if(!source)continue;
-        const follow=attachmentWarps(source,part,[P.AngleX,P.AngleY]);
+        const follow=attachmentWarps(source,part,[P.AngleX,P.AngleY],true);
         if(follow.length){part.warps=[...(part.warps??[]),...follow];break;}
       }
     }

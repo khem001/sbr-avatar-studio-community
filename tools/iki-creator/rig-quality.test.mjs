@@ -318,3 +318,25 @@ test("large limb seam samples bound interpolated proximal-edge drift while prese
  assert.throws(()=>limbSeamStops({...part,width:1e9},pivot,parameter),/budget/);
  assert.throws(()=>limbSeamStops(part,pivot,{...parameter,max:181}),/Invalid/);
 });
+
+test("multi-anchor accessory transfers parent edge motion and releases its tip safely",()=>{
+ const mesh={vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],indices:[2,3,0,0,3,1]};
+ const source={id:"hair_front",deformer:"headDeformer",width:100,height:100,transform:{x:0,y:0},mesh,warps:[{parameter:"x",keyforms:[{value:0,offsets:Array(8).fill(0)},{value:30,offsets:[-.05,0,.05,0,-.05,0,.05,0]}]}]};
+ const part={id:"extra_head_ribbon",deformer:"headDeformer",width:20,height:40,transform:{x:0,y:0},mesh};
+ const rigid=attachmentWarps(source,part,["x"]),weighted=attachmentWarps(source,part,["x"],true);
+ assert.ok(rigid[0].keyforms[1].offsets.every(v=>Math.abs(v)<1e-9));
+ assert.ok(weighted[0].keyforms[0].offsets.every(v=>v===0));
+ const o=weighted[0].keyforms[1].offsets;
+ assert.ok(Math.abs(o[0]+.05)<1e-9&&Math.abs(o[2]-.05)<1e-9);
+ assert.ok(o.slice(4).every(v=>Math.abs(v)<1e-9));
+ const ear={...part,id:"extra_ear_fox_ear_L"};
+ const e=attachmentWarps(source,ear,["x"],true)[0].keyforms[1].offsets;
+ assert.ok(e.slice(0,4).every(v=>Math.abs(v)<1e-9));
+ assert.ok(Math.abs(e[4]+.05)<1e-9&&Math.abs(e[6]-.05)<1e-9);
+ const outside={...part,transform:{x:45,y:0}};
+ assert.deepEqual(attachmentWarps(source,outside,["x"],true),attachmentWarps(source,outside,["x"]));
+ const strong=structuredClone(source);strong.warps[0].keyforms[1].offsets=[-1,0,1,0,-1,0,1,0];
+ assert.deepEqual(attachmentWarps(strong,part,["x"],true),attachmentWarps(strong,part,["x"]));
+ const combined={...part,warps:[{parameter:"sway",keyforms:[{value:1,offsets:[0,0,0,0,1,0,1,0]}]}]};
+ assert.deepEqual(attachmentWarps(source,combined,["x"],true),rigid);
+});

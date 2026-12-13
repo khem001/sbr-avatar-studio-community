@@ -104,7 +104,7 @@ export function headIntermediatePoses(model,axes) {
 }
 
 // Sample the already-authored parent mesh, using its triangle or closest edge.
-function anchorWeights(source,x,y){
+function anchorWeights(source,x,y,insideOnly=false){
   const m=source.mesh;
   if(!m||source.deformer!=="headDeformer"||source.width<=0||source.height<=0)return null;
   const {transform:t}=source;
@@ -125,6 +125,7 @@ function anchorWeights(source,x,y){
     const q=((u-a[0])*(c[1]-a[1])-(v-a[1])*(c[0]-a[0]))/det;
     const r=((b[0]-a[0])*(v-a[1])-(b[1]-a[1])*(u-a[0]))/det;
     if(q>=0&&r>=0&&q+r<=1)return {ids,weights:[1-q-r,q,r]};
+    if(insideOnly)continue;
     for(let j=0;j<3;j++){
       const ia=ids[j],ib=ids[(j+1)%3],p=xy(ia),n=xy(ib);
       const dx=(n[0]-p[0])*source.width,dy=(n[1]-p[1])*source.height;
@@ -133,26 +134,79 @@ function anchorWeights(source,x,y){
       consider([ia,ib],[1-f,f]);
     }
   }
-  return dist<=Math.max(source.width,source.height)**2/16?best:null;
+  return !insideOnly&&dist<=Math.max(source.width,source.height)**2/16?best:null;
 }
 
-export function attachmentWarps(source,part,axes){
-  if(!part.mesh||part.width<=0||part.height<=0)return [];
-  // Flexible pieces attach at their explicit root, not their swinging tip.
-  const anchor=anchorWeights(source,part.transform.x,part.transform.y+(animalSwayKind(part.id)==="ear"?-1:1)*part.height/2);
-  if(!anchor)return [];
-  const result=[];
-  for(const parameter of axes){
-    const warp=source.warps?.find(w=>w.parameter===parameter);
-    if(!warp||!warp.keyforms.some(f=>f.value===0&&f.offsets.every(v=>v===0)))continue;
-    const keyforms=warp.keyforms.map(f=>{
-      const dx=anchor.ids.reduce((n,i,k)=>n+f.offsets[2*i]*anchor.weights[k],0)*source.width/part.width;
-      const dy=anchor.ids.reduce((n,i,k)=>n+f.offsets[2*i+1]*anchor.weights[k],0)*source.height/part.height;
-      return {value:f.value,offsets:part.mesh.vertices.map((_,i)=>i%2?dy:dx)};
-    });
-    if(keyforms.every(f=>f.offsets.every(Number.isFinite)))result.push({parameter,keyforms});
+function attachmentGradientSafe(mesh,warps){
+ const n=mesh.vertices.length;
+ if(n<6||n>1250||n%2||!mesh.indices?.length||mesh.indices.length%3||mesh.indices.length>3456||warps.length>4||warps.some(w=>!w.keyforms.length||w.keyforms.length>128||w.keyforms.some(f=>f.offsets.length!==n||f.offsets.some(v=>!Number.isFinite(v)))))return false;
+ // For a triangle, the displacement Jacobian is affine in a 1D
+ // interpolated keyform. Its Frobenius norm is convex. Summing each
+ // channel's maximum therefore bounds every combination of poses.
+ for(let i=0;i<mesh.indices.length;i+=3){
+  const [a,b,c]=mesh.indices.slice(i,i+3).map(k=>k*2),v=mesh.vertices;
+  const bx=v[b]-v[a],by=v[b+1]-v[a+1],cx=v[c]-v[a],cy=v[c+1]-v[a+1],det=bx*cy-by*cx;
+  if(!Number.isFinite(det)||det<=1e-10)return false;
+  let budget=0;
+  for(const w of warps){
+   let worst=0;
+   for(const {offsets:o} of w.keyforms){
+    const x=o[b]-o[a],y=o[b+1]-o[a+1],z=o[c]-o[a],t=o[c+1]-o[a+1];
+    const norm=Math.hypot(x*cy-z*by,z*bx-x*cx,y*cy-t*by,t*bx-y*cx)/det;
+    worst=Math.max(worst,norm);
+   }
+   budget+=worst;
   }
-  return result;
+  if(!Number.isFinite(budget)||budget>.85)return false;
+ }
+ return true;
+}
+
+export function attachmentWarps(source,part,axes,multiAnchor=false){
+ if(!part.mesh||part.width<=0||part.height<=0)return [];
+ const ear=animalSwayKind(part.id)==="ear",rootY=part.transform.y+(ear?-1:1)*part.height/2;
+ const anchor=anchorWeights(source,part.transform.x,rootY);
+ if(!anchor)return [];
+ const result=[],selected=[];
+ function displacement(frame,at){
+  return [at.ids.reduce((n,i,k)=>n+frame.offsets[2*i]*at.weights[k],0)*source.width/part.width,
+          at.ids.reduce((n,i,k)=>n+frame.offsets[2*i+1]*at.weights[k],0)*source.height/part.height];
+ }
+ for(const parameter of axes){
+  const warp=source.warps?.find(w=>w.parameter===parameter);
+  if(!warp||!warp.keyforms.some(f=>f.value===0&&f.offsets.every(v=>v===0)))continue;
+  const keyforms=warp.keyforms.map(f=>{
+   const [dx,dy]=displacement(f,anchor);
+   return {value:f.value,offsets:part.mesh.vertices.map((_,i)=>i%2?dy:dx)};
+  });
+  if(keyforms.every(f=>f.offsets.every(Number.isFinite))){result.push({parameter,keyforms});selected.push(warp);}
+ }
+ if(!multiAnchor||!result.length||part.deformer!=="headDeformer"||part.warp2d||part.bindings?.length||part.mesh.vertices.length>1250||source.mesh.indices.length>12288)return result;
+ const tr=part.transform;
+ if((tr.rotation??0)!==0||(tr.scaleX??1)!==1||(tr.scaleY??1)!==1)return result;
+ const center=anchorWeights(source,tr.x,rootY,true);
+ if(!center)return result;
+ const columns=[...new Set(part.mesh.vertices.filter((_,i)=>i%2===0))];
+ if(columns.length<2||columns.length>25)return result;
+ const contacts=new Map();
+ for(const x of columns){
+  const at=anchorWeights(source,tr.x+x*part.width,rootY,true);
+  if(!at)return result; // Never extrapolate a multi-anchor seam off the parent.
+  contacts.set(x,at);
+ }
+ const candidate=selected.map(w=>({parameter:w.parameter,keyforms:w.keyforms.map(f=>{
+  const [dx,dy]=displacement(f,center),byX=new Map(columns.map(x=>[x,displacement(f,contacts.get(x))]));
+  const offsets=part.mesh.vertices.map((_,i)=>{
+   const j=i-i%2,x=part.mesh.vertices[j],y=part.mesh.vertices[j+1];
+   const u=swayProgress(part.id,y,0),weight=1-u*u*(3-2*u);
+   const d=i%2?dy:dx;
+   return d+weight*(byX.get(x)[i%2]-d);
+  });
+  return {value:f.value,offsets};
+ })}));
+ // The existing spring and all new channels must jointly stay within
+ // a conservative local gradient bound. A rigid follow remains the fallback.
+ return attachmentGradientSafe(part.mesh,[...(part.warps??[]),...candidate])?candidate:result;
 }
 
 export function namedChainGroups(roles){
