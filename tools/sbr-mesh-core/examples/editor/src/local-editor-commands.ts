@@ -11,6 +11,9 @@ import {AddHangingChain} from "./chain-author";
 import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
+// Agent-only local catalog. Do not extend the Android legacy/native allowlist.
+const advancedAgentOps=["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"] as const;
+const agentOps=[...ops,...advancedAgentOps] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -304,6 +307,45 @@ export class BakeAccessoryAttachment implements EditCommand{
   if(!this.before)throw Error("Attachment history missing");
   const p=doc.findPart(this.targetId);
   if(this.before.warps===undefined)delete p.warps;else p.warps=structuredClone(this.before.warps);
+ }
+}
+function bool(v:unknown){if(typeof v!=="boolean")throw Error("Expected boolean");return v;}
+function partTarget(v:unknown):KeyTarget{
+ const t=obj(v);exact(t,["kind","id","axis"]);
+ return {kind:one(t.kind,["part"]),id:id(t.id),axis:int(t.axis,-1,255)};
+}
+// Reuse the reviewed manual commands; no new rig engine, network or grants.
+function buildAdvancedAgent(a:Record<string,unknown>):EditCommand{
+ switch(one(a.type,advancedAgentOps)){
+ case "mesh.refine_layer":exact(a,["type","id"]);return new RefineLayerTopology(id(a.id));
+ case "keyform.rebuild":{
+  exact(a,["type","target","operation","strength"]);
+  const operation=one(a.operation,["strength","insertX","insertY"]);
+  const strength=num(a.strength,0,1.25);
+  if(operation!=="strength"&&strength!==1)throw Error("Refinement strength must be one");
+  return new RebuildPartKeyforms(partTarget(a.target),operation,strength);
+ }
+ case "keyform.motion_weight":
+  exact(a,["type","target","point","radius","strength","paired"]);
+  return new BrushPartMotion(partTarget(a.target),int(a.point,0,4095),num(a.radius,.02,1),num(a.strength,0,1.25),bool(a.paired));
+ case "part.mask":{
+  exact(a,["type","id","mode","sources","parameter","amounts","replace"]);
+  const mode=one(a.mode,["none","clip","occlusion"]);
+  if(!Array.isArray(a.sources)||a.sources.length>8)throw Error("Invalid mask sources");
+  const sources=a.sources.map(id),parameter=a.parameter===null?undefined:id(a.parameter);
+  const amounts=a.amounts===null?undefined:Array.isArray(a.amounts)&&a.amounts.length===3?a.amounts.map(x=>num(x,0,1)):(()=>{throw Error("Invalid mask amounts");})();
+  if(mode==="none"&&(sources.length||parameter!==undefined||amounts!==undefined))throw Error("Remove mask has no sources or stops");
+  if(mode==="clip"&&(parameter!==undefined||amounts!==undefined))throw Error("Clip has no occlusion stops");
+  if(mode==="occlusion"&&(parameter===undefined||amounts===undefined))throw Error("Occlusion requires parameter and stops");
+  const p=useEditorStore.getState().doc.findPart(id(a.id));
+  if((p.clip||p.occlusion)&&!bool(a.replace))throw Error("Explicit mask replacement required");
+  bool(a.replace);
+  return new SetPartMask(id(a.id),mode,sources,parameter,amounts);
+ }
+ case "part.blend":exact(a,["type","id","mode"]);return new SetPartBlend(id(a.id),one(a.mode,["normal","multiply","screen"]));
+ case "part.mask_group_order":exact(a,["type","id","direction","grouped"]);return new MoveMaskGroup(id(a.id),one(a.direction,["front","back"]),bool(a.grouped));
+ case "part.attachment":exact(a,["type","id","parent","strength","weighted","replace"]);if(!bool(a.replace))throw Error("Explicit attachment replacement required");return new BakeAccessoryAttachment(id(a.id),id(a.parent),num(a.strength,0,1),bool(a.weighted));
+ case "part.sway":exact(a,["type","id","root","strength"]);return new RebuildSupplementalSway(id(a.id),num(a.root,0,1),num(a.strength,0,1.25));
  }
 }
 function build(a:Record<string,unknown>):EditCommand{
@@ -893,7 +935,23 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:ops,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+   }catch(e){return failure(e);}
+  },
+  sbrIkiAgentApply:(input:unknown)=>{
+   try{
+    if(reviewBusy)throw Error("Review already running");
+    const q=obj(input);exact(q,["session","revision","edit"]);
+    if(new TextEncoder().encode(JSON.stringify(q)).length>8192)throw Error("Request exceeds budget");
+    const s=identity(q),m=s.doc.getModel(),edit=obj(q.edit);
+    const type=one(edit.type,agentOps);
+    const advanced=(advancedAgentOps as readonly string[]).includes(type);
+    const command=advanced?buildAdvancedAgent(edit):build(edit);
+    const extra=["mesh.point","mesh.refine","mesh.coarsen","part.sway"].includes(type)?meshPointPoses(m,id(edit.id)):type==="keyform.point"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
+    // Same reviewed transaction and undo history as manual tools.
+    // Advanced commands use the browser model validator, never legacy native serialization.
+    if(!s.runCommand(new Reviewed(command,extra,!advanced)))throw Error(useEditorStore.getState().editError??"Edit rejected");
+    return {ok:true,protocol:"sbr-agent-review/1",session,revision:useEditorStore.getState().revision,operation:type,localOnly:true,visualReview:"required",remote:"not_negotiated"};
    }catch(e){return failure(e);}
   },
   sbrIkiAgentReview:async(input:unknown)=>{
