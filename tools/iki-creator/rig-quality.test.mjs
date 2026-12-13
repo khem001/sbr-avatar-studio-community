@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots,landingParameterIds,limbSeamWarp,limbMotionPoses,bodyBalancePlan} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess,namedChainRole,articulatedLimbRole,limbJointPivots,landingParameterIds,limbSeamWarp,limbMotionPoses,bodyBalancePlan,maskEditState} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -146,4 +146,17 @@ test("bilateral balance bounds displacement by shorter leg and torso width",()=>
  }
  assert.throws(()=>bodyBalancePlan(100,legs.slice(0,1)),/Invalid/);
  assert.throws(()=>bodyBalancePlan(100,[legs[0],{hip:{x:0,y:0},ankle:{x:0,y:5}}]),/Invalid/);
+});
+
+test("mask authoring supports union and keyed occlusion without nested references",()=>{
+ const model={parts:[{id:"a",mesh:{}},{id:"b",mesh:{}},{id:"c",mesh:{}},{id:"d",mesh:{},clip:{masks:["b"]}}],parameters:[{id:"x",min:-1,max:1,default:0},{id:"spring",min:-1,max:1,default:0}],physics:[{output:{parameter:"spring"}}]};
+ assert.deepEqual(maskEditState(model,"a","clip",["b","c"]),{clip:{masks:["b","c"]}});
+ assert.deepEqual(maskEditState(model,"a","occlusion",["b"],"x",[0,.3,1]),{occlusion:{by:["b"],parameter:"x",stops:[{value:-1,amount:0},{value:0,amount:.3},{value:1,amount:1}]}});
+ assert.deepEqual(maskEditState(model,"d","none",[]),{});
+ assert.throws(()=>maskEditState(model,"a","clip",["a"]),/independent/);
+ assert.throws(()=>maskEditState(model,"a","clip",["d"]),/independent/);
+ assert.throws(()=>maskEditState(model,"b","clip",["c"]),/itself/);
+ assert.throws(()=>maskEditState(model,"a","occlusion",["c"],"spring",[0,0,1]),/non-physics/);
+ assert.throws(()=>maskEditState(model,"a","occlusion",["c"],"x",[0,0,2]),/0–1/);
+ assert.throws(()=>maskEditState(model,"a","clip",["b","b"]),/unique/);
 });

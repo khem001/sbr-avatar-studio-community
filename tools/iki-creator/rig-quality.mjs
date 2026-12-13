@@ -300,3 +300,26 @@ export function bodyBalancePlan(width,legs){
  const angles=lengths.map(len=>Math.atan2(shift,len)*180/Math.PI);
  return {shift,angles};
 }
+
+// Use only the existing flat union/parameter-keyed stencil contract.
+export function maskEditState(model,targetId,mode,sources,parameterId,amounts){
+ const target=model.parts.find(p=>p.id===targetId);
+ if(!target)throw Error("Mask target not found");
+ if(mode==="none")return {};
+ if(mode!=="clip"&&mode!=="occlusion")throw Error("Unknown mask mode");
+ if(!Array.isArray(sources)||sources.length<1||sources.length>8||new Set(sources).size!==sources.length)throw Error("Choose 1–8 unique mask sources");
+ if(model.parts.some(p=>p.id!==targetId&&(p.clip?.masks.includes(targetId)||p.occlusion?.by.includes(targetId))))throw Error("A mask source cannot itself be masked");
+ for(const id of sources){
+  const p=model.parts.find(p=>p.id===id);
+  if(id===targetId||!p?.mesh||p.clip||p.occlusion)throw Error("Mask source must be an independent mesh: "+id);
+ }
+ if(mode==="clip")return {clip:{masks:[...sources]}};
+ const p=model.parameters.find(p=>p.id===parameterId);
+ const physics=[...(model.physics??[]).map(r=>r.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))];
+ if(!p||p.min>=p.max||physics.includes(parameterId))throw Error("Choose a non-physics parameter");
+ if(!Array.isArray(amounts)||amounts.length!==3||amounts.some(v=>!Number.isFinite(v)||v<0||v>1))throw Error("Mask amount must be 0–1");
+ const stops=[{value:p.min,amount:amounts[0]}];
+ if(p.default>p.min&&p.default<p.max)stops.push({value:p.default,amount:amounts[1]});
+ stops.push({value:p.max,amount:amounts[2]});
+ return {occlusion:{by:[...sources],parameter:p.id,stops}};
+}

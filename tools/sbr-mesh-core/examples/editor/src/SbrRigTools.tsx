@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
@@ -27,6 +27,20 @@ export function SbrRigTools(){
  const anchor=candidates.find(p=>p.id===root);
  const siblings=candidates.filter(p=>p.deformer===anchor?.deformer&&p.id!==root);
  const [message,setMessage]=useState("");
+ const [maskTarget,setMaskTarget]=useState(""),[maskMode,setMaskMode]=useState<"none"|"clip"|"occlusion">("clip");
+ const [maskSources,setMaskSources]=useState<string[]>([]),[maskSource,setMaskSource]=useState(""),[maskParam,setMaskParam]=useState("");
+ const [maskAmounts,setMaskAmounts]=useState(["0","0","1"]);
+ const maskPart=model.parts.find(p=>p.id===maskTarget);
+ const availableMasks=model.parts.filter(p=>p.id!==maskTarget&&p.mesh&&!p.clip&&!p.occlusion&&!maskSources.includes(p.id));
+ const physicsParams=new Set([...(model.physics??[]).map(r=>r.output.parameter),...chains.flatMap(c=>c.segments.map(s=>s.output.parameter))]);
+ const maskParams=model.parameters.filter(p=>p.min<p.max&&!physicsParams.has(p.id));
+ const maskParameter=maskParams.find(p=>p.id===maskParam);
+ const currentMask=maskPart?.clip?"Clip: "+maskPart.clip.masks.join(", "):maskPart?.occlusion?"Occlusion: "+maskPart.occlusion.by.join(", "):"None";
+ const validMask=!!maskPart&&(maskMode==="none"||maskSources.length>0&&(maskMode==="clip"||!!maskParameter&&maskAmounts.every(v=>v.trim()&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=1)));
+ function selectMaskTarget(id:string){
+  const p=model.parts.find(p=>p.id===id);
+  setMaskTarget(id);setMaskMode(p?.occlusion?"occlusion":"clip");setMaskSources(p?.clip?.masks.slice()??p?.occlusion?.by.slice()??[]);setMaskSource("");setMaskParam(p?.occlusion?.parameter??"");setMaskAmounts(["0","0","1"]);
+ }
  const swayParts=model.parts.filter(p=>canRebuildSupplementalSway(model,p));
  const [swayId,setSwayId]=useState(""),[swayRoot,setSwayRoot]=useState("0"),[swayStrength,setSwayStrength]=useState("100");
  const swayPart=swayParts.find(p=>p.id===swayId);
@@ -57,6 +71,24 @@ export function SbrRigTools(){
    <label>Delta X<input aria-label="SBR mesh dx" type="number" step="0.001" value={dx} onChange={e=>setDx(e.target.value)}/></label>
    <label>Delta Y<input aria-label="SBR mesh dy" type="number" step="0.001" value={dy} onChange={e=>setDy(e.target.value)}/></label>
    <button type="button" disabled={!dx.trim()&&!dy.trim()} onClick={movePoint}>Move mesh point</button></>}
+  </fieldset>
+  <fieldset disabled={busy}><legend>Layer masks & occlusion</legend>
+   <small>Use existing mesh coverage. Clip keeps pixels inside the union; occlusion hides covered pixels according to a parameter. Nested masks are not supported.</small>
+   <label>Target<select aria-label="SBR mask target" value={maskPart?maskTarget:""} onChange={e=>selectMaskTarget(e.target.value)}><option value="">Select layer</option>{model.parts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
+   {maskPart&&<>
+    <small>Current: {currentMask}</small>
+    <label>Mode<select aria-label="SBR mask mode" value={maskMode} onChange={e=>setMaskMode(e.target.value as typeof maskMode)}><option value="clip">Clip inside</option><option value="occlusion">Hide behind</option><option value="none">Remove mask</option></select></label>
+    {maskMode!=="none"&&<>
+     <label>Source<select aria-label="SBR mask source" value={maskSource} onChange={e=>setMaskSource(e.target.value)}><option value="">Select mesh</option>{availableMasks.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
+     <button type="button" disabled={!availableMasks.some(p=>p.id===maskSource)||maskSources.length>=8} onClick={()=>{setMaskSources([...maskSources,maskSource]);setMaskSource("");}}>Add mask source</button>
+     {maskSources.map(id=><div key={id}>{id} <button type="button" aria-label={"Remove mask source "+id} onClick={()=>setMaskSources(maskSources.filter(x=>x!==id))}>Remove</button></div>)}
+    </>}
+    {maskMode==="occlusion"&&<>
+     <label>Parameter<select aria-label="SBR mask parameter" value={maskParam} onChange={e=>setMaskParam(e.target.value)}><option value="">Select parameter</option>{maskParams.map(p=><option key={p.id} value={p.id}>{p.name??p.id}</option>)}</select></label>
+     {maskParameter&&["Minimum","Neutral","Maximum"].map((label,i)=>(i!==1||maskParameter.default>maskParameter.min&&maskParameter.default<maskParameter.max)&&<label key={label}>{label} amount<input aria-label={"SBR mask "+label} type="number" min={0} max={1} step=".1" value={maskAmounts[i]} onChange={e=>setMaskAmounts(maskAmounts.map((v,j)=>i===j?e.target.value:v))}/></label>)}
+    </>}
+    <button type="button" disabled={!validMask} onClick={()=>{if((maskPart.clip||maskPart.occlusion)&&!window.confirm("Replace or remove the existing mask? Undo restores it."))return;apply(new SetPartMask(maskTarget,maskMode,maskSources,maskParam,maskAmounts.map(Number)));}}>Apply layer mask</button>
+   </>}
   </fieldset>
   <fieldset disabled={busy}><legend>Existing keyform points</legend>
    <label>Keyform<select aria-label="SBR keyform" value={target?targetKey:""} onChange={e=>{setTarget(e.target.value);setFrame(0);setPoint(0);setKeyValue("");}}>

@@ -304,6 +304,27 @@ try{
  assert.notDeepEqual(afterSway.warps,beforeSway.warps);
  const expectedTuned=structuredClone(model);expectedTuned.parts.find(p=>p.id===swayId).warps=afterSway.warps;
  assert.deepEqual(tuned,expectedTuned,"Only the selected sway channel may change");
+ // Exercise actual local authoring of union masks and keyed occlusion.
+ await page.getByLabel("SBR mask target",{exact:true}).selectOption("extra_head_pin");
+ for(const id of ["face","hair_front"]){
+  await page.getByLabel("SBR mask source",{exact:true}).selectOption(id);
+  await page.getByRole("button",{name:"Add mask source",exact:true}).click();
+ }
+ await page.getByRole("button",{name:"Apply layer mask",exact:true}).click();
+ const clipped=decode(await readExport());
+ const clipExpected=structuredClone(tuned);clipExpected.parts.find(p=>p.id==="extra_head_pin").clip={masks:["face","hair_front"]};
+ assert.deepEqual(clipped,clipExpected);
+ await page.getByLabel("SBR mask mode",{exact:true}).selectOption("occlusion");
+ await page.getByLabel("SBR mask parameter",{exact:true}).selectOption("ParamAngleX");
+ page.once("dialog",d=>d.accept());
+ await page.getByRole("button",{name:"Apply layer mask",exact:true}).click();
+ const hidden=decode(await readExport()),hideExpected=structuredClone(tuned),angle=tuned.parameters.find(p=>p.id==="ParamAngleX");
+ hideExpected.parts.find(p=>p.id==="extra_head_pin").occlusion={by:["face","hair_front"],parameter:angle.id,stops:[{value:angle.min,amount:0},{value:angle.default,amount:0},{value:angle.max,amount:1}]};
+ assert.deepEqual(hidden,hideExpected);
+ await page.getByLabel("SBR mask mode",{exact:true}).selectOption("none");
+ page.once("dialog",d=>d.accept());
+ await page.getByRole("button",{name:"Apply layer mask",exact:true}).click();
+ assert.deepEqual(decode(await readExport()),tuned);
  // Restore the original source for all existing mesh/atlas regressions.
  const tunedState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);

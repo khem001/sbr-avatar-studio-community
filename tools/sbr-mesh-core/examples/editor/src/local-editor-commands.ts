@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 const session=crypto.randomUUID();
@@ -282,6 +282,26 @@ function build(a:Record<string,unknown>):EditCommand{
  case "keyform.point": {exact(a,["type","target","frame","component","value"]);const t=obj(a.target);exact(t,["kind","id","axis"]);const target:KeyTarget={kind:one(t.kind,["part","grid"]),id:id(t.id),axis:int(t.axis,-1,255)};return new SetKeyPoint(target,int(a.frame,0,127),int(a.component,0,8191),num(a.value,-16384,16384));}
  case "physics.segment": exact(a,["type","id","segment","field","value"]);return new SetChainSegment(id(a.id),int(a.segment,0,127),one(a.field,["mass","stiffness","damping","scale","restAngle"]),num(a.value,-360,360));
  case "physics.chain": exact(a,["type","ids"]);if(!Array.isArray(a.ids)||a.ids.length<1||a.ids.length>3)throw Error("Invalid chain parts");return new AddHangingChain(a.ids.map(id));
+ }
+}
+type MaskState=Pick<IkiPart,"clip"|"occlusion">;
+function writeMask(p:IkiPart,state:MaskState){
+ if(state.clip===undefined)delete p.clip;else p.clip=structuredClone(state.clip);
+ if(state.occlusion===undefined)delete p.occlusion;else p.occlusion=structuredClone(state.occlusion);
+}
+// Local editor only. Do not add a remotely callable operation.
+export class SetPartMask implements EditCommand{
+ readonly label="Edit layer mask";private previous?:MaskState;
+ constructor(private target:string,private mode:"none"|"clip"|"occlusion",private sources:string[],private parameter?:string,private amounts?:number[]){this.sources=[...sources];this.amounts=amounts?.slice();}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),part=doc.findPart(this.target);
+  const next=maskEditState(m,this.target,this.mode,this.sources,this.parameter,this.amounts);
+  this.previous??=structuredClone({clip:part.clip,occlusion:part.occlusion});
+  writeMask(part,next);
+ }
+ invert(doc:EditorDocument){
+  if(!this.previous)throw Error("Mask undo history missing");
+  writeMask(doc.findPart(this.target),this.previous);
  }
 }
 export class Reviewed implements EditCommand{
