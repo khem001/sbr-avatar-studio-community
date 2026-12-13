@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotionBatch, CreatePartKeyform, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotionBatch, CreatePartKeyform, CreateCustomParameter, CreatePoseLattice, EditPoseBatch, type PoseEditJob, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint, SetKeyPoints } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment } from "./chain-edit";
@@ -21,6 +21,9 @@ export function SbrRigTools(){
  const transferPart=model.parts.find(p=>p.id===transferSource);
  const [newChannelPart,setNewChannelPart]=useState(""),[newChannelParameter,setNewChannelParameter]=useState(""),[newChannelStops,setNewChannelStops]=useState("");
  const newChannelDriver=model.parameters.find(p=>p.id===newChannelParameter);
+ const [customDriverId,setCustomDriverId]=useState(""),[customDriverName,setCustomDriverName]=useState(""),[customMin,setCustomMin]=useState("-1"),[customMax,setCustomMax]=useState("1"),[customRest,setCustomRest]=useState("0");
+ const [latticeY,setLatticeY]=useState("");
+ const [poseQueue,setPoseQueue]=useState<{revision:number;jobs:PoseEditJob[]}>({revision:-1,jobs:[]});
  const [partialStrength,setPartialStrength]=useState("100");
  const [brushRadius,setBrushRadius]=useState("20"),[brushStrength,setBrushStrength]=useState("50"),[brushPaired,setBrushPaired]=useState(false);
  const target=targets.find(t=>JSON.stringify(t)===targetKey);
@@ -166,6 +169,17 @@ export function SbrRigTools(){
     <button type="button" disabled={!transferSource||!transferTarget||!transferParameter} onClick={()=>{try{const links=transferMode==="surface"?[]:transferLinks.trim().split(/[,\s]+/).map(s=>{const a=s.split(":");if(a.length!==3||a.some(v=>!v.trim()))throw Error("Invalid seam links");const [source,target,weight]=a.map(Number);return {source,target,weight:weight/100};});const parameters=transferParameter==="__all__"?(transferPart?.warps??[]).map(w=>w.parameter):[transferParameter];if(window.confirm("Bake selected motion channels? Undo restores previous keyforms."))apply(new TransferPartMotionBatch(parameters.map(parameter=>({source:transferSource,target:transferTarget,parameter,mode:transferMode,links,strength:number(transferStrength)/100,replace:true}))));}catch(e){setMessage(String(e));}}}>Bake motion transfer</button>
    </fieldset>
   </details>
+  <details><summary>Custom parameter</summary>
+   <small>Creates a manual driver, not an automatic face-tracking channel.</small>
+   <fieldset disabled={busy}>
+    <label>ID suffix<input aria-label="SBR custom parameter ID" value={customDriverId} onChange={e=>setCustomDriverId(e.target.value)}/></label>
+    <label>Name<input value={customDriverName} onChange={e=>setCustomDriverName(e.target.value)}/></label>
+    <label>Minimum<input type="number" value={customMin} onChange={e=>setCustomMin(e.target.value)}/></label>
+    <label>Neutral<input type="number" value={customRest} onChange={e=>setCustomRest(e.target.value)}/></label>
+    <label>Maximum<input type="number" value={customMax} onChange={e=>setCustomMax(e.target.value)}/></label>
+    <button type="button" disabled={!customDriverId.trim()||!customDriverName.trim()} onClick={()=>apply(new CreateCustomParameter("SbrCustom_"+customDriverId.trim(),customDriverName,number(customMin),number(customMax),number(customRest)))}>Create parameter</button>
+   </fieldset>
+  </details>
   <details><summary>Create keyform channel</summary>
    <small>Create a neutral empty 1D channel using an existing parameter. Edit offsets with the existing keyform tools afterwards.</small>
    <fieldset disabled={busy}>
@@ -174,6 +188,11 @@ export function SbrRigTools(){
     {newChannelDriver&&<small>Range {newChannelDriver.min} to {newChannelDriver.max}; neutral {newChannelDriver.default}. Blank stops use min / neutral / max.</small>}
     <label>Stops<input aria-label="SBR new channel stops" value={newChannelStops} placeholder="Optional comma-separated values" onChange={e=>setNewChannelStops(e.target.value)}/></label>
     <button type="button" disabled={!newChannelPart||!newChannelDriver} onClick={()=>{try{if(!newChannelDriver)return;const stops=newChannelStops.trim()?newChannelStops.trim().split(/[,\s]+/).map(Number):[...new Set([newChannelDriver.min,newChannelDriver.default,newChannelDriver.max])];apply(new CreatePartKeyform(newChannelPart,newChannelDriver.id,stops));}catch(e){setMessage(String(e));}}}>Create empty channel</button>
+    <details><summary>Two-axis lattice</summary>
+     <small>Uses the selected part and X parameter above; the Y parameter adds a second independent axis. Each axis uses min / neutral / max.</small>
+     <label>Y parameter<select value={latticeY} onChange={e=>setLatticeY(e.target.value)}><option value="">Select</option>{model.parameters.filter(p=>p.id!==newChannelParameter&&p.min<p.max).map(p=><option key={p.id}>{p.id}</option>)}</select></label>
+     <button type="button" disabled={!newChannelPart||!newChannelDriver||!latticeY||latticeY===newChannelParameter} onClick={()=>{const y=model.parameters.find(p=>p.id===latticeY);if(!newChannelDriver||!y)return;const stops=(p:typeof y)=>[...new Set([p.min,p.default,p.max])];apply(new CreatePoseLattice("part",newChannelPart,newChannelDriver.id,y.id,stops(newChannelDriver),stops(y)));}}>Create empty 2D lattice</button>
+    </details>
    </fieldset>
   </details>
   <fieldset disabled={busy}><legend>Layer compositing</legend>
@@ -225,6 +244,13 @@ export function SbrRigTools(){
    <details><summary>Selected keyform points</summary><small>Set the selected X or Y component to the value above on this frame only. All edits share one undo and quality gate.</small>
     <label>Points<input aria-label="SBR keyform selection" value={keySelection} onChange={e=>setKeySelection(e.target.value)}/></label>
     <button type="button" disabled={!keySelection.trim()||!Number.isFinite(number(keyValue))} onClick={()=>{try{apply(new SetKeyPoints(target,fi,selectedPoints(keySelection,info.points.length/2).map(p=>({component:p*2+axis,value:number(keyValue)}))),info.poses);}catch(e){setMessage(String(e));}}}>Apply selected keyform points</button>
+    <details><summary>Coordinated pose batch</summary>
+     <small>Queue selected points on this frame, select another layer or frame, then apply all. Changing the document invalidates the queue.</small>
+     <button type="button" disabled={!keySelection.trim()||!Number.isFinite(number(keyValue))||(poseQueue.revision===revision&&poseQueue.jobs.length>=8)} onClick={()=>{try{const job:PoseEditJob={target,frame:fi,changes:selectedPoints(keySelection,info.points.length/2).map(p=>({component:p*2+axis,value:number(keyValue)}))};setPoseQueue(q=>({revision,jobs:[...(q.revision===revision?q.jobs:[]),job]}));}catch(e){setMessage(String(e));}}}>Queue selected frame</button>
+     <small>{poseQueue.revision===revision?poseQueue.jobs.length:0} queued frames</small>
+     <button type="button" disabled={poseQueue.revision!==revision||!poseQueue.jobs.length} onClick={()=>{apply(new EditPoseBatch(poseQueue.jobs));setPoseQueue({revision:-1,jobs:[]});}}>Apply pose batch</button>
+     <button type="button" onClick={()=>setPoseQueue({revision:-1,jobs:[]})}>Clear queue</button>
+    </details>
    </details>
    {target.kind==="part"&&<details><summary>Partial re-rig</summary>
     <small>Only this keyform channel changes. Neutral, mesh, texture, other channels and shared deformers are preserved. Inserting intermediate stops does not create new motion until edited.</small>

@@ -74,3 +74,10 @@ test("template operations require all prior capability levels and explicit templ
  assert.throws(()=>decideAgentReview(review("passed",nativePlan(false)),{accept:false,edits:[edit]}));
  assert.deepEqual(decideAgentReview(review("passed",nativePlan(true)),{accept:false,edits:[edit]}).request.args.edits,[edit]);
 });
+
+test("coordinated pose tools require explicit pose capability",()=>{
+ const edit={type:"parameter.create",id:"SbrCustom_Proof",name:"Proof",min:-1,max:1,default:0};
+ const nativePlan=p=>({...plan,native_registry:{...plan.native_registry,advanced_rig_negotiated:true,detailed_rig_negotiated:true,transfer_rig_negotiated:true,template_rig_negotiated:true,pose_rig_negotiated:p,edit_operations:["parameter.create","keyform.create2d","keyform.pose_batch"]}});
+ assert.throws(()=>decideAgentReview(review("passed",nativePlan(false)),{accept:false,edits:[edit]}));
+ assert.deepEqual(decideAgentReview(review("passed",nativePlan(true)),{accept:false,edits:[edit]}).request.args.edits,[edit]);
+});

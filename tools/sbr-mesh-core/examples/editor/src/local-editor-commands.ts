@@ -16,7 +16,8 @@ const advancedAgentOps=["mesh.refine_layer","keyform.rebuild","keyform.motion_we
 const detailedAgentOps=["mesh.points","mesh.smooth","keyform.points"] as const;
 const transferAgentOps=["keyform.transfer"] as const;
 const templateAgentOps=["keyform.transfer_batch","keyform.create"] as const;
-const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps] as const;
+const poseAgentOps=["parameter.create","keyform.create2d","keyform.pose_batch"] as const;
+const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -442,6 +443,75 @@ export class CreatePartKeyform implements EditCommand{
   const p=doc.findPart(this.partId);if(this.before.warps===undefined)delete p.warps;else p.warps=structuredClone(this.before.warps);
  }
 }
+// Custom drivers never shadow reserved tracking or physics channels.
+export class CreateCustomParameter implements EditCommand{
+ readonly label="Create custom parameter";
+ constructor(private parameter:string,private name:string,private min:number,private max:number,private rest:number){}
+ apply(doc:EditorDocument){
+  const m=doc.getModel();
+  if(!/^SbrCustom_[A-Za-z0-9_]{1,48}$/.test(this.parameter)||!this.name.trim()||this.name.length>80||[this.min,this.max,this.rest].some(v=>!Number.isFinite(v)||Math.abs(v)>10000)||this.min>=this.max||this.rest<this.min||this.rest>this.max||m.parameters.length>=128||m.parameters.some(p=>p.id===this.parameter))throw Error("Invalid or duplicate custom parameter");
+  m.parameters.push({id:this.parameter,name:this.name.trim(),min:this.min,max:this.max,default:this.rest});
+ }
+ invert(doc:EditorDocument){
+  const p=doc.getModel().parameters;
+  if(p.at(-1)?.id!==this.parameter)throw Error("Parameter undo target changed");
+  p.pop();
+ }
+}
+export class CreatePoseLattice implements EditCommand{
+ readonly label="Create two-axis keyforms";
+ constructor(private kind:"part"|"grid",private targetId:string,private x:string,private y:string,private xs:number[],private ys:number[]){this.xs=xs.slice();this.ys=ys.slice();}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),p=this.kind==="part"?doc.findPart(this.targetId):doc.findWarpDeformer(this.targetId);
+  const points="grid" in p?p.grid.points:p.mesh?.vertices;
+  const x=m.parameters.find(d=>d.id===this.x),y=m.parameters.find(d=>d.id===this.y);
+  const used=[...(p.warps??[]).map(w=>w.parameter),...("bindings" in p?(p.bindings??[]).map(b=>b.parameter):[])];
+  if(!points||points.length>8192||!x||!y||x===y||p.warp2d||("grid" in p&&p.warps?.length)||used.includes(x.id)||used.includes(y.id)||m.physics?.some(r=>r.output.parameter===x.id||r.output.parameter===y.id)||m.physicsChains?.some(r=>r.segments.some(s=>s.output.parameter===x.id||s.output.parameter===y.id)))throw Error("Incompatible lattice target or driver");
+  const valid=(a:number[],d:typeof x)=>a.length>=2&&a.length<=9&&a.includes(d.default)&&a.every((v,i)=>Number.isFinite(v)&&v>=d.min&&v<=d.max&&(!i||v>a[i-1]));
+  if(!valid(this.xs,x)||!valid(this.ys,y)||this.xs.length*this.ys.length*points.length>65536)throw Error("Invalid lattice stops or storage budget");
+  p.warp2d={parameter:x.id,parameterY:y.id,valuesX:this.xs.slice(),valuesY:this.ys.slice(),keyforms2d:Array.from({length:this.xs.length*this.ys.length},()=>({offsets:points.map(()=>0)}))};
+ }
+ invert(doc:EditorDocument){
+  const p=this.kind==="part"?doc.findPart(this.targetId):doc.findWarpDeformer(this.targetId);
+  if(p.warp2d?.parameter!==this.x||p.warp2d.parameterY!==this.y)throw Error("Lattice undo target changed");
+  delete p.warp2d;
+ }
+}
+export type PoseEditJob={target:KeyTarget;frame:number;changes:{component:number;value:number}[]};
+// Edit multiple existing authored frames as one transaction, with the same
+// point limits as single edits. Never allow a batch to disturb neutral.
+export class EditPoseBatch implements EditCommand{
+ readonly label="Edit coordinated keyform poses";
+ private applied:SetKeyPoints[]=[];
+ constructor(private jobs:PoseEditJob[]){this.jobs=structuredClone(jobs);}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),seen=new Set<string>(),poses=new Map<string,Record<string,number>>();
+  if(!this.jobs.length||this.jobs.length>8||this.jobs.reduce((n,j)=>n+j.changes.length,0)>128)throw Error("Pose batch budget");
+  const add=(v:Record<string,number>)=>{const k=JSON.stringify(Object.entries(v).sort());if(!poses.has(k)){if(poses.size>=512)throw Error("Pose review budget");poses.set(k,v);}};
+  add({});
+  const ids=m.parts.map(p=>p.id),rest=landParts(m,{},ids);
+  const drivers=new Set<string>();
+  const commands=this.jobs.map(j=>{
+   const k=JSON.stringify([j.target.kind,j.target.id,j.target.axis,j.frame]),info=keyInfo(m,j.target);
+   if(seen.has(k)||!info?.frames[j.frame])throw Error("Duplicate or missing pose frame");
+   seen.add(k);
+   for(const v of info.poses){add(v);for(const id of Object.keys(v))drivers.add(id);}
+   if(j.target.kind==="part")for(const v of meshPointPoses(m,j.target.id))add(v);
+   return new SetKeyPoints(j.target,j.frame,j.changes);
+  });
+  const ds=m.parameters.filter(p=>drivers.has(p.id));
+  for(let i=0;i<ds.length;i++)for(let j=i+1;j<ds.length;j++)for(const x of [ds[i].min,ds[i].max])for(const y of [ds[j].min,ds[j].max])add({[ds[i].id]:x,[ds[j].id]:y});
+  this.applied=[];
+  try{
+   for(const cmd of commands){cmd.apply(doc);this.applied.push(cmd);}
+   const now=landParts(m,{},ids);
+   for(const id of ids){const a=rest.get(id),b=now.get(id);if(!a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||Math.abs(v-b[i])>.002))throw Error("Pose batch changes neutral landing");}
+   const report=checkFolds(m,{poses:[...poses.values()].map((values,i)=>({name:"pose-batch:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+   if(report.offenders.length)throw Error("Coordinated pose fold gate");
+  }catch(e){this.invert(doc);throw e;}
+ }
+ invert(doc:EditorDocument){for(const cmd of this.applied.slice().reverse())cmd.invert(doc);this.applied=[];}
+}
 function bool(v:unknown){if(typeof v!=="boolean")throw Error("Expected boolean");return v;}
 function partTarget(v:unknown):KeyTarget{
  const t=obj(v);exact(t,["kind","id","axis"]);
@@ -455,7 +525,19 @@ function transferJob(a:Record<string,unknown>):MotionTransferJob{
  return {source:id(a.source),target:id(a.target),parameter:id(a.parameter),mode:one(a.mode,["seam","surface"]),links,strength:num(a.strength,0,1),replace:bool(a.replace)};
 }
 function buildAdvancedAgent(a:Record<string,unknown>):EditCommand{
- switch(one(a.type,[...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps] as const)){
+ switch(one(a.type,[...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps] as const)){
+ case "parameter.create":exact(a,["type","id","name","min","max","default"]);return new CreateCustomParameter(id(a.id),id(a.name),num(a.min,-10000,10000),num(a.max,-10000,10000),num(a.default,-10000,10000));
+ case "keyform.create2d":{
+  exact(a,["type","kind","id","parameterX","parameterY","stopsX","stopsY"]);
+  const stops=(v:unknown)=>{if(!Array.isArray(v)||v.length<2||v.length>9)throw Error("Lattice stops budget");return v.map(x=>num(x,-100000,100000));};
+  return new CreatePoseLattice(one(a.kind,["part","grid"]),id(a.id),id(a.parameterX),id(a.parameterY),stops(a.stopsX),stops(a.stopsY));
+ }
+ case "keyform.pose_batch":{
+  exact(a,["type","jobs"]);if(!Array.isArray(a.jobs)||!a.jobs.length||a.jobs.length>8)throw Error("Pose batch budget");
+  return new EditPoseBatch(a.jobs.map(v=>{const j=obj(v);exact(j,["target","frame","changes"]);const t=obj(j.target);exact(t,["kind","id","axis"]);if(!Array.isArray(j.changes)||!j.changes.length||j.changes.length>64)throw Error("Pose changes budget");
+   return {target:{kind:one(t.kind,["part","grid"]),id:id(t.id),axis:int(t.axis,-1,255)},frame:int(j.frame,0,127),changes:j.changes.map(v=>{const z=obj(v);exact(z,["component","value"]);return {component:int(z.component,0,8191),value:num(z.value,-16384,16384)};})};
+  }));
+ }
  case "keyform.transfer_batch":exact(a,["type","jobs"]);if(!Array.isArray(a.jobs)||!a.jobs.length||a.jobs.length>8)throw Error("Transfer batch budget");return new TransferPartMotionBatch(a.jobs.map(v=>transferJob(obj(v))));
  case "keyform.create":exact(a,["type","id","parameter","stops"]);if(!Array.isArray(a.stops)||a.stops.length<2||a.stops.length>16)throw Error("Keyform stops budget");return new CreatePartKeyform(id(a.id),id(a.parameter),a.stops.map(v=>num(v,-100000,100000)));
  case "keyform.transfer":{
@@ -1094,7 +1176,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
    }catch(e){return failure(e);}
   },
   sbrIkiAgentApply:(input:unknown)=>{
@@ -1104,7 +1186,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     if(new TextEncoder().encode(JSON.stringify(q)).length>8192)throw Error("Request exceeds budget");
     const s=identity(q),m=s.doc.getModel(),edit=obj(q.edit);
     const type=one(edit.type,agentOps);
-    const advanced=([...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps] as readonly string[]).includes(type);
+    const advanced=([...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps] as readonly string[]).includes(type);
     const command=advanced?buildAdvancedAgent(edit):build(edit);
     const extra=["mesh.point","mesh.refine","mesh.coarsen","part.sway","mesh.points","mesh.smooth"].includes(type)?meshPointPoses(m,id(edit.id)):type==="keyform.point"||type==="keyform.points"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
     // Same reviewed transaction and undo history as manual tools.

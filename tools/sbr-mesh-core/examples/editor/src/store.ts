@@ -422,7 +422,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (get().capture !== null) clearCapture();
       try {
         get().doc.execute(cmd);
-        set((s) => ({ revision: s.revision + 1, editError: null }));
+        set((s) => ({ revision: s.revision + 1, editError: null, params: Object.fromEntries(Object.entries(s.params).filter(([id])=>s.doc.getModel().parameters.some(p=>p.id===id))) }));
         return true;
       } catch (e) {
         set({ editError: e instanceof Error ? e.message : String(e) });
@@ -441,6 +441,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         revision: s.revision + 1,
         editError: null,
         partTextures: prunePartTextures(s.partTextures, liveIds),
+        params: Object.fromEntries(Object.entries(s.params).filter(([id])=>s.doc.getModel().parameters.some(p=>p.id===id))),
       }));
     },
     redo: () => {
@@ -455,6 +456,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         revision: s.revision + 1,
         editError: null,
         partTextures: prunePartTextures(s.partTextures, liveIds),
+        params: Object.fromEntries(Object.entries(s.params).filter(([id])=>s.doc.getModel().parameters.some(p=>p.id===id))),
       }));
     },
     select: (partId) => {

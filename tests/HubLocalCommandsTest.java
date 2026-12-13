@@ -64,6 +64,13 @@ public class HubLocalCommandsTest {
    JSONArray templateEdits=new JSONArray().put(new JSONObject().put("type","keyform.create"));
    boolean noTemplate=false;try{HubLocalCommands.requireAdvancedCapability(templateEdits,true,true,true,false);}catch(IOException e){noTemplate=true;}check(noTemplate);
    HubLocalCommands.requireAdvancedCapability(templateEdits,true,true,true,true);
+   check(!HubLocalCommands.ikiPoseSupported(health,"qa"));
+   health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_POSE_PROTOCOL);
+   check(HubLocalCommands.ikiAdvancedSupported(health,"qa")&&HubLocalCommands.ikiDetailedSupported(health,"qa")&&HubLocalCommands.ikiTransferSupported(health,"qa")&&HubLocalCommands.ikiTemplateSupported(health,"qa")&&HubLocalCommands.ikiPoseSupported(health,"qa"));
+   check(!HubLocalCommands.ikiPoseSupported(health,"other"));check(HubLocalCommands.ikiEditTypes(true,true,true,true,true).length()==28);
+   JSONArray poseEdits=new JSONArray().put(new JSONObject().put("type","parameter.create"));
+   boolean noPose=false;try{HubLocalCommands.requireAdvancedCapability(poseEdits,true,true,true,true,false);}catch(IOException e){noPose=true;}check(noPose);
+   HubLocalCommands.requireAdvancedCapability(poseEdits,true,true,true,true,true);
    health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_DETAILED_PROTOCOL);
    JSONArray detailedEdits=new JSONArray().put(new JSONObject().put("type","mesh.smooth").put("id","face").put("points",new JSONArray().put(4)).put("strength",0.5));
    boolean noDetailed=false;try{HubLocalCommands.requireAdvancedCapability(detailedEdits,true,false);}catch(IOException e){noDetailed=true;}check(noDetailed);

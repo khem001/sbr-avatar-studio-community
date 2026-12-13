@@ -103,6 +103,7 @@ try{
   assert.deepEqual(plan.detailedOperations,["mesh.points","mesh.smooth","keyform.points"]);
   assert.deepEqual(plan.transferOperations,["keyform.transfer"]);
   assert.deepEqual(plan.templateOperations,["keyform.transfer_batch","keyform.create"]);
+  assert.deepEqual(plan.poseOperations,["parameter.create","keyform.create2d","keyform.pose_batch"]);
   assert.ok(plan.detailedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   assert.ok(plan.advancedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   // An old session, revision, unknown op or extra field must never edit.
@@ -883,6 +884,28 @@ try{
   expected.parts.find(p=>p.id===transferTarget.id).warps=[{parameter:transferDriver.id,keyforms:create.stops.map(value=>({value,offsets:new Array(6).fill(0)}))}];
   assert.deepEqual(await snapshot(),expected);
   assert.equal((await applyEdit(create)).ok,false);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),before);
+  const driver={id:"SbrCustom_Proof",name:"Proof custom",min:-1,max:1,default:0};
+  const custom=await applyEdit({type:"parameter.create",...driver});assert.ok(custom.ok,JSON.stringify(custom));
+  const withDriver=structuredClone(before);withDriver.parameters.push(driver);
+  assert.deepEqual(await snapshot(),withDriver);
+  assert.equal((await applyEdit({type:"parameter.create",...driver})).ok,false);
+  const lattice={type:"keyform.create2d",kind:"part",id:transferTarget.id,parameterX:driver.id,parameterY:secondDriver.id,stopsX:[-1,0,1],stopsY:[-1,0,1]};
+  assert.equal((await applyEdit({...lattice,parameterY:driver.id})).ok,false);
+  const lat=await applyEdit(lattice);assert.ok(lat.ok,JSON.stringify(lat));
+  const withLattice=structuredClone(withDriver);
+  withLattice.parts.find(p=>p.id===transferTarget.id).warp2d={parameter:driver.id,parameterY:secondDriver.id,valuesX:lattice.stopsX,valuesY:lattice.stopsY,keyforms2d:Array.from({length:9},()=>({offsets:new Array(6).fill(0)}))};
+  assert.deepEqual(await snapshot(),withLattice);
+  const jobs2=[{target:{kind:"part",id:transferTarget.id,axis:-1},frame:8,changes:[{component:0,value:.005}]},{target:{kind:"part",id:transferSource.id,axis:0},frame:2,changes:[{component:0,value:.015}]}];
+  assert.equal((await applyEdit({type:"keyform.pose_batch",jobs:[jobs2[0],{...jobs2[1],frame:99}]})).ok,false);
+  assert.deepEqual(await snapshot(),withLattice);
+  assert.equal((await applyEdit({type:"keyform.pose_batch",jobs:[{...jobs2[0],frame:4}]})).ok,false);
+  assert.deepEqual(await snapshot(),withLattice);
+  const pose=await applyEdit({type:"keyform.pose_batch",jobs:jobs2});assert.ok(pose.ok,JSON.stringify(pose));
+  const moved=structuredClone(withLattice);moved.parts.find(p=>p.id===transferTarget.id).warp2d.keyforms2d[8].offsets[0]=.005;moved.parts.find(p=>p.id===transferSource.id).warps[0].keyforms[2].offsets[0]=.015;
+  assert.deepEqual(await snapshot(),moved);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),withLattice);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),withDriver);
   await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),before);
  }
  // Whole-layer transfer on the actual split-backed editor; undo exact data.

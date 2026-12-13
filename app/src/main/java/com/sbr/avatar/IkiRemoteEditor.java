@@ -113,8 +113,8 @@ final class IkiRemoteEditor {
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
   ready(base);
  }
- private void run(File dest,JSONArray edits,boolean advanced,boolean detailed,boolean transfer,boolean template)throws Exception{
-  HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template);
+ private void run(File dest,JSONArray edits,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose)throws Exception{
+  HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose);
   if(allowSplitRead&&!splitOutput)throw new IOException("Read-only agent renderer");
   open();JSONObject current=ready(-1);
   for(int i=0;i<edits.length();i++){
@@ -207,10 +207,13 @@ final class IkiRemoteEditor {
   render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,false,permit);
  }
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,BooleanSupplier permit)throws Exception{
+  render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,template,false,permit);
+ }
+ static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
-  if(advanced&&!splitOutput||detailed&&!advanced||transfer&&!detailed||template&&!transfer)throw new IOException("Advanced rig requires negotiated split write");
+  if(advanced&&!splitOutput||detailed&&!advanced||transfer&&!detailed||template&&!transfer||pose&&!template)throw new IOException("Advanced rig requires negotiated split write");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,splitOutput,splitOutput,permit);
-  try{job.run(dest,edits,advanced,detailed,transfer,template);}
+  try{job.run(dest,edits,advanced,detailed,transfer,template,pose);}
   finally{job.dispose();}
  }
 }
