@@ -24,6 +24,7 @@ import {
   type TurnModel,
 } from "./fields";
 import { type Profile } from "./profile";
+import { projectedYaw } from "./grid";
 import { type ResolvedRigPlan } from "./rig-plan";
 import {
   TurnTargetError,
@@ -171,7 +172,7 @@ export function analyticLander(m: TurnModel): Lander {
       f = familyField(m, family);
       cache.set(family, f);
     }
-    return x + f(x, y, ax, 0)[0];
+    return x + f(x, y, projectedYaw(ax), 0)[0];
   };
 }
 

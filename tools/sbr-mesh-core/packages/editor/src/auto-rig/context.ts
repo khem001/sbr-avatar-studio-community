@@ -17,7 +17,7 @@ import {
 } from "./layout";
 import { mouthAnchor } from "./mouth";
 import { roleSpec, type Family } from "./roles";
-import { blendStops, keyformAt, land, type Lattice } from "./grid";
+import { blendStops, keyformAt, land, projectedYaw, type Lattice } from "./grid";
 import { familyField, type TurnModel } from "./fields";
 import type { IrisRow, Lander, SolveContext } from "./solve";
 import type { GenerateOptions, IrisStrand, LayerInput } from "./types";
@@ -175,7 +175,7 @@ export function renderedLander(
     const g = grids.get(family);
     const warp = part?.warps?.find((w) => w.parameter === P.AngleX);
     if (part === undefined || part.mesh === undefined || (!g && !warp)) {
-      return x + field(role)(x, y, ax, 0)[0];
+      return x + field(role)(x, y, projectedYaw(ax), 0)[0];
     }
     const box: Box = {
       x0: part.transform.x - part.width / 2,
@@ -216,6 +216,6 @@ export function renderedLander(
       return u * xs[a] + v * xs[b] + w * xs[c];
     }
     // Off the mesh (between islands, or past a trimmed cell): the field.
-    return x + field(role)(x, y, ax, 0)[0];
+    return x + field(role)(x, y, projectedYaw(ax), 0)[0];
   };
 }

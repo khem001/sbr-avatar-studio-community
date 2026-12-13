@@ -104,7 +104,7 @@ import {
   teethLift,
   type MouthRig,
 } from "./mouth";
-import { bake, lattice, X_STOPS, Y_STOPS, type Lattice } from "./grid";
+import { bake, lattice, X_STOPS, Y_STOPS, projectedYaw, type Lattice } from "./grid";
 import {
   chinSlide,
   earField,
@@ -558,7 +558,7 @@ function turnWarps(
 ): IkiWarp[] {
   return [
     localWarp(P.AngleX, mesh, b, X_STOPS, ([x, y], v, i) =>
-      v === 0 ? [0, 0] : [fieldOf(i)(x, y, v, 0)[0], 0],
+      v === 0 ? [0, 0] : [fieldOf(i)(x, y, projectedYaw(v), 0)[0], 0],
     ),
     localWarp(P.AngleY, mesh, b, Y_STOPS, ([x, y], v, i) =>
       v === 0 ? [0, 0] : [0, fieldOf(i)(x, y, 0, v)[1]],

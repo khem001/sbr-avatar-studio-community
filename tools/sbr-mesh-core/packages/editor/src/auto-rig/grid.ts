@@ -15,6 +15,15 @@ import { cellsFor, clamp, roundTo, type Box } from "./layout";
 export const X_STOPS = [-30, -15, 0, 15, 30];
 export const Y_STOPS = [-30, 0, 30];
 
+/** Project physical yaw onto the existing calibrated displacement range.
+ * Preserve the neutral and extreme poses exactly. Use this once, at the
+ * analytic sampling boundary, not on runtime parameter values or imported rigs. */
+export function projectedYaw(angle: number): number {
+  const a = clamp(angle, -30, 30);
+  if (a === 0 || Math.abs(a) === 30) return a;
+  return 60 * Math.sin(a * Math.PI / 180);
+}
+
 export interface Lattice {
   box: Box;
   cols: number;
@@ -55,7 +64,7 @@ export function bake(l: Lattice, field: Field): number[][] {
           offsets.push(0, 0);
           continue;
         }
-        const [dx, dy] = field(l.points[k], l.points[k + 1], ax, ay);
+        const [dx, dy] = field(l.points[k], l.points[k + 1], projectedYaw(ax), ay);
         offsets.push(roundTo(dx, 0.1), roundTo(dy, 0.1));
       }
       out.push(offsets);

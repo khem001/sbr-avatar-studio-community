@@ -429,7 +429,11 @@ function eyeField(m: TurnModel, box: Box): Field {
     const s = Math.sign(ax);
     const a = Math.abs(ax) / 30;
     const side = sideOf(m, xe, s);
-    const dx = s * a * m.eye[side] + a * (m.eyeScale[side] - 1) * (x - xe);
+    // Near-side expansion grows more gradually than its parallax shift.
+    // Keep the far-side width law: the hair/iris cover solver relies on it.
+    // Both sides preserve the calibrated full-turn width and neutral art.
+    const widthProgress = side === "near" ? a * (0.65 + 0.35 * a) : a;
+    const dx = s * a * m.eye[side] + widthProgress * (m.eyeScale[side] - 1) * (x - xe);
     const up = Math.max(0, ay) / 30;
     const down = Math.max(0, -ay) / 30;
     const squash =

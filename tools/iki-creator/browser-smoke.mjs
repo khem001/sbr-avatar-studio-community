@@ -85,6 +85,25 @@ try{
  const faceTurn=model.parts.find(p=>p.id==="face").warps.find(w=>w.parameter==="ParamAngleX");
  assert.deepEqual(faceTurn.keyforms.map(k=>k.value),[-30,-15,0,15,30]);
  assert.ok(faceTurn.keyforms[2].offsets.every(v=>v===0));
+ // The generated physical-yaw midpoint is a real nonlinear sample, not
+ // a duplicate of linear interpolation. Compare a moving head vertex.
+ const end=faceTurn.keyforms[4].offsets,mid=faceTurn.keyforms[3].offsets;
+ const strongest=end.reduce((best,v,i)=>i%2===0&&Math.abs(v)>Math.abs(end[best])?i:best,0);
+ assert.ok(Math.abs(end[strongest])>.01);
+ assert.ok(Math.abs(mid[strongest]-end[strongest]*Math.sin(Math.PI/12)/Math.sin(Math.PI/6))<.0002);
+ assert.ok(Math.abs(mid[strongest]-end[strongest]*.5)>.0001);
+ // At positive yaw, the screen-left eye is the near side. Translation
+ // cancels when measuring the horizontal grid span; near expansion
+ // must grow more slowly at the midpoint while the far law is retained.
+ const near=model.deformers.find(d=>d.id==="eyeWarp_R");
+ const far=model.deformers.find(d=>d.id==="eyeWarp_L");
+ const spanDelta=(d,k)=>{const f=d.warp2d.keyforms2d[k].offsets;return f[d.grid.cols*2]-f[0];};
+ const a=Math.sin(Math.PI/12)/Math.sin(Math.PI/6);
+ for(const [d,factor] of [[near,a*(.65+.35*a)],[far,a]]){
+  const full=spanDelta(d,9),half=spanDelta(d,8);
+  assert.ok(Math.abs(full)>.2,"fixture must exercise foreshortening");
+  assert.ok(Math.abs(half-full*factor)<=.21,"authored width progression");
+ }
  // Real generated output: two independent springs, neutral root, distinct
  // editable keyforms, original parent and no automatic motion for a pin.
  for(const id of ["extra_head_ribbon","extra_ear_earring_R"]){
