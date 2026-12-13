@@ -8,6 +8,11 @@ public class VoiceMathTest {
   check(Math.abs(VoiceMath.shift(100,12)-200)<.01);check(VoiceMath.shift(0,12)==0);
   check(VoiceMath.coarse(0)==1&&VoiceMath.coarse(50)==1&&VoiceMath.coarse(1100)==255);
   check(VoiceMath.frames(16000,49,100)==98);
+  check(VoiceMath.resampledFrames(80000,48000,16000)==240000);
+  check(VoiceMath.resampledFrames(64000,48000,16000)==192000);
+  check(VoiceMath.resampledFrames(79999,40000,16000)==199997);
+  check(VoiceMath.resampledFrames(16640,48000,16000)==49920);
+  try{VoiceMath.resampledFrames(Integer.MAX_VALUE,48000,16000);throw new AssertionError("output count overflow");}catch(IllegalArgumentException expected){}
   float[] a=VoiceMath.upsample(new float[]{1,2,3,4},2,2,3);
   check(a.length==6&&a[0]==1&&a[2]==1&&a[4]==3);
   check(VoiceMath.pcm(Float.NaN)==0&&VoiceMath.pcm(2)==32767);

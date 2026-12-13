@@ -44,6 +44,18 @@ public class StreamVoiceMathTest{
   check(StreamVoiceMath.canContinue(reserve,10000000,100000000,3000000,true,true)&&!StreamVoiceMath.canContinue(reserve-1,10000000,100000000,3000000,true,true));
   check(StreamVoiceMath.finalizationBytes(100000000,3000000,true)<reserve);
   check(StreamVoiceMath.remainingBytes(10000000,Long.MAX_VALUE,3000000,true,true)==Long.MAX_VALUE);
+  for(int rate:new int[]{16000,32000,40000,48000}){
+   for(int frame:new int[]{0,44100,44740,44741,48000,StreamVoiceMath.CORE,StreamVoiceMath.CORE+StreamVoiceMath.CONTEXT}){
+    double expected=(long)frame*rate/(double)StreamVoiceMath.RATE;
+    check(StreamVoiceMath.samplePosition(frame,rate,StreamVoiceMath.RATE)==expected);
+   }
+   int end=StreamVoiceMath.CORE+StreamVoiceMath.CONTEXT;
+   int count=(int)((long)end*rate/StreamVoiceMath.RATE);
+   StreamVoiceMath.requireCoverage(new float[count],rate,12000,end);
+   try{StreamVoiceMath.requireCoverage(new float[count-1],rate,12000,end);throw new AssertionError("truncated long chunk");}catch(java.io.IOException expected){}
+  }
+  check(StreamVoiceMath.samplePosition(48000,48000,48000)==48000);
+  check(StreamVoiceMath.samplePosition(144000,48000,48000)==144000);
   StreamVoiceMath.requireCoverage(new float[48000],48000,0,48000);
   StreamVoiceMath.requireCoverage(new float[16000],16000,1200,48000);
   try{StreamVoiceMath.requireCoverage(new float[47999],48000,0,48000);throw new AssertionError("short audio");}catch(java.io.IOException expected){}

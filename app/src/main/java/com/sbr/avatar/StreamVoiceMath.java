@@ -54,9 +54,15 @@ final class StreamVoiceMath {
  }
  /** Refuse a synthesized chunk that does not cover its real output window.
   * Padded context outside the window need not be retained. */
+ // Widen before multiplying: 48 kHz * even one second of samples
+ // can exceed Integer.MAX_VALUE. Shared by playback, mixing and validation.
+ static double samplePosition(long frame,int outputRate,int inputRate){
+  if(frame<0||outputRate<=0||inputRate<=0)throw new IllegalArgumentException("Audio sample position");
+  return frame*(double)outputRate/inputRate;
+ }
  static void requireCoverage(float[] samples,int sampleRate,int start,int end)throws IOException{
   if(samples==null||sampleRate<16000||sampleRate>48000||start<0||end<=start)throw new IOException("AI output range");
-  double first=start*sampleRate/(double)RATE,last=(end-1)*sampleRate/(double)RATE;
+  double first=samplePosition(start,sampleRate,RATE),last=samplePosition(end-1,sampleRate,RATE);
   if(first<0||last>=samples.length)throw new IOException("ผลเสียง AI ไม่ครอบคลุมช่วงที่ต้องใช้");
   int lo=(int)first,hi=Math.min(samples.length-1,(int)Math.ceil(last));
   for(int i=lo;i<=hi;i++)if(!Float.isFinite(samples[i]))throw new IOException("ผลเสียง AI มีค่าผิดปกติ");

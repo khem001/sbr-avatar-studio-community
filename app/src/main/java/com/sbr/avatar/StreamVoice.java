@@ -43,7 +43,7 @@ final class StreamVoice {
     RvcPreview.Audio result=engine.run(input,pitch,ignored->{});
     StreamVoiceMath.requireCoverage(result.samples,result.rate,lo-contextStart,hi-contextStart);
     float[] mix=new float[hi-lo];
-    for(int i=lo;i<hi;i++){double index=(i-contextStart)*result.rate/(double)rate;mix[i-lo]+=StreamVoiceMath.interpolate(result.samples,index)*StreamVoiceMath.weight(i,core,total);}
+    for(int i=lo;i<hi;i++){double index=StreamVoiceMath.samplePosition(i-contextStart,result.rate,rate);mix[i-lo]+=StreamVoiceMath.interpolate(result.samples,index)*StreamVoiceMath.weight(i,core,total);}
     mixer.append(core,total,mix,value->out.writeShort(Short.reverseBytes(VoiceMath.pcm(value))));
    }
    out.flush();

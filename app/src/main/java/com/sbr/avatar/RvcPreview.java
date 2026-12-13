@@ -150,9 +150,10 @@ final class RvcPreview {
     try(OrtSession.Result result=voice.run(in,Collections.singleton("audio"))){audio=copy(output(result,"audio"),48000*8);}
    }
    stage(0);
-   int start=Math.min(audio.length,sampleRate/4),length=Math.min(audio.length-start,speech.length*sampleRate/RATE);
+   int expected=VoiceMath.resampledFrames(speech.length,sampleRate,RATE);
+   int start=Math.min(audio.length,sampleRate/4),length=Math.min(audio.length-start,expected);
    if(length<sampleRate/4)throw new IOException("เสียงผลลัพธ์สั้นผิดปกติ");
-   if(length<speech.length*sampleRate/RATE-sampleRate/10)throw new IOException("ผลลัพธ์เสียงสั้นเกิน 100 ms");
+   if(length<expected-sampleRate/10)throw new IOException("ผลลัพธ์เสียงสั้นเกิน 100 ms");
    return new Audio(Arrays.copyOfRange(audio,start,start+length),sampleRate);
   }
  }

@@ -25,6 +25,12 @@ final class VoiceMath {
   double lo=Math.log1p(50.0/700),hi=Math.log1p(1100.0/700);
   return Math.max(1,Math.min(255,Math.round(1+254*(Math.log1p(f/700.0)-lo)/(hi-lo))));
  }
+ static int resampledFrames(int frames,int outputRate,int inputRate){
+  if(frames<0||outputRate<=0||inputRate<=0)throw new IllegalArgumentException("Audio frame count");
+  long n=(long)frames*outputRate/inputRate;
+  if(n>Integer.MAX_VALUE)throw new IllegalArgumentException("Audio frame count exceeds limit");
+  return (int)n;
+ }
  static int frames(int audio,int units,int pitches){return Math.min(audio/160,Math.min(units*2,pitches));}
  static float[] upsample(float[] features,int units,int channels,int frames){
   if(units<=0||channels<=0||frames<=0||frames>units*2||features.length!=units*channels)throw new IllegalArgumentException("Feature shape");

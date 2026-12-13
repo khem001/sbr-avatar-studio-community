@@ -122,14 +122,14 @@ final class LiveVoiceEngine {
      int n=0;
      if(contiguous)for(int k=0;k<FADE;k++){
       float f=k/(float)FADE;
-      pcm[n++]=VoiceMath.pcm(tail[k]*(1-f)+StreamVoiceMath.interpolate(output.samples,k*output.rate/(double)OUT)*f);
+      pcm[n++]=VoiceMath.pcm(tail[k]*(1-f)+StreamVoiceMath.interpolate(output.samples,StreamVoiceMath.samplePosition(k,output.rate,OUT))*f);
      }
      for(int k=0;k<OUT-FADE;k++){
-      float value=StreamVoiceMath.interpolate(output.samples,(FADE+k)*output.rate/(double)OUT);
+      float value=StreamVoiceMath.interpolate(output.samples,StreamVoiceMath.samplePosition(FADE+k,output.rate,OUT));
       if(!contiguous&&k<240)value*=k/240f;
       pcm[n++]=VoiceMath.pcm(value);
      }
-     for(int k=0;k<FADE;k++)tail[k]=StreamVoiceMath.interpolate(output.samples,(OUT+k)*output.rate/(double)OUT);
+     for(int k=0;k<FADE;k++)tail[k]=StreamVoiceMath.interpolate(output.samples,StreamVoiceMath.samplePosition(OUT+k,output.rate,OUT));
      if(!write(track,pcm,n,SystemClock.elapsedRealtime()+1600))break;
      last=chunk.sequence;played++;
      msg("Live Voice · AI "+chunk.elapsed+" ms / 1000 ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/1000.0)+"\nรอหลังรับเสียงครบ "+age+" ms (ก่อนส่งเข้า AudioTrack)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get());
