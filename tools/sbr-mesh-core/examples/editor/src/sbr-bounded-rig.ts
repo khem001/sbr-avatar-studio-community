@@ -180,6 +180,9 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     const expanded={x:face.x-face.w*.2,y:face.y-face.h*.2,w:face.w*1.4,h:face.h*1.4};
     if(b&&!intersects(b,expanded))throw Error("Source alignment: "+role+" is outside face");
   }
+  // A swapped eye pair may also fail alpha intersection. Report placement
+  // first; reject all remaining pixel-level mismatches before rig generation.
+  if(measured.alphaAlignmentError)throw Error(measured.alphaAlignmentError);
   const model=generateIkiFromLayerSet(measured.layers,{width:w,height:h},measured.turnOptions);
   // Keep supplemental art as independent mesh/texture parts. Explicitly
   // named dangling pieces may receive bounded secondary motion.

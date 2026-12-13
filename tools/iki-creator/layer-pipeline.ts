@@ -6,7 +6,7 @@ import {atlasPlan,planPages} from "./atlas-plan.mjs";
 import {LIMITS,pngSize,splitTextureBudget} from "./limits.mjs";
 const options:ImageBitmapOptions={premultiplyAlpha:"none",imageOrientation:"none"};
 type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number;mesh?:IkiMesh};
-export type SbrLayerMeasurement=LayerSetMeasurement&{extras:ExtraLayer[]};
+export type SbrLayerMeasurement=LayerSetMeasurement&{extras:ExtraLayer[];alphaAlignmentError?:string};
 export async function measureFiles(files:File[],w:number,h:number,status:(s:string)=>void):Promise<SbrLayerMeasurement>{
  const roles=parseLayerRoles(files.map(f=>f.name)),byName=new Map(roles.map(r=>[r.fileName,r.role]));
  const measurer=createLayerSetMeasurer({width:w,height:h});
@@ -32,15 +32,18 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
   }finally{bitmap.close();}
  }
  const measured=measurer.finish();
+ // Measure alpha now while the source pixels are available, but let the
+ // existing semantic/placement checks report their more specific errors first.
+ let alphaAlignmentError:string|undefined;
  for(const [part,mask] of pairs){
   const a=alpha.get(part),b=alpha.get(mask);
   if(!a)continue;
-  if(!b)throw Error("Source alignment: "+part+" requires "+mask);
+  if(!b){alphaAlignmentError="Source alignment: "+part+" requires "+mask;break;}
   const overlap=sourceAlphaOverlap(a,b);
-  if(overlap.pixels===0)throw Error("Source alignment: "+part+" does not overlap "+mask+" (no shared alpha pixels)");
+  if(overlap.pixels===0){alphaAlignmentError="Source alignment: "+part+" does not overlap "+mask+" (no shared alpha pixels)";break;}
  }
  alpha.clear();
- return {...measured,extras};
+ return {...measured,extras,alphaAlignmentError};
 }
 export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasurement,status:(s:string)=>void,blobBacked=false){
  const layers=[...measurement.layers,...measurement.extras];
