@@ -54,7 +54,11 @@ try{
    ["extra_ear_earring_R",60,127,4,13,"#ddbb33"],
    ["extra_body_scarf",128,202,10,21,"#5555cc"],
    ["extra_ear_fox_ear_L",170,25,10,16,"#b88865"],
-   ["extra_body_tail_down",218,223,7,23,"#a87b65"]
+   ["extra_body_tail_down",218,223,7,23,"#a87b65"],
+   ["extra_head_hair_chain_lock_2",196,88,5,12,"#4b3750"],
+   ["extra_head_hair_chain_lock_1",196,66,5,12,"#4b3750"],
+   ["extra_body_tail_chain_fox_1",174,196,6,12,"#a87b65"],
+   ["extra_body_tail_chain_fox_2",174,218,6,12,"#a87b65"]
   ]){
    const c=document.createElement("canvas");c.width=c.height=256;
    const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
@@ -135,6 +139,19 @@ try{
   assert.ok(plus.offsets.some(v=>v>0));
  }
  assert.equal(model.parts.find(p=>p.id==="extra_head_pin").warps,undefined);
+ // Actual imported chains use existing engine graph and independent outputs.
+ for(const [prefix,body] of [["extra_head_hair_chain_lock_",false],["extra_body_tail_chain_fox_",true]]){
+  const first=model.parts.find(p=>p.id===prefix+"1"),second=model.parts.find(p=>p.id===prefix+"2");
+  assert.ok(first&&second);
+  const root=model.deformers.find(d=>d.id===first.deformer),tip=model.deformers.find(d=>d.id===second.deformer);
+  assert.equal(tip.parent,root.id);
+  const chain=model.physicsChains.find(c=>c.anchorDeformer===root.parent&&c.segments[0].output.parameter===root.bindings[0].parameter);
+  assert.ok(chain);assert.equal(chain.segments.length,2);
+  assert.equal(chain.segments[1].output.parameter,tip.bindings[0].parameter);
+  assert.ok(!first.warps&&!second.warps);
+  assert.equal(root.parent,body?"sbrAutoAnchor_extra_body_tail_chain_fox":"headDeformer");
+  if(body)assert.ok(first.order<model.parts.find(p=>p.id==="body").order);
+ }
  // Explicit animal roles: opposite root directions and two lag inputs.
  for(const [id,ear] of [["extra_ear_fox_ear_L",true],["extra_body_tail_down",false]]){
   const part=model.parts.find(p=>p.id===id),parameter="SbrSway_"+id;

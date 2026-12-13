@@ -107,3 +107,21 @@ export function attachmentWarps(source,part,axes){
   }
   return result;
 }
+
+export function namedChainGroups(roles){
+ const groups=new Map();
+ for(const role of roles){
+  const m=/^(extra_head_hair_chain|extra_body_tail_chain)_([a-z][a-z0-9]{0,15})_([1-3])$/.exec(role);
+  if(!m)continue;
+  const key=m[1]+"_"+m[2],n=Number(m[3]);
+  const g=groups.get(key)??{key,body:m[1]==="extra_body_tail_chain",members:new Map()};
+  if(g.members.has(n))throw Error("Duplicate chain segment: "+role);
+  g.members.set(n,role);groups.set(key,g);
+ }
+ if(groups.size>8)throw Error("Named chain budget exceeds 8");
+ return [...groups.values()].sort((a,b)=>a.key.localeCompare(b.key)).map(g=>{
+  const ids=[...g.members.keys()].sort((a,b)=>a-b);
+  if(ids.length<2||ids.some((n,i)=>n!==i+1))throw Error("Named chain requires consecutive segments 1–2 or 1–3: "+g.key);
+  return {key:g.key,body:g.body,ids:ids.map(n=>g.members.get(n))};
+ });
+}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,headIntermediatePoses,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups} from "./rig-quality.mjs";
 const image=(w,h,fn)=>{const rgba=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba[(y*w+x)*4+3]=fn(x,y);return rgba;};
 test("narrow accessory retains enough segments for a curved sway",()=>{
  const m=accessoryMesh(image(8,16,()=>255),8,16,{x:0,y:0,w:8,h:16});
@@ -41,4 +41,15 @@ test("animal presets require explicit orientation and preserve the root",()=>{
  assert.equal(swayProgress(ear,-.5,0),0);assert.equal(swayProgress(ear,.5,0),1);
  assert.equal(swayProgress(tail,.5,0),0);assert.equal(swayProgress(tail,-.5,0),1);
  assert.equal(swayProgress(ear,-.3,.4),0);assert.equal(swayProgress(tail,.3,.4),0);
+});
+
+test("named chain groups are deterministic and refuse incomplete groups",()=>{
+ const a="extra_head_hair_chain_lock_",b="extra_body_tail_chain_fox_";
+ assert.deepEqual(namedChainGroups([a+"2",b+"3",b+"1",a+"1",b+"2"]),[
+  {key:b.slice(0,-1),body:true,ids:[b+"1",b+"2",b+"3"]},
+  {key:a.slice(0,-1),body:false,ids:[a+"1",a+"2"]}
+ ]);
+ assert.throws(()=>namedChainGroups([a+"1",a+"3"]),/consecutive/);
+ assert.throws(()=>namedChainGroups([a+"1",a+"1"]),/Duplicate/);
+ assert.deepEqual(namedChainGroups(["extra_body_tail_down","extra_head_pin"]),[]);
 });

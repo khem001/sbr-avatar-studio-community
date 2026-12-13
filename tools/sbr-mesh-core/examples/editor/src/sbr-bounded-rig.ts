@@ -4,8 +4,9 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
+import { AddHangingChain } from "./chain-author";
 
 // Bounded independent-phase stress sweep, not a Cartesian product of every
 // authored keyform. Named hanging pieces can lag in opposite directions
@@ -15,7 +16,8 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
   const head=[P.AngleX,P.AngleY,P.AngleZ],body=[P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ];
   const hair=new Set<string>([P.HairSwayX,P.HairSwayZ,P.HairBackSway]);
   const outputs=(model.physics??[]).map(r=>r.output.parameter).filter(id=>hair.has(id)||id.startsWith("SbrSway_"));
-  if(!outputs.length)return [];
+  const chains=(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>({id:s.output.parameter,body:c.anchorDeformer.startsWith("sbrAutoAnchor_")})));
+  if(!outputs.length&&!chains.length)return [];
   const poses=new Map<string,Record<string,number>>();
   for(const h of ["min","max"] as const)for(const b of ["min","max"] as const)
     for(const sh of ["min","max"] as const)for(const sb of ["min","max"] as const){
@@ -24,6 +26,7 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
       for(const id of head)add(id,h);
       for(const id of body)add(id,b);
       for(const id of outputs)add(id,id.startsWith("SbrSway_extra_body_")?sb:sh);
+      for(const c of chains)add(c.id,c.body?sb:sh);
       poses.set(JSON.stringify(values),values);
     }
   return [...poses.values()];
@@ -170,9 +173,11 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   // Keep supplemental art as independent mesh/texture parts. Explicitly
   // named dangling pieces may receive bounded secondary motion.
   const original=model.parts.slice().sort((a,b)=>a.order-b.order);
+  const chains=namedChainGroups(measured.extras.map(l=>l.role));
+  const chainByRole=new Map(chains.flatMap(g=>g.ids.map(id=>[id,g] as const)));
   const groups=new Map<string,typeof original>();
   for(const layer of measured.extras){
-    const b=layer.bbox,kind=layer.role.split("_")[1];
+    const b=layer.bbox,kind=layer.role.split("_")[1],chain=chainByRole.get(layer.role);
     const x=b.x+b.w/2-w/2,y=h/2-b.y-b.h/2;
     let deformer="headDeformer",anchor=kind==="ear"?"before:face":kind==="face"?"after:face":"top";
     if(kind==="body"){
@@ -182,12 +187,20 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       const minX=points[0],maxX=points[cols*2],maxY=points[1],minY=points[rows*(cols+1)*2+1];
       // If the crop lies outside the body grid, carry it rigidly at a valid
       // pivot instead of extrapolating a deformation or flattening the art.
-      if(x-b.w/2>=minX&&x+b.w/2<=maxX&&y-b.h/2>=minY&&y+b.h/2<=maxY)deformer=body.id;
+      if(chain){
+        deformer="sbrAutoAnchor_"+chain.key;
+        if(!model.deformers?.some(d=>d.id===deformer)){
+          const root=measured.extras.find(l=>l.role===chain.ids[0])!.bbox;
+          const px=root.x+root.w/2-w/2,py=h/2-root.y;
+          if(px<minX||px>maxX||py<minY||py>maxY)throw Error("Tail chain root outside body grid: "+chain.key);
+          (model.deformers??=[]).push({id:deformer,parent:body.id,pivot:{x:px,y:py}});
+        }
+      }else if(x-b.w/2>=minX&&x+b.w/2<=maxX&&y-b.h/2>=minY&&y+b.h/2<=maxY)deformer=body.id;
       else{
         deformer="sbrAnchor_"+layer.role;
         (model.deformers??=[]).push({id:deformer,parent:body.id,pivot:{x:Math.max(minX,Math.min(maxX,x)),y:Math.max(minY,Math.min(maxY,y+(animalSwayKind(layer.role)==="tail"?b.h/2:0)))}});
       }
-      anchor=animalSwayKind(layer.role)==="tail"?"before:body":"after:body";
+      anchor=chain||animalSwayKind(layer.role)==="tail"?"before:body":"after:body";
     }
     const part:typeof original[number]={id:layer.role,width:b.w,height:b.h,color:[1,1,1,1],transform:{x,y},order:0,deformer,
       mesh:layer.mesh??createGridMesh(Math.max(1,Math.min(24,Math.ceil(b.w/24))),Math.max(1,Math.min(24,Math.ceil(b.h/24))) )};
@@ -214,6 +227,12 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   const doc=new EditorDocument(model);
   const atlas=await createSharedAtlas(files,measured,status,blobBacked);
   applySharedAtlas(doc,atlas);
+  for(const chain of chains){
+    status("Checking physics chain: "+chain.key);
+    // Draft only: failure leaves the previous imported document untouched.
+    new AddHangingChain(chain.ids,chain.body?P.BodyAngleZ:P.AngleZ).apply(doc);
+    await new Promise<void>(resolve=>setTimeout(resolve,0));
+  }
   const candidate=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
   const review=await reviewRigQuality(candidate,status);
   if(review.issues.length)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. "+review.issues.slice(0,4).join("; "));

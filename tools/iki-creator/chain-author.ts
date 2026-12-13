@@ -25,7 +25,7 @@ function install(m:IkiModel,g:Graph){m.parts=g.parts;m.deformers=g.deformers;m.p
 function movement(a:Float32Array,b:Float32Array){let max=0;if(a.length!==b.length)throw Error("Mesh length changed");for(let j=0;j<a.length;j+=2)max=Math.max(max,Math.hypot(a[j]-b[j],a[j+1]-b[j+1]));return max;}
 export class AddHangingChain implements EditCommand{
  readonly label="Create hanging chain";private previous?:Graph;private next?:Graph;
- constructor(private ids:string[]){this.ids=[...ids];}
+ constructor(private ids:string[],private driverParameter:string=P.AngleZ){this.ids=[...ids];}
  apply(doc:EditorDocument){
   const m=doc.getModel();
   if(this.next){install(m,this.next);return;}
@@ -63,7 +63,7 @@ export class AddHangingChain implements EditCommand{
    for(const id of this.ids)if(!before.get(id)||!after.get(id)||movement(before.get(id)!,after.get(id)!)>.01)throw Error("ท่าพื้นฐานเปลี่ยน · ยกเลิก Chain");
    // Run actual upstream chain integrator on a short head-roll excursion.
    // Reject a fixed/nonresponsive anchor, not merely a structurally valid rig.
-   const store=new ParameterStore(checked.parameters),roll=checked.parameters.find(p=>p.id===P.AngleZ);
+   const store=new ParameterStore(checked.parameters),roll=checked.parameters.find(p=>p.id===this.driverParameter);
    if(!roll||roll.max===roll.min)throw Error("จุดยึดต้องตอบสนองต่อการเอียงหัว");
    const driver=new HairChainMotion([chain],checked.parameters,checked.deformers??[],id=>store.get(id),(id,v)=>store.set(id,v));
    let peak=0,visible=0;
