@@ -3,7 +3,7 @@ import type { EditCommand } from "@ikijs/editor";
 import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotionBatch, CreatePartKeyform, CreateCustomParameter, CreatePoseLattice, EditPoseBatch, type PoseEditJob, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint, SetKeyPoints } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
-import { SetChainSegment } from "./chain-edit";
+import { SetChainSegment, TunePhysicsBatch, reviewPhysicsRig, type PhysicsTuneJob, type PhysicsTuneReport } from "./chain-edit";
 import { useEditorStore } from "./store";
 import { sharedMaskGroup,customExpressionChannels,customExpressionFromPose } from "./rig-quality.mjs";
 
@@ -35,6 +35,9 @@ export function SbrRigTools(){
  const chains=model.physicsChains??[],[chainId,setChain]=useState(""),[segment,setSegment]=useState(0),[field,setField]=useState<"mass"|"stiffness"|"damping"|"scale"|"restAngle">("damping"),[chainValue,setChainValue]=useState("");
  const chain=chains.find(c=>c.id===chainId),si=Math.min(segment,Math.max(0,(chain?.segments.length??1)-1)),seg=chain?.segments[si];
  const coefficient=seg?(field==="scale"?seg.output.scale:seg[field]??0):undefined;
+ const [physicsKind,setPhysicsKind]=useState<"spring"|"chain">("spring"),[physicsId,setPhysicsId]=useState(""),[physicsSegment,setPhysicsSegment]=useState("-1"),[physicsField,setPhysicsField]=useState("damping"),[physicsValue,setPhysicsValue]=useState("");
+ const [physicsQueue,setPhysicsQueue]=useState<{revision:number;jobs:PhysicsTuneJob[]}>({revision:-1,jobs:[]});
+ const [physicsReport,setPhysicsReport]=useState<{revision:number;report:PhysicsTuneReport}|null>(null);
  const candidates=model.parts.filter(p=>eligiblePart(model,p));
  const [root,setRoot]=useState(""),[middle,setMiddle]=useState(""),[tip,setTip]=useState("");
  const anchor=candidates.find(p=>p.id===root);
@@ -294,6 +297,22 @@ export function SbrRigTools(){
    <label>Value (current {coefficient})<input aria-label="SBR chain value" type="number" step="any" value={chainValue} onChange={e=>setChainValue(e.target.value)}/></label>
    <button type="button" disabled={!Number.isFinite(number(chainValue))} onClick={()=>{apply(new SetChainSegment(chain.id,si,field,number(chainValue)));setChainValue("");}}>Apply chain tuning</button></>}
   </fieldset>
+  <details><summary>Physics batch and motion test</summary>
+   <small>Queue coefficients, gravity or joint range stops. Test the selected rig through actual step and release simulation; not a collision proof.</small>
+   <fieldset disabled={busy}>
+    <label>Rig type<select value={physicsKind} onChange={e=>{setPhysicsKind(e.target.value as "spring"|"chain");setPhysicsId("");setPhysicsSegment("-1");setPhysicsField("damping");}}><option value="spring">Spring</option><option value="chain">Chain</option></select></label>
+    <label>Rig<select aria-label="SBR batch physics rig" value={physicsId} onChange={e=>{setPhysicsId(e.target.value);setPhysicsSegment("-1");}}><option value="">Select</option>{(physicsKind==="spring"?(model.physics??[]):chains).map(r=><option key={r.id}>{r.id}</option>)}</select></label>
+    <label>Property<select value={physicsField} onChange={e=>setPhysicsField(e.target.value)}>{(physicsKind==="spring"?["mass","stiffness","damping","scale"]:["mass","stiffness","damping","scale","restAngle","gravityAngle","gravityStrength","jointLimit"]).map(f=><option key={f}>{f}</option>)}</select></label>
+    {physicsKind==="chain"&&!physicsField.startsWith("gravity")&&<label>Segment<select value={physicsSegment} onChange={e=>setPhysicsSegment(e.target.value)}><option value="-1">All segments</option>{chains.find(r=>r.id===physicsId)?.segments.map((_,i)=><option key={i} value={i}>{i+1}</option>)}</select></label>}
+    <label>Value (joint limit: 0 off / 1 on)<input type="number" step="any" value={physicsValue} onChange={e=>setPhysicsValue(e.target.value)}/></label>
+    <button type="button" disabled={!physicsId||!Number.isFinite(number(physicsValue))} onClick={()=>{const segments=physicsKind==="spring"||physicsField.startsWith("gravity")?[-1]:physicsSegment==="-1"?(chains.find(r=>r.id===physicsId)?.segments??[]).map((_,i)=>i):[Number(physicsSegment)];const jobs=segments.map(segment=>({kind:physicsKind,id:physicsId,segment,field:physicsField,value:number(physicsValue)}));const old=physicsQueue.revision===revision?physicsQueue.jobs:[];if(old.length+jobs.length>16){setMessage("Physics batch limit: 16");return;}setPhysicsQueue({revision,jobs:[...old,...jobs]});}}>Queue tuning</button>
+    <small>{physicsQueue.revision===revision?physicsQueue.jobs.length:0} queued edits</small>
+    <button type="button" disabled={physicsQueue.revision!==revision||!physicsQueue.jobs.length} onClick={()=>{apply(new TunePhysicsBatch(physicsQueue.jobs));setPhysicsQueue({revision:-1,jobs:[]});}}>Apply physics batch</button>
+    <button type="button" onClick={()=>setPhysicsQueue({revision:-1,jobs:[]})}>Clear physics queue</button>
+    <button type="button" disabled={!physicsId} onClick={()=>{try{setPhysicsReport({revision,report:reviewPhysicsRig(model,physicsKind,physicsId)});}catch(e){setPhysicsReport(null);setMessage(String(e));}}}>Test motion response</button>
+    {physicsReport?.revision===revision&&<div role="status"><small>{physicsReport.report.id}: {physicsReport.report.status} · {physicsReport.report.inputs} input tests</small>{physicsReport.report.outputs.map(r=><p key={r.parameter}>{r.parameter}: peak {r.peak.toFixed(3)}, release error {r.releaseError.toFixed(3)}, clipped {r.pinnedFrames} frames, resets {r.resets}</p>)}</div>}
+   </fieldset>
+  </details>
   <fieldset disabled={busy}><legend>Create hanging chain</legend><small>Choose separated, adjacent pieces from root to tip, sharing one matrix. No automatic cutting.</small>
    <label>Root<select aria-label="SBR chain root" value={anchor?root:""} onChange={e=>{setRoot(e.target.value);setMiddle("");setTip("");}}><option value="">Select root</option>{candidates.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
    <label>Second<select aria-label="SBR chain second" value={siblings.some(p=>p.id===middle)?middle:""} onChange={e=>{setMiddle(e.target.value);setTip("");}}><option value="">None</option>{siblings.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>

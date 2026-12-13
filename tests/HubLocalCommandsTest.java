@@ -71,6 +71,13 @@ public class HubLocalCommandsTest {
    JSONArray poseEdits=new JSONArray().put(new JSONObject().put("type","parameter.create"));
    boolean noPose=false;try{HubLocalCommands.requireAdvancedCapability(poseEdits,true,true,true,true,false);}catch(IOException e){noPose=true;}check(noPose);
    HubLocalCommands.requireAdvancedCapability(poseEdits,true,true,true,true,true);
+   check(!HubLocalCommands.ikiPhysicsSupported(health,"qa"));
+   health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_PHYSICS_PROTOCOL);
+   check(HubLocalCommands.ikiPoseSupported(health,"qa")&&HubLocalCommands.ikiPhysicsSupported(health,"qa"));
+   check(!HubLocalCommands.ikiPhysicsSupported(health,"other"));check(HubLocalCommands.ikiEditTypes(true,true,true,true,true,true).length()==29);
+   JSONArray physicsEdits=new JSONArray().put(new JSONObject().put("type","physics.tune_batch"));
+   boolean noPhysics=false;try{HubLocalCommands.requireAdvancedCapability(physicsEdits,true,true,true,true,true,false);}catch(IOException e){noPhysics=true;}check(noPhysics);
+   HubLocalCommands.requireAdvancedCapability(physicsEdits,true,true,true,true,true,true);
    health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_DETAILED_PROTOCOL);
    JSONArray detailedEdits=new JSONArray().put(new JSONObject().put("type","mesh.smooth").put("id","face").put("points",new JSONArray().put(4)).put("strength",0.5));
    boolean noDetailed=false;try{HubLocalCommands.requireAdvancedCapability(detailedEdits,true,false);}catch(IOException e){noDetailed=true;}check(noDetailed);

@@ -40,7 +40,7 @@ final class HubLocalCommands {
  }
  static final String AGENT_PROTOCOL="sbr-iki-agent/1",AGENT_WRITE_PROTOCOL="sbr-iki-agent-write/1",AGENT_CHECKPOINT_PROTOCOL="sbr-iki-agent-checkpoint/1";
  private static final List<String> IKI_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"));
- static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1",AGENT_DETAILED_PROTOCOL="sbr-iki-agent-rig/2",AGENT_TRANSFER_PROTOCOL="sbr-iki-agent-rig/3",AGENT_TEMPLATE_PROTOCOL="sbr-iki-agent-rig/4",AGENT_POSE_PROTOCOL="sbr-iki-agent-rig/5";
+ static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1",AGENT_DETAILED_PROTOCOL="sbr-iki-agent-rig/2",AGENT_TRANSFER_PROTOCOL="sbr-iki-agent-rig/3",AGENT_TEMPLATE_PROTOCOL="sbr-iki-agent-rig/4",AGENT_POSE_PROTOCOL="sbr-iki-agent-rig/5",AGENT_PHYSICS_PROTOCOL="sbr-iki-agent-rig/6";
  private static final List<String> DETAILED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.points","mesh.smooth","keyform.points"));
  private static final List<String> ADVANCED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"));
  static JSONArray ikiEditTypes(){return new JSONArray(IKI_EDIT_TYPES);}
@@ -51,8 +51,11 @@ final class HubLocalCommands {
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template){JSONArray out=ikiEditTypes(advanced,detailed,transfer);if(advanced&&detailed&&transfer&&template)out.put("keyform.transfer_batch").put("keyform.create");return out;}
  static boolean poseEdit(String type){return "parameter.create".equals(type)||"keyform.create2d".equals(type)||"keyform.pose_batch".equals(type);}
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template);if(advanced&&detailed&&transfer&&template&&pose)out.put("parameter.create").put("keyform.create2d").put("keyform.pose_batch");return out;}
- static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type)||poseEdit(type);}
- static boolean ikiPoseSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&AGENT_POSE_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"));}
+ static boolean physicsEdit(String type){return "physics.tune_batch".equals(type);}
+ static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose);if(advanced&&detailed&&transfer&&template&&pose&&physics)out.put("physics.tune_batch");return out;}
+ static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type)||poseEdit(type)||physicsEdit(type);}
+ static boolean ikiPhysicsSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&AGENT_PHYSICS_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"));}
+ static boolean ikiPoseSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_POSE_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiPhysicsSupported(health,installation));}
  static boolean ikiTemplateSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_TEMPLATE_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiPoseSupported(health,installation));}
  static boolean ikiTransferSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_TRANSFER_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiTemplateSupported(health,installation));}
  static boolean ikiDetailedSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_DETAILED_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiTransferSupported(health,installation));}
@@ -63,10 +66,11 @@ final class HubLocalCommands {
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed)throws Exception{requireAdvancedCapability(edits,negotiated,detailed,false);}
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer)throws Exception{requireAdvancedCapability(edits,negotiated,detailed,transfer,false);}
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template)throws Exception{requireAdvancedCapability(edits,negotiated,detailed,transfer,template,false);}
- static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template,boolean pose)throws Exception{
+ static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template,boolean pose)throws Exception{requireAdvancedCapability(edits,negotiated,detailed,transfer,template,pose,false);}
+ static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics)throws Exception{
   for(int i=0;i<edits.length();i++){
    String type=string(edits.getJSONObject(i),"type",40);
-   if(advancedEdit(type)&&(!negotiated||(DETAILED_EDIT_TYPES.contains(type)&&!detailed)||("keyform.transfer".equals(type)&&(!detailed||!transfer))||(templateEdit(type)&&(!detailed||!transfer||!template))||(poseEdit(type)&&(!detailed||!transfer||!template||!pose))))throw new IOException("Rig capability not negotiated");
+   if(advancedEdit(type)&&(!negotiated||(DETAILED_EDIT_TYPES.contains(type)&&!detailed)||("keyform.transfer".equals(type)&&(!detailed||!transfer))||(templateEdit(type)&&(!detailed||!transfer||!template))||(poseEdit(type)&&(!detailed||!transfer||!template||!pose))||(physicsEdit(type)&&(!detailed||!transfer||!template||!pose||!physics))))throw new IOException("Rig capability not negotiated");
   }
  }
  private static void validateTransferLinks(JSONObject edit)throws Exception{JSONArray links=edit.getJSONArray("links");if(links.length()>64)throw new IOException("Transfer links");for(int i=0;i<links.length();i++)keys(links.getJSONObject(i),"source","target","weight");}
@@ -74,6 +78,7 @@ final class HubLocalCommands {
   // Exact transport shape; the shared JS command validates values, bounds,
   // model-specific eligibility, geometry, and rollback before mutation.
   switch(type){
+   case "physics.tune_batch":keys(edit,"type","jobs");JSONArray tuning=edit.getJSONArray("jobs");if(tuning.length()<1||tuning.length()>16)throw new IOException("Physics batch");for(int i=0;i<tuning.length();i++)keys(tuning.getJSONObject(i),"kind","id","segment","field","value");break;
    case "parameter.create":keys(edit,"type","id","name","min","max","default");break;
    case "keyform.create2d":keys(edit,"type","kind","id","parameterX","parameterY","stopsX","stopsY");JSONArray sx=edit.getJSONArray("stopsX"),sy=edit.getJSONArray("stopsY");if(sx.length()<2||sx.length()>9||sy.length()<2||sy.length()>9)throw new IOException("Lattice stops");break;
    case "keyform.pose_batch":keys(edit,"type","jobs");JSONArray poseJobs=edit.getJSONArray("jobs");if(poseJobs.length()<1||poseJobs.length()>8)throw new IOException("Pose batch");int count=0;for(int i=0;i<poseJobs.length();i++){JSONObject job=poseJobs.getJSONObject(i);keys(job,"target","frame","changes");keys(job.getJSONObject("target"),"kind","id","axis");JSONArray pc=job.getJSONArray("changes");count+=pc.length();if(pc.length()<1||pc.length()>64||count>128)throw new IOException("Pose changes");for(int j=0;j<pc.length();j++)keys(pc.getJSONObject(j),"component","value");}break;

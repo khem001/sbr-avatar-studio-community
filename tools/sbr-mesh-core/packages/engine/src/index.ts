@@ -32,3 +32,5 @@ export { landParts } from "./land";
 export { occlusionAmount } from "./occlusion";
 
 export { mixExpressionFrame, type ExpressionWeight } from "./expression-player";
+
+export { pulseRun, stepRun, anchorInputs, farEnd } from "./physics-runs";

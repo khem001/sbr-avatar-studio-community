@@ -1,5 +1,6 @@
 import type {EditCommand,EditorDocument} from "@ikijs/editor";
-import type {IkiPhysicsChain} from "@ikijs/format";
+import {physicsInputs,type IkiPhysicsChain,type IkiPhysics,type IkiModel} from "@ikijs/format";
+import {pulseRun,stepRun,anchorInputs,farEnd} from "@ikijs/engine";
 // The pinned editor exposes spring commands but no chain command. Preserve the
 // entire authored chain and change only a single existing segment's coefficient.
 export class SetChainSegment implements EditCommand{
@@ -26,5 +27,93 @@ export class SetChainSegment implements EditCommand{
  invert(doc:EditorDocument){
   const list=doc.getModel().physicsChains!,index=list.findIndex(c=>c.id===this.id);
   if(index<0||!this.previous)throw Error("Chain undo target missing");list[index]=structuredClone(this.previous);
+ }
+}
+
+export type PhysicsTuneJob={kind:"spring"|"chain";id:string;segment:number;field:string;value:number};
+export type PhysicsTuneReport={id:string;inputs:number;outputs:{parameter:string;peak:number;releaseError:number;pinnedFrames:number;resets:number}[];status:"sampled"|"unexcited"};
+export function reviewPhysicsRig(model:IkiModel,kind:"spring"|"chain",id:string):PhysicsTuneReport{
+ const spring=kind==="spring"?model.physics?.find(r=>r.id===id):undefined;
+ const chain=kind==="chain"?model.physicsChains?.find(r=>r.id===id):undefined;
+ if(!spring&&!chain||model.parameters.length>128||(model.deformers?.length??0)>128||(chain?.segments.length??0)>8)throw Error("Physics review budget or rig missing");
+ const outputs=spring?[spring.output.parameter]:chain!.segments.map(s=>s.output.parameter);
+ const settings:Record<string,number>[]=[];
+ if(spring)for(const input of physicsInputs(spring)){
+  const p=model.parameters.find(p=>p.id===input.parameter);if(!p)throw Error("Physics input missing");
+  const v=farEnd(p);if(v!==undefined)settings.push({[p.id]:v});
+ }
+ if(chain)for(const input of anchorInputs(model,chain))settings.push({[input.parameter]:input.value});
+ if(settings.length>8)throw Error("Physics excitation budget");
+ const rows=outputs.map(parameter=>({parameter,peak:0,releaseError:0,pinnedFrames:0,resets:0}));
+ for(const values of settings.length?settings:[{}]){
+  const step=stepRun(model,spring?[spring]:[],chain?[chain]:[],values),pulse=pulseRun(model,spring?[spring]:[],chain?[chain]:[],values);
+  for(const row of rows){
+   const a=step.get(row.parameter),b=pulse.get(row.parameter),p=model.parameters.find(p=>p.id===row.parameter);
+   if(!a||!b||!p||![a.peak,a.final,b.peak,b.final].every(Number.isFinite))throw Error("Nonfinite physics trace");
+   for(const v of [a.peak,b.peak])if(Math.abs(v)>Math.abs(row.peak))row.peak=v;
+   row.releaseError=Math.max(row.releaseError,Math.abs(b.final-Math.max(p.min,Math.min(p.max,p.default))));
+   row.pinnedFrames=Math.max(row.pinnedFrames,a.pinned.frames,b.pinned.frames);row.resets+=a.resets+b.resets;
+  }
+ }
+ return {id,inputs:settings.length,outputs:rows,status:settings.length?"sampled":"unexcited"};
+}
+function guardSpring(s:IkiPhysics){
+ if(s.mass<.1||s.mass>10||s.stiffness<=0||s.stiffness>200||s.damping<0||s.damping>40||Math.abs(s.output.scale)>4||s.stiffness/s.mass>1800||s.damping/s.mass>90)throw Error("Spring coefficient outside safe edit range");
+}
+function guardChain(chain:IkiPhysicsChain){
+ if(!Number.isFinite(chain.gravity.angle)||Math.abs(chain.gravity.angle)>360||!Number.isFinite(chain.gravity.strength)||chain.gravity.strength<0||chain.gravity.strength>30)throw Error("Gravity outside safe edit range");
+ for(const s of chain.segments)if(s.mass<.1||s.mass>10||s.stiffness<0||s.stiffness>200||s.damping<0||s.damping>40||Math.abs(s.output.scale)>4||(s.stiffness+chain.gravity.strength)/s.mass>1800||s.damping/s.mass>90||Math.abs(s.restAngle??0)>360)throw Error("Physics coefficient outside safe edit range");
+}
+export class TunePhysicsBatch implements EditCommand{
+ readonly label="Tune physics batch";
+ private before?:Pick<IkiModel,"physics"|"physicsChains">;
+ constructor(private jobs:PhysicsTuneJob[]){this.jobs=structuredClone(jobs);}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),candidate:IkiModel={...m,physics:structuredClone(m.physics),physicsChains:structuredClone(m.physicsChains)};
+  if(!this.jobs.length||this.jobs.length>16)throw Error("Physics batch budget");
+  const seen=new Set<string>(),touched=new Map<string,{kind:"spring"|"chain";id:string}>();
+  for(const j of this.jobs){
+   if(!Number.isFinite(j.value)||!Number.isSafeInteger(j.segment))throw Error("Invalid physics value");
+   const key=JSON.stringify([j.kind,j.id,j.segment,j.field]);if(seen.has(key))throw Error("Duplicate physics edit");seen.add(key);
+   touched.set(JSON.stringify([j.kind,j.id]),{kind:j.kind,id:j.id});if(touched.size>4)throw Error("Physics rig budget");
+   if(j.kind==="spring"){
+    const s=candidate.physics?.find(r=>r.id===j.id);if(!s||j.segment!==-1)throw Error("Spring missing");
+    if(j.field==="scale")s.output.scale=j.value;
+    else if(j.field==="mass"||j.field==="stiffness"||j.field==="damping")s[j.field]=j.value;
+    else throw Error("Unknown spring field");
+   }else if(j.kind==="chain"){
+    const chain=candidate.physicsChains?.find(r=>r.id===j.id);if(!chain)throw Error("Chain missing");
+    if(j.field==="gravityAngle"||j.field==="gravityStrength"){
+     if(j.segment!==-1)throw Error("Gravity targets entire chain");
+     if(j.field==="gravityAngle")chain.gravity.angle=j.value;else chain.gravity.strength=j.value;
+    }else{
+     const s=chain.segments[j.segment];if(!s)throw Error("Segment missing");
+     if(j.field==="scale")s.output.scale=j.value;
+     else if(j.field==="mass"||j.field==="stiffness"||j.field==="damping"||j.field==="restAngle")s[j.field]=j.value;
+     else if(j.field==="jointLimit"&&(j.value===0||j.value===1))s.limitToParameterRange=j.value===1;
+     else throw Error("Unknown chain field");
+    }
+   }else throw Error("Unknown physics kind");
+  }
+  if(JSON.stringify([m.physics,m.physicsChains])===JSON.stringify([candidate.physics,candidate.physicsChains]))throw Error("Physics unchanged");
+  let outputs=0;
+  for(const {kind,id} of touched.values()){
+   if(kind==="spring"){guardSpring(candidate.physics!.find(r=>r.id===id)!);outputs++;}
+   else{const chain=candidate.physicsChains!.find(r=>r.id===id)!;guardChain(chain);outputs+=chain.segments.length;}
+   if(outputs>8)throw Error("Physics output budget");
+   const report=reviewPhysicsRig(candidate,kind,id);
+   if(report.outputs.some(r=>r.resets>0||r.pinnedFrames>=60))throw Error("Physics trace unstable or persistently clipped");
+  }
+  const before={physics:m.physics,physicsChains:m.physicsChains};
+  if(candidate.physics===undefined)delete m.physics;else m.physics=candidate.physics;
+  if(candidate.physicsChains===undefined)delete m.physicsChains;else m.physicsChains=candidate.physicsChains;
+  try{doc.toIkiModel();}catch(e){if(before.physics===undefined)delete m.physics;else m.physics=before.physics;if(before.physicsChains===undefined)delete m.physicsChains;else m.physicsChains=before.physicsChains;throw e;}
+  this.before??=structuredClone(before);
+ }
+ invert(doc:EditorDocument){
+  if(!this.before)throw Error("Physics history missing");
+  const m=doc.getModel(),b=structuredClone(this.before);
+  if(b.physics===undefined)delete m.physics;else m.physics=b.physics;
+  if(b.physicsChains===undefined)delete m.physicsChains;else m.physicsChains=b.physicsChains;
  }
 }

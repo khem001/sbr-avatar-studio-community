@@ -104,6 +104,7 @@ try{
   assert.deepEqual(plan.transferOperations,["keyform.transfer"]);
   assert.deepEqual(plan.templateOperations,["keyform.transfer_batch","keyform.create"]);
   assert.deepEqual(plan.poseOperations,["parameter.create","keyform.create2d","keyform.pose_batch"]);
+  assert.deepEqual(plan.physicsOperations,["physics.tune_batch"]);
   assert.ok(plan.detailedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   assert.ok(plan.advancedOperations.every(op=>plan.operations.includes(op)&&!state.operations.includes(op)));
   // An old session, revision, unknown op or extra field must never edit.
@@ -722,7 +723,10 @@ try{
  fixture.model.parts.push(testPart);
  const transferDriver={id:"SbrTransferProof",name:"Transfer proof",min:-1,max:1,default:0};
  const secondDriver={id:"SbrTransferProof2",name:"Transfer proof 2",min:-1,max:1,default:0};
- fixture.model.parameters.push(transferDriver,secondDriver);
+ const physicsDriver={id:"SbrPhysicsProofOut",name:"Physics proof output",min:-1,max:1,default:0};
+ fixture.model.parameters.push(transferDriver,secondDriver,physicsDriver);
+ const proofSpring={id:"refine_physics_proof",input:{parameter:transferDriver.id,weight:1,mode:"lag"},output:{parameter:physicsDriver.id,scale:.3},mass:1,stiffness:40,damping:8};
+ (fixture.model.physics??=[]).push(proofSpring);
  const transferSource={...structuredClone(testPart),id:"refine_transfer_source",order:104,warps:[{parameter:transferDriver.id,keyforms:[{value:-1,offsets:[-.01,0,-.02,0,-.03,0]},{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[.01,0,.02,0,.03,0]}]}]};
  const transferTarget={...structuredClone(testPart),id:"refine_transfer_target",order:105};
  delete transferTarget.warps;
@@ -906,6 +910,16 @@ try{
   assert.deepEqual(await snapshot(),moved);
   await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),withLattice);
   await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),withDriver);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),before);
+  const springJob={kind:"spring",id:proofSpring.id,segment:-1,field:"damping",value:10};
+  const scaleJob={...springJob,field:"scale",value:.25};
+  assert.equal((await applyEdit({type:"physics.tune_batch",jobs:[springJob,{...scaleJob,value:99}]})).ok,false);
+  assert.deepEqual(await snapshot(),before);
+  assert.equal((await applyEdit({type:"physics.tune_batch",jobs:[springJob,springJob]})).ok,false);
+  const tuned=await applyEdit({type:"physics.tune_batch",jobs:[springJob,scaleJob]});assert.ok(tuned.ok,JSON.stringify(tuned));
+  const tunedModel=structuredClone(before),spring=tunedModel.physics.find(r=>r.id===proofSpring.id);
+  spring.damping=10;spring.output.scale=.25;
+  assert.deepEqual(await snapshot(),tunedModel);
   await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),before);
  }
  // Whole-layer transfer on the actual split-backed editor; undo exact data.

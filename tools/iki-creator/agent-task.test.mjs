@@ -81,3 +81,10 @@ test("coordinated pose tools require explicit pose capability",()=>{
  assert.throws(()=>decideAgentReview(review("passed",nativePlan(false)),{accept:false,edits:[edit]}));
  assert.deepEqual(decideAgentReview(review("passed",nativePlan(true)),{accept:false,edits:[edit]}).request.args.edits,[edit]);
 });
+
+test("physics batch requires explicit negotiated capability",()=>{
+ const edit={type:"physics.tune_batch",jobs:[{kind:"spring",id:"spring",segment:-1,field:"damping",value:8}]};
+ const nativePlan=p=>({...plan,native_registry:{...plan.native_registry,advanced_rig_negotiated:true,detailed_rig_negotiated:true,transfer_rig_negotiated:true,template_rig_negotiated:true,pose_rig_negotiated:true,physics_rig_negotiated:p,edit_operations:["physics.tune_batch"]}});
+ assert.throws(()=>decideAgentReview(review("passed",nativePlan(false)),{accept:false,edits:[edit]}));
+ assert.deepEqual(decideAgentReview(review("passed",nativePlan(true)),{accept:false,edits:[edit]}).request.args.edits,[edit]);
+});

@@ -268,3 +268,12 @@ function stopsOf(model: IkiModel, parameter: string): number[] {
   }
   return [...stops].sort((a, b) => a - b);
 }
+
+/** Hold for one second, then release for four using the same actual drivers. */
+export function pulseRun(model:IkiModel,rigs:IkiPhysics[],chains:IkiPhysicsChain[],values:Record<string,number>):Map<string,Reading>{
+ const store=new ParameterStore(model.parameters);
+ return run(model,store,rigs,chains,STEP_FRAMES,frame=>{
+  if(frame===1)for(const [id,v] of Object.entries(values))store.set(id,v);
+  if(frame===61)for(const id of Object.keys(values))store.set(id,model.parameters.find(p=>p.id===id)!.default);
+ });
+}

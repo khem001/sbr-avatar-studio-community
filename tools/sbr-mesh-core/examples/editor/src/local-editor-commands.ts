@@ -6,7 +6,7 @@ import {checkFolds,foldPoses,landParts} from "@ikijs/engine";
 import {useEditorStore} from "./store";
 import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
-import {SetChainSegment} from "./chain-edit";
+import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
 import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
@@ -17,7 +17,8 @@ const detailedAgentOps=["mesh.points","mesh.smooth","keyform.points"] as const;
 const transferAgentOps=["keyform.transfer"] as const;
 const templateAgentOps=["keyform.transfer_batch","keyform.create"] as const;
 const poseAgentOps=["parameter.create","keyform.create2d","keyform.pose_batch"] as const;
-const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps] as const;
+const physicsAgentOps=["physics.tune_batch"] as const;
+const agentOps=[...ops,...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps,...physicsAgentOps] as const;
 const session=crypto.randomUUID();
 function obj(v:unknown):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Expected object");return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");}
@@ -525,7 +526,11 @@ function transferJob(a:Record<string,unknown>):MotionTransferJob{
  return {source:id(a.source),target:id(a.target),parameter:id(a.parameter),mode:one(a.mode,["seam","surface"]),links,strength:num(a.strength,0,1),replace:bool(a.replace)};
 }
 function buildAdvancedAgent(a:Record<string,unknown>):EditCommand{
- switch(one(a.type,[...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps] as const)){
+ switch(one(a.type,[...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps,...physicsAgentOps] as const)){
+ case "physics.tune_batch":{
+  exact(a,["type","jobs"]);if(!Array.isArray(a.jobs)||!a.jobs.length||a.jobs.length>16)throw Error("Physics batch budget");
+  return new TunePhysicsBatch(a.jobs.map(v=>{const j=obj(v);exact(j,["kind","id","segment","field","value"]);return {kind:one(j.kind,["spring","chain"]),id:id(j.id),segment:int(j.segment,-1,127),field:one(j.field,["mass","stiffness","damping","scale","restAngle","gravityAngle","gravityStrength","jointLimit"]),value:num(j.value,-360,360)};}));
+ }
  case "parameter.create":exact(a,["type","id","name","min","max","default"]);return new CreateCustomParameter(id(a.id),id(a.name),num(a.min,-10000,10000),num(a.max,-10000,10000),num(a.default,-10000,10000));
  case "keyform.create2d":{
   exact(a,["type","kind","id","parameterX","parameterY","stopsX","stopsY"]);
@@ -1176,7 +1181,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
    }catch(e){return failure(e);}
   },
   sbrIkiAgentApply:(input:unknown)=>{
@@ -1186,7 +1191,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     if(new TextEncoder().encode(JSON.stringify(q)).length>8192)throw Error("Request exceeds budget");
     const s=identity(q),m=s.doc.getModel(),edit=obj(q.edit);
     const type=one(edit.type,agentOps);
-    const advanced=([...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps] as readonly string[]).includes(type);
+    const advanced=([...advancedAgentOps,...detailedAgentOps,...transferAgentOps,...templateAgentOps,...poseAgentOps,...physicsAgentOps] as readonly string[]).includes(type);
     const command=advanced?buildAdvancedAgent(edit):build(edit);
     const extra=["mesh.point","mesh.refine","mesh.coarsen","part.sway","mesh.points","mesh.smooth"].includes(type)?meshPointPoses(m,id(edit.id)):type==="keyform.point"||type==="keyform.points"?(keyInfo(m,edit.target as KeyTarget)?.poses??[]):[];
     // Same reviewed transaction and undo history as manual tools.
