@@ -12,7 +12,16 @@ final class LayerPromptPlan{
   Layer(String role,float[] xy,float[] tags){this.role=role;this.xy=xy;this.tags=tags;}
  }
  final int width,height;final boolean useBackground;final List<Layer> layers;
- private LayerPromptPlan(int w,int h,boolean bg,List<Layer> layers){width=w;height=h;useBackground=bg;this.layers=Collections.unmodifiableList(layers);}
+ final String sourceHash,backgroundHash,parentHash;
+ private LayerPromptPlan(int w,int h,boolean bg,List<Layer> layers,String sourceHash,String backgroundHash,String parentHash){width=w;height=h;useBackground=bg;this.layers=Collections.unmodifiableList(layers);this.sourceHash=sourceHash;this.backgroundHash=backgroundHash;this.parentHash=parentHash;}
+ private static String hash(JSONObject o,String key,boolean optional)throws Exception{
+  Object v=o.get(key);if(optional&&v==JSONObject.NULL)return null;
+  if(!(v instanceof String)||!((String)v).matches("[a-f0-9]{64}"))throw new IOException("Invalid hash: "+key);return (String)v;
+ }
+ void bind(String source,String background,String parent)throws IOException{
+  if(sourceHash==null)return; // legacy local plans still require explicit user confirmation
+  if(!sourceHash.equals(source)||!Objects.equals(backgroundHash,background)||!Objects.equals(parentHash,parent))throw new IOException("Plan source, background or parent identity conflict");
+ }
  static void keys(JSONObject o,String... names)throws IOException{
   // Android's org.json exposes keys(), not the desktop-only keySet().
   Set<String> actual=new HashSet<>();
@@ -30,8 +39,12 @@ final class LayerPromptPlan{
   while((n=in.read(b))!=-1){if(n>MAX_BYTES-bytes.size())throw new IOException("Plan exceeds 64 KiB");bytes.write(b,0,n);}
   JSONTokener tok=new JSONTokener(new String(bytes.toByteArray(),StandardCharsets.UTF_8));Object parsed=tok.nextValue();
   if(!(parsed instanceof JSONObject)||tok.nextClean()!=0)throw new IOException("Expected one JSON object");
-  JSONObject o=(JSONObject)parsed;keys(o,"format","width","height","useBackground","layers");
-  if(!"sbr-layer-prompts/1".equals(o.get("format"))||integer(o,"width")!=width||integer(o,"height")!=height||!(o.get("useBackground") instanceof Boolean))throw new IOException("Plan must match current image canvas");
+  JSONObject o=(JSONObject)parsed;boolean bound="sbr-layer-prompts/2".equals(o.get("format"));
+  if(bound)keys(o,"format","width","height","useBackground","layers","source_sha256","background_sha256","parent_bundle_sha256");
+  else keys(o,"format","width","height","useBackground","layers");
+  if((!bound&&!"sbr-layer-prompts/1".equals(o.get("format")))||integer(o,"width")!=width||integer(o,"height")!=height||!(o.get("useBackground") instanceof Boolean))throw new IOException("Plan must match current image canvas");
+  String sourceHash=bound?hash(o,"source_sha256",false):null,backgroundHash=bound?hash(o,"background_sha256",true):null,parentHash=bound?hash(o,"parent_bundle_sha256",true):null;
+  if(bound&&(backgroundHash!=null)!=o.getBoolean("useBackground"))throw new IOException("Background hash required only when used");
   ImageMaskEngine.count(width,height);
   JSONArray list=o.getJSONArray("layers");
   if(list.length()<4||list.length()>MAX_LAYERS||(long)width*height*list.length()>32_000_000L)throw new IOException("Layer or pixel budget");
@@ -54,6 +67,6 @@ final class LayerPromptPlan{
    layers.add(new Layer(role,xy,tags));
   }
   IkiPsdRoles.require(roles);if(!roles.contains("body"))throw new IOException("Body role required for full character batch");
-  return new LayerPromptPlan(width,height,o.getBoolean("useBackground"),layers);
+  return new LayerPromptPlan(width,height,o.getBoolean("useBackground"),layers,sourceHash,backgroundHash,parentHash);
  }
 }

@@ -17,6 +17,13 @@ public final class LayerPromptPlanTest{
   reject(s.replace("\"role\":\"body\"","\"extra\":\"body\""));
   reject(s.replace("\"role\":\"body\"","\"role\":\"body\",\"extra\":true"));
   LayerPromptPlan.keys(new org.json.JSONObject("{\"b\":2,\"a\":1}"),"a","b");
+  String h="a".repeat(64),pHash="b".repeat(64);
+  String v2=s.replace("sbr-layer-prompts/1","sbr-layer-prompts/2").replace("\"layers\":[","\"source_sha256\":\""+h+"\",\"background_sha256\":null,\"parent_bundle_sha256\":null,\"layers\":[");
+  LayerPromptPlan bound=parse(v2);bound.bind(h,null,null);
+  try{bound.bind(pHash,null,null);throw new AssertionError("wrong source");}catch(IOException expected){}
+  try{bound.bind(h,null,pHash);throw new AssertionError("wrong parent");}catch(IOException expected){}
+  reject(v2.replace("\"useBackground\":false","\"useBackground\":true"));
+  reject(v2.replace(h,"bad"));
   System.out.println("Layer prompt roles, bounds, required parts, and schema passed");
  }
 }

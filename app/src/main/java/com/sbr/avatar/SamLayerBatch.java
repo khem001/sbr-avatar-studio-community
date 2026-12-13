@@ -24,6 +24,8 @@ final class SamLayerBatch{
   int w=source.getWidth(),h=source.getHeight(),n=ImageMaskEngine.count(w,h);
   if(w!=plan.width||h!=plan.height||plan.useBackground&&(background==null||background.length!=n))throw new IOException("Source or background mask changed");
   byte[] usedBackground=plan.useBackground?background:null;
+  String imageHash=LayerSourceIdentity.pixels(w,h,(y,row)->source.getPixels(row,0,w,0,y,w,1),cancel),backgroundHash=LayerSourceIdentity.mask(w,h,usedBackground,cancel);
+  plan.bind(imageHash,backgroundHash,prior==null?null:prior.bundleHash);
   Map<String,LayerPromptPlan.Layer> old=new HashMap<>();
   if(prior!=null){
    if(prior.source!=source||prior.background!=usedBackground||prior.plan.useBackground!=plan.useBackground)throw new IOException("Source/background changed; generate a new batch");
@@ -103,7 +105,7 @@ final class SamLayerBatch{
    IkiLayerBundle.write(dest,manifest,sha->{File f=pngs.get(sha);if(f==null)throw new IOException("Missing layer");return Files.readAllBytes(f.toPath());},()->!cancel.getAsBoolean());
    String hash=MeshRevision.hashIkiSource(new FileInputStream(dest));
    ImageMaskEngine.check(cancel);
-   String json=new JSONObject().put("format","sbr-layer-review/1").put("bundle_sha256",hash).put("width",w).put("height",h).put("generated",generated).put("reused",reused).put("warned_layers",warned).put("layers",rows).put("paired_overlap",pairs).put("foreground_pixels",foregroundKnown?foreground.cardinality():JSONObject.NULL).put("uncovered_foreground",foregroundKnown?uncovered:JSONObject.NULL).put("visual_review","required").toString();
+   String json=new JSONObject().put("format","sbr-layer-review/1").put("bundle_sha256",hash).put("source_sha256",imageHash).put("background_sha256",backgroundHash==null?JSONObject.NULL:backgroundHash).put("parent_bundle_sha256",prior==null?JSONObject.NULL:prior.bundleHash).put("width",w).put("height",h).put("generated",generated).put("reused",reused).put("warned_layers",warned).put("layers",rows).put("paired_overlap",pairs).put("foreground_pixels",foregroundKnown?foreground.cardinality():JSONObject.NULL).put("uncovered_foreground",foregroundKnown?uncovered:JSONObject.NULL).put("visual_review","required").toString();
    Snapshot snapshot=new Snapshot(dest,plan,source,usedBackground,files,hashes,"Generated: "+generated+" · Reused: "+reused+" · Warned layers: "+warned+"\n"+report,json,hash);
    success=true;return snapshot;
   }finally{cache.clear();if(!success){dest.delete();for(File f:files.values())f.delete();}}

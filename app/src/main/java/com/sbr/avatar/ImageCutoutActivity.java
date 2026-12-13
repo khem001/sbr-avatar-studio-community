@@ -16,12 +16,13 @@ import java.util.zip.*;
 
 /** Foreground manual selection. Source bitmap is immutable; exports are separate aligned layers. */
 public final class ImageCutoutActivity extends Activity {
- private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103;
+ private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105;
  private static final long INPUT_MAX=24L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private volatile boolean closed,cancelled;private boolean busy;
  private File work,readyZip,batchReady;
  private SamLayerBatch.Snapshot batchSnapshot;
+ private String batchRegistration;
  private Bitmap source,result,originalSource;private byte[] mask,backgroundMask;
  private boolean inpaintResult;
  private final ArrayList<Float> points=new ArrayList<>(),legacyPromptPoints=new ArrayList<>(),legacyPromptLabels=new ArrayList<>();
@@ -111,6 +112,7 @@ public final class ImageCutoutActivity extends Activity {
   label(output,"ชุดเลเยอร์สำหรับ Creator",18);
   btn(output,"AI แยกหลายเลเยอร์จากแผน JSON",()->{if(source==null){status.setText("นำเข้าภาพก่อน");return;}startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN);});
   btn(output,"ตรวจคุณภาพ / แก้เฉพาะ Layer",this::batchReview);
+  btn(output,"ข้อมูลสำหรับ GPT / เตรียม Rig",this::batchAgentTools);
   btn(output,"ตรวจชุด AI ใน Creator",this::openBatchCreator);
   btn(output,"ส่งออกชุด AI (.sbrlayers)",()->{if(batchReady==null||!batchReady.isFile()){status.setText("ยังไม่มีชุด AI ที่สร้างสำเร็จ");return;}createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers");});
   label(output,"ชุด AI แยกจากเลเยอร์ที่ทำมือ · ต้องตรวจภาพก่อนบันทึกโมเดล",12);
@@ -187,7 +189,7 @@ public final class ImageCutoutActivity extends Activity {
     runOnUiThread(()->{
      if(closed||cancelled){s.recycle();removeWork(next);return;}
      Bitmap old=source,backup=originalSource;invalidateResult();source=s.source;originalSource=s.original;backgroundMask=s.background;
-     work=next;readyZip=null;batchReady=null;batchSnapshot=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
+     work=next;readyZip=null;batchReady=null;batchSnapshot=null;batchRegistration=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
      copyPoints(points,s.polygon);copyPoints(legacyPromptPoints,s.sam);copyPoints(legacyPromptLabels,s.labels);samCache.clear();pointMode=Math.max(0,Math.min(2,s.mode));pointModeSelector.setSelection(pointMode);invert.setChecked(s.inverted);feather.setProgress(s.feather);stageSelector.setSelection(s.stage);kind.setSelection(s.kind);
      result=s.result;mask=s.mask;inpaintResult=s.inpaint;showResult=s.preview;restoring=false;resetZoom();updateProjectLabel();refreshLayers();
      if(old!=null)old.recycle();if(backup!=null&&backup!=old)backup.recycle();
@@ -324,7 +326,49 @@ public final class ImageCutoutActivity extends Activity {
     });
    }).show();
  }
- private void clearBatch(){if(batchSnapshot!=null)batchSnapshot.discard();batchSnapshot=null;batchReady=null;}
+ private void clearBatch(){if(batchSnapshot!=null)batchSnapshot.discard();batchSnapshot=null;batchReady=null;batchRegistration=null;}
+ private void batchAgentTools(){
+  new AlertDialog.Builder(this).setTitle("GPT Creator · Layer handoff").setItems(new String[]{"ส่งออกข้อมูลภาพสำหรับแผน GPT","ยืนยันชุด Layer ที่ตรวจภาพแล้วและเก็บต้นฉบับสำหรับ Rig","ส่งออกหลักฐานเตรียม Rig"},(d,i)->{
+   if(!idle())return;
+   if(i==0){if(source==null){status.setText("นำเข้าภาพก่อน");return;}createFile(EXPORT_LAYER_IDENTITY,"application/json","SBR-layer-source.json");}
+   else if(i==1)registerReviewedBatch();
+   else{if(batchRegistration==null){status.setText("ยังไม่ได้ยืนยันชุด Layer");return;}createFile(EXPORT_LAYER_REGISTRATION,"application/json","SBR-layer-registration.json");}
+  }).setNegativeButton("ปิด",null).show();
+ }
+ private void registerReviewedBatch(){
+  final SamLayerBatch.Snapshot snapshot=batchSnapshot;
+  if(snapshot==null){status.setText("ยังไม่มีชุด AI");return;}
+  new AlertDialog.Builder(this).setTitle("ยืนยันตรวจภาพ Layer แล้ว?").setMessage("ยืนยันเฉพาะเมื่อได้ตรวจภาพจริงของทุก Layer และยอมรับผลแล้ว · จะเก็บชุดต้นฉบับตาม SHA-256 ในคลัง Iki · ไม่สร้างหรือเปิดใช้งานโมเดลเอง และไม่เพิ่มสิทธิ์ Connect")
+   .setNegativeButton("ยกเลิก",null).setPositiveButton("ยืนยันและเก็บ",(d,v)->{
+    if(!idle()||batchSnapshot!=snapshot)return;
+    job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังเก็บต้นฉบับที่ตรวจแล้ว",()->{
+     String expected=snapshot.bundleHash;
+     if(!expected.equals(MeshRevision.hashIkiSource(new FileInputStream(snapshot.bundle))))throw new IOException("Layer bundle changed");
+     check();
+     String hash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),snapshot.bundle);
+     if(!expected.equals(hash))throw new IOException("Source identity mismatch");
+     IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),hash);check();
+     String image=new org.json.JSONObject(snapshot.reportJson).getString("source_sha256");
+     String receipt=new org.json.JSONObject().put("format","sbr-layer-registration/1").put("visual_accepted",true).put("source_sha256",hash).put("image_sha256",image).put("bytes",snapshot.bundle.length()).put("rig_created",false).toString();
+     runOnUiThread(()->{if(!closed&&!cancelled&&batchSnapshot==snapshot)batchRegistration=receipt;});
+     return "เก็บต้นฉบับที่ตรวจแล้ว · ส่งออกหลักฐานสำหรับ GPT";
+    });
+   }).show();
+ }
+ private void exportAgentJson(Uri uri,boolean identity){
+  final Bitmap src=source;final byte[] bg=backgroundMask;final SamLayerBatch.Snapshot snapshot=batchSnapshot;final String registered=batchRegistration;
+  if(identity&&src==null||!identity&&registered==null)return;
+  job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกข้อมูล GPT",()->{
+   String json=registered;
+   if(identity){
+    int w=src.getWidth(),h=src.getHeight();String hash=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,w,0,y,w,1),()->closed||cancelled);
+    String bgHash=LayerSourceIdentity.mask(w,h,bg,()->closed||cancelled);
+    json=new org.json.JSONObject().put("format","sbr-layer-source/1").put("width",w).put("height",h).put("source_sha256",hash).put("background_sha256",bgHash==null?org.json.JSONObject.NULL:bgHash).put("parent_bundle_sha256",snapshot==null?org.json.JSONObject.NULL:snapshot.bundleHash).toString();
+   }
+   check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+   return "ส่งออกข้อมูล GPT แล้ว";
+  });
+ }
  private void batchReview(){
   if(batchSnapshot==null){status.setText("ยังไม่มีชุด AI ที่ตรวจได้");return;}
   final SamLayerBatch.Snapshot snapshot=batchSnapshot;
@@ -339,6 +383,7 @@ public final class ImageCutoutActivity extends Activity {
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจแผนเลเยอร์",()->{
    final LayerPromptPlan plan;try(InputStream in=getContentResolver().openInputStream(uri)){plan=LayerPromptPlan.read(in,src.getWidth(),src.getHeight());}
    if(plan.useBackground&&backgroundMask==null)throw new IOException("แผนต้องใช้ Mask พื้นหลัง แต่ยังไม่มี");
+   int w=src.getWidth(),h=src.getHeight();plan.bind(LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,w,0,y,w,1),()->closed||cancelled),LayerSourceIdentity.mask(w,h,plan.useBackground?backgroundMask:null,()->closed||cancelled),prior==null?null:prior.bundleHash);
    StringBuilder roles=new StringBuilder();for(LayerPromptPlan.Layer l:plan.layers)roles.append(l.role).append(" · ").append(l.tags.length).append(" จุด\n");
    runOnUiThread(()->{if(closed||cancelled||source!=src)return;new AlertDialog.Builder(this).setTitle("ตรวจแผน AI ก่อนเริ่ม").setMessage("ยืนยันว่าแผนสร้างจากภาพนี้ ("+plan.width+" × "+plan.height+")\n"+roles+"\nชื่อชิ้นส่วนมาจากแผน ไม่ใช่ AI จำแนกเอง · ผลอาจซ้อนกันและไม่เติมส่วนถูกบัง")
     .setNegativeButton("ยกเลิก",null).setPositiveButton("เริ่มแยก",(d,v)->{if(!idle()||source!=src)return;runLayerBatch(src,plan,prior);}).show();});
@@ -444,6 +489,7 @@ public final class ImageCutoutActivity extends Activity {
  @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null||busy)return;Uri uri=data.getData();
   if(req==PICK){load(uri);return;}
   if(req==IMPORT_LAYER_PLAN||req==IMPORT_REPAIR_PLAN){importLayerPlan(uri,req==IMPORT_REPAIR_PLAN);return;}
+  if(req==EXPORT_LAYER_IDENTITY||req==EXPORT_LAYER_REGISTRATION){exportAgentJson(uri,req==EXPORT_LAYER_IDENTITY);return;}
   if(req==EXPORT_LAYER_REVIEW){final SamLayerBatch.Snapshot s=batchSnapshot;if(s==null)return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกรายงาน",()->{check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(s.reportJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return "ส่งออกรายงาน JSON แล้ว";});return;}
   if(req==EXPORT_LAYER_BATCH){final File file=batchReady;if(file==null||!file.isFile())return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกชุด AI",()->{try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){check();out.write(b,0,n);}}return "ส่งออกชุด AI แล้ว";});return;}
   if(req>=IMPORT_SAM_ENCODER&&req<=IMPORT_MIGAN){importPinned(uri,PinnedSamModels.Kind.values()[req-IMPORT_SAM_ENCODER]);return;}

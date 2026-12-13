@@ -13,9 +13,9 @@ for(const p of java){
 // MobileSAM was deliberately restored as a narrow, pinned local adapter.
 // The retired general model manager and other old inference paths remain banned.
 const retired=/\b(?:AiModelBank|AiModelCenterActivity|AiModelFiles|ImageAiRuntime|LEGACY_IMAGE_AI|InochiAssets)\b/;
-const sam=/\b(?:SamMaskInference|SamMaskMath|SamEmbeddingCache|PinnedSamModels|AnimeMaskInference|AnimeMaskMath|InpaintInference|InpaintMath|LayerPromptPlan|SamLayerBatch|LayerAlphaReview)\b/;
+const sam=/\b(?:SamMaskInference|SamMaskMath|SamEmbeddingCache|PinnedSamModels|AnimeMaskInference|AnimeMaskMath|InpaintInference|InpaintMath|LayerPromptPlan|SamLayerBatch|LayerAlphaReview|LayerSourceIdentity)\b/;
 const samDir=path.join(root,'java/com/sbr/avatar');
-const samAllowed=new Set(['SamMaskInference.java','SamMaskMath.java','SamEmbeddingCache.java','PinnedSamModels.java','AnimeMaskInference.java','AnimeMaskMath.java','InpaintInference.java','InpaintMath.java','LayerPromptPlan.java','SamLayerBatch.java','LayerAlphaReview.java','ImageCutoutActivity.java'].map(n=>path.join(samDir,n)));
+const samAllowed=new Set(['SamMaskInference.java','SamMaskMath.java','SamEmbeddingCache.java','PinnedSamModels.java','AnimeMaskInference.java','AnimeMaskMath.java','InpaintInference.java','InpaintMath.java','LayerPromptPlan.java','SamLayerBatch.java','LayerAlphaReview.java','LayerSourceIdentity.java','ImageCutoutActivity.java'].map(n=>path.join(samDir,n)));
 for(const p of java){
  const source=fs.readFileSync(p,'utf8');
  assert(!retired.test(source),'retired image runtime reference in '+path.relative(root,p));
