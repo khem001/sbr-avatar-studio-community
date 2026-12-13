@@ -16,7 +16,7 @@ import java.util.zip.*;
 
 /** Foreground manual selection. Source bitmap is immutable; exports are separate aligned layers. */
 public final class ImageCutoutActivity extends Activity {
- private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95;
+ private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97;
  private static final long INPUT_MAX=24L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private volatile boolean closed,cancelled;private boolean busy;
@@ -24,6 +24,7 @@ public final class ImageCutoutActivity extends Activity {
  private Bitmap source,result,originalSource;private byte[] mask,backgroundMask;
  private boolean inpaintResult;
  private final ArrayList<Float> points=new ArrayList<>(),legacyPromptPoints=new ArrayList<>(),legacyPromptLabels=new ArrayList<>();
+ private int pointMode;private Spinner pointModeSelector;private final SamEmbeddingCache samCache=new SamEmbeddingCache();
  private final ImageViewport viewport=new ImageViewport();
  private LinearLayout[] stages;
  private Spinner stageSelector;private TextView zoomLabel;
@@ -61,7 +62,7 @@ public final class ImageCutoutActivity extends Activity {
   Button fit=new Button(this);fit.setText("Fit");StudioStyle.button(fit,false);zoomBar.addView(fit,new LinearLayout.LayoutParams(0,dp(48),1));fit.setOnClickListener(v->{if(idle())resetZoom();});
   toolsScroll=new ScrollView(this);toolsScroll.setFillViewport(true);workspace.addView(toolsScroll);
   page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(12),dp(8),dp(12),dp(12));StudioStyle.panel(page);toolsScroll.addView(page);
-  label(page,"เครื่องมือ · Polygon / PNG Mask / เลเยอร์",16).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+  label(page,"เครื่องมือ · Polygon / MobileSAM / PNG Mask",16).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
   imageUsage=label(page,"ยังไม่มีภาพ · สูงสุด 2048 × 2048",12);
   cancel=new Button(this);cancel.setText("ยกเลิกงาน");StudioStyle.button(cancel,false);cancel.setEnabled(false);cancel.setVisibility(View.GONE);cancel.setOnClickListener(v->{cancelled=true;status.setText("กำลังยกเลิก");});root.addView(cancel);
   common=column(page);
@@ -80,10 +81,19 @@ public final class ImageCutoutActivity extends Activity {
   btn(bg,"ดู Mask พื้นหลังล่าสุด",()->{if(backgroundMask==null||source==null){status.setText("ยังไม่มี Mask พื้นหลัง");return;}final Bitmap src=source;final byte[] a=backgroundMask;invalidateResult();job(DiagnosticLog.Event.IMAGE_MASK_PREVIEW,"กำลังแสดง Mask พื้นหลัง",()->applyMask(src,a,"Mask พื้นหลัง"));});
   btn(bg,"ล้าง Mask พื้นหลัง",()->{backgroundMask=null;invalidateResult();status.setText("ล้าง Mask พื้นหลัง แล้ว");});
   label(bg,"Mask ที่นำเข้าใช้ร่วมกับ Polygon ได้ · ใช้ผล PNG จาก Hub หรือเครื่องมือที่คุณเลือก",13);
-  label(sel,"แยกชิ้นส่วน · Polygon",18);
-  LinearLayout polyTools=column(sel);
-  btn(sel,"ย้อนจุดล่าสุด",()->{if(points.size()>=2){points.remove(points.size()-1);points.remove(points.size()-1);}invalidateResult();});
-  btn(sel,"ล้างจุด Polygon",()->{points.clear();invalidateResult();});
+  label(sel,"แยกชิ้นส่วน",18);
+  pointModeSelector=new Spinner(this);pointModeSelector.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Polygon","MobileSAM + เก็บ","MobileSAM − ตัด"}));sel.addView(pointModeSelector);
+  LinearLayout polyTools=column(sel),samTools=column(sel);
+  samTools.setVisibility(View.GONE);
+  pointModeSelector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){pointMode=i;polyTools.setVisibility(i==0?View.VISIBLE:View.GONE);samTools.setVisibility(i==0?View.GONE:View.VISIBLE);canvas.invalidate();}});
+  btn(polyTools,"ย้อนจุดล่าสุด",()->{if(points.size()>=2){points.remove(points.size()-1);points.remove(points.size()-1);}invalidateResult();});
+  btn(polyTools,"ล้างจุด Polygon",()->{points.clear();invalidateResult();});
+  label(samTools,"เลือกจุด + / − บนภาพ · ไม่จำแนกชื่อชิ้นส่วนหรือสร้างภาพส่วนที่ถูกบัง",12);
+  btn(samTools,"ย้อนจุด AI ล่าสุด",()->{int n=legacyPromptLabels.size();if(n>0){legacyPromptLabels.remove(n-1);legacyPromptPoints.remove(2*n-1);legacyPromptPoints.remove(2*n-2);invalidateResult();}});
+  btn(samTools,"ล้างจุด AI",()->{legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();});
+  btn(samTools,"สร้าง Mask ด้วย MobileSAM",this::runSam);
+  btn(samTools,"โมเดล MobileSAM",this::samModels);
+  btn(samTools,"คืน RAM ผลวิเคราะห์ภาพ",()->{samCache.clear();status.setText("ล้าง embedding แล้ว");});
   invert=new CheckBox(this);invert.setText("กลับด้าน Polygon");polyTools.addView(invert);invert.setOnCheckedChangeListener((b,v)->{if(!restoring)invalidateResult();});
   featherLabel=label(polyTools,"Feather 0 px",14);feather=new SeekBar(this);feather.setMax(ImageMaskEngine.MAX_FEATHER);polyTools.addView(feather);
   feather.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){featherLabel.setText("Feather "+v+" px");if(user)invalidateResult();}});
@@ -124,7 +134,7 @@ public final class ImageCutoutActivity extends Activity {
   d.setOnShowListener(v->d.getButton(-1).setOnClickListener(b->{String n=name.getText().toString().trim();if(n.isEmpty()){name.setError("ระบุชื่อ");return;}if(!idle())return;d.dismiss();saveRevision(CreatorProjectStore.newId(),n);}));d.show();
  }
  private void saveRevision(String id,String name){
-  if(!idle()||source==null)return;ImageProjectArchive.State s=new ImageProjectArchive.State();s.name=name;s.source=source;s.original=originalSource;s.result=result;s.background=backgroundMask;s.mask=mask;s.polygon=floats(points);s.sam=floats(legacyPromptPoints);s.labels=floats(legacyPromptLabels);s.inverted=invert.isChecked();s.feather=feather.getProgress();s.mode=0;s.stage=Math.max(0,stageSelector.getSelectedItemPosition());s.kind=Math.max(0,kind.getSelectedItemPosition());s.inpaint=inpaintResult;s.preview=showResult&&result!=null;
+  if(!idle()||source==null)return;ImageProjectArchive.State s=new ImageProjectArchive.State();s.name=name;s.source=source;s.original=originalSource;s.result=result;s.background=backgroundMask;s.mask=mask;s.polygon=floats(points);s.sam=floats(legacyPromptPoints);s.labels=floats(legacyPromptLabels);s.inverted=invert.isChecked();s.feather=feather.getProgress();s.mode=pointMode;s.stage=Math.max(0,stageSelector.getSelectedItemPosition());s.kind=Math.max(0,kind.getSelectedItemPosition());s.inpaint=inpaintResult;s.preview=showResult&&result!=null;
   final File current=work;
   job(DiagnosticLog.Event.PROJECT_SAVE,"กำลังบันทึกโปรเจกต์",()->{
    CreatorProjectStore.Revision rev=projectStore.save(id,f->ImageProjectArchive.save(f,s,current,()->closed||cancelled));
@@ -169,7 +179,7 @@ public final class ImageCutoutActivity extends Activity {
      if(closed||cancelled){s.recycle();removeWork(next);return;}
      Bitmap old=source,backup=originalSource;invalidateResult();source=s.source;originalSource=s.original;backgroundMask=s.background;
      work=next;readyZip=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
-     copyPoints(points,s.polygon);copyPoints(legacyPromptPoints,s.sam);copyPoints(legacyPromptLabels,s.labels);invert.setChecked(s.inverted);feather.setProgress(s.feather);stageSelector.setSelection(s.stage);kind.setSelection(s.kind);
+     copyPoints(points,s.polygon);copyPoints(legacyPromptPoints,s.sam);copyPoints(legacyPromptLabels,s.labels);samCache.clear();pointMode=Math.max(0,Math.min(2,s.mode));pointModeSelector.setSelection(pointMode);invert.setChecked(s.inverted);feather.setProgress(s.feather);stageSelector.setSelection(s.stage);kind.setSelection(s.kind);
      result=s.result;mask=s.mask;inpaintResult=s.inpaint;showResult=s.preview;restoring=false;resetZoom();updateProjectLabel();refreshLayers();
      if(old!=null)old.recycle();if(backup!=null&&backup!=old)backup.recycle();
      worker.execute(()->removeWork(previousWork));
@@ -210,7 +220,7 @@ public final class ImageCutoutActivity extends Activity {
    // The previous working set is discarded only after a successful decode.
    for(String k:AlignedRigSource.ORDER)Files.deleteIfExists(new File(work,k+".png").toPath());
    Files.deleteIfExists(new File(work,"aligned.zip").toPath());
-   final Bitmap next=loaded;runOnUiThread(()->{if(closed){next.recycle();return;}Bitmap previous=source,backup=originalSource;source=next;originalSource=null;projectId=projectName=null;projectRevision=0;updateProjectLabel();resetZoom();backgroundMask=null;readyZip=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();if(previous!=null)previous.recycle();if(backup!=null&&backup!=previous)backup.recycle();refreshLayers();});delivered=true;
+   final Bitmap next=loaded;runOnUiThread(()->{if(closed){next.recycle();return;}Bitmap previous=source,backup=originalSource;source=next;samCache.clear();originalSource=null;projectId=projectName=null;projectRevision=0;updateProjectLabel();resetZoom();backgroundMask=null;readyZip=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();if(previous!=null)previous.recycle();if(backup!=null&&backup!=previous)backup.recycle();refreshLayers();});delivered=true;
    return "ภาพ "+loaded.getWidth()+" × "+loaded.getHeight()+" · แตะตามขอบชิ้นส่วน (ใช้พิกัดพิกเซลเดิม)";
   }finally{tmp.delete();if(!delivered&&loaded!=null)loaded.recycle();}
  });}
@@ -242,7 +252,7 @@ public final class ImageCutoutActivity extends Activity {
    }finally{tmp.delete();if(decoded!=null)decoded.recycle();}
   });
  }
- private void resetSourceMasks(){backgroundMask=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();}
+ private void resetSourceMasks(){samCache.clear();backgroundMask=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();}
  private void adoptInpaint(){
   if(!inpaintResult||result==null){status.setText("ต้องสร้างผล Inpainting ก่อน");return;}
   new AlertDialog.Builder(this).setTitle("ใช้ผลเติมภาพเป็นภาพทำงาน?").setMessage("เปลี่ยนเฉพาะภาพทำงานโดยรักษาต้นฉบับไว้ในหน่วยความจำ · ล้าง Mask และจุดเลือกเดิม · เลเยอร์ที่เก็บไว้ไม่ถูกเปลี่ยนและต้องตรวจความสอดคล้องเอง").setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ผล",(d,v)->{
@@ -255,6 +265,31 @@ public final class ImageCutoutActivity extends Activity {
   new AlertDialog.Builder(this).setTitle("คืนภาพต้นฉบับ?").setMessage("ทิ้งการเติมภาพที่ยังไม่ได้ส่งออก · เลเยอร์ที่เก็บไว้จะไม่เปลี่ยน").setNegativeButton("ยกเลิก",null).setPositiveButton("คืนภาพ",(d,v)->{
    if(!idle()||originalSource==null)return;Bitmap previous=source;source=originalSource;originalSource=null;resetSourceMasks();if(previous!=source)previous.recycle();status.setText("คืนภาพต้นฉบับแล้ว");
   }).show();
+ }
+ private void samModels(){
+  PinnedSamModels models=new PinnedSamModels(new File(getFilesDir(),"pinned-sam-v1"));
+  new AlertDialog.Builder(this).setTitle("MobileSAM · โมเดลเฉพาะที่รองรับ").setMessage((models.present()?"พบไฟล์ทั้งคู่ (ตรวจ SHA ก่อนรัน)":"ต้องนำเข้า Encoder และ Decoder ทั้งคู่")+"\nไม่มีดาวน์โหลดหรือส่งภาพอัตโนมัติ")
+   .setItems(new String[]{"นำเข้า Encoder","นำเข้า Decoder","เปิดแหล่งโมเดล Encoder","เปิดแหล่งโมเดล Decoder"},(d,i)->{
+    if(!idle())return;
+    if(i<2)startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream"),i==0?IMPORT_SAM_ENCODER:IMPORT_SAM_DECODER);
+    else try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(i==2?SamMaskMath.ENC_URL:SamMaskMath.DEC_URL)));}catch(ActivityNotFoundException e){status.setText("เปิดเบราว์เซอร์ไม่ได้");}
+   }).setNegativeButton("ปิด",null).show();
+ }
+ private void importSam(Uri uri,boolean encoder){
+  job(DiagnosticLog.Event.AI_MODEL_IMPORT,"กำลังตรวจโมเดล",()->{
+   try(InputStream in=getContentResolver().openInputStream(uri)){new PinnedSamModels(new File(getFilesDir(),"pinned-sam-v1")).install(encoder,in,()->closed||cancelled);}
+   samCache.clear();return "บันทึกโมเดลที่ตรง SHA-256 แล้ว";
+  });
+ }
+ private void runSam(){
+  if(source==null||!legacyPromptLabels.contains(1f)){status.setText("นำเข้าภาพและแตะจุด + ก่อน");return;}
+  final Bitmap src=source;final byte[] base=backgroundMask;final float[] xy=floats(legacyPromptPoints),tags=floats(legacyPromptLabels);final long ticket=samCache.ticket();
+  invalidateResult();
+  job(DiagnosticLog.Event.IMAGE_SAM,"MobileSAM",()->{
+   byte[] a=SamMaskInference.run(this,src,xy,tags,samCache,ticket,()->closed||cancelled,msg->runOnUiThread(()->{if(!closed&&!cancelled)status.setText(msg);}));
+   if(base!=null)ImageMaskEngine.intersect(a,base,()->closed||cancelled);
+   return applyMask(src,a,"MobileSAM");
+  });
  }
  private void render(){if(source==null||points.size()<6){status.setText("เลือกภาพและแตะอย่างน้อย 3 จุด");return;}
   final Bitmap src=source;final byte[] base=backgroundMask;float[] xy=new float[points.size()];for(int i=0;i<xy.length;i++)xy[i]=points.get(i);boolean inv=invert.isChecked();int blur=feather.getProgress();invalidateResult();
@@ -323,6 +358,7 @@ public final class ImageCutoutActivity extends Activity {
  });}
  @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null||busy)return;Uri uri=data.getData();
   if(req==PICK){load(uri);return;}
+  if(req==IMPORT_SAM_ENCODER||req==IMPORT_SAM_DECODER){importSam(uri,req==IMPORT_SAM_ENCODER);return;}
   if(req==IMPORT_GRAY_MASK||req==IMPORT_ALPHA_MASK){importMask(uri,req==IMPORT_ALPHA_MASK);return;}
   if(req==ZIP){final File zip=readyZip;readyZip=null;if(zip==null||!zip.isFile())return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออก ZIP",()->{try(InputStream in=new FileInputStream(zip);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){check();out.write(b,0,n);}}finally{zip.delete();}return "ส่งออก ZIP แล้ว · นำเข้าใน Creator > ZIP layers";});return;}
   if((req==PNG||req==MASK)&&result!=null&&mask!=null){final Bitmap bitmap=result;final byte[] alpha=mask;
@@ -332,9 +368,9 @@ public final class ImageCutoutActivity extends Activity {
    }finally{if(output!=bitmap)output.recycle();}});
   }
  }
- @Override protected void onStop(){super.onStop();if(busy)cancelled=true;}
+ @Override protected void onStop(){super.onStop();samCache.clear();if(busy)cancelled=true;}
  @Override public void onBackPressed(){if(busy){cancelled=true;status.setText("กำลังยกเลิกงาน");return;}new AlertDialog.Builder(this).setTitle("ออกจาก Image Editor?").setMessage("การแก้ไขหลังบันทึกล่าสุดจะหาย · โปรเจกต์ที่บันทึกและไฟล์ส่งออกแล้วไม่ถูกลบ").setNegativeButton("อยู่ต่อ",null).setPositiveButton("ออก",(d,w)->super.onBackPressed()).show();}
- @Override protected void onDestroy(){closed=true;cancelled=true;final File dir=work;final Bitmap a=source,b=result,c=originalSource;source=result=originalSource=null;mask=backgroundMask=null;worker.execute(()->{if(a!=null)a.recycle();if(b!=null&&b!=a)b.recycle();if(c!=null&&c!=a&&c!=b)c.recycle();if(dir!=null){File[] fs=dir.listFiles();if(fs!=null)for(File f:fs)f.delete();dir.delete();}});worker.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){closed=true;cancelled=true;samCache.clear();final File dir=work;final Bitmap a=source,b=result,c=originalSource;source=result=originalSource=null;mask=backgroundMask=null;worker.execute(()->{if(a!=null)a.recycle();if(b!=null&&b!=a)b.recycle();if(c!=null&&c!=a&&c!=b)c.recycle();if(dir!=null){File[] fs=dir.listFiles();if(fs!=null)for(File f:fs)f.delete();dir.delete();}});worker.shutdown();super.onDestroy();}
  private final class CutView extends View{
   final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);final RectF area=new RectF();float downX,downY,lastX,lastY,lastFocusX,lastFocusY;boolean tap,multi,dragging;
   final ScaleGestureDetector pinch;
@@ -345,7 +381,8 @@ public final class ImageCutoutActivity extends Activity {
    layoutImage();float scale=viewport.scale;
    int save=c.save();c.clipRect(area);int step=Math.max(1,dp(12));for(int y=Math.max(0,(int)area.top);y<Math.min(getHeight(),area.bottom);y+=step)for(int x=Math.max(0,(int)area.left);x<Math.min(getWidth(),area.right);x+=step){paint.setColor(((x/step+y/step)&1)==0?0xffffffff:0xffdcd9e3);c.drawRect(x,y,x+step,y+step,paint);}
    paint.setColor(0xffffffff);c.drawBitmap(b,null,area,paint);
-   if(!showResult&&points.size()>=2){Path path=new Path();path.moveTo(area.left+points.get(0)*scale,area.top+points.get(1)*scale);for(int i=2;i<points.size();i+=2)path.lineTo(area.left+points.get(i)*scale,area.top+points.get(i+1)*scale);if(points.size()>=6)path.close();paint.setColor(0xff8b50e5);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2));c.drawPath(path,paint);paint.setStyle(Paint.Style.FILL);for(int i=0;i<points.size();i+=2)c.drawCircle(area.left+points.get(i)*scale,area.top+points.get(i+1)*scale,dp(3),paint);}
+   if(pointMode==0&&!showResult&&points.size()>=2){Path path=new Path();path.moveTo(area.left+points.get(0)*scale,area.top+points.get(1)*scale);for(int i=2;i<points.size();i+=2)path.lineTo(area.left+points.get(i)*scale,area.top+points.get(i+1)*scale);if(points.size()>=6)path.close();paint.setColor(0xff8b50e5);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2));c.drawPath(path,paint);paint.setStyle(Paint.Style.FILL);for(int i=0;i<points.size();i+=2)c.drawCircle(area.left+points.get(i)*scale,area.top+points.get(i+1)*scale,dp(3),paint);}
+   if(pointMode!=0&&!showResult)for(int i=0;i<legacyPromptLabels.size();i++){float x=area.left+legacyPromptPoints.get(2*i)*scale,y=area.top+legacyPromptPoints.get(2*i+1)*scale;paint.setColor(legacyPromptLabels.get(i)==1f?0xff168b60:0xffd04a52);c.drawCircle(x,y,dp(7),paint);paint.setColor(Color.WHITE);paint.setStrokeWidth(dp(2));c.drawLine(x-dp(4),y,x+dp(4),y,paint);if(legacyPromptLabels.get(i)==1f)c.drawLine(x,y-dp(4),x,y+dp(4),paint);}
    c.restoreToCount(save);
   }
   @Override public boolean onTouchEvent(MotionEvent ev){
@@ -363,7 +400,8 @@ public final class ImageCutoutActivity extends Activity {
     getParent().requestDisallowInterceptTouchEvent(false);layoutImage();
     if(action==MotionEvent.ACTION_UP&&tap&&!multi&&!showResult&&viewport.contains(ev.getX(),ev.getY())){
      float x=viewport.imageX(ev.getX()),y=viewport.imageY(ev.getY());
-     if(points.size()<ImageMaskEngine.MAX_POINTS*2){points.add(x);points.add(y);invalidateResult();status.setText("จุด Polygon "+points.size()/2+" / "+ImageMaskEngine.MAX_POINTS);}
+     if(pointMode==0&&points.size()<ImageMaskEngine.MAX_POINTS*2){points.add(x);points.add(y);invalidateResult();status.setText("จุด Polygon "+points.size()/2+" / "+ImageMaskEngine.MAX_POINTS);}
+     else if(pointMode!=0&&legacyPromptLabels.size()<SamMaskMath.MAX_POINTS){legacyPromptPoints.add(x);legacyPromptPoints.add(y);legacyPromptLabels.add(pointMode==1?1f:0f);invalidateResult();status.setText("จุด MobileSAM "+legacyPromptLabels.size()+" / "+SamMaskMath.MAX_POINTS);}
      performClick();
     }tap=false;multi=false;dragging=false;
    }

@@ -149,6 +149,9 @@ jobs:
           java -cp /tmp/sbr-offline-tests com.sbr.avatar.HubOfflineTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/ImageMaskEngine.java tests/ImageMaskEngineTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.ImageMaskEngineTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/SamMaskMath.java app/src/main/java/com/sbr/avatar/SamEmbeddingCache.java app/src/main/java/com/sbr/avatar/PinnedSamModels.java tests/SamMaskMathTest.java tests/PinnedSamModelsTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.SamMaskMathTest
+          java -cp /tmp/sbr-tests com.sbr.avatar.PinnedSamModelsTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LegacyImageProjectV1.java tests/LegacyImageProjectV1Test.java
           java -cp /tmp/sbr-tests com.sbr.avatar.LegacyImageProjectV1Test
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/ImportedMaskTest.java
