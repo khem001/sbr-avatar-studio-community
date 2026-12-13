@@ -106,6 +106,7 @@ export class IkiPlayer {
   private readonly aUv: number;
   /** True when the context granted a stencil buffer; clipping and occlusion need it. */
   private readonly stencilAvailable: boolean;
+  private readonly stencilBits:number;
 
   private model?: IkiModel;
   private view?: IkiView;
@@ -162,6 +163,7 @@ export class IkiPlayer {
     if (!gl) throw new Error("WebGL2 is not available in this browser");
     this.gl = gl;
     this.stencilAvailable = gl.getContextAttributes()?.stencil ?? false;
+    this.stencilBits=Number(gl.getParameter(gl.STENCIL_BITS))||0;
 
     this.program = createProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
     this.uMatrix = getUniform(gl, this.program, "u_matrix");
@@ -235,6 +237,8 @@ export class IkiPlayer {
   private async adoptModel(model: IkiModel, resolveLocalTexture?: (source: string, index: number) => Promise<Blob>): Promise<IkiLoadResult> {
     const { gl } = this;
     const generation = ++this.loadGeneration;
+    if(model.parts.some(p=>p.clip?.nested)&&(!this.stencilAvailable||this.stencilBits<4))
+      throw new Error("Nested masks require four stencil bits");
 
     const sources = model.textures ?? [];
     const uploaded: (WebGLTexture | null)[] = [];
@@ -773,6 +777,31 @@ export class IkiPlayer {
   ): void {
     const { gl } = this;
 
+    // Opt-in nested coverage uses one scratch bit per recursion level.
+    // Independent flat masks retain the original single-bit path.
+    if(this.parts[index].clip?.nested){
+      gl.enable(gl.STENCIL_TEST);
+      gl.colorMask(false,false,false,false);
+      gl.uniform1f(this.uAlphaCutoff,MASK_ALPHA_CUTOFF);
+      try{
+        this.writeNestedUnion(maskIndices,0,project,deformerWorlds,warpGrids);
+        gl.uniform1f(this.uAlphaCutoff,0);
+        gl.colorMask(true,true,true,true);
+        gl.stencilMask(0);
+        gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP);
+        gl.stencilFunc(gl.EQUAL,1,1);
+        this.drawPart(index,project,deformerWorlds,warpGrids);
+      }finally{
+        gl.uniform1f(this.uAlphaCutoff,0);
+        gl.colorMask(true,true,true,true);
+        gl.disable(gl.STENCIL_TEST);
+        gl.stencilMask(0xff);
+        gl.stencilFunc(gl.ALWAYS,0,0xff);
+        gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP);
+      }
+      return;
+    }
+
     // 1. Write coverage into the stencil (REPLACE 1), no color. Each mask is
     //    drawn with its per-frame deformed geometry; u_alphaCutoff discards the
     //    transparent fringe so only opaque coverage marks the stencil. Multiple
@@ -802,6 +831,27 @@ export class IkiPlayer {
     gl.stencilMask(0xff);
     gl.stencilFunc(gl.ALWAYS, 0, 0xff);
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+  }
+
+  /** Build the union at bit 2^depth. Each clipped source intersects its
+   * own alpha coverage with the recursively built child union. Clearing only
+   * the current scratch bit preserves earlier siblings and ancestor unions.
+   */
+  private writeNestedUnion(indices:number[],depth:number,project:Affine,deformerWorlds:Map<string,Affine>|undefined,warpGrids:Map<string,ResolvedWarpGrid>|undefined):void{
+    if(depth>=4)throw new Error("Nested mask depth exceeded");
+    const gl=this.gl,bit=1<<depth,childBit=bit<<1;
+    gl.stencilMask(bit);
+    gl.clearStencil(0);
+    gl.clear(gl.STENCIL_BUFFER_BIT);
+    for(const index of indices){
+      const children=this.partClipGroups.get(index);
+      if(children?.length)this.writeNestedUnion(children,depth+1,project,deformerWorlds,warpGrids);
+      gl.stencilMask(bit);
+      if(children?.length)gl.stencilFunc(gl.EQUAL,bit|childBit,childBit);
+      else gl.stencilFunc(gl.ALWAYS,bit,bit);
+      gl.stencilOp(gl.KEEP,gl.KEEP,gl.REPLACE);
+      this.drawPart(index,project,deformerWorlds,warpGrids,1,true);
+    }
   }
 
   /**

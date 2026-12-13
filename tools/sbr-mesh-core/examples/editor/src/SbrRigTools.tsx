@@ -32,7 +32,7 @@ export function SbrRigTools(){
  const [maskSources,setMaskSources]=useState<string[]>([]),[maskSource,setMaskSource]=useState(""),[maskParam,setMaskParam]=useState("");
  const [maskAmounts,setMaskAmounts]=useState(["0","0","1"]);
  const maskPart=model.parts.find(p=>p.id===maskTarget);
- const availableMasks=model.parts.filter(p=>p.id!==maskTarget&&p.mesh&&!p.clip&&!p.occlusion&&!maskSources.includes(p.id));
+ const availableMasks=model.parts.filter(p=>p.id!==maskTarget&&p.mesh&&!p.occlusion&&(maskMode==="clip"||!p.clip)&&!maskSources.includes(p.id));
  const physicsParams=new Set([...(model.physics??[]).map(r=>r.output.parameter),...chains.flatMap(c=>c.segments.map(s=>s.output.parameter))]);
  const maskParams=model.parameters.filter(p=>p.min<p.max&&!physicsParams.has(p.id));
  const maskParameter=maskParams.find(p=>p.id===maskParam);
@@ -80,7 +80,7 @@ export function SbrRigTools(){
    <button type="button" disabled={!dx.trim()&&!dy.trim()} onClick={movePoint}>Move mesh point</button></>}
   </fieldset>
   <fieldset disabled={busy}><legend>Layer compositing</legend>
-   <small>Use existing mesh coverage. Clip keeps pixels inside the union; occlusion hides covered pixels according to a parameter. Nested masks are not supported.</small>
+   <small>Use existing mesh coverage. Clip keeps pixels inside the union; occlusion hides covered pixels according to a parameter. Clip can use a clipped source (up to four levels); create inner masks before outer masks. Hide behind requires independent sources.</small>
    <label>Target<select aria-label="SBR mask target" value={maskPart?maskTarget:""} onChange={e=>selectMaskTarget(e.target.value)}><option value="">Select layer</option>{model.parts.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
    {maskPart&&<>
     <small>Current: {currentMask}</small>
@@ -90,7 +90,7 @@ export function SbrRigTools(){
     <div><button type="button" onClick={()=>apply(new MoveMaskGroup(maskTarget,"back",groupOrder&&groupCount>1))}>Move to back</button> <button type="button" onClick={()=>apply(new MoveMaskGroup(maskTarget,"front",groupOrder&&groupCount>1))}>Move to front</button></div>
     <label>Mode<select aria-label="SBR mask mode" value={maskMode} onChange={e=>setMaskMode(e.target.value as typeof maskMode)}><option value="clip">Clip inside</option><option value="occlusion">Hide behind</option><option value="none">Remove mask</option></select></label>
     {maskMode!=="none"&&<>
-     <label>Source<select aria-label="SBR mask source" value={maskSource} onChange={e=>setMaskSource(e.target.value)}><option value="">Select mesh</option>{availableMasks.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}</select></label>
+     <label>Source<select aria-label="SBR mask source" value={maskSource} onChange={e=>setMaskSource(e.target.value)}><option value="">Select mesh</option>{availableMasks.map(p=><option key={p.id} value={p.id}>{p.id}{p.clip?" (clipped)":""}</option>)}</select></label>
      <button type="button" disabled={!availableMasks.some(p=>p.id===maskSource)||maskSources.length>=8} onClick={()=>{setMaskSources([...maskSources,maskSource]);setMaskSource("");}}>Add mask source</button>
      {maskSources.map(id=><div key={id}>{id} <button type="button" aria-label={"Remove mask source "+id} onClick={()=>setMaskSources(maskSources.filter(x=>x!==id))}>Remove</button></div>)}
     </>}

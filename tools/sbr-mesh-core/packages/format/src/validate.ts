@@ -1017,8 +1017,10 @@ function parsePart(
     if (masks.length === 0) {
       throw new IkiFormatError(`${path}.clip.masks must not be empty`);
     }
+    if(value.clip.nested!==undefined&&value.clip.nested!==true)throw new IkiFormatError(`${path}.clip.nested must be true when declared`);
     clip = {
       masks: masks.map((m, j) => str(m, `${path}.clip.masks[${j}]`)),
+      ...(value.clip.nested===true?{nested:true as const}:{}),
     };
   }
 
@@ -1323,7 +1325,7 @@ function parseModel(input: unknown, local: boolean): IkiModel {
 
   // Cross-check clip (mask) references: each referenced mask must exist, not be
   // the part itself, be unique within the list, carry a mesh (predictable
-  // coverage), and not itself be clipped (masks are flat — no nesting).
+  // coverage). Nested sources require explicit opt-in and bounded expansion.
   for (let i = 0; i < parts.length; i++) {
     const { clip } = parts[i];
     if (clip === undefined) continue;
@@ -1349,12 +1351,30 @@ function parseModel(input: unknown, local: boolean): IkiModel {
           `${at} "${maskId}" must reference a part with a mesh`,
         );
       }
-      if (parts[maskIdx].clip !== undefined) {
+      if (parts[maskIdx].clip !== undefined && clip.nested!==true) {
         throw new IkiFormatError(
-          `${at} "${maskId}" is itself clipped; nested masks are not supported`,
+          `${at} "${maskId}" is itself clipped; nested masks require explicit opt-in`,
         );
       }
     }
+  }
+
+  // Bound expanded tree, not unique nodes; shared branches multiply draws.
+  // Preserve the existing flat model budget.
+  let nestedDraws=0;
+  for(const p of parts){
+    if(!p.clip?.nested)continue;
+    let draws=0;
+    const visit=(id:string,depth:number,path:Set<string>)=>{
+      if(path.has(id))throw new IkiFormatError("Nested mask cycle: "+id);
+      if(depth>4||++draws>32)throw new IkiFormatError("Nested mask depth or draw budget exceeded");
+      const node=parts[partIndexById.get(id)!];
+      const next=new Set(path);next.add(id);
+      for(const child of node.clip?.masks??[])visit(child,depth+1,next);
+    };
+    for(const id of p.clip.masks)visit(id,1,new Set([p.id]));
+    nestedDraws+=draws;
+    if(nestedDraws>512)throw new IkiFormatError("Model nested mask draw budget exceeded");
   }
 
   // Parse flat physics rigs independently (no cross-rig checks here yet)

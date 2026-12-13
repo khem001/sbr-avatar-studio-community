@@ -148,13 +148,14 @@ test("bilateral balance bounds displacement by shorter leg and torso width",()=>
  assert.throws(()=>bodyBalancePlan(100,[legs[0],{hip:{x:0,y:0},ankle:{x:0,y:5}}]),/Invalid/);
 });
 
-test("mask authoring supports union and keyed occlusion without nested references",()=>{
+test("mask authoring supports union, explicit nested clips and independent keyed occlusion",()=>{
  const model={parts:[{id:"a",mesh:{}},{id:"b",mesh:{}},{id:"c",mesh:{}},{id:"d",mesh:{},clip:{masks:["b"]}}],parameters:[{id:"x",min:-1,max:1,default:0},{id:"spring",min:-1,max:1,default:0}],physics:[{output:{parameter:"spring"}}]};
  assert.deepEqual(maskEditState(model,"a","clip",["b","c"]),{clip:{masks:["b","c"]}});
  assert.deepEqual(maskEditState(model,"a","occlusion",["b"],"x",[0,.3,1]),{occlusion:{by:["b"],parameter:"x",stops:[{value:-1,amount:0},{value:0,amount:.3},{value:1,amount:1}]}});
  assert.deepEqual(maskEditState(model,"d","none",[]),{});
  assert.throws(()=>maskEditState(model,"a","clip",["a"]),/independent/);
- assert.throws(()=>maskEditState(model,"a","clip",["d"]),/independent/);
+ assert.deepEqual(maskEditState(model,"a","clip",["d"]),{clip:{masks:["d"],nested:true}});
+ assert.throws(()=>maskEditState(model,"a","occlusion",["d"],"x",[0,0,1]),/independent/);
  assert.throws(()=>maskEditState(model,"b","clip",["c"]),/itself/);
  assert.throws(()=>maskEditState(model,"a","occlusion",["c"],"spring",[0,0,1]),/non-physics/);
  assert.throws(()=>maskEditState(model,"a","occlusion",["c"],"x",[0,0,2]),/0–1/);

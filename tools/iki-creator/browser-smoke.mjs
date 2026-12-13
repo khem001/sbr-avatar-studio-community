@@ -365,6 +365,15 @@ try{
  const orderMap=new Map(sequence.map((p,i)=>[p.id,i]));
  const groupExpected=structuredClone(grouped);for(const p of groupExpected.parts)p.order=orderMap.get(p.id);
  assert.deepEqual(movedGroup,groupExpected);
+ await page.getByLabel("SBR mask target",{exact:true}).selectOption("extra_head_pin");
+ await page.getByRole("button",{name:"Remove mask source face",exact:true}).click();
+ await page.getByLabel("SBR mask source",{exact:true}).selectOption("extra_head_ribbon");
+ await page.getByRole("button",{name:"Add mask source",exact:true}).click();
+ page.once("dialog",d=>d.accept());
+ await page.getByRole("button",{name:"Apply layer mask",exact:true}).click();
+ const nestedExpected=structuredClone(movedGroup);
+ nestedExpected.parts.find(p=>p.id==="extra_head_pin").clip={masks:["extra_head_ribbon"],nested:true};
+ assert.deepEqual(decode(await readExport()),nestedExpected);
  // Restore the original source for all existing mesh/atlas regressions.
  const tunedState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
@@ -814,6 +823,52 @@ try{
   await page.waitForFunction(()=>window.sbrState==="loaded"&&Array.isArray(window.sbrMultiplyPixel),{},{timeout:30000});
   const actual=await page.evaluate(()=>window.sbrMultiplyPixel);
   assert.ok(actual.every((v,i)=>Math.abs(v-expected[i])<=3),JSON.stringify({alpha,actual,expected}));
+ }
+ // Actual nested stencil coverage, sibling union and restored normal draw.
+ const nestedFixture=structuredClone(savedModel);
+ const quadMesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,2,1,3]};
+ const piece=(id,x,width,color,order,clip)=>({id,width,height:100,order,color,transform:{x,y:0},mesh:quadMesh,...(clip?{clip}:{})});
+ nestedFixture.parts=[
+  piece("inner",-30,100,[1,0,0,1],0),
+  piece("middle",30,100,[0,0,1,1],1,{masks:["inner"]}),
+  piece("other",65,20,[1,1,0,1],2),
+  piece("outer",0,160,[0,1,0,1],3,{masks:["middle","other"],nested:true}),
+  {id:"sentinel",width:20,height:20,order:4,color:[1,1,1,1],transform:{x:0,y:65}}
+ ];
+ nestedFixture.deformers=[];nestedFixture.physics=[];nestedFixture.physicsChains=[];
+ delete nestedFixture.expressions;delete nestedFixture.motions;delete nestedFixture.loops;
+ saved=Buffer.from(JSON.stringify(nestedFixture));
+ await page.addInitScript(()=>{
+  if(!new URLSearchParams(location.search).has("nestedProof"))return;
+  const proto=WebGL2RenderingContext.prototype,draw=proto.drawArrays;
+  window.sbrNestedPixels=null;
+  proto.drawArrays=function(...args){
+   const result=draw.apply(this,args),v=window.sbrIkiMotionState?.().view;
+   if(v){
+    const w=this.drawingBufferWidth,h=this.drawingBufferHeight,fit=Math.min(w/v.width,h/v.height);
+    window.sbrNestedPixels=[[-45,0],[0,0],[45,0],[65,0],[0,65]].map(([x,y])=>{
+     const px=new Uint8Array(4);this.readPixels(Math.floor(w/2+(x-v.x)*fit),Math.floor(h/2+(y-v.y)*fit),1,1,this.RGBA,this.UNSIGNED_BYTE,px);return [...px];
+    });
+   }
+   return result;
+  };
+ });
+ await page.goto(origin+"/runtime.html?view=1&physics=0&nestedProof=1");
+ await page.waitForFunction(()=>window.sbrState==="loaded"&&Array.isArray(window.sbrNestedPixels),{},{timeout:30000});
+ assert.deepEqual(await page.evaluate(()=>window.sbrNestedPixels),[[255,0,0,255],[0,255,0,255],[0,0,0,0],[0,255,0,255],[255,255,255,255]]);
+ for(const invalid of ["missing-opt-in","cycle","depth"]){
+  const bad=structuredClone(nestedFixture);
+  if(invalid==="missing-opt-in")delete bad.parts.find(p=>p.id==="outer").clip.nested;
+  if(invalid==="cycle"){bad.parts.find(p=>p.id==="middle").clip.nested=true;bad.parts.find(p=>p.id==="inner").clip={masks:["outer"],nested:true};}
+  if(invalid==="depth"){
+   bad.parts.find(p=>p.id==="middle").clip.nested=true;
+   bad.parts.find(p=>p.id==="inner").clip={masks:["deep1"],nested:true};
+   bad.parts.push(piece("deep1",-30,100,[1,0,0,1],5,{masks:["deep2"],nested:true}),piece("deep2",-30,100,[1,0,0,1],6,{masks:["deep3"]}),piece("deep3",-30,100,[1,0,0,1],7));
+  }
+  saved=Buffer.from(JSON.stringify(bad));
+  await page.goto(origin+"/runtime.html?view=1&physics=0");
+  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
+  assert.equal(await page.evaluate(()=>window.sbrState),"error",invalid);
  }
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.

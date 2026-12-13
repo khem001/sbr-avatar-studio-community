@@ -311,9 +311,12 @@ export function maskEditState(model,targetId,mode,sources,parameterId,amounts){
  if(model.parts.some(p=>p.id!==targetId&&(p.clip?.masks.includes(targetId)||p.occlusion?.by.includes(targetId))))throw Error("A mask source cannot itself be masked");
  for(const id of sources){
   const p=model.parts.find(p=>p.id===id);
-  if(id===targetId||!p?.mesh||p.clip||p.occlusion)throw Error("Mask source must be an independent mesh: "+id);
+  if(id===targetId||!p?.mesh||p.occlusion||(mode==="occlusion"&&p.clip))throw Error("Mask source must be an eligible independent mesh: "+id);
  }
- if(mode==="clip")return {clip:{masks:[...sources]}};
+ if(mode==="clip"){
+  const nested=sources.some(id=>model.parts.find(p=>p.id===id)?.clip);
+  return {clip:{masks:[...sources],...(nested?{nested:true}:{})}};
+ }
  const p=model.parameters.find(p=>p.id===parameterId);
  const physics=[...(model.physics??[]).map(r=>r.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))];
  if(!p||p.min>=p.max||physics.includes(parameterId))throw Error("Choose a non-physics parameter");

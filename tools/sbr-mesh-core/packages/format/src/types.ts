@@ -182,12 +182,12 @@ export interface IkiPart {
    * Clipping mask. This part renders only inside the (union of the) alpha
    * coverage of the referenced mask parts — e.g. an iris clipped to the eye
    * sclera so it never spills past the eye at extreme gaze. Each id must
-   * reference another part that carries a `mesh` and is not itself clipped
-   * (masks are flat — no nesting). Mask parts still render normally in their
-   * own `order` slot. To hide a part where others cover it instead, see
-   * `occlusion`.
+   * reference another part that carries a `mesh`. Explicit nested:true
+   * permits clipped sources, bounded to four coverage levels and 32 expanded
+   * source draws per consumer. Mask parts still render in their own order
+   * slot. Occlusion sources must remain independent.
    */
-  clip?: { masks: string[] };
+  clip?: { masks: string[]; nested?: true };
   /**
    * Hides this part where the `by` parts cover it, by an amount keyed on a
    * parameter. The amount is linear between the stops and held before the
