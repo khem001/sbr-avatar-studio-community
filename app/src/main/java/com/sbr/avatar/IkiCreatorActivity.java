@@ -13,6 +13,7 @@ import java.util.*;
 public final class IkiCreatorActivity extends Activity {
  private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android&storage=split";
  private static final int PICK=301,PSD=303;
+ private String guidedToken,guidedSource;
  private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
  private boolean saving,awaitingLayerImport,resumed;private final android.os.Handler importHandler=new android.os.Handler(android.os.Looper.getMainLooper());private volatile boolean closed;private volatile IkiSplitModel openArchive;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
  static boolean highResources(Context context){
@@ -32,14 +33,20 @@ public final class IkiCreatorActivity extends Activity {
  private File directory(){File d=new File(getFilesDir(),"models");d.mkdirs();return d;}
  private Button button(LinearLayout row,String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->{if(!saving)action.run();});row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
  @Override public void onCreate(Bundle state){super.onCreate(state);
+  guidedToken=getIntent().getStringExtra(CreatorBatchHandoff.TOKEN);guidedSource=getIntent().getStringExtra(CreatorBatchHandoff.SOURCE);
   if(!BuildConfig.IKI_CREATOR_ENABLED||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){if(getIntent().getBooleanExtra("local_iki_handoff",false))new File(getCacheDir(),"iki-aligned-handoff.json").delete();finish();return;}
+  if(guidedToken!=null||guidedSource!=null){
+   if(!CreatorBatchHandoff.validToken(guidedToken)||!MeshRevision.validHash(guidedSource)||getIntent().getBooleanExtra("local_iki_handoff",false)||getIntent().hasExtra("iki_model_id")){finish();return;}
+   try{File f=CreatorBatchHandoff.file(getCacheDir(),guidedToken);if(!f.isFile()||f.length()<1||f.length()>CreatorBatchHandoff.MAX){finish();return;}stagedBundle=f;}
+   catch(IOException e){finish();return;}
+  }
   try(InputStream asset=getAssets().open("iki/index.html")){}catch(IOException e){finish();return;}
   if(highResources(this))home=HOME+"&ramTier=high";
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
   LinearLayout tools=new LinearLayout(this);root.addView(tools);
   button(tools,"กลับ",this::finish);save=button(tools,"บันทึก",this::confirmSave);psdButton=button(tools,"นำเข้า PSD / Layer",this::pickPsd);
   LinearLayout aiTools=new LinearLayout(this);root.addView(aiTools);button(aiTools,"สร้าง Layer ด้วย AI ภายนอก",this::openSeparationGuide);
-  status=new TextView(this);status.setText("พร้อมนำเข้า");root.addView(status);
+  status=new TextView(this);status.setText("พร้อมนำเข้า");root.addView(status);if(guidedToken!=null){psdButton.setEnabled(false);save.setEnabled(false);}
   web=RendererHost.create(this);web.getSettings().setAllowContentAccess(true);web.getSettings().setBlockNetworkLoads(false);
   if(getIntent().getBooleanExtra("local_iki_handoff",false)){File handoff=new File(getCacheDir(),"iki-aligned-handoff.json");if(handoff.isFile()&&handoff.length()<=IkiPsdImport.MAX_BUNDLE)stagedBundle=handoff;}
   openModel=getIntent().getStringExtra("iki_model_id");if(openModel!=null)try{ModelLibrary.ikiFile(this,openModel);openHash=ModelLibrary.runtimeRightsHash(this,openModel);parentModel=openModel;parentHash=openHash;}catch(Exception e){openModel=null;status.setText("ไม่พบโมเดลหรือข้อมูลสิทธิ์");}
@@ -58,7 +65,7 @@ public final class IkiCreatorActivity extends Activity {
       else stream=new FileInputStream(f);
       openModel=null;return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),stream);}
      if(!r.isForMainFrame()&&u.getQuery()==null&&p.matches("/iki/local-texture/[a-f0-9]{64}\\.png")){IkiSplitModel archive=openArchive;if(archive==null||closed)return blocked();return new WebResourceResponse("image/png",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),archive.texture(p.substring("/iki/local-texture/".length(),p.length()-4)));}
-     if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return blocked();synchronized(consumedBundles){if(consumedBundles.size()>=4)return blocked();String token=UUID.randomUUID().toString();InputStream stream=new FileInputStream(f);consumedBundles.put(token,f);stagedBundle=null;Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-SBR-Source",token);return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,stream);}}
+     if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return blocked();if(guidedToken!=null){File verified=CreatorBatchHandoff.verified(getCacheDir(),guidedToken,guidedSource);if(!verified.equals(f))return blocked();}synchronized(consumedBundles){if(consumedBundles.size()>=4)return blocked();String token=UUID.randomUUID().toString();InputStream stream=new FileInputStream(f);consumedBundles.put(token,f);stagedBundle=null;Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-SBR-Source",token);return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,stream);}}
      if(!p.equals("/iki/index.html")&&!p.matches("/iki/assets/[a-zA-Z0-9_.-]+\\.(js|css)"))return blocked();
      String mime=p.endsWith(".js")?"application/javascript":p.endsWith(".css")?"text/css":"text/html";
      return new WebResourceResponse(mime,"UTF-8",getAssets().open(p.substring(1)));
@@ -75,7 +82,7 @@ public final class IkiCreatorActivity extends Activity {
   root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);web.loadUrl(home);
  }
  private static WebResourceResponse blocked(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
- private void setSaving(boolean value){saving=value;save.setEnabled(!value);psdButton.setEnabled(!value);}
+ private void setSaving(boolean value){saving=value;save.setEnabled(!value);psdButton.setEnabled(!value&&guidedToken==null);}
  private void confirmSave(){
   if(!LibraryStorage.enough(directory().getUsableSpace(),1)){status.setText("พื้นที่ว่างไม่พอ");return;}
   EditText declaration=new EditText(this);declaration.setHint("ระบุที่มาและสิทธิ์ที่คุณมี");
@@ -91,6 +98,7 @@ public final class IkiCreatorActivity extends Activity {
     String sourceHash=null;
     if(snapshot.source!=null){synchronized(consumedBundles){File bundle=consumedBundles.get(snapshot.source);if(bundle==null)throw new IOException("Source bundle lost");sourceHash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),bundle);}}
     else if(snapshot.parent&&parent!=null)sourceHash=ModelLibrary.ikiSourceHash(this,parent);
+    if(guidedToken!=null)CreatorBatchHandoff.requireSource(guidedSource,sourceHash);
     id=ModelLibrary.storeIki(this,dest,note,snapshot.parent?parent:null,snapshot.parent?hash:null,sourceHash,()->!closed&&!cancelled);
     newHash=ModelLibrary.runtimeRightsHash(this,id);
    }catch(Exception|OutOfMemoryError ex){failure=ex.getMessage()==null?"บันทึกไม่สำเร็จ":ex.getMessage();}
@@ -101,7 +109,8 @@ public final class IkiCreatorActivity extends Activity {
     if(error==null&&saved!=null){
      parentModel=saved;parentHash=savedHash;
      getSharedPreferences("avatar",MODE_PRIVATE).edit().putString("model",saved).apply();
-     setResult(RESULT_OK,new Intent().putExtra("model",saved));status.setText("บันทึกเข้าคลังโมเดลแล้ว · "+saved);
+     Intent receipt=new Intent().putExtra("model",saved);if(guidedToken!=null)receipt.putExtra(CreatorBatchHandoff.TOKEN,guidedToken).putExtra(CreatorBatchHandoff.SOURCE,guidedSource).putExtra(CreatorBatchHandoff.MODEL_HASH,savedHash);
+     setResult(RESULT_OK,receipt);status.setText("บันทึกเข้าคลังโมเดลแล้ว · "+saved);
      if(token!=null)web.evaluateJavascript("window.sbrIkiSplitMarkSaved("+org.json.JSONObject.quote(token)+");window.sbrIkiSplitEnd()",null);
     }else{status.setText(error==null?"บันทึกไม่สำเร็จ":error);web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);}
     setSaving(false);
@@ -116,6 +125,7 @@ public final class IkiCreatorActivity extends Activity {
    }).show();
  }
  private void pickPsd(){
+  if(guidedToken!=null)return;
   Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
   try{startActivityForResult(i,PSD);}catch(Exception e){status.setText("เปิดตัวเลือก PSD / Layer ไม่ได้");}
  }

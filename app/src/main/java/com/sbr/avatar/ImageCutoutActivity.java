@@ -16,13 +16,14 @@ import java.util.zip.*;
 
 /** Foreground manual selection. Source bitmap is immutable; exports are separate aligned layers. */
 public final class ImageCutoutActivity extends Activity {
- private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105;
+ private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106;
  private static final long INPUT_MAX=24L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private volatile boolean closed,cancelled;private boolean busy;
  private File work,readyZip,batchReady;
  private SamLayerBatch.Snapshot batchSnapshot;
- private String batchRegistration;
+ private String batchRegistration,guidedToken,guidedSource,guidedModel;
+ private String guidedModelHash;
  private Bitmap source,result,originalSource;private byte[] mask,backgroundMask;
  private boolean inpaintResult;
  private final ArrayList<Float> points=new ArrayList<>(),legacyPromptPoints=new ArrayList<>(),legacyPromptLabels=new ArrayList<>();
@@ -110,12 +111,7 @@ public final class ImageCutoutActivity extends Activity {
   btn(fill,"คืนภาพต้นฉบับ",this::restoreOriginal);
 
   label(output,"ชุดเลเยอร์สำหรับ Creator",18);
-  btn(output,"AI แยกหลายเลเยอร์จากแผน JSON",()->{if(source==null){status.setText("นำเข้าภาพก่อน");return;}startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN);});
-  btn(output,"งาน AI ที่บันทึกไว้ / ทำต่อ",this::batchRecovery);
-  btn(output,"ตรวจคุณภาพ / แก้เฉพาะ Layer",this::batchReview);
-  btn(output,"ข้อมูลสำหรับ GPT / เตรียม Rig",this::batchAgentTools);
-  btn(output,"ตรวจชุด AI ใน Creator",this::openBatchCreator);
-  btn(output,"ส่งออกชุด AI (.sbrlayers)",()->{if(batchReady==null||!batchReady.isFile()){status.setText("ยังไม่มีชุด AI ที่สร้างสำเร็จ");return;}createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers");});
+  StudioStyle.button(btn(output,"One Click · สร้างตัวละคร AI",this::batchWorkflow),true);
   label(output,"ชุด AI แยกจากเลเยอร์ที่ทำมือ · ต้องตรวจภาพก่อนบันทึกโมเดล",12);
   kind=new Spinner(this);kind.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,AlignedRigSource.ORDER));output.addView(kind);
   btn(output,"เก็บผลลัพธ์เป็นเลเยอร์ที่เลือก",this::saveLayer);
@@ -190,7 +186,7 @@ public final class ImageCutoutActivity extends Activity {
     runOnUiThread(()->{
      if(closed||cancelled){s.recycle();removeWork(next);return;}
      Bitmap old=source,backup=originalSource;invalidateResult();source=s.source;originalSource=s.original;backgroundMask=s.background;
-     work=next;readyZip=null;batchReady=null;batchSnapshot=null;batchRegistration=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
+     work=next;readyZip=null;batchReady=null;batchSnapshot=null;batchRegistration=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
      copyPoints(points,s.polygon);copyPoints(legacyPromptPoints,s.sam);copyPoints(legacyPromptLabels,s.labels);samCache.clear();pointMode=Math.max(0,Math.min(2,s.mode));pointModeSelector.setSelection(pointMode);invert.setChecked(s.inverted);feather.setProgress(s.feather);stageSelector.setSelection(s.stage);kind.setSelection(s.kind);
      result=s.result;mask=s.mask;inpaintResult=s.inpaint;showResult=s.preview;restoring=false;resetZoom();updateProjectLabel();refreshLayers();
      if(old!=null)old.recycle();if(backup!=null&&backup!=old)backup.recycle();
@@ -327,20 +323,63 @@ public final class ImageCutoutActivity extends Activity {
     });
    }).show();
  }
- private void clearBatch(){if(batchSnapshot!=null)batchSnapshot.discard();batchSnapshot=null;batchReady=null;batchRegistration=null;}
+ private void clearBatch(){if(batchSnapshot!=null)batchSnapshot.discard();batchSnapshot=null;batchReady=null;batchRegistration=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;}
+ private void batchWorkflow(){
+  String phase=guidedModel!=null?"บันทึกโมเดลแล้ว · "+guidedModel:batchSnapshot!=null?(batchRegistration!=null?"ชุด Layer ยืนยันแล้ว · พร้อมเปิด Creator":"แยก Layer แล้ว · ต้องตรวจภาพ"):source!=null?"พร้อมนำเข้าแผน JSON":"ยังไม่ได้เปิดภาพ";
+  ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
+  if(source!=null){
+   names.add("1 · นำเข้าแผนแยก Layer");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
+  }else{names.add("1 · เปิดภาพ");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),PICK));}
+  names.add("งานที่บันทึกไว้ / ทำต่อ");actions.add(this::batchRecovery);
+  if(batchSnapshot!=null){
+   names.add("2 · ตรวจภาพ Layer และสร้าง Rig");actions.add(this::reviewBatchImages);
+   names.add("รายงานคุณภาพ / แก้เฉพาะ Layer");actions.add(this::batchReview);
+   names.add("ส่งออกชุด Layer (.sbrlayers)");actions.add(()->createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers"));
+  }
+  names.add("ข้อมูลแผนและหลักฐานสำหรับ GPT");actions.add(this::batchAgentTools);
+  new AlertDialog.Builder(this).setTitle("One Click · "+phase).setItems(names.toArray(new String[0]),(d,i)->{if(idle())actions.get(i).run();}).setNegativeButton("ปิด",null).show();
+ }
+ private void reviewBatchImages(){
+  final SamLayerBatch.Snapshot snap=batchSnapshot;if(snap==null)return;
+  job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังเตรียมภาพตัวอย่าง Layer",()->{
+   ArrayList<Bitmap> thumbs=new ArrayList<>();boolean delivered=false;
+   try{
+    for(Map.Entry<String,File> e:snap.files.entrySet()){
+     check();File f=e.getValue();if(!f.isFile()||f.length()>PngLayer.MAX_BYTES||!snap.hashes.get(e.getKey()).equals(MeshRevision.hash(new FileInputStream(f))))throw new IOException("Layer hash mismatch");
+     BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getPath(),bounds);
+     if(bounds.outWidth!=snap.plan.width||bounds.outHeight!=snap.plan.height)throw new IOException("Layer canvas mismatch");
+     BitmapFactory.Options options=new BitmapFactory.Options();options.inPreferredConfig=Bitmap.Config.ARGB_8888;options.inSampleSize=1;
+     while(Math.max(bounds.outWidth,bounds.outHeight)/options.inSampleSize>384)options.inSampleSize*=2;
+     Bitmap thumb=BitmapFactory.decodeFile(f.getPath(),options);if(thumb==null)throw new IOException("Layer preview unavailable");thumbs.add(thumb);
+    }
+    check();runOnUiThread(()->{
+     if(closed||cancelled||batchSnapshot!=snap){for(Bitmap b:thumbs)b.recycle();return;}
+     ScrollView scroll=new ScrollView(this);LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);rows.setPadding(dp(12),dp(8),dp(12),dp(8));scroll.addView(rows);
+     label(rows,"ตรวจภาพทุกชิ้นก่อนสร้าง Rig · ภาพย่ออาจไม่แสดงข้อผิดพลาดขนาดเล็ก ต้องตรวจโมเดลจริงใน Creator อีกครั้ง",14);
+     int i=0;for(String role:snap.files.keySet()){
+      label(rows,role,14);ImageView img=new ImageView(this);img.setImageBitmap(thumbs.get(i++));img.setBackgroundColor(0xff78747f);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+      rows.addView(img,new LinearLayout.LayoutParams(-1,dp(180)));
+     }
+     label(rows,snap.report,12);
+     AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ตรวจชุด Layer").setView(scroll).setNegativeButton("กลับไปแก้",null).setPositiveButton("ยืนยันและสร้าง Rig",(d,v)->{if(idle()&&batchSnapshot==snap)registerReviewedBatch(true);}).create();
+     dialog.setOnDismissListener(d->{for(Bitmap b:thumbs)b.recycle();});dialog.show();
+    });delivered=true;return "ตรวจภาพตัวอย่างแล้ว · ยืนยันก่อนสร้าง Rig";
+   }finally{if(!delivered)for(Bitmap b:thumbs)b.recycle();}
+  });
+ }
  private void batchAgentTools(){
   new AlertDialog.Builder(this).setTitle("GPT Creator · Layer handoff").setItems(new String[]{"ส่งออกข้อมูลภาพสำหรับแผน GPT","ยืนยันชุด Layer ที่ตรวจภาพแล้วและเก็บต้นฉบับสำหรับ Rig","ส่งออกหลักฐานเตรียม Rig"},(d,i)->{
    if(!idle())return;
    if(i==0){if(source==null){status.setText("นำเข้าภาพก่อน");return;}createFile(EXPORT_LAYER_IDENTITY,"application/json","SBR-layer-source.json");}
-   else if(i==1)registerReviewedBatch();
+   else if(i==1)registerReviewedBatch(false);
    else{if(batchRegistration==null){status.setText("ยังไม่ได้ยืนยันชุด Layer");return;}createFile(EXPORT_LAYER_REGISTRATION,"application/json","SBR-layer-registration.json");}
   }).setNegativeButton("ปิด",null).show();
  }
- private void registerReviewedBatch(){
+ private void registerReviewedBatch(boolean launch){
   final SamLayerBatch.Snapshot snapshot=batchSnapshot;
   if(snapshot==null){status.setText("ยังไม่มีชุด AI");return;}
-  new AlertDialog.Builder(this).setTitle("ยืนยันตรวจภาพ Layer แล้ว?").setMessage("ยืนยันเฉพาะเมื่อได้ตรวจภาพจริงของทุก Layer และยอมรับผลแล้ว · จะเก็บชุดต้นฉบับตาม SHA-256 ในคลัง Iki · ไม่สร้างหรือเปิดใช้งานโมเดลเอง และไม่เพิ่มสิทธิ์ Connect")
-   .setNegativeButton("ยกเลิก",null).setPositiveButton("ยืนยันและเก็บ",(d,v)->{
+  new AlertDialog.Builder(this).setTitle("ยืนยันตรวจภาพ Layer แล้ว?").setMessage(launch?"ยืนยันชุดนี้เพื่อเก็บต้นฉบับและเปิด Creator สร้าง Rig โดยอัตโนมัติ · ตรวจโมเดลจริงและยืนยันสิทธิ์ก่อนบันทึก":"ยืนยันเฉพาะเมื่อได้ตรวจภาพจริงของทุก Layer และยอมรับผลแล้ว · จะเก็บชุดต้นฉบับตาม SHA-256 ในคลัง Iki · ไม่สร้างหรือเปิดใช้งานโมเดลเอง และไม่เพิ่มสิทธิ์ Connect")
+   .setNegativeButton("ยกเลิก",null).setPositiveButton(launch?"สร้าง Rig":"ยืนยันและเก็บ",(d,v)->{
     if(!idle()||batchSnapshot!=snapshot)return;
     job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังเก็บต้นฉบับที่ตรวจแล้ว",()->{
      String expected=snapshot.bundleHash;
@@ -348,11 +387,22 @@ public final class ImageCutoutActivity extends Activity {
      check();
      String hash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),snapshot.bundle);
      if(!expected.equals(hash))throw new IOException("Source identity mismatch");
-     IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),hash);check();
+     File retained=IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),hash);check();
      String image=new org.json.JSONObject(snapshot.reportJson).getString("source_sha256");
      String receipt=new org.json.JSONObject().put("format","sbr-layer-registration/1").put("visual_accepted",true).put("source_sha256",hash).put("image_sha256",image).put("bytes",snapshot.bundle.length()).put("rig_created",false).toString();
-     runOnUiThread(()->{if(!closed&&!cancelled&&batchSnapshot==snapshot)batchRegistration=receipt;});
-     return "เก็บต้นฉบับที่ตรวจแล้ว · ส่งออกหลักฐานสำหรับ GPT";
+     final String token=launch?CreatorBatchHandoff.stage(getCacheDir(),retained,hash,()->closed||cancelled):null;
+     runOnUiThread(()->{
+      if(closed||cancelled||batchSnapshot!=snapshot||isFinishing()){
+       if(token!=null)try{CreatorBatchHandoff.file(getCacheDir(),token).delete();}catch(IOException ignored){}return;
+      }
+      batchRegistration=receipt;
+      if(token!=null){
+       guidedToken=token;guidedSource=hash;guidedModel=null;guidedModelHash=null;
+       try{startActivityForResult(new Intent(this,IkiCreatorActivity.class).putExtra(CreatorBatchHandoff.TOKEN,token).putExtra(CreatorBatchHandoff.SOURCE,hash),GUIDED_CREATOR);}
+       catch(Exception e){try{CreatorBatchHandoff.file(getCacheDir(),token).delete();}catch(IOException ignored){}guidedToken=null;guidedSource=null;status.setText("เปิด Creator ไม่สำเร็จ");}
+      }
+     });
+     return launch?"เก็บต้นฉบับแล้ว · ตรวจ Rig และบันทึกใน Creator":"เก็บต้นฉบับที่ตรวจแล้ว · ส่งออกหลักฐานสำหรับ GPT";
     });
    }).show();
  }
@@ -420,19 +470,6 @@ public final class ImageCutoutActivity extends Activity {
    SamLayerBatch.Snapshot next=SamLayerBatch.run(this,src,bg,plan,samCache,dir,prior,()->closed||cancelled,this::aiProgress);
    runOnUiThread(()->{if(closed||cancelled||source!=src){next.discard();return;}clearBatch();batchSnapshot=next;batchReady=next.bundle;});
    return "สร้างชุด AI "+plan.layers.size()+" เลเยอร์แล้ว · เปิดรายงานและตรวจภาพ";
-  });
- }
- private void openBatchCreator(){
-  if(batchReady==null||!batchReady.isFile()){status.setText("ยังไม่มีชุด AI ที่สร้างสำเร็จ");return;}
-  final File input=batchReady;
-  job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังเปิดชุด AI ใน Creator",()->{
-   File target=new File(getCacheDir(),"iki-aligned-handoff.json"),temp=File.createTempFile("iki-ai-handoff-",".tmp",getCacheDir());
-   try{
-    try(BufferedInputStream in=new BufferedInputStream(new FileInputStream(input))){IkiLayerBundle.stagePrepared(in,temp,()->!closed&&!cancelled);}
-    check();Files.move(temp.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-    runOnUiThread(()->{if(closed||cancelled||isFinishing()){target.delete();return;}try{startActivity(new Intent(this,IkiCreatorActivity.class).putExtra("local_iki_handoff",true));}catch(Exception e){target.delete();status.setText("เปิด Creator ไม่สำเร็จ");}});
-    return "ส่งชุด AI ให้ Creator ตรวจแล้ว";
-   }finally{temp.delete();}
   });
  }
  private void runSam(){
@@ -510,7 +547,22 @@ public final class ImageCutoutActivity extends Activity {
    check();ready=true;runOnUiThread(()->{if(closed)return;readyZip=zip;});return "ผ่านการตรวจ Creator/MeshPack · กดส่งออก ZIP เพื่อบันทึก";
   }finally{if(!ready)zip.delete();}
  });}
- @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null||busy)return;Uri uri=data.getData();
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);
+  if(req==GUIDED_CREATOR){
+   final String token=guidedToken,expected=guidedSource;guidedToken=null;guidedSource=null;
+   if(token!=null)try{CreatorBatchHandoff.file(getCacheDir(),token).delete();}catch(IOException ignored){}
+   if(res!=RESULT_OK||data==null){status.setText("กลับจาก Creator · ยังไม่มีผลบันทึกที่ยืนยันได้");return;}
+   final String model=data.getStringExtra("model"),hash=data.getStringExtra(CreatorBatchHandoff.MODEL_HASH);
+   if(!idle())return;
+   job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจโมเดลที่บันทึก",()->{
+    CreatorBatchHandoff.requireReceipt(token,expected,data.getStringExtra(CreatorBatchHandoff.TOKEN),data.getStringExtra(CreatorBatchHandoff.SOURCE),hash);
+    CreatorBatchHandoff.requireSource(expected,ModelLibrary.ikiSourceHash(this,model));
+    if(!hash.equals(ModelLibrary.runtimeRightsHash(this,model))||!hash.equals(MeshRevision.hashIkiFile(ModelLibrary.ikiFile(this,model))))throw new IOException("Model receipt hash mismatch");
+    check();runOnUiThread(()->{if(!closed&&!cancelled){guidedModel=model;guidedModelHash=hash;}});
+    return "สร้างและบันทึกโมเดลแล้ว · ตรวจต้นฉบับและ SHA-256 ตรงกัน";
+   });return;
+  }
+  if(res!=RESULT_OK||data==null||data.getData()==null||busy)return;Uri uri=data.getData();
   if(req==PICK){load(uri);return;}
   if(req==IMPORT_LAYER_PLAN||req==IMPORT_REPAIR_PLAN){importLayerPlan(uri,req==IMPORT_REPAIR_PLAN);return;}
   if(req==EXPORT_LAYER_IDENTITY||req==EXPORT_LAYER_REGISTRATION){exportAgentJson(uri,req==EXPORT_LAYER_IDENTITY);return;}

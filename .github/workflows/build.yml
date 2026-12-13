@@ -84,6 +84,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.MeshLimitsTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/MeshRevision.java tests/MeshRevisionTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.MeshRevisionTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/CreatorBatchHandoff.java tests/CreatorBatchHandoffTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.CreatorBatchHandoffTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectUploadJob.java tests/HubDirectUploadJobTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectUploadJobTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/TextureArchive.java tests/TextureArchiveTest.java
