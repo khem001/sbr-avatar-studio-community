@@ -15,6 +15,12 @@ public class SemanticLayerPlanTest {
   for(int i=0;i<SemanticLayerPlan.PALETTE.length;i++)ok(SemanticLayerPlan.label(0xff000000|SemanticLayerPlan.PALETTE[i])==i);
   try{SemanticLayerPlan.label(0xff123456);throw new AssertionError();}catch(IOException expected){}
   try{SemanticLayerPlan.label(0x00ff0000);throw new AssertionError();}catch(IOException expected){}
+  // Disconnected fragments must not pull the face or eye prompt off its object.
+  byte[] noisy=map.clone();rect(noisy,w,1,1,8,8,4);
+  LayerPromptPlan clean=SemanticLayerPlan.create(noisy,w,h,hash,null,true,true,()->false);
+  ok(clean.layers.get(2).xy[0]>=25&&clean.layers.get(2).xy[0]<40);
+  byte[] ambiguous=map.clone();rect(ambiguous,w,1,1,15,10,4);
+  try{SemanticLayerPlan.create(ambiguous,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
   map[0]=99;try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}map[0]=0;
   rect(map,w,25,40,15,10,2);try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
   System.out.println("Semantic palette, supported points, optional clothing/hair, source binding and refusal passed");

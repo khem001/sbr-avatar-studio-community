@@ -85,6 +85,13 @@ export function bodyRigTemplate(runs:number[][]|undefined,box:{x:number;y:number
  const pair=(r:number[]|undefined)=>!!r&&r.length===4&&r[1]-r[0]>=w*.1&&r[3]-r[2]>=w*.1&&r[2]-r[1]>=Math.max(2,w*.04);
  for(let k=Math.ceil(h*.35);k<=Math.floor(h*.75)&&k+band<=h;k++){
   if(!pair(runs[k])||!Array.from({length:band},(_,j)=>pair(runs[k+j])).every(Boolean))continue;
+  // A stable central gap, with overlapping left/right regions throughout
+  // the band, is stronger than a sequence of unrelated silhouette holes.
+  const rows=runs.slice(k,k+band);
+  const gapL=Math.max(...rows.map(r=>r[1])),gapR=Math.min(...rows.map(r=>r[2]));
+  const leftOverlap=Math.min(...rows.map(r=>r[1]))-Math.max(...rows.map(r=>r[0]));
+  const rightOverlap=Math.min(...rows.map(r=>r[3]))-Math.max(...rows.map(r=>r[2]));
+  if(gapR-gapL<Math.max(2,w*.03)||gapL>x+w*.7||gapR<x+w*.3||leftOverlap<w*.07||rightOverlap<w*.07)continue;
   let joined=false;for(let j=Math.max(0,k-band*2);j<k;j++)if(singleWidth(runs[j])>=w*.35){joined=true;break;}
   if(joined)return {kind:"split",row:k};
  }
@@ -113,4 +120,32 @@ export function weightContourKnots(base:number[],runs:number[][]|undefined,heigh
   if(out.every(v=>Math.abs(v-k)>=6))out.push(k);
  }
  return out.sort((a,b)=>a-b);
+}
+
+// A hanging hand may have a narrower wrist followed by a wider palm.
+// Require a persistent single painted run in all three bands. Never infer
+// a wrist from missing alpha, a sleeve-only crop or disconnected fingers.
+export type WristEvidence={row:number;span:number};
+export function wristEvidence(runs:number[][]|undefined,elbow:number,last:number):WristEvidence|undefined{
+ if(!runs||!Number.isFinite(elbow)||!Number.isInteger(last)||last>=runs.length||last-elbow<36)return undefined;
+ const length=last-elbow,window=Math.max(3,Math.min(8,Math.round(length*.08)));
+ const mean=(k:number)=>{let sum=0;for(let j=k-1;j<=k+1;j++){const v=singleWidth(runs[j]);if(v<4)return 0;sum+=v;}return sum/3;};
+ let best:WristEvidence|undefined,score=0;
+ for(let k=Math.ceil(elbow+length*.5);k<=Math.floor(elbow+length*.78);k++){
+  if(k+window+1>last)continue;
+  const a=mean(k-window),b=mean(k),c=mean(k+window);
+  if(!a||!b||!c||b>Math.min(a,c)*.82)continue;
+  const span=last-k;
+  if(span<12||span>length*.5)continue;
+  const q=1-b/Math.min(a,c);
+  if(q>score){score=q;best={row:k,span};}
+ }
+ return best;
+}
+// Horizontal row displacement is a bounded shear, not independent digit
+// rotation. Every vertex on a row has the same dx and unchanged y, keeping
+// strip triangle areas and the elbow seam unchanged at every interpolated key.
+export function wristShift(row:number,wrist:WristEvidence,value:number):number{
+ const t=Math.max(0,Math.min(1,(row-wrist.row)/wrist.span));
+ return Math.max(-1,Math.min(1,value))*Math.min(10,wrist.span*.18)*t*t;
 }

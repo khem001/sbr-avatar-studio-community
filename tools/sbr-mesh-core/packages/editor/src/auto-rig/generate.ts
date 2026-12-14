@@ -42,6 +42,7 @@ import {
   armDeformers,
   armGeometry,
   armParts,
+  wristParameter,
   type ArmGeometry,
   type ArmRole,
 } from "./arms";
@@ -230,7 +231,14 @@ export function generateIkiFromLayerSet(
 
   checkHeadEdges(options.headEdges, byRole);
   const physics = has("hair_front") ? hairPhysics(has("hair_back")) : undefined;
+  const arms = new Map<ArmRole, ArmGeometry>();
+  for (const spec of ROLE_TABLE) {
+    const layer = byRole.get(spec.role);
+    if (layer === undefined || !isArm(spec)) continue;
+    arms.set(spec.role, armGeometry(layer, cx(box("body"))));
+  }
   const parameters = declareParameters(new Set(byRole.keys()));
+  for(const [role,g] of arms) if(g.wrist) parameters.push({id:wristParameter(role),name:role==="arm_L"?"Wrist L":"Wrist R",min:-1,max:1,default:0});
   // An empty list runs nothing; a non-array still reaches the check.
   const entries =
     options.customParts !== undefined &&
@@ -332,12 +340,6 @@ export function generateIkiFromLayerSet(
   // --- the body warp the head and the arms hang from ---
   // An arm implies a body (`checkLayers`); its side is read off the body's
   // axis, and its shoulder is a pivot the body warp's band A must hold.
-  const arms = new Map<ArmRole, ArmGeometry>();
-  for (const spec of ROLE_TABLE) {
-    const layer = byRole.get(spec.role);
-    if (layer === undefined || !isArm(spec)) continue;
-    arms.set(spec.role, armGeometry(layer, cx(box("body"))));
-  }
   const bodyWarp = has("body")
     ? buildBodyWarp({
         body: byRole.get("body")!,

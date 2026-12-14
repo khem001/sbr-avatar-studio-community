@@ -59,3 +59,23 @@ test("adaptive weight knots preserve fixed endpoints, ordering and grid budget",
  assert.ok(out.every((v,i)=>i===0||v-out[i-1]>=6));
  assert.deepEqual(weightContourKnots(base,undefined,100),base);
 });
+
+test("wrist evidence requires a supported palm and preserves seam displacement",async()=>{
+ const {wristEvidence,wristShift}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const runs=Array.from({length:100},(_,i)=>i>=69&&i<=73?[25,35]:[20,40]);
+ const g=wristEvidence(runs,30,99);
+ assert.ok(g&&g.row>=69&&g.row<=73);
+ assert.equal(wristShift(30,g,1),0);
+ assert.equal(wristShift(g.row,g,1),0);
+ assert.equal(wristShift(99,g,0),0);
+ assert.ok(wristShift(99,g,1)>0&&wristShift(99,g,1)<=10);
+ assert.equal(wristShift(99,g,-1),-wristShift(99,g,1));
+ assert.equal(wristEvidence(Array.from({length:100},()=>[20,40]),30,99),undefined);
+ assert.equal(wristEvidence(undefined,30,99),undefined);
+ assert.equal(wristEvidence(runs.map((r,i)=>i>=75?[20,24,36,40]:r),30,99),undefined);
+});
+test("moving silhouette holes do not establish a leg split",async()=>{
+ const {bodyRigTemplate}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const runs=Array.from({length:100},(_,i)=>i>=50?i%2?[20,33,38,80]:[20,60,65,80]:[20,80]);
+ assert.deepEqual(bodyRigTemplate(runs,{x:20,y:10,w:60,h:100},130,50),{kind:"default",row:50});
+});

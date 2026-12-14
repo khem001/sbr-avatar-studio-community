@@ -50,13 +50,14 @@ import {
   type IkiPart,
 } from "@ikijs/format";
 import { BODY_WARP_ID } from "./body";
-import { elbowRow, landmarkElbowRow } from "./adaptive-geometry";
+import { elbowRow, landmarkElbowRow, wristEvidence, wristShift, type WristEvidence } from "./adaptive-geometry";
 import { bh, boxOfLayer, bw, cx, cy, roundTo } from "./layout";
 import { LayerGeometryError, type LayerInput } from "./types";
 
 type Point = { x: number; y: number };
 
 export type ArmRole = "arm_L" | "arm_R";
+export const wristParameter = (role: ArmRole) => role === "arm_L" ? "ParamWristL" : "ParamWristR";
 
 /** The elbow lies this share of the way from the shoulder's row down to the
  *  arm's last painted row (an arm drawn with its hand). Our own value. */
@@ -120,6 +121,7 @@ export const ARM_IDS: Record<
 export interface ArmGeometry {
   /** The shoulder pivot, model space: the deltoid cap's centre. */
   shoulder: Point;
+  wrist?: WristEvidence;
   /** r_u: the upper arm's half-width under the cap, px. */
   shoulderRadius: number;
   /** The elbow pivot, model space. Its y is the seam the two meshes meet on. */
@@ -282,6 +284,7 @@ export function armGeometry(layer: LayerInput, bodyAxisX: number): ArmGeometry {
   });
   return {
     shoulder,
+    wrist: wristEvidence(rowRuns,ke,last),
     shoulderRadius: ru,
     elbow,
     capRadius,
@@ -419,6 +422,20 @@ export function armParts(
       : {}),
   });
   const ids = ARM_IDS[role];
+  const forearm = part(ids.forearm,ids.forearmDeformer,order+1,meshOf(band(seam,-0.5),quad),true);
+  if(g.wrist){
+    const wrist=g.wrist;
+    // Add rows only to this existing part, keeping the same UV crop and IDs.
+    const rows=[seam,...[wrist.row,wrist.row+wrist.span/3,wrist.row+2*wrist.span/3].map(r=>roundTo(.5-(r+.5)/bh(b),1e-5)),-.5];
+    if(rows.every((v,i)=>i===0||v<rows[i-1])){
+      const vv=rows.flatMap(y=>[-.5,y,.5,y]);
+      const ii=rows.slice(1).flatMap((_,i)=>quad.map(v=>v+2*i));
+      forearm.mesh=meshOf(vv,ii);
+      forearm.warps=[{parameter:wristParameter(role),keyforms:[-1,0,1].map(value=>({
+        value,offsets:vv.map((v,i)=>i%2===0?roundTo(wristShift((.5-vv[i+1])*bh(b)-.5,wrist,value)/bw(b),1e-5):0),
+      }))}];
+    }
+  }
   return [
     part(
       ids.cap,
@@ -431,13 +448,7 @@ export function armParts(
       },
       true,
     ),
-    part(
-      ids.forearm,
-      ids.forearmDeformer,
-      order + 1,
-      meshOf(band(seam, -0.5), quad),
-      true,
-    ),
+    forearm,
     part(role, ids.armDeformer, order + 2, meshOf(band(0.5, seam), quad)),
   ];
 }
