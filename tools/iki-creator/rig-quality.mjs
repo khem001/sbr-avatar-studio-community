@@ -828,14 +828,19 @@ export function transferPartMotion(source,target,parameter,neutral,mode,links,st
  const mapped=[];
  if(mode==="seam"){
   if(!links.length||links.length>64)throw Error("Seam link budget");
-  const seen=new Set();
-  for(const {source:si,target:ti,weight} of links){
+  const seen=new Set(),interpolated=links.some(l=>l.sourceEnd!==undefined||l.fraction!==undefined);
+  const permitted=interpolated?suggestInterpolatedSeamLinks(source,target):[];
+  for(const {source:si,target:ti,weight,sourceEnd,fraction} of links){
    if(!Number.isSafeInteger(si)||!Number.isSafeInteger(ti)||si<0||ti<0||si*2+1>=sv.length||ti*2+1>=tv.length||seen.has(ti)||!Number.isFinite(weight)||weight<=0||weight>1)throw Error("Invalid or duplicate seam link");
    seen.add(ti);
-   const dx=source.transform.x+sv[si*2]*source.width-target.transform.x-tv[ti*2]*target.width;
-   const dy=source.transform.y+sv[si*2+1]*source.height-target.transform.y-tv[ti*2+1]*target.height;
+   const edge=sourceEnd!==undefined||fraction!==undefined;
+   if(edge&&!permitted.some(l=>l.source===si&&l.target===ti&&l.sourceEnd===sourceEnd&&l.fraction===fraction&&l.sourceEnd!==undefined))throw Error("Unverified interpolated seam link");
+   const sx=edge?sv[si*2]*(1-fraction)+sv[sourceEnd*2]*fraction:sv[si*2];
+   const sy=edge?sv[si*2+1]*(1-fraction)+sv[sourceEnd*2+1]*fraction:sv[si*2+1];
+   const dx=source.transform.x+sx*source.width-target.transform.x-tv[ti*2]*target.width;
+   const dy=source.transform.y+sy*source.height-target.transform.y-tv[ti*2+1]*target.height;
    if(!Number.isFinite(dx)||!Number.isFinite(dy)||Math.hypot(dx,dy)>.05)throw Error("Seam vertices must already meet at rest");
-   mapped.push({ti,ids:[si],weights:[1],weight:weight*strength});
+   mapped.push({ti,ids:edge?[si,sourceEnd]:[si],weights:edge?[1-fraction,fraction]:[1],weight:weight*strength});
   }
  }else{
   if(links.length)throw Error("Surface mode does not take seam links");
@@ -871,8 +876,7 @@ export function transferPartMotion(source,target,parameter,neutral,mode,links,st
 
 /** Exact, mutually unique boundary vertex candidates in shared parent space.
  * Does not weld geometry or guess a correspondence across visible gaps. */
-export function suggestSeamLinks(source,target){
- const boundary=p=>{
+function seamBoundary(p){
   const m=p.mesh,t=p.transform,n=(m?.vertices.length??0)/2;
   if(!m||!Number.isInteger(n)||n<3||n>625||m.indices.length<3||m.indices.length>3456||m.indices.length%3||!m.vertices.every(Number.isFinite)||![p.width,p.height,t?.x,t?.y].every(Number.isFinite)||p.width<=0||p.height<=0||p.warp2d||p.bindings?.length||(t.rotation??0)!==0||(t.scaleX??1)!==1||(t.scaleY??1)!==1)throw Error("Incompatible seam geometry");
   const edges=new Map();
@@ -884,16 +888,55 @@ export function suggestSeamLinks(source,target){
    }
   }
   const ids=new Set();for(const e of edges.values())if(e.count===1){ids.add(e.a);ids.add(e.b);}
-  return [...ids].sort((a,b)=>a-b).map(i=>({i,x:t.x+m.vertices[2*i]*p.width,y:t.y+m.vertices[2*i+1]*p.height}));
- };
+  return {points:[...ids].sort((a,b)=>a-b).map(i=>({i,x:t.x+m.vertices[2*i]*p.width,y:t.y+m.vertices[2*i+1]*p.height})),edges:[...edges.values()].filter(e=>e.count===1)};
+}
+export function suggestSeamLinks(source,target){
  if(source.id===target.id||source.deformer!==target.deformer)throw Error("Select distinct mesh siblings");
- const a=boundary(source),b=boundary(target),near=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y)<=.025,links=[];
+ const a=seamBoundary(source).points,b=seamBoundary(target).points,near=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y)<=.025,links=[];
  for(const q of b){
   const hits=a.filter(p=>near(p,q));if(hits.length!==1)continue;
   const p=hits[0];if(b.filter(v=>near(p,v)).length!==1)continue;
   links.push({source:p.i,target:q.i,weight:1});
  }
  if(!links.length||links.length>64)throw Error("No unique matching boundary or seam link budget");
+ return links;
+}
+/** Extend unique exact matches across complete contiguous target
+ * boundary subdivisions. Never extrapolate or join disconnected islands. */
+export function suggestInterpolatedSeamLinks(source,target){
+ const exact=suggestSeamLinks(source,target),a=seamBoundary(source),b=seamBoundary(target);
+ const matched=new Map(exact.map(l=>[l.source,l.target])),used=new Set(exact.map(l=>l.target));
+ const ap=new Map(a.points.map(p=>[p.i,p])),bp=new Map(b.points.map(p=>[p.i,p]));
+ const key=(i,j)=>Math.min(i,j)+":"+Math.max(i,j);
+ const targetEdges=new Set(b.edges.map(e=>key(e.a,e.b))),proposals=new Map(),ambiguous=new Set();
+ const project=(q,u,v)=>{
+  const dx=v.x-u.x,dy=v.y-u.y,len2=dx*dx+dy*dy;
+  if(len2<=.05*.05)return null;
+  const fraction=((q.x-u.x)*dx+(q.y-u.y)*dy)/len2;
+  const distance=Math.hypot(q.x-u.x-fraction*dx,q.y-u.y-fraction*dy);
+  return {fraction,distance,length:Math.sqrt(len2)};
+ };
+ for(const edge of a.edges){
+  const first=matched.get(edge.a),last=matched.get(edge.b);
+  if(first===undefined||last===undefined||first===last)continue;
+  const u=ap.get(edge.a),v=ap.get(edge.b),chain=[{i:first,fraction:0},{i:last,fraction:1}];
+  for(const q of b.points){
+   if(used.has(q.i))continue;
+   const hit=project(q,u,v);
+   if(hit&&hit.distance<=.025&&hit.fraction*hit.length>.025&&(1-hit.fraction)*hit.length>.025)chain.push({i:q.i,fraction:hit.fraction});
+  }
+  if(chain.length<3)continue;
+  chain.sort((x,y)=>x.fraction-y.fraction);
+  if(chain.some((p,i)=>i>0&&(!targetEdges.has(key(p.i,chain[i-1].i))||Math.hypot(bp.get(p.i).x-bp.get(chain[i-1].i).x,bp.get(p.i).y-bp.get(chain[i-1].i).y)<=.025)))continue;
+  for(const point of chain.slice(1,-1)){
+   const q=bp.get(point.i);
+   const hits=a.edges.filter(e=>{const h=project(q,ap.get(e.a),ap.get(e.b));return h&&h.distance<=.025&&h.fraction>=0&&h.fraction<=1;});
+   if(hits.length!==1||proposals.has(point.i)){ambiguous.add(point.i);continue;}
+   proposals.set(point.i,{source:edge.a,sourceEnd:edge.b,fraction:point.fraction,target:point.i,weight:1});
+  }
+ }
+ const links=[...exact,...[...proposals.values()].filter(l=>!ambiguous.has(l.target))].sort((a,b)=>a.target-b.target);
+ if(links.length>64)throw Error("Interpolated seam link budget");
  return links;
 }
 /** Graph-distance brush on actual triangle edges. Disconnected or distant

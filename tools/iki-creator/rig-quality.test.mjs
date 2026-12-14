@@ -500,3 +500,22 @@ test("resource audit distinguishes unused declarations from authored motion and 
  const many=rigResourceAudit({parts:[],parameters:Array.from({length:40},(_,i)=>({id:"p"+i}))});
  assert.equal(many.unreferencedParameters.count,40);assert.equal(many.unreferencedParameters.items.length,24);
 });
+
+test("subdivided boundary seam interpolates only complete unique shared edges",async()=>{
+ const {suggestInterpolatedSeamLinks,transferPartMotion}=await import("./rig-quality.mjs");
+ const source={id:"a",width:20,height:20,transform:{x:0,y:0},mesh:{vertices:[-.5,-.5,.5,-.5,0,.5],indices:[0,1,2]},warps:[{parameter:"p",keyforms:[{value:-1,offsets:[-.01,0,-.03,0,-.02,0]},{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[.01,0,.03,0,.02,0]}]}]};
+ const target={id:"b",width:20,height:20,transform:{x:0,y:0},mesh:{vertices:[-.5,-.5,.5,-.5,0,.5,0,-.5],indices:[0,3,2,3,1,2]}};
+ const before=structuredClone({source,target}),links=suggestInterpolatedSeamLinks(source,target);
+ assert.equal(links.length,4);
+ assert.deepEqual(links.find(l=>l.target===3),{source:0,sourceEnd:1,fraction:.5,target:3,weight:1});
+ const warps=transferPartMotion(source,target,"p",0,"seam",links,1,false);
+ assert.ok(Math.abs(warps[0].keyforms[2].offsets[6]-.02)<1e-12);
+ assert.deepEqual(warps[0].keyforms[1].offsets,new Array(8).fill(0));
+ assert.deepEqual({source,target},before);
+ assert.throws(()=>transferPartMotion(source,target,"p",0,"seam",[{...links[3],fraction:.7}],1,false),/Unverified/);
+ const interior={...target,mesh:{vertices:[-.5,-.5,.5,-.5,0,.5,0,-.49],indices:[0,1,3,1,2,3,2,0,3]}};
+ assert.equal(suggestInterpolatedSeamLinks(source,interior).length,3);
+ const detached={...target,mesh:{vertices:[-.5,-.5,.5,-.5,0,.5,0,-.5,.05,-.7,-.05,-.7],indices:[0,1,2,3,5,4]}};
+ assert.equal(suggestInterpolatedSeamLinks(source,detached).length,3);
+ assert.throws(()=>suggestInterpolatedSeamLinks(source,{...target,transform:{x:100,y:0}}));
+});

@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestSeamLinks,rigResourceAudit} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,type SeamMotionLink} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
@@ -348,7 +348,13 @@ export class BakeAccessoryAttachment implements EditCommand{
   if(this.before.warps===undefined)delete p.warps;else p.warps=structuredClone(this.before.warps);
  }
 }
-export type MotionTransferJob={source:string;target:string;parameter:string;mode:"seam"|"surface";links:{source:number;target:number;weight:number}[];strength:number;replace:boolean};
+export type MotionTransferJob={source:string;target:string;parameter:string;mode:"seam"|"surface";links:SeamMotionLink[];strength:number;replace:boolean};
+function seamLandingGap(a:ArrayLike<number>,b:ArrayLike<number>,link:SeamMotionLink){
+ const x=link.source*2,y=link.target*2,end=link.sourceEnd,weight=link.fraction;
+ const ax=end===undefined?a[x]:a[x]*(1-weight!)+a[end*2]*weight!;
+ const ay=end===undefined?a[x+1]:a[x+1]*(1-weight!)+a[end*2+1]*weight!;
+ return Math.hypot(ax-b[y],ay-b[y+1]);
+}
 // Plan against a disposable candidate. The document is untouched until every
 // requested transfer, neutral landing and combined sampled fold gate succeeds.
 function planPartMotion(m:IkiModel,job:MotionTransferJob){
@@ -373,7 +379,7 @@ function planPartMotion(m:IkiModel,job:MotionTransferJob){
    if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
     const landed=landParts(candidate,pose,ids),sv=landed.get(source.id),tv=landed.get(p.id);
     if(!sv||!tv)throw Error("Seam landing unavailable");
-    for(const l of job.links)if(l.weight===1&&Math.hypot(sv[l.source*2]-tv[l.target*2],sv[l.source*2+1]-tv[l.target*2+1])>.06)throw Error("Seam landing differs");
+    for(const l of job.links)if(l.weight===1&&seamLandingGap(sv,tv,l)>.06)throw Error("Seam landing differs");
    }
   }
   const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
@@ -385,7 +391,11 @@ export function reviewSeamMotion(m:IkiModel,sourceId:string,targetId:string,para
  const a=m.parts.find(p=>p.id===sourceId),b=m.parts.find(p=>p.id===targetId);
  if(!a?.mesh||!b?.mesh||a===b||!links.length||links.length>64||!parameters.length||parameters.length>8)throw Error("Seam review budget");
  const used=new Set<number>();
- for(const l of links){if(!Number.isSafeInteger(l.source)||!Number.isSafeInteger(l.target)||l.source<0||l.target<0||l.source*2+1>=a.mesh.vertices.length||l.target*2+1>=b.mesh.vertices.length||used.has(l.target))throw Error("Invalid seam link");used.add(l.target);}
+ for(const l of links){if(!Number.isSafeInteger(l.source)||!Number.isSafeInteger(l.target)||l.source<0||l.target<0||l.source*2+1>=a.mesh.vertices.length||l.target*2+1>=b.mesh.vertices.length||used.has(l.target))throw Error("Invalid seam link");
+  if(l.sourceEnd!==undefined||l.fraction!==undefined){
+   if(l.sourceEnd===undefined||!Number.isSafeInteger(l.sourceEnd)||l.sourceEnd<0||l.sourceEnd*2+1>=a.mesh.vertices.length||l.sourceEnd===l.source||l.fraction===undefined||!Number.isFinite(l.fraction)||l.fraction<=0||l.fraction>=1)throw Error("Invalid interpolated seam link");
+  }
+  used.add(l.target);}
  const unique=new Map<string,Record<string,number>>();
  const add=(pose:Record<string,number>)=>{
   const normalized=Object.fromEntries(Object.entries(pose).filter(([id,v])=>m.parameters.find(p=>p.id===id)?.default!==v));
@@ -412,7 +422,7 @@ export function reviewSeamMotion(m:IkiModel,sourceId:string,targetId:string,para
  for(const [i,pose] of poses.entries()){
   const land=landParts(m,pose,[sourceId,targetId]),s=land.get(sourceId),t=land.get(targetId);
   if(!s||!t)throw Error("Seam landing unavailable");
-  for(const l of links){const gap=Math.hypot(s[l.source*2]-t[l.target*2],s[l.source*2+1]-t[l.target*2+1]);if(!Number.isFinite(gap))throw Error("Nonfinite seam gap");if(i===0)rest=Math.max(rest,gap);if(gap>worst){worst=gap;worstPose=pose;}}
+  for(const l of links){const gap=seamLandingGap(s,t,l);if(!Number.isFinite(gap))throw Error("Nonfinite seam gap");if(i===0)rest=Math.max(rest,gap);if(gap>worst){worst=gap;worstPose=pose;}}
  }
  return {links:links.length,poses:poses.length,rest,worst,worstPose};
 }
@@ -444,7 +454,7 @@ function planTransferBatch(m:IkiModel,jobs:MotionTransferJob[]){
   for(const job of jobs)if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
    for(const {values} of poses){
     const landed=landParts(candidate,values,[job.source,job.target]),a=landed.get(job.source),b=landed.get(job.target);
-    if(!a||!b||job.links.some(l=>l.weight===1&&Math.hypot(a[l.source*2]-b[l.target*2],a[l.source*2+1]-b[l.target*2+1])>.06))throw Error("Combined seam landing differs");
+    if(!a||!b||job.links.some(l=>l.weight===1&&seamLandingGap(a,b,l)>.06))throw Error("Combined seam landing differs");
    }
   }
   return {candidate,targets};
@@ -455,7 +465,7 @@ function planTransferBatch(m:IkiModel,jobs:MotionTransferJob[]){
 export function previewSeamRepair(m:IkiModel,sourceId:string,targetId:string,parameters:string[]){
  const source=m.parts.find(p=>p.id===sourceId),target=m.parts.find(p=>p.id===targetId);
  if(!source||!target)throw Error("Select source and target");
- const links=suggestSeamLinks(source,target);
+ const links=suggestInterpolatedSeamLinks(source,target);
  const before=reviewSeamMotion(m,sourceId,targetId,parameters,links);
  if(before.rest>.06)throw Error("Seam must already meet at rest");
  if(before.worst<=.06)throw Error("Matching seam already within tolerance");
@@ -469,7 +479,7 @@ export function previewSeamRepair(m:IkiModel,sourceId:string,targetId:string,par
  const {candidate}=planTransferBatch(m,jobs);
  const after=reviewSeamMotion(candidate,sourceId,targetId,parameters,links);
  if(after.rest>before.rest+.002||after.worst>.06||before.worst-after.worst<=.01)throw Error("No safe measurable seam repair");
- return {before,after,jobs};
+ return {before,after,jobs,interpolated:links.filter(l=>l.sourceEnd!==undefined).length};
 }
 export class TransferPartMotionBatch implements EditCommand{
  readonly label:string="Transfer motion channels";

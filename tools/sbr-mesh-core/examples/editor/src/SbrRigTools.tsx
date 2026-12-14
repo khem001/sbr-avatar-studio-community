@@ -204,7 +204,7 @@ export function SbrRigTools(){
    <details><summary>Refine layer topology</summary><small>Split every triangle into four; transfer all existing keyforms and UVs. Original boundary and motion are checked before applying. Adds vertices, not new art.</small><button type="button" disabled={mesh.indices.length>6144||mesh.vertices.length>=8192} onClick={()=>{if(meshPart&&window.confirm("Refine only this layer and transfer its keyforms? Undo restores the old mesh."))apply(new RefineLayerTopology(meshPart.id));}}>Refine whole layer</button></details></>}
   </fieldset>
   <details><summary>Motion transfer / seam links</summary>
-   <small>Transfer selected authored 1D channels between compatible mesh siblings. Surface uses normalized triangle interpolation. Seam requires matching rest vertices; enter source:target:weightPercent pairs. Bake only, not live glue.</small>
+   <small>Transfer selected authored 1D channels between compatible mesh siblings. Surface uses normalized triangle interpolation. Manual seam requires matching rest vertices; enter source:target:weightPercent pairs. Repair also supports a verified subdivided shared edge. Bake only, not live glue.</small>
    <fieldset disabled={busy}>
     <label>Source<select aria-label="SBR transfer source" value={transferSource} onChange={e=>{setTransferSource(e.target.value);setTransferParameter("");setTransferTarget("");setTransferLinks("");}}><option value="">Select</option>{model.parts.filter(p=>p.mesh&&p.warps?.length).map(p=><option key={p.id}>{p.id}</option>)}</select></label>
     <label>Target<select aria-label="SBR transfer target" value={transferTarget} onChange={e=>{setTransferTarget(e.target.value);setTransferLinks("");}}><option value="">Select</option>{model.parts.filter(p=>p.mesh&&p.id!==transferSource&&p.deformer===transferPart?.deformer).map(p=><option key={p.id}>{p.id}</option>)}</select></label>
@@ -217,7 +217,7 @@ export function SbrRigTools(){
      <button type="button" disabled={!transferPart||!transferTarget||!transferParameter} onClick={()=>{try{
       const parameters=transferParameter==="__all__"?(transferPart?.warps??[]).map(w=>w.parameter):[transferParameter];
       const repair=previewSeamRepair(model,transferSource,transferTarget,parameters);
-      const summary="Matching seam: "+repair.before.worst.toFixed(3)+" → "+repair.after.worst.toFixed(3)+" px · "+repair.after.poses+" poses · "+repair.jobs.length+" channels";
+      const summary="Matching seam: "+repair.before.worst.toFixed(3)+" → "+repair.after.worst.toFixed(3)+" px · "+repair.after.poses+" poses · "+repair.jobs.length+" channels"+(repair.interpolated?" · "+repair.interpolated+" interpolated points":"");
       setMessage(summary);
       if(window.confirm(summary+"\nApply verified candidate? Undo restores previous keyforms.")){
        apply(new TransferPartMotionBatch(repair.jobs)); 

@@ -42,7 +42,9 @@ export function limbSeamStops(part:Pick<import("@ikijs/format").IkiPart,"width"|
 
 export function bakeAccessoryAttachment(source:import("@ikijs/format").IkiPart,part:import("@ikijs/format").IkiPart,axes:string[],strength:number,multiAnchor:boolean):import("@ikijs/format").IkiWarp[];
 
-export function transferPartMotion(source:import("@ikijs/format").IkiPart,target:import("@ikijs/format").IkiPart,parameter:string,neutral:number,mode:"seam"|"surface",links:{source:number;target:number;weight:number}[],strength:number,replace:boolean):import("@ikijs/format").IkiWarp[];
+export interface SeamMotionLink {source:number;target:number;weight:number;sourceEnd?:number;fraction?:number}
+export function suggestInterpolatedSeamLinks(source:import("@ikijs/format").IkiPart,target:import("@ikijs/format").IkiPart):SeamMotionLink[];
+export function transferPartMotion(source:import("@ikijs/format").IkiPart,target:import("@ikijs/format").IkiPart,parameter:string,neutral:number,mode:"seam"|"surface",links:SeamMotionLink[],strength:number,replace:boolean):import("@ikijs/format").IkiWarp[];
 
 export function suggestSeamLinks(source:import("@ikijs/format").IkiPart,target:import("@ikijs/format").IkiPart):{source:number;target:number;weight:number}[];
 export function connectedMotionBrushWeights(mesh:import("@ikijs/format").IkiMesh,point:number,radius:number,lockRoot?:boolean):number[];
