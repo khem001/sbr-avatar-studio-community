@@ -50,7 +50,7 @@ import {
 } from "./layout";
 import { Z_STOPS } from "./drivers";
 import { X_STOPS } from "./grid";
-import { weightRampCells } from "./adaptive-geometry";
+import { bodyRigTemplate, weightRampCells, weightContourKnots } from "./adaptive-geometry";
 import { AMPLITUDE, BODY, ROLL_DEG } from "./profile";
 import { LayerGeometryError, type LayerInput } from "./types";
 
@@ -135,6 +135,7 @@ export function bodyLattice(
   hh: number,
   pivots: Point[],
   anchor: number,
+  adaptiveWeights=false,
 ): BodyLattice {
   const b = boxOfLayer(body);
   // Lines are worked out in whole hundredths, the grid the model is written
@@ -174,7 +175,12 @@ export function bodyLattice(
   };
   const bandA = split(top, full, cellsFor((top - full) / 100, 96, 1, 8));
   const rampSpan = (full-a)/100;
-  const ramp = split(full, a, weightRampCells(rampSpan,cellsFor(rampSpan,96,2,8)));
+  let ramp = split(full, a, weightRampCells(rampSpan,cellsFor(rampSpan,96,2,8)));
+  if(adaptiveWeights){
+    const topRow=body.canvasH/2-body.bbox.y;
+    const knots=weightContourKnots(ramp.map(v=>topRow-v/100),body.rowRuns,body.bbox.h);
+    ramp=knots.map(v=>g(topRow-v));
+  }
   const rows = [...bandA, ...ramp.slice(1, -1)];
   const ys = [...rows.map((y) => y / 100), anchor, bottom / 100];
   const weights = [...rows.map((y) => smoothstep(a, full, y)), 0, 0];
@@ -258,9 +264,20 @@ export function buildBodyWarp({
   hh: number;
   pivots: Point[];
 }): { deformer: IkiWarpDeformer; mesh: IkiMesh } {
+  const fallback=hipLine(body);
+  const top=body.canvasH/2-body.bbox.y;
+  const template=bodyRigTemplate(body.rowRuns,body.bbox,body.canvasH,top-fallback,body.bodyHipHint);
+  const anchor=roundTo(top-template.row,.01);
+  // Keep the historical path as a fallback. All variants are subject to
+  // the original body-fold proof and the editor's full landed pose review.
+  if(template.kind!=="default")try{
+    return buildBodyWarpAt(body,chin,hh,pivots,anchor,true);
+  }catch(error){if(!(error instanceof LayerGeometryError))throw error;}
+  return buildBodyWarpAt(body,chin,hh,pivots,fallback,false);
+}
+function buildBodyWarpAt(body:LayerInput,chin:Point,hh:number,pivots:Point[],anchor:number,adaptiveWeights:boolean):{deformer:IkiWarpDeformer;mesh:IkiMesh}{
   const b = boxOfLayer(body);
-  const anchor = hipLine(body);
-  const { xs, ys, weights } = bodyLattice(body, chin, hh, pivots, anchor);
+  const { xs, ys, weights } = bodyLattice(body, chin, hh, pivots, anchor,adaptiveWeights);
   const hx = cx(b);
   // The upper body's field at the extreme's share t (−1, 0 or 1).
   const turn = (x: number, t: number) =>

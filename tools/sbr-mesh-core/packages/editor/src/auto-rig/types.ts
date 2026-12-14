@@ -44,6 +44,8 @@ export interface LayerInput {
   rowRuns?: number[][];
   /** Optional observed joints in original canvas px, accepted only against measured alpha. */
   armJointHint?: {shoulder:[number,number];elbow:[number,number];wrist:[number,number]};
+  /** Optional paired hip observations in source-canvas pixels (image left/right). */
+  bodyHipHint?: {left:[number,number];right:[number,number]};
   /** Nose only: the tight box of its alpha ≥ 128 pixels, canvas px. */
   denseCore?: { x: number; y: number; w: number; h: number };
   /** Face only: per crop column, the canvas row of the last pixel of the

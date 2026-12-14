@@ -20,6 +20,12 @@ public class GuidedLayerPlanTest{
   hints.put("guided_plan_json",seven.boundJson(hash,null,null)).put("character_left_is_right",true).put("body_landmarks",observed);
   String evidence=GuidedLayerPlan.rigHints(hints.toString(),seven,hash,null,"b".repeat(64));
   ok(evidence!=null&&new JSONObject(evidence).getJSONObject("arms").getJSONObject("arm_L").getJSONArray("elbow").getDouble(0)==82);
+  ok(new JSONObject(evidence).getJSONObject("hips").getJSONArray("left_image").getDouble(0)==30);
+  ok(new JSONObject(evidence).getJSONObject("hips").getJSONArray("right_image").getDouble(0)==70);
+  hints.put("guided_plan_json",plan.boundJson(hash,null,null));
+  String hipOnly=GuidedLayerPlan.rigHints(hints.toString(),plan,hash,null,"b".repeat(64));
+  ok(hipOnly!=null&&new JSONObject(hipOnly).getJSONObject("arms").length()==0&&new JSONObject(hipOnly).has("hips"));
+  hints.put("guided_plan_json",seven.boundJson(hash,null,null));
   ok(GuidedLayerPlan.rigHints(hints.toString(),plan,hash,null,"b".repeat(64))==null);
   ok(GuidedLayerPlan.rigHints(hints.toString(),seven,"c".repeat(64),null,"b".repeat(64))==null);
   pose[4]=new float[]{50,145};ok(GuidedLayerPlan.create(hints,100,160,hash,null,true,pose).layers.size()==5);

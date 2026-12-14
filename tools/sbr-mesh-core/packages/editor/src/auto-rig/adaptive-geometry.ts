@@ -69,3 +69,48 @@ export function landmarkElbowRow(runs:number[][]|undefined,box:{x:number;y:numbe
  for(let j=k-2;j<=k+2;j++)if(singleWidth(runs[j])<3)return fallback;
  return k;
 }
+
+/** Select a body anchor from measurable shape, not a guessed costume label.
+ * The legacy fallback is kept when evidence is weak. Row coordinates are
+ * crop-relative; a cropped bust never gets an invented visible hip. */
+export type BodyTemplate={kind:"cropped"|"split"|"observed_hips"|"default";row:number};
+export function bodyRigTemplate(runs:number[][]|undefined,box:{x:number;y:number;w:number;h:number},canvasH:number,fallback:number,hint?:{left:[number,number];right:[number,number]}):BodyTemplate{
+ const {x,y,w,h}=box;
+ const base={kind:"default" as const,row:fallback};
+ if(!runs||runs.length!==h||h<24||w<12)return base;
+ // Two substantial lower runs must remain separate for a short band,
+ // and a connected row must exist just above it. A single stray pixel
+ // or transient notch does not establish a split-leg template.
+ const band=Math.max(3,Math.min(8,Math.round(h*.035)));
+ const pair=(r:number[]|undefined)=>!!r&&r.length===4&&r[1]-r[0]>=w*.1&&r[3]-r[2]>=w*.1&&r[2]-r[1]>=Math.max(2,w*.04);
+ for(let k=Math.ceil(h*.35);k<=Math.floor(h*.75)&&k+band<=h;k++){
+  if(!pair(runs[k])||!Array.from({length:band},(_,j)=>pair(runs[k+j])).every(Boolean))continue;
+  let joined=false;for(let j=Math.max(0,k-band*2);j<k;j++)if(singleWidth(runs[j])>=w*.35){joined=true;break;}
+  if(joined)return {kind:"split",row:k};
+ }
+ if(y+h===canvasH)return {kind:"cropped",row:h};
+ if(!hint)return base;
+ const {left:l,right:r}=hint;
+ if(![l,r].every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))return base;
+ if(r[0]-l[0]<w*.15||r[0]-l[0]>w*.85||Math.abs(r[1]-l[1])>h*.06)return base;
+ const k=Math.round((l[1]+r[1])/2-y);
+ if(k<h*.35||k>h*.7||Math.abs(k-fallback)>h*.12||Math.abs((l[0]+r[0])/2-(x+w/2))>w*.2)return base;
+ const contained=(p:[number,number])=>{const row=runs[Math.floor(p[1])-y];return !!row&&row.length===2&&p[0]>=row[0]+1&&p[0]<row[1]-1;};
+ if(!contained(l)||!contained(r))return base;
+ for(let j=k-2;j<=k+2;j++)if(singleWidth(runs[j])<w*.25)return base;
+ return {kind:"observed_hips",row:k};
+}
+/** Add at most two contour-supported knots to an existing weight ramp.
+ * Coordinates are crop rows; never replace the fixed endpoints. */
+export function weightContourKnots(base:number[],runs:number[][]|undefined,height:number):number[]{
+ if(base.length<2||base.length>=9||!runs||height<24)return base;
+ const lo=base[0],hi=base[base.length-1];
+ if(hi-lo<24)return base;
+ const candidates=contourRows([lo,hi],runs,height,4).filter(k=>k>lo+6&&k<hi-6);
+ const out=base.slice();
+ for(const k of candidates){
+  if(out.length>=Math.min(9,base.length+2))break;
+  if(out.every(v=>Math.abs(v-k)>=6))out.push(k);
+ }
+ return out.sort((a,b)=>a-b);
+}

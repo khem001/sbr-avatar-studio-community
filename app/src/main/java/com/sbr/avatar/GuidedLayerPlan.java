@@ -19,8 +19,20 @@ final class GuidedLayerPlan {
    if(shoulder==null||elbow==null||wrist==null)continue;
    arms.put(l.role,new JSONObject().put("shoulder",new JSONArray().put(shoulder[0]).put(shoulder[1])).put("elbow",new JSONArray().put(elbow[0]).put(elbow[1])).put("wrist",new JSONArray().put(wrist[0]).put(wrist[1])));
   }
-  if(arms.length()!=2)return null;
-  return new JSONObject().put("format","sbr-arm-hints/1").put("bundle_sha256",bundle).put("width",plan.width).put("height",plan.height).put("arms",arms).toString();
+  // Hip evidence is independent of whether both hanging arms were admitted.
+  // Use paired observations only; never estimate a missing landmark.
+  JSONObject hips=null;float[] h1=points.get(23),h2=points.get(24);
+  if(h1!=null&&h2!=null){
+   float[] first=h1[0]<h2[0]?h1:h2,second=first==h1?h2:h1;
+   float span=Math.abs(s[0]-t[0]);
+   if(span>=16&&Math.abs(s[1]-t[1])<=span*.35&&second[0]-first[0]>=span*.25&&second[0]-first[0]<=span*1.5&&Math.abs(first[1]-second[1])<=span*.25&&Math.min(first[1],second[1])>Math.max(s[1],t[1])+span*.4&&Math.abs((first[0]+second[0]-s[0]-t[0])*.5f)<=span*.5f)
+    hips=new JSONObject().put("left_image",new JSONArray().put(first[0]).put(first[1])).put("right_image",new JSONArray().put(second[0]).put(second[1]));
+  }
+  if(arms.length()!=2)arms=new JSONObject();
+  if(arms.length()==0&&hips==null)return null;
+  JSONObject result=new JSONObject().put("format","sbr-arm-hints/1").put("bundle_sha256",bundle).put("width",plan.width).put("height",plan.height).put("arms",arms);
+  if(hips!=null)result.put("hips",hips);
+  return result.toString();
  }
  private static JSONArray point(float[] p,int tag)throws JSONException{return new JSONArray().put(p[0]).put(p[1]).put(tag);}
  private static JSONObject layer(String role,float[] yes,float[]... no)throws JSONException{

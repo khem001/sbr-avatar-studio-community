@@ -184,11 +184,15 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   // first; reject all remaining pixel-level mismatches before rig generation.
   if(measured.alphaAlignmentError)throw Error(measured.alphaAlignmentError);
   // Optional private guided evidence is checked against measured layer alpha.
-  const evidence=hints as {format?:unknown;bundle_sha256?:unknown;width?:unknown;height?:unknown;arms?:Record<string,unknown>}|undefined;
+  const evidence=hints as {format?:unknown;bundle_sha256?:unknown;width?:unknown;height?:unknown;arms?:Record<string,unknown>;hips?:{left_image?:unknown;right_image?:unknown}}|undefined;
   let hinted=measured.layers;
-  if(evidence?.format==="sbr-arm-hints/1"&&typeof evidence.bundle_sha256==="string"&&/^[a-f0-9]{64}$/.test(evidence.bundle_sha256)&&evidence.width===w&&evidence.height===h&&evidence.arms){
+  if(evidence?.format==="sbr-arm-hints/1"&&typeof evidence.bundle_sha256==="string"&&/^[a-f0-9]{64}$/.test(evidence.bundle_sha256)&&evidence.width===w&&evidence.height===h){
     const point=(v:unknown):[number,number]|undefined=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite)&&v[0]>=0&&v[0]<w&&v[1]>=0&&v[1]<h?[v[0],v[1]]:undefined;
     hinted=measured.layers.map(l=>{
+      if(l.role==="body"){
+        const left=point(evidence.hips?.left_image),right=point(evidence.hips?.right_image);
+        return left&&right?{...l,bodyHipHint:{left,right}}:l;
+      }
       if(!/^arm_[LR]$/.test(l.role))return l;
       const raw=evidence.arms?.[l.role] as {shoulder?:unknown;elbow?:unknown;wrist?:unknown}|undefined;
       const shoulder=point(raw?.shoulder),elbow=point(raw?.elbow),wrist=point(raw?.wrist);
