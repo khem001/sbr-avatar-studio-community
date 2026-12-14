@@ -66,8 +66,14 @@ final class UpperTrackingMath {
   for(int h=0;h<hands.length;h++)for(int s=0;s<2;s++){
    float x=hands[h][0],y=hands[h][1],v=Float.POSITIVE_INFINITY;
    if(point(x,y)){
-    if(left||right){float d=distance(x,y,wrists[s][0],wrists[s][1],aspect);if(Float.isFinite(d)&&d<=.18f)v=d;}
-    else if(screenFallback&&((x<.46f&&s==0)||(x>.54f&&s==1)))v=.12f;
+    boolean own=s==0?left:right,other=s==0?right:left;
+    if(own){float d=distance(x,y,wrists[s][0],wrists[s][1],aspect);if(Float.isFinite(d)&&d<=.18f)v=d;}
+    else if(screenFallback&&((x<.46f&&s==0)||(x>.54f&&s==1))){
+     // An untracked second hand can re-enter without waiting for the
+     // first to disappear, but only clearly away from its fresh anchor.
+     float separation=other?distance(x,y,wrists[1-s][0],wrists[1-s][1],aspect):Float.POSITIVE_INFINITY;
+     if(separation>.22f)v=.12f;
+    }
    }cost[h][s]=v;
   }
   int[] best={-1,-1};float bestCost=Float.POSITIVE_INFINITY;
