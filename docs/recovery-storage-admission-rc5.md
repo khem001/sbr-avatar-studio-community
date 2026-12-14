@@ -1,0 +1,7 @@
+# Recovery / Backup / History: actual-size admission and safe staging cleanup
+
+Creator project logical quota admission now checks the actual staged archive size. A new revision credits only the same project's recovery and the archives that the existing three-revision retention rule retires after commit. A recovery replacement credits its prior recovery. Failed or canceled writers preserve previous bytes. Physical staging headroom and 128 MiB reserve, per-revision maximum, eight-project limit, three editable revisions and 24 derived previews remain unchanged. If deletion fails after publication, the old files remain counted and later saves may be refused; no existing archive is removed early.
+
+Explicit draft discard removes its directory only when empty. Restore can now claim an empty slot even in the same process without restarting. Nonempty/unknown/symlink slots are not replaced, and journal conflict checks still apply. All source, parent, rights, hash and archive checks remain.
+
+Cold-process cleanup adds only exact stage files for layer checkpoints, bundle writing and aligned handoff; committed PNG/hash markers, source bundles, model archives, guided tokens and other cache files are preserved. Active checkpoint cleanup uses exact numeric staging names and regular-file checks. No interval, global cache sweep, silent source GC, new history cap or format change. JVM tests cover capacity, atomic failure, draft slot, and cleanup boundaries. Device and large real-project recovery testing remain required.

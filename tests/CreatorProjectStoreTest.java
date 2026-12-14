@@ -31,6 +31,23 @@ public final class CreatorProjectStoreTest{
    ok(limited.used()==16&&Files.readAllBytes(limited.recovery(project).file.toPath())[0]==9);
    try{limited.saveRecovery(project,1,f->{throw new IOException("cancel");});throw new AssertionError();}catch(IOException expected){}
    ok(Files.readAllBytes(limited.recovery(project).file.toPath())[0]==9);
+   // Saving a revision replaces recovery only AFTER atomic publication.
+   try{limited.saveExpected(project,1,f->{Files.write(f.toPath(),new byte[8]);throw new IOException("cancel");});throw new AssertionError();}catch(IOException expected){}
+   ok(limited.used()==16&&limited.recovery(project)!=null);
+   ok(limited.saveExpected(project,1,f->Files.write(f.toPath(),new byte[5])).number==2);
+   ok(limited.used()==13&&limited.recovery(project)==null);
+   // Actual size, not max revision size, determines logical admission.
+   ok(limited.save(project,f->Files.write(f.toPath(),new byte[3])).number==3);
+   ok(limited.used()==16);
+   try{limited.save(project,f->Files.write(f.toPath(),new byte[9]));throw new AssertionError();}catch(IOException expected){}
+   ok(limited.revisions(project).size()==3&&limited.used()==16);
+   ok(limited.save(project,f->Files.write(f.toPath(),new byte[8])).number==4);
+   ok(limited.used()==16&&limited.revisions(project).size()==3);
+   // A small recovery can use remaining logical capacity.
+   ok(limited.save(project,f->Files.write(f.toPath(),new byte[2])).number==5);
+   ok(limited.used()==13);
+   limited.saveRecovery(project,5,f->Files.write(f.toPath(),new byte[3]));
+   ok(limited.used()==16);
   }finally{limited.delete(project);budgetRoot.delete();}
   System.out.println("Creator project atomic commit, interrupted save, revision retention and path tests passed");
  }

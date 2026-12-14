@@ -12,8 +12,11 @@ public final class IkiStorageCleanupTest{
    Path save=put(files,"models/iki-save-"+id+".tmp"),stage=put(files,"models/iki-split-stage-123/model.json"),draft=put(files,"iki-rig-draft-v1/receive-"+id+".tmp"),source=put(files,"iki-source-v1/iki-source-123.tmp"),imported=put(cache,"iki-import-123.tmp");
    Path keep=put(files,"models/model.sbrmesh3"),pointer=put(files,"iki-rig-draft-v1/current"),archive=put(files,"iki-rig-draft-v1/draft-"+id+".zip"),original=put(files,"iki-source-v1/"+hash+".json"),handoff=put(cache,"iki-guided-"+id+".json"),unknown=put(files,"models/iki-split-stage-456/unknown.txt"),recovery=put(files,"layer-batch-recovery-v1/plan.json");
    Path link=files.resolve("models/iki-save-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.tmp");Files.createSymbolicLink(link,keep);
+   Path checkpointTmp=put(files,"layer-batch-recovery-v1/stage-777.tmp"),extensionTmp=put(files,"layer-extension-recovery-v1/stage-888.tmp"),bundleTmp=put(cache,"cutout-"+id+"/iki-bundle-123.tmp"),handoffTmp=put(cache,"iki-handoff-123.tmp");
+   Path committedPng=put(files,"layer-batch-recovery-v1/body.png"),marker=put(files,"layer-batch-recovery-v1/body.sha256"),unknownStage=put(files,"layer-batch-recovery-v1/stage-owner.tmp"),work=put(cache,"cutout-"+id+"/review.png");
    IkiStorageCleanup.coldStart(files.toFile(),cache.toFile());
-   for(Path f:new Path[]{save,stage,draft,source,imported})ok(!Files.exists(f));
+   for(Path f:new Path[]{save,stage,draft,source,imported,checkpointTmp,extensionTmp,bundleTmp,handoffTmp})ok(!Files.exists(f));
+   for(Path f:new Path[]{committedPng,marker,unknownStage,work})ok(Files.exists(f));
    for(Path f:new Path[]{keep,pointer,archive,original,handoff,unknown,recovery,link})ok(Files.exists(f));
    IkiStorageCleanup.coldStart(files.toFile(),cache.toFile());
   }finally{try(java.util.stream.Stream<Path> walk=Files.walk(root)){for(Path p:walk.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(p);}}

@@ -14,7 +14,11 @@ final class IkiDraftStoreTest {
    File cancelled=s.stage();Files.write(cancelled.toPath(),new byte[]{4});reject(()->s.commit(cancelled,null,null,null,()->false));cancelled.delete();ok(s.open().file.equals(one.file));
    File second=s.stage();Files.write(second.toPath(),new byte[]{5});reject(()->s.commit(second,hash,"../bad.iki",hash,()->true));IkiDraftStore.Draft two=s.commit(second,null,null,null,()->true);
    ok(!one.file.exists()&&s.open().file.equals(two.file)&&s.open().source==null);
-   Files.write(two.file.toPath(),new byte[]{6});reject(()->s.open());s.discard();ok(!s.exists()&&!two.file.exists());
+   ok(!s.emptySlot());
+   Files.write(two.file.toPath(),new byte[]{6});reject(()->s.open());s.discard();ok(!s.exists()&&!two.file.exists()&&!root.exists());
+   ok(root.mkdir());ok(s.emptySlot()&&!root.exists());ok(s.emptySlot());
+   ok(root.mkdir());File unknown=new File(root,"unknown.txt");Files.write(unknown.toPath(),new byte[]{1});
+   ok(!s.emptySlot()&&unknown.isFile());unknown.delete();
   }finally{for(File f:root.listFiles())f.delete();root.delete();}
   System.out.println("Iki private draft atomic replacement, lineage, restart, cancellation and corruption passed");
  }

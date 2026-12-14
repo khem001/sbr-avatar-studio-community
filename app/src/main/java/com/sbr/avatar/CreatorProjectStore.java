@@ -62,9 +62,10 @@ final class CreatorProjectStore {
   withLatest(id,base,latest->{
    File d=dir(id),dest=recoveryFile(id,base),stage=new File(d,".stage-"+newId());
    long replaced=dest.isFile()?dest.length():0;
-   if(root.getUsableSpace()<revisionLimit+RESERVE||used()-replaced>totalLimit-revisionLimit)throw new IOException("Recovery storage budget");
+   long retained=used()-replaced;
+   if(root.getUsableSpace()<revisionLimit+RESERVE||retained>=totalLimit)throw new IOException("Recovery storage budget");
    try{
-    writer.write(stage);if(!stage.isFile()||stage.length()<1||stage.length()>revisionLimit||root.getUsableSpace()<RESERVE)throw new IOException("Recovery archive size or space");
+    writer.write(stage);if(!stage.isFile()||stage.length()<1||stage.length()>revisionLimit||stage.length()>totalLimit-retained||root.getUsableSpace()<RESERVE)throw new IOException("Recovery archive size or space");
     try(RandomAccessFile f=new RandomAccessFile(stage,"rw")){f.getFD().sync();}
     Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
     pruneRecovery(d,base);
@@ -80,13 +81,19 @@ final class CreatorProjectStore {
  Revision saveExpected(String id,long expected,Writer writer)throws Exception{synchronized(LOCK){
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("สร้างคลังโปรเจกต์ไม่ได้");
   File d=dir(id);List<Revision> before=revisionsUnlocked(id);if(expected>=0&&expected!=(before.isEmpty()?0:before.get(0).number))throw new IOException("Revision conflict");if(before.isEmpty()&&projects().size()>=MAX_PROJECTS)throw new IOException("คลังเต็ม 8 โปรเจกต์");
-  if(root.getUsableSpace()<revisionLimit+RESERVE||used()>totalLimit-revisionLimit)throw new IOException("พื้นที่โปรเจกต์ไม่พอ · ลบโปรเจกต์ที่ไม่ใช้ก่อน");
+  long retained=used();
+  // A successful revision replaces this project's recovery and retires
+  // only revisions beyond the existing KEEP policy. Until then all survive.
+  File[] recovery=d.listFiles((parent,name)->name.matches("recovery-[0-9]{1,18}\\.zip"));
+  if(recovery!=null)for(File f:recovery)if(f.isFile())retained-=f.length();
+  for(int i=KEEP-1;i<before.size();i++)retained-=before.get(i).file.length();
+  if(root.getUsableSpace()<revisionLimit+RESERVE||retained>=totalLimit)throw new IOException("พื้นที่โปรเจกต์ไม่พอ · ลบโปรเจกต์ที่ไม่ใช้ก่อน");
   if(!d.isDirectory()&&!d.mkdir())throw new IOException("สร้างโปรเจกต์ไม่ได้");
   long next=before.isEmpty()?1:Math.addExact(before.get(0).number,1);File stage=new File(d,".stage-"+newId()),dest=new File(d,"r-"+next+".zip");
   boolean committed=false;
   try{
    writer.write(stage);
-   if(!stage.isFile()||stage.length()<1||stage.length()>revisionLimit)throw new IOException("ขนาดโปรเจกต์เกินขอบเขต");
+   if(!stage.isFile()||stage.length()<1||stage.length()>revisionLimit||stage.length()>totalLimit-retained)throw new IOException("ขนาดโปรเจกต์เกินขอบเขต");
    if(root.getUsableSpace()<RESERVE)throw new IOException("พื้นที่สำรองต่ำกว่า 128 MiB");
    try(RandomAccessFile f=new RandomAccessFile(stage,"rw")){f.getFD().sync();}
    Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);committed=true;pruneRecovery(d,-1);

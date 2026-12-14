@@ -61,5 +61,14 @@ final class IkiDraftStore {
   File[] old=root.listFiles((d,n)->n.matches("draft-[a-f0-9-]{36}\\.zip")||n.matches("pointer-.*\\.tmp"));
   if(old!=null)for(File f:old)if(!f.equals(keep))try{Files.deleteIfExists(f.toPath());}catch(IOException ignored){}
  }
- void discard()throws IOException{synchronized(LOCK){Files.deleteIfExists(pointer().toPath());prune(null);}}
+ // Restore may claim only an empty directory, never an unrecognized or
+ // nonempty draft slot. Atomic delete fails if another writer added a file.
+ boolean emptySlot()throws IOException{synchronized(LOCK){
+  if(Files.isSymbolicLink(root.toPath()))return false;
+  if(!root.exists())return true;
+  if(!root.isDirectory()||!root.getCanonicalFile().equals(root.getAbsoluteFile()))return false;
+  try{return Files.deleteIfExists(root.toPath())||!root.exists();}
+  catch(DirectoryNotEmptyException e){return false;}
+ }}
+ void discard()throws IOException{synchronized(LOCK){Files.deleteIfExists(pointer().toPath());prune(null);emptySlot();}}
 }

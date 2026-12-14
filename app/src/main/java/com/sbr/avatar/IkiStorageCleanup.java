@@ -34,6 +34,11 @@ final class IkiStorageCleanup {
   files(draft,"receive-"+UUID+"\\.tmp|pointer-[0-9]+\\.tmp",true);
   if(directory(draft)){String[] children=draft.list();if(children!=null&&children.length==0)Files.deleteIfExists(draft.toPath());}
   files(new File(root,"iki-source-v1"),"iki-source-[0-9]+\\.tmp",false);
-  files(cacheRoot,"iki-import-[0-9]+\\.tmp|iki-guided-stage-[0-9]+\\.tmp",false);
+  files(cacheRoot,"iki-import-[0-9]+\\.tmp|iki-guided-stage-[0-9]+\\.tmp|iki-handoff-[0-9]+\\.tmp|iki-bundle-[0-9]+\\.tmp",false);
+  files(new File(root,"layer-batch-recovery-v1"),"stage-[0-9]+\\.tmp",false);
+  files(new File(root,"layer-extension-recovery-v1"),"stage-[0-9]+\\.tmp",false);
+  File[] cutouts=cacheRoot.listFiles();
+  if(cutouts!=null)for(File dir:cutouts)if(dir.getName().matches("cutout-"+UUID))
+   files(dir,"iki-bundle-[0-9]+\\.tmp",false);
  }
 }

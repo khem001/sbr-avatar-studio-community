@@ -50,8 +50,8 @@ final class LayerBatchCheckpoint {
   if(bytes.length>LayerPromptPlan.MAX_BYTES)throw new IOException("Plan budget");
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Cannot create recovery directory");
   if(root.getUsableSpace()<RESERVE+MAX_TOTAL)throw new IOException("Recovery storage budget");
-  File[] stages=root.listFiles((d,n)->n.startsWith("stage-")&&n.endsWith(".tmp"));
-  if(stages!=null)for(File f:stages)Files.deleteIfExists(f.toPath());
+  File[] stages=root.listFiles((d,n)->n.matches("stage-[0-9]+\\.tmp"));
+  if(stages!=null)for(File f:stages)if(f.isFile()&&!Files.isSymbolicLink(f.toPath())&&f.getCanonicalFile().equals(f.getAbsoluteFile()))Files.deleteIfExists(f.toPath());
   if(exists(root)){
    if(!Arrays.equals(bytes,bounded(planFile(root),LayerPromptPlan.MAX_BYTES)))throw new IOException("Another saved layer job exists; resume or explicitly discard it");
   }else{

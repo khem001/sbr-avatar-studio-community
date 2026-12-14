@@ -63,7 +63,7 @@ final class WorkspaceRestore {
     for(File entry:entries)if(!entry.equals(draft.file)&&!entry.getName().equals("current"))throw new IOException("Unexpected draft entry");
     try(IkiSplitModel checked=IkiSplitModel.open(draft.file,stop)){}
     if(draft.source!=null)referenced.add(draft.source);
-    if(draftDest.exists()){result.skipped++;draft=null;}
+    if(!new IkiDraftStore(draftDest).emptySlot()){result.skipped++;draft=null;}
    }
    long usedSources=0;for(File old:files(sourceRoot))if(old.getName().matches("[a-f0-9]{64}\\.json")&&old.isFile())usedSources+=old.length();
    for(File source:files(incomingSources)){
