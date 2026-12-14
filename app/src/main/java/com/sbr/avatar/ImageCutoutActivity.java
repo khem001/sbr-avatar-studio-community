@@ -66,7 +66,7 @@ public final class ImageCutoutActivity extends Activity {
   Button fit=new Button(this);fit.setText("Fit");StudioStyle.button(fit,false);zoomBar.addView(fit,new LinearLayout.LayoutParams(0,dp(48),1));fit.setOnClickListener(v->{if(idle())resetZoom();});
   toolsScroll=new ScrollView(this);toolsScroll.setFillViewport(true);workspace.addView(toolsScroll);
   page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(12),dp(8),dp(12),dp(12));StudioStyle.panel(page);toolsScroll.addView(page);
-  label(page,"เครื่องมือ · Polygon / MobileSAM / PNG Mask",16).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+  label(page,"เครื่องมือสร้างตัวละคร",16).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
   imageUsage=label(page,"ยังไม่มีภาพ · สูงสุด 2048 × 2048",12);
   cancel=new Button(this);cancel.setText("ยกเลิกงาน");StudioStyle.button(cancel,false);cancel.setEnabled(false);cancel.setVisibility(View.GONE);cancel.setOnClickListener(v->{cancelled=true;status.setText("กำลังยกเลิก");});root.addView(cancel);
   common=column(page);
@@ -75,18 +75,18 @@ public final class ImageCutoutActivity extends Activity {
   StudioStyle.button(btn(common,"บันทึกโปรเจกต์",this::saveProject),true);
   btn(common,"ไฟล์ / โปรเจกต์",()->new AlertDialog.Builder(this).setTitle("ไฟล์และโปรเจกต์").setItems(new String[]{"นำเข้าภาพใหม่","เปิดโปรเจกต์ / กู้คืนเวอร์ชัน"},(d,n)->{if(!idle())return;if(n==0)pick();else openProjects();}).setNegativeButton("ปิด",null).show());
   btn(common,"สลับภาพทำงาน / ผลลัพธ์",()->{if(result==null){status.setText("ยังไม่มีผลลัพธ์");return;}showResult=!showResult;canvas.invalidate();});
+  StudioStyle.button(btn(common,"One Click · สร้างตัวละคร AI",this::batchWorkflow),true);
+  btn(common,"โมเดล AI / คืน RAM",this::samModels);
   controls=column(page);stageSelector=new Spinner(this);
-  stageSelector.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Mask","Polygon / แยกชิ้นส่วน","ภาพทำงาน","Layers / Export"}));controls.addView(stageSelector);
+  stageSelector.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"พื้นหลัง / Mask","แยกชิ้นส่วน","เติมภาพ","Layers / ส่งออก"}));controls.addView(stageSelector);
   stages=new LinearLayout[4];for(int i=0;i<4;i++)stages[i]=column(controls);
   LinearLayout bg=stages[0],sel=stages[1],fill=stages[2],output=stages[3];
   label(bg,"นำเข้า Mask ที่ตรงกับขนาดภาพต้นฉบับ",18);
   btn(bg,"แยกพื้นหลัง AI · ISNet",this::runBackground);
-  btn(bg,"จัดการโมเดลภาพ AI",this::samModels);
   btn(bg,"นำเข้า Mask",()->new AlertDialog.Builder(this).setTitle("ประเภท Mask").setItems(new String[]{"PNG ขาว–ดำ","Alpha จาก PNG"},(d,n)->{if(idle())pickMask(n==1);}).setNegativeButton("ยกเลิก",null).show());
   label(bg,"ขาว = เก็บ · ดำ = ตัด · Alpha โปร่งใส = ตัด · ไม่ปรับขนาดหรือพิกัดอัตโนมัติ",13);
   btn(bg,"ดู Mask พื้นหลังล่าสุด",()->{if(backgroundMask==null||source==null){status.setText("ยังไม่มี Mask พื้นหลัง");return;}final Bitmap src=source;final byte[] a=backgroundMask;invalidateResult();job(DiagnosticLog.Event.IMAGE_MASK_PREVIEW,"กำลังแสดง Mask พื้นหลัง",()->applyMask(src,a,"Mask พื้นหลัง"));});
   btn(bg,"ล้าง Mask พื้นหลัง",()->{backgroundMask=null;invalidateResult();status.setText("ล้าง Mask พื้นหลัง แล้ว");});
-  label(bg,"Mask ที่นำเข้าใช้ร่วมกับ Polygon ได้ · ใช้ผล PNG จาก Hub หรือเครื่องมือที่คุณเลือก",13);
   label(sel,"แยกชิ้นส่วน",18);
   pointModeSelector=new Spinner(this);pointModeSelector.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Polygon","MobileSAM + เก็บ","MobileSAM − ตัด"}));sel.addView(pointModeSelector);
   LinearLayout polyTools=column(sel),samTools=column(sel);
@@ -98,8 +98,6 @@ public final class ImageCutoutActivity extends Activity {
   btn(samTools,"ย้อนจุด AI ล่าสุด",()->{int n=legacyPromptLabels.size();if(n>0){legacyPromptLabels.remove(n-1);legacyPromptPoints.remove(2*n-1);legacyPromptPoints.remove(2*n-2);invalidateResult();}});
   btn(samTools,"ล้างจุด AI",()->{legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();});
   btn(samTools,"สร้าง Mask ด้วย MobileSAM",this::runSam);
-  btn(samTools,"จัดการโมเดลภาพ AI",this::samModels);
-  btn(samTools,"คืน RAM ผลวิเคราะห์ภาพ",()->{samCache.clear();semanticCache.clear();status.setText("ล้างผลวิเคราะห์ภาพแล้ว");});
   invert=new CheckBox(this);invert.setText("กลับด้าน Polygon");polyTools.addView(invert);invert.setOnCheckedChangeListener((b,v)->{if(!restoring)invalidateResult();});
   featherLabel=label(polyTools,"Feather 0 px",14);feather=new SeekBar(this);feather.setMax(ImageMaskEngine.MAX_FEATHER);polyTools.addView(feather);
   feather.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){featherLabel.setText("Feather "+v+" px");if(user)invalidateResult();}});
@@ -111,9 +109,8 @@ public final class ImageCutoutActivity extends Activity {
   btn(fill,"ใช้ผลเติมเป็นภาพทำงาน",this::adoptInpaint);
   btn(fill,"คืนภาพต้นฉบับ",this::restoreOriginal);
 
-  label(output,"ชุดเลเยอร์สำหรับ Creator",18);
-  StudioStyle.button(btn(output,"One Click · สร้างตัวละคร AI",this::batchWorkflow),true);
-  label(output,"ชุด AI แยกจากเลเยอร์ที่ทำมือ · ต้องตรวจภาพก่อนบันทึกโมเดล",12);
+  label(output,"เลเยอร์ที่ทำมือ",18);
+  label(output,"ชุด AI ใช้เมนู One Click ด้านบน",12);
   kind=new Spinner(this);kind.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,AlignedRigSource.ORDER));output.addView(kind);
   btn(output,"เก็บผลลัพธ์เป็นเลเยอร์ที่เลือก",this::saveLayer);
   btn(output,"ลบเลเยอร์ที่เลือก",this::deleteLayer);
@@ -284,12 +281,12 @@ public final class ImageCutoutActivity extends Activity {
   new AlertDialog.Builder(this).setTitle("โมเดล AI ในเครื่อง").setItems(items,(d,i)->{
    if(!idle())return;PinnedSamModels.Kind k=types[i];
    new AlertDialog.Builder(this).setTitle(labels[i]).setMessage(k.name+"\nต้องตรง SHA-256 · ไม่มีส่งภาพหรือดาวน์โหลดอัตโนมัติ · ตรวจสิทธิ์ไฟล์ก่อนใช้")
-    .setItems(new String[]{"นำเข้า ONNX","เปิดแหล่งโมเดล"},(dd,j)->{
+    .setPositiveButton("นำเข้า ONNX",(dd,j)->{
      if(!idle())return;
-     if(j==0){int req=new int[]{IMPORT_SAM_ENCODER,IMPORT_SAM_DECODER,IMPORT_ISNET,IMPORT_MIGAN,IMPORT_DEPTH_MODEL,IMPORT_SEMANTIC_MODEL}[i];startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),req);}
-     else try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(k.url)));}catch(ActivityNotFoundException e){status.setText("เปิดเบราว์เซอร์ไม่ได้");}
-    }).setNegativeButton("ปิด",null).show();
-  }).setNegativeButton("ปิด",null).show();
+     int req=new int[]{IMPORT_SAM_ENCODER,IMPORT_SAM_DECODER,IMPORT_ISNET,IMPORT_MIGAN,IMPORT_DEPTH_MODEL,IMPORT_SEMANTIC_MODEL}[i];startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),req);
+    }).setNeutralButton("แหล่งโมเดล",(dd,j)->{if(!idle())return;try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(k.url)));}catch(ActivityNotFoundException e){status.setText("เปิดเบราว์เซอร์ไม่ได้");}})
+    .setNegativeButton("ปิด",null).show();
+  }).setNeutralButton("คืน RAM",(d,j)->{if(idle()){samCache.clear();semanticCache.clear();status.setText("ล้างผลวิเคราะห์ภาพแล้ว");}}).setNegativeButton("ปิด",null).show();
  }
  private void importPinned(Uri uri,PinnedSamModels.Kind k){
   job(DiagnosticLog.Event.AI_MODEL_IMPORT,"กำลังตรวจโมเดล",()->{
@@ -326,19 +323,21 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void clearBatch(){if(batchSnapshot!=null)batchSnapshot.discard();batchSnapshot=null;batchReady=null;batchRegistration=null;structureReport=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;}
  private void batchWorkflow(){
-  String phase=guidedModel!=null?"บันทึกโมเดลแล้ว · "+guidedModel:batchSnapshot!=null?(batchRegistration!=null?"ชุด Layer ยืนยันแล้ว · พร้อมเปิด Creator":"แยก Layer แล้ว · ต้องตรวจภาพ"):source!=null?"พร้อมนำเข้าแผน JSON":"ยังไม่ได้เปิดภาพ";
+  String phase=guidedModel!=null?"บันทึกโมเดลแล้ว · "+guidedModel:batchSnapshot!=null?(batchRegistration!=null?"ชุด Layer ยืนยันแล้ว · พร้อมเปิด Creator":"แยก Layer แล้ว · ต้องตรวจภาพ"):source!=null?"เลือกวิธีสร้างแผน":"ยังไม่ได้เปิดภาพ";
   ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
+  if(batchSnapshot!=null){
+   names.add("ตรวจภาพ Layer และสร้าง Rig");actions.add(this::reviewBatchImages);
+   names.add("รายงานคุณภาพ / แก้เฉพาะ Layer");actions.add(this::batchReview);
+  }
   if(source!=null){
    names.add("AI สร้างแผน Layer จากใบหน้าและร่างกาย");actions.add(this::guidedPlanTools);
    names.add("AnimeSeg ในเครื่อง · ทดลองสร้างแผน");actions.add(this::localSemantic);
    names.add("นำเข้า Semantic Map · ใบหน้า/ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
    names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
-   names.add("1 · นำเข้าแผนแยก Layer");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
-  }else{names.add("1 · เปิดภาพ");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),PICK));}
+   names.add("นำเข้าแผนแยก Layer (JSON)");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
+  }else{names.add("เปิดภาพ");actions.add(this::pick);}
   names.add("งานที่บันทึกไว้ / ทำต่อ");actions.add(this::batchRecovery);
   if(batchSnapshot!=null){
-   names.add("2 · ตรวจภาพ Layer และสร้าง Rig");actions.add(this::reviewBatchImages);
-   names.add("รายงานคุณภาพ / แก้เฉพาะ Layer");actions.add(this::batchReview);
    names.add("ทดลองเติมส่วน Layer ที่ถูกบัง");actions.add(this::hiddenLayerTools);
    names.add("วิเคราะห์โครงสร้าง 2.5D / Depth");actions.add(this::structureTools);
    names.add("ส่งออกชุด Layer (.sbrlayers)");actions.add(()->createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers"));

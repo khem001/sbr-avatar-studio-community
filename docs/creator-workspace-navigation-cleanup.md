@@ -1,0 +1,7 @@
+# Creator workspace navigation cleanup
+
+Image Editor: one common One Click entry and one common AI model/RAM manager across the four existing stages. Keep stage indices, preferences and saved project format. Manual layers remain separate from AI batch results. Prioritize review/repair when a batch exists; retain every original create/import/recovery/depth/hidden-layer/export/agent action. The model details dialog explicitly shows file name, digest and rights warning with import/source buttons rather than mixing message and list items. Memory release clears the existing embedding and semantic caches; no weight removal or new download.
+
+Model library: remove detached, never-displayed overview panel and its duplicate shortcut builder, plus the unnecessary reparenting wrapper on resize. Keep actual tabs, grid/list, project search and quick actions. No project or model feature removed. Workspace panel dialog: opening or canceling while focused no longer exits Canvas focus. Apply/reset changes layout, and retains original hidden-layer preference when layer settings aren't available. Existing panel persistence and touch layout logic preserved.
+
+No Site/Plugin, APK, permissions, AI inference, FPS or asset format changes. UI validation is source/CI only until actual tablet touch/rotation testing.
