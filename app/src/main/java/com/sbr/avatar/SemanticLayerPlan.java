@@ -7,6 +7,26 @@ import org.json.*;
 /** Imported AnimeSeg Mask2Former palette evidence. Not on-device model inference,
  * not a proof of semantic correctness or hidden geometry. */
 final class SemanticLayerPlan {
+ static final int SIDE=768,N=SIDE*SIDE;
+ // Fixed square input matches the documented Mask2Former pipeline.
+ // Explicitly composite transparent pixels against white before normalization.
+ static void rgb(float[] input,int at,int argb){
+  float a=(argb>>>24)/255f;
+  input[at]=((((argb>>>16)&255)/255f*a+(1-a))-.485f)/.229f;
+  input[N+at]=((((argb>>>8)&255)/255f*a+(1-a))-.456f)/.224f;
+  input[2*N+at]=(((argb&255)/255f*a+(1-a))-.406f)/.225f;
+ }
+ static byte[] resizeLabels(int[] raw,int w,int h,BooleanSupplier cancel)throws IOException{
+  int n=ImageMaskEngine.count(w,h);
+  if(raw==null||raw.length!=N)throw new IOException("Semantic tensor shape");
+  for(int i=0;i<N;i++){if((i&8191)==0)ImageMaskEngine.check(cancel);if(raw[i]<0||raw[i]>=12)throw new IOException("Semantic class out of range");}
+  byte[] out=new byte[n];
+  for(int y=0;y<h;y++){
+   ImageMaskEngine.check(cancel);int sy=Math.min(SIDE-1,(int)((2L*y+1)*SIDE/(2L*h)));
+   for(int x=0;x<w;x++){int sx=Math.min(SIDE-1,(int)((2L*x+1)*SIDE/(2L*w)));out[y*w+x]=(byte)raw[sy*SIDE+sx];}
+  }
+  return out;
+ }
  static final int[] PALETTE={0x000000,0xffdcb4,0x6496ff,0xff0000,0x00ffff,0xffff00,0x96ff00,0x00ff64,0xff8c00,0xff0096,0xb400ff,0x808000};
  static int label(int argb)throws IOException{
   if((argb>>>24)!=255)throw new IOException("Semantic map must be opaque");

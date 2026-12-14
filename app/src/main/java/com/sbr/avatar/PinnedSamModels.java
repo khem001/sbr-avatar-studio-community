@@ -15,7 +15,8 @@ final class PinnedSamModels {
   DECODER("decoder.onnx",SamMaskMath.DEC_SHA,SamMaskMath.DEC_URL,MAX),
   BACKGROUND("isnetis.onnx",AnimeMaskMath.SHA,AnimeMaskMath.URL,200L*1024*1024),
   INPAINT("migan_pipeline_v2.onnx",InpaintMath.SHA,InpaintMath.URL,MAX),
-  DEPTH("depth-anything-v2-small.onnx",DepthMath.SHA,DepthMath.URL,128L*1024*1024);
+  DEPTH("depth-anything-v2-small.onnx",DepthMath.SHA,DepthMath.URL,128L*1024*1024),
+  SEMANTIC("body-skin.onnx","069458f6b84ef7a55a11105d39309594059b4013c93efd44ead9719e451b6c5e","https://huggingface.co/VioletXF/manga-character-parts-coreml",468065838L);
   final String name,sha,url;final long limit;
   Kind(String name,String sha,String url,long limit){this.name=name;this.sha=sha;this.url=url;this.limit=limit;}
  }

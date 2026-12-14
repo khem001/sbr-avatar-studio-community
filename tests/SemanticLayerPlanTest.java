@@ -81,6 +81,14 @@ public class SemanticLayerPlanTest {
   ok(SemanticLayerPlan.create(ambiguousBrow,w,h,hash,null,true,true,()->false).layers.stream().noneMatch(l->l.role.equals("brow_R")));
   byte[] hybridFeatures=detailed.clone();rect(hybridFeatures,w,5,87,12,46,10);
   ok(SemanticLayerPlan.mergeObservedArms(features,guide,hybridFeatures,()->false).layers.size()==11);
+  float[] rgb=new float[3*SemanticLayerPlan.N];
+  SemanticLayerPlan.rgb(rgb,0,0xffffffff);SemanticLayerPlan.rgb(rgb,1,0x00000000);
+  ok(Math.abs(rgb[0]-(1-.485f)/.229f)<.00001&&rgb[0]==rgb[1]);
+  int[] raw=new int[SemanticLayerPlan.N];
+  for(int y=0;y<SemanticLayerPlan.SIDE;y++)for(int x=0;x<SemanticLayerPlan.SIDE;x++)raw[y*SemanticLayerPlan.SIDE+x]=(x<384?4:5)+(y<384?0:4);
+  ok(java.util.Arrays.equals(SemanticLayerPlan.resizeLabels(raw,2,2,()->false),new byte[]{4,5,8,9}));
+  raw[0]=12;try{SemanticLayerPlan.resizeLabels(raw,2,2,()->false);throw new AssertionError();}catch(IOException expected){}
+  raw[0]=0;try{SemanticLayerPlan.resizeLabels(raw,2,2,()->true);throw new AssertionError();}catch(InterruptedIOException expected){}
   map[0]=99;try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}map[0]=0;
   rect(map,w,25,40,15,10,2);try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
   System.out.println("Semantic palette, supported points, optional clothing/hair, source binding and refusal passed");

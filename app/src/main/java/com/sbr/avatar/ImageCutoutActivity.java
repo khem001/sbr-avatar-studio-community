@@ -16,7 +16,7 @@ import java.util.zip.*;
 
 /** Foreground manual selection. Source bitmap is immutable; exports are separate aligned layers. */
 public final class ImageCutoutActivity extends Activity {
- private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106,IMPORT_DEPTH=107,EXPORT_STRUCTURE=108,IMPORT_DEPTH_MODEL=109,EXPORT_FACE_HINTS=110,IMPORT_SEMANTIC=111;
+ private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106,IMPORT_DEPTH=107,EXPORT_STRUCTURE=108,IMPORT_DEPTH_MODEL=109,EXPORT_FACE_HINTS=110,IMPORT_SEMANTIC=111,IMPORT_SEMANTIC_MODEL=112;
  private static final long INPUT_MAX=24L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private volatile boolean closed,cancelled;private boolean busy;
@@ -278,7 +278,7 @@ public final class ImageCutoutActivity extends Activity {
  private void samModels(){
   PinnedSamModels models=new PinnedSamModels(new File(getFilesDir(),"pinned-sam-v1"));
   PinnedSamModels.Kind[] types=PinnedSamModels.Kind.values();
-  String[] labels={"MobileSAM Encoder","MobileSAM Decoder","ISNet พื้นหลัง","MI-GAN เติมภาพ (ทดลองส่วนตัว)","Depth Anything V2 Small (ทดลอง)"};
+  String[] labels={"MobileSAM Encoder","MobileSAM Decoder","ISNet พื้นหลัง","MI-GAN เติมภาพ (ทดลองส่วนตัว)","Depth Anything V2 Small (ทดลอง)","AnimeSeg ONNX 12 คลาส (ทดลองส่วนตัว)"};
   String[] items=new String[types.length];
   for(int i=0;i<items.length;i++)items[i]=labels[i]+(models.file(types[i]).isFile()?" · พบไฟล์":" · ยังไม่มี");
   new AlertDialog.Builder(this).setTitle("โมเดล AI ในเครื่อง").setItems(items,(d,i)->{
@@ -286,7 +286,7 @@ public final class ImageCutoutActivity extends Activity {
    new AlertDialog.Builder(this).setTitle(labels[i]).setMessage(k.name+"\nต้องตรง SHA-256 · ไม่มีส่งภาพหรือดาวน์โหลดอัตโนมัติ · ตรวจสิทธิ์ไฟล์ก่อนใช้")
     .setItems(new String[]{"นำเข้า ONNX","เปิดแหล่งโมเดล"},(dd,j)->{
      if(!idle())return;
-     if(j==0){int req=new int[]{IMPORT_SAM_ENCODER,IMPORT_SAM_DECODER,IMPORT_ISNET,IMPORT_MIGAN,IMPORT_DEPTH_MODEL}[i];startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),req);}
+     if(j==0){int req=new int[]{IMPORT_SAM_ENCODER,IMPORT_SAM_DECODER,IMPORT_ISNET,IMPORT_MIGAN,IMPORT_DEPTH_MODEL,IMPORT_SEMANTIC_MODEL}[i];startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),req);}
      else try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(k.url)));}catch(ActivityNotFoundException e){status.setText("เปิดเบราว์เซอร์ไม่ได้");}
     }).setNegativeButton("ปิด",null).show();
   }).setNegativeButton("ปิด",null).show();
@@ -330,6 +330,7 @@ public final class ImageCutoutActivity extends Activity {
   ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
   if(source!=null){
    names.add("AI สร้างแผน Layer จากใบหน้าและร่างกาย");actions.add(this::guidedPlanTools);
+   names.add("AnimeSeg ในเครื่อง · ทดลองสร้างแผน");actions.add(this::localSemantic);
    names.add("นำเข้า Semantic Map · ใบหน้า/ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
    names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
    names.add("1 · นำเข้าแผนแยก Layer");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
@@ -372,6 +373,18 @@ public final class ImageCutoutActivity extends Activity {
    return "เตรียมแผน "+plan.layers.size()+" Layer แล้ว · ตรวจตำแหน่งก่อนรัน MobileSAM";
   });
  }
+ private void localSemantic(){
+  if(!idle()||source==null)return;
+  PinnedSamModels models=new PinnedSamModels(new File(getFilesDir(),"pinned-sam-v1"));
+  if(!models.file(PinnedSamModels.Kind.SEMANTIC).isFile()){
+   new AlertDialog.Builder(this).setTitle("ยังไม่ได้ติดตั้ง AnimeSeg ONNX").setMessage("นำเข้าไฟล์ body-skin.onnx ที่ได้รับสิทธิ์จากเมนูโมเดล AI ในเครื่อง · 468 MB · รุ่นทดลอง ไม่รวมใน APK")
+    .setNegativeButton("ยกเลิก",null).setPositiveButton("โมเดล AI",(d,v)->{if(idle())samModels();}).show();return;
+  }
+  final Bitmap src=source;final byte[] bg=backgroundMask;
+  new AlertDialog.Builder(this).setTitle("AnimeSeg ONNX · ในเครื่อง").setMessage("ใช้ CPU 2 threads · 12 คลาส · ต้องตรวจผลก่อนสร้าง Layer · เป็นรุ่นทดลองที่ยังไม่ยืนยันความเข้ากันได้กับ Android · โปรดใช้เฉพาะไฟล์ที่ได้รับสิทธิ์")
+   .setNegativeButton("ยกเลิก",null).setNeutralButton("L ซ้ายภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(null,src,bg,false);})
+   .setPositiveButton("L ขวาภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(null,src,bg,true);}).show();
+ }
  private void confirmSemantic(Uri uri){
   final Bitmap src=source;final byte[] bg=backgroundMask;if(src==null)return;
   new AlertDialog.Builder(this).setTitle("Semantic Map · AnimeSeg 12 สี").setMessage("ยืนยันว่า PNG สีทึบมาจากภาพเดียวกัน ขนาดตรงกัน ไม่ปรับสีหรือย่อขยาย · โปรแกรมไม่ได้รัน AnimeSeg เอง แต่จะลองตรวจใบหน้าและแขนด้วยโมเดลในเครื่องร่วมกัน · คิ้วและจมูกจะเพิ่มเมื่อมีหลักฐานตำแหน่งเพียงพอ · ผมทั้งชุดอาจเสนอเป็น hair_front เพียงชั้นเดียว ต้องตรวจลำดับและส่วนที่ถูกบังเอง")
@@ -385,8 +398,12 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void draftSemantic(Uri uri,Bitmap src,byte[] bg,boolean leftRight,boolean hairFront){
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจ Semantic Map",()->{
-   samCache.clear();int w=src.getWidth(),h=src.getHeight();File tmp=File.createTempFile("semantic-",".tmp",work);
-   byte[] labels=new byte[ImageMaskEngine.count(w,h)];
+   samCache.clear();int w=src.getWidth(),h=src.getHeight();
+   byte[] labels;
+   if(uri==null)labels=SemanticInference.run(this,src,()->closed||cancelled,this::aiProgress);
+   else{
+   File tmp=File.createTempFile("semantic-",".tmp",work);
+   labels=new byte[ImageMaskEngine.count(w,h)];
    try{
     try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(tmp)){
      if(in==null)throw new IOException("เปิด Semantic Map ไม่ได้");byte[] buffer=new byte[65536];int n;long total=0;
@@ -399,6 +416,7 @@ public final class ImageCutoutActivity extends Activity {
     try{int[] row=new int[w];for(int y=0;y<h;y++){check();bitmap.getPixels(row,0,w,0,y,w,1);for(int x=0;x<w;x++)labels[y*w+x]=(byte)SemanticLayerPlan.label(row[x]);}}
     finally{bitmap.recycle();}
    }finally{tmp.delete();}
+   }
    String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
    String bgHash=LayerSourceIdentity.mask(w,h,bg,()->closed||cancelled);
    String mapHash=LayerSourceIdentity.mask(w,h,labels,()->closed||cancelled);
@@ -413,7 +431,7 @@ public final class ImageCutoutActivity extends Activity {
     if(!guidedPointsValid(plan,src,bg))throw new IOException("Semantic Map มีจุดนอกตัวละคร · ตรวจภาพต้นทางและ Mask");
    }
    int details=0;for(LayerPromptPlan.Layer l:plan.layers)if(l.role.equals("nose")||l.role.startsWith("brow_"))details++;
-   LayerPromptPlan combined=plan;String hintJson=null,note="Semantic Map นำเข้า · "+mapHash.substring(0,12)+" · ผม/เสื้อผ้าเป็นข้อเสนอ · คิ้ว/จมูก "+details+" Layer"+(facialFallback?" (ข้ามจุดเสริมที่ไม่ตรง Mask)":"");
+   LayerPromptPlan combined=plan;String hintJson=null,note=(uri==null?"AnimeSeg ONNX ในเครื่อง":"Semantic Map นำเข้า")+" · "+mapHash.substring(0,12)+" · ผม/เสื้อผ้าเป็นข้อเสนอ · คิ้ว/จมูก "+details+" Layer"+(facialFallback?" (ข้ามจุดเสริมที่ไม่ตรง Mask)":"");
    // Optional existing inference, sequential sessions, no new provider.
    // If either detector is unavailable or disagrees, retain the valid map.
    try{
@@ -829,6 +847,7 @@ public final class ImageCutoutActivity extends Activity {
   if(req==PICK){load(uri);return;}
   if(req==IMPORT_DEPTH_MODEL){importPinned(uri,PinnedSamModels.Kind.DEPTH);return;}
   if(req==IMPORT_DEPTH){confirmDepth(uri);return;}
+  if(req==IMPORT_SEMANTIC_MODEL){importPinned(uri,PinnedSamModels.Kind.SEMANTIC);return;}
   if(req==IMPORT_SEMANTIC){confirmSemantic(uri);return;}
   if(req==EXPORT_FACE_HINTS){final String json=faceHints;final Bitmap src=source;if(json==null||src==null)return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกจุดใบหน้า",()->{String sha=LayerSourceIdentity.pixels(src.getWidth(),src.getHeight(),(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);if(!sha.equals(new org.json.JSONObject(json).getString("source_sha256")))throw new IOException("Face hint source changed");check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return "ส่งออกจุดใบหน้าแล้ว";});return;}
   if(req==EXPORT_STRUCTURE){if(batchSnapshot==null)return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกรายงานโครงสร้าง",()->{String json=structureJson().toString();check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return "ส่งออกรายงานโครงสร้างแล้ว";});return;}
