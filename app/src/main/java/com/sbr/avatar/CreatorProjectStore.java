@@ -85,7 +85,7 @@ final class CreatorProjectStore {
   // A successful revision replaces this project's recovery and retires
   // only revisions beyond the existing KEEP policy. Until then all survive.
   File[] recovery=d.listFiles((parent,name)->name.matches("recovery-[0-9]{1,18}\\.zip"));
-  if(recovery!=null)for(File f:recovery)if(f.isFile())retained-=f.length();
+  if(!before.isEmpty()&&recovery!=null)for(File f:recovery)if(f.isFile())retained-=f.length();
   for(int i=KEEP-1;i<before.size();i++)retained-=before.get(i).file.length();
   if(root.getUsableSpace()<revisionLimit+RESERVE||retained>=totalLimit)throw new IOException("พื้นที่โปรเจกต์ไม่พอ · ลบโปรเจกต์ที่ไม่ใช้ก่อน");
   if(!d.isDirectory()&&!d.mkdir())throw new IOException("สร้างโปรเจกต์ไม่ได้");
