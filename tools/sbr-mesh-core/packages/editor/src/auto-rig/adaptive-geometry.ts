@@ -4,6 +4,20 @@
 function singleWidth(runs: number[] | undefined): number {
   return runs?.length === 2 ? runs[1] - runs[0] : 0;
 }
+// One shared definition of connected single-run joint evidence. Adjacent
+// rows must overlap substantially: a transparent gap or displaced island
+// cannot be promoted to a measured elbow/wrist.
+export function connectedJointBand(runs:number[][],lo:number,hi:number,minimum=3):boolean{
+ if(!Number.isInteger(lo)||!Number.isInteger(hi)||lo<0||hi>=runs.length||hi<lo)return false;
+ for(let j=lo;j<=hi;j++){
+  const a=runs[j],aw=singleWidth(a);
+  if(!Number.isFinite(aw)||aw<minimum)return false;
+  if(j===lo)continue;
+  const b=runs[j-1],bw=singleWidth(b);
+  if(Math.min(a[1],b[1])-Math.max(a[0],b[0])<Math.min(aw,bw)*.4)return false;
+ }
+ return true;
+}
 /** Add rows near abrupt silhouette changes, never remove a base row.
  * Base endpoints and special rig knots are preserved. */
 export function contourRows(base: number[], runs: number[][] | undefined, height: number, limit = 4): number[] {
@@ -32,13 +46,14 @@ export function contourRows(base: number[], runs: number[][] | undefined, height
 export function elbowRow(runs: number[][] | undefined, shoulder: number, last: number, nominal: number): number {
   if (!runs || last-shoulder < 30) return nominal;
   const length=last-shoulder, window=Math.max(3,Math.round(length*.08));
-  const lo=Math.max(shoulder+window+1,Math.ceil(shoulder+length*.32));
-  const hi=Math.min(last-window-1,Math.floor(shoulder+length*.55));
+  const lo=Math.ceil(Math.max(shoulder+window+1,shoulder+length*.32));
+  const hi=Math.floor(Math.min(last-window-1,shoulder+length*.55));
   const mean=(k:number,r:number):number=>{
     let sum=0;for(let i=k-r;i<=k+r;i++){const w=singleWidth(runs[i]);if(w<3)return 0;sum+=w;}return sum/(2*r+1);
   };
   let best=nominal,bestScore=0;
   for(let k=lo;k<=hi;k++){
+    if(!connectedJointBand(runs,k-window-1,k+window+1))continue;
     const middle=mean(k,1),up=mean(k-window,1),down=mean(k+window,1);
     if(!middle||!up||!down)continue;
     const score=1-middle/Math.min(up,down);
@@ -66,7 +81,7 @@ export function landmarkElbowRow(runs:number[][]|undefined,box:{x:number;y:numbe
  };
  if(!pts.every(contained))return fallback;
  const middle=runs[k];if(!middle||middle.length!==2||Math.abs(e[0]-(middle[0]+middle[1])/2)>(middle[1]-middle[0])*.35)return fallback;
- for(let j=k-2;j<=k+2;j++)if(singleWidth(runs[j])<3)return fallback;
+ if(!connectedJointBand(runs,k-2,k+2))return fallback;
  return k;
 }
 
@@ -74,10 +89,15 @@ export function landmarkElbowRow(runs:number[][]|undefined,box:{x:number;y:numbe
  * The legacy fallback is kept when evidence is weak. Row coordinates are
  * crop-relative; a cropped bust never gets an invented visible hip. */
 export type BodyTemplate={kind:"cropped"|"split"|"observed_hips"|"default";row:number};
-export function bodyRigTemplate(runs:number[][]|undefined,box:{x:number;y:number;w:number;h:number},canvasH:number,fallback:number,hint?:{left:[number,number];right:[number,number]}):BodyTemplate{
- const {x,y,w,h}=box;
- const base={kind:"default" as const,row:fallback};
- if(!runs||runs.length!==h||h<24||w<12)return base;
+/** Neutral plant line for weak/absent evidence, not a detected hip. */
+export function defaultBodyRow(box:{y:number;h:number},canvasH:number):number{
+ return box.y+box.h===canvasH?box.h:box.h*.5;
+}
+/** A single stable split detector for both public hipLine and adaptive rig.
+ * Weak/transient alpha notches must not become the legacy fallback. */
+export function stableLegSplit(runs:number[][]|undefined,box:{x:number;y:number;w:number;h:number}):number|undefined{
+ const {x,w,h}=box;
+ if(!runs||runs.length!==h||h<24||w<12)return undefined;
  // Two substantial lower runs must remain separate for a short band,
  // and a connected row must exist just above it. A single stray pixel
  // or transient notch does not establish a split-leg template.
@@ -93,9 +113,17 @@ export function bodyRigTemplate(runs:number[][]|undefined,box:{x:number;y:number
   const rightOverlap=Math.min(...rows.map(r=>r[3]))-Math.max(...rows.map(r=>r[2]));
   if(gapR-gapL<Math.max(2,w*.03)||gapL>x+w*.7||gapR<x+w*.3||leftOverlap<w*.07||rightOverlap<w*.07)continue;
   let joined=false;for(let j=Math.max(0,k-band*2);j<k;j++)if(singleWidth(runs[j])>=w*.35){joined=true;break;}
-  if(joined)return {kind:"split",row:k};
+  if(joined)return k;
  }
+ return undefined;
+}
+export function bodyRigTemplate(runs:number[][]|undefined,box:{x:number;y:number;w:number;h:number},canvasH:number,fallback:number,hint?:{left:[number,number];right:[number,number]}):BodyTemplate{
+ const {x,y,w,h}=box;
+ const base={kind:"default" as const,row:fallback};
+ const split=stableLegSplit(runs,box);
+ if(split!==undefined)return {kind:"split",row:split};
  if(y+h===canvasH)return {kind:"cropped",row:h};
+ if(!runs||runs.length!==h||h<24||w<12)return base;
  if(!hint)return base;
  const {left:l,right:r}=hint;
  if(![l,r].every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))return base;
@@ -138,12 +166,7 @@ export function wristEvidence(runs:number[][]|undefined,elbow:number,last:number
   if(!a||!b||!c||b>Math.min(a,c)*.82)continue;
   // A narrower row and a wider palm must be connected in the source art,
   // not merely present at unrelated horizontal positions.
-  let connected=true;
-  for(let j=k-window-1;j<k+window+1;j++){
-   const u=runs[j],v=runs[j+1],uw=singleWidth(u),vw=singleWidth(v);
-   if(uw<4||vw<4||Math.min(u[1],v[1])-Math.max(u[0],v[0])<Math.min(uw,vw)*.4){connected=false;break;}
-  }
-  if(!connected)continue;
+  if(!connectedJointBand(runs,k-window-1,k+window+1,4))continue;
   const span=last-k;
   if(span<12||span>length*.5)continue;
   const q=1-b/Math.min(a,c);

@@ -50,7 +50,7 @@ import {
 } from "./layout";
 import { Z_STOPS } from "./drivers";
 import { X_STOPS } from "./grid";
-import { bodyRigTemplate, weightRampCells, weightContourKnots } from "./adaptive-geometry";
+import { bodyRigTemplate, defaultBodyRow, stableLegSplit, weightRampCells, weightContourKnots } from "./adaptive-geometry";
 import { AMPLITUDE, BODY, ROLL_DEG } from "./profile";
 import { LayerGeometryError, type LayerInput } from "./types";
 
@@ -63,12 +63,6 @@ export const BODY_GRID_PAD = 6;
 /** Band A reaches this far under the chin, hh: the chest moves as one. Our
  *  own value. */
 export const CHEST_DROP = 0.8;
-/** The body crop's rows the leg split is looked for in, as fractions of its
- *  height, top to bottom. Our own values. */
-const HIP_BAND = [0.35, 0.75] as const;
-/** A run is a leg when it is at least this share of the crop's width. Our
- *  own value. */
-const LEG_MIN = 0.1;
 /** With no leg split and no cut, the hips lie this share of the body's
  *  height under its top. Our own value. */
 export const HIP_FRACTION = 0.5;
@@ -84,31 +78,15 @@ const FOLD_MARGIN = 0.01;
 /**
  * The hips' line a, model y: the body warp's weight-0 line, which nothing
  * under moves. The first rule that applies:
- * 1. the leg split: the top edge of the first crop row in `HIP_BAND` holding
- *    two or more runs (`rowRuns`) each at least `LEG_MIN` of the crop's
- *    width;
- * 2. the cut: a crop reaching the canvas's last row (a waist-cut bust) is
- *    planted at its bottom edge;
- * 3. `HIP_FRACTION` of the body's height under its top.
+ * 1. a persistent, connected bilateral leg split supported by several rows;
+ * 2. a cropped bust is planted at its bottom edge;
+ * 3. the neutral mid-body fallback, not inferred anatomy.
  */
 export function hipLine(layer: LayerInput): number {
   const { bbox, canvasH, rowRuns } = layer;
   // Model y of the crop's top edge; crop row k's top edge is `top − k`.
   const top = canvasH / 2 - bbox.y;
-  if (rowRuns !== undefined) {
-    const legMin = LEG_MIN * bbox.w;
-    const last = Math.floor(HIP_BAND[1] * bbox.h);
-    for (let k = Math.ceil(HIP_BAND[0] * bbox.h); k <= last; k++) {
-      const runs = rowRuns[k];
-      let legs = 0;
-      for (let i = 0; i < runs.length; i += 2) {
-        if (runs[i + 1] - runs[i] >= legMin) legs++;
-      }
-      if (legs >= 2) return roundTo(top - k, 0.01);
-    }
-  }
-  if (bbox.y + bbox.h === canvasH) return roundTo(top - bbox.h, 0.01);
-  return roundTo(top - HIP_FRACTION * bbox.h, 0.01);
+  return roundTo(top - (stableLegSplit(rowRuns,bbox) ?? defaultBodyRow(bbox,canvasH)), 0.01);
 }
 
 export interface BodyLattice {
@@ -264,12 +242,13 @@ export function buildBodyWarp({
   hh: number;
   pivots: Point[];
 }): { deformer: IkiWarpDeformer; mesh: IkiMesh } {
-  const fallback=hipLine(body);
   const top=body.canvasH/2-body.bbox.y;
+  const fallback=roundTo(top-defaultBodyRow(body.bbox,body.canvasH),.01);
   const template=bodyRigTemplate(body.rowRuns,body.bbox,body.canvasH,top-fallback,body.bodyHipHint);
   const anchor=roundTo(top-template.row,.01);
-  // Keep the historical path as a fallback. All variants are subject to
-  // the original body-fold proof and the editor's full landed pose review.
+  // If a measured template fails the fold proof, retry with neutral/crop
+  // geometry, never the rejected split or an older single-row detector.
+  // Both paths still pass the original fold proof and landed pose review.
   if(template.kind!=="default")try{
     return buildBodyWarpAt(body,chin,hh,pivots,anchor,true);
   }catch(error){if(!(error instanceof LayerGeometryError))throw error;}

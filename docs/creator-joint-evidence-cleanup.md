@@ -1,0 +1,5 @@
+# Creator joint evidence consolidation
+
+The previous adaptive body selector required a stable leg split but its legacy fallback could still select a single split row. Both public hipLine and adaptive body construction now use one stableLegSplit detector. The fold-retry path uses the neutral midpoint or canvas-cut bottom, not the rejected measured split. Removed the redundant single-row scan/constants; no legacy engine replacement. Retained the public hipLine and HIP_FRACTION exports; no existing saved rig migration.
+
+Elbow and wrist proposals share one connected single-run band rule (minimum width, substantial adjacent-row overlap), with bounded integer search for fractional shoulder pivots. Landmark elbow refinement must also have continuous local painted support. Missing evidence retains the original nominal arm geometry; no invented joints, no additional inference. Tests cover isolated split, stable split, cropped fallback, connected and disconnected narrowing, fractional shoulder and invalid bands. All existing fold proof and landed geometry review remain. No Site/Plugin, weights, APK or external dependency changes. Actual art/physical QA remains pending.

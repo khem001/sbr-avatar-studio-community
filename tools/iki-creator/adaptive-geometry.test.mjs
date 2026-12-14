@@ -106,3 +106,31 @@ test("shared feature knots preserve base endpoints and bounded spacing",async()=
  assert.equal(pairedMouthFrame(closed,{...open,x0:40,x1:62}),undefined);
  assert.equal(pairedMouthFrame(closed,{...open,y0:30,y1:39}),undefined);
 });
+
+test("body fallback ignores isolated split evidence and reuses one stable detector",async()=>{
+ const {defaultBodyRow,stableLegSplit,bodyRigTemplate}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const box={x:20,y:10,w:60,h:100};
+ const notch=Array.from({length:100},(_,i)=>i===38?[20,43,57,80]:[20,80]);
+ assert.equal(stableLegSplit(notch,box),undefined);
+ assert.equal(defaultBodyRow(box,130),50);
+ assert.deepEqual(bodyRigTemplate(notch,box,130,defaultBodyRow(box,130)),{kind:"default",row:50});
+ const stable=notch.map((r,i)=>i>=55?[20,43,57,80]:r);
+ assert.equal(stableLegSplit(stable,box),55);
+ assert.deepEqual(bodyRigTemplate(stable,box,130,50),{kind:"split",row:55});
+ assert.equal(defaultBodyRow(box,110),100);
+ assert.deepEqual(bodyRigTemplate(undefined,box,110,100),{kind:"cropped",row:100});
+});
+test("elbow evidence rejects disconnected islands and supports fractional shoulder pivots",async()=>{
+ const {connectedJointBand,elbowRow,landmarkElbowRow}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const connected=Array.from({length:101},(_,i)=>i>=53&&i<=57?[13,27]:[10,30]);
+ assert.ok(connectedJointBand(connected,48,63));
+ const seam=elbowRow(connected,10.5,100,48);
+ assert.ok(Number.isInteger(seam)&&seam>=53&&seam<=57);
+ const broken=connected.map((r,i)=>i>=53&&i<=57?[50,64]:r);
+ assert.equal(connectedJointBand(broken,48,63),false);
+ assert.equal(elbowRow(broken,10.5,100,48),48);
+ assert.equal(connectedJointBand(connected,-1,5),false);
+ assert.equal(connectedJointBand(connected,1,101),false);
+ const hint={shoulder:[20,20],elbow:[57,65],wrist:[20,100]};
+ assert.equal(landmarkElbowRow(broken,{x:10,y:10,w:60,h:101},10,100,47,hint),47);
+});
