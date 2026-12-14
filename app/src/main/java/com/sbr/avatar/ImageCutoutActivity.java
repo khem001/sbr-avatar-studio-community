@@ -399,9 +399,11 @@ public final class ImageCutoutActivity extends Activity {
  private void draftSemantic(Uri uri,Bitmap src,byte[] bg,boolean leftRight,boolean hairFront){
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจ Semantic Map",()->{
    samCache.clear();int w=src.getWidth(),h=src.getHeight();
-   byte[] labels;
-   if(uri==null)labels=SemanticInference.run(this,src,()->closed||cancelled,this::aiProgress);
-   else{
+   byte[] labels;String localMetrics="";
+   if(uri==null){
+    SemanticInference.Result inference=SemanticInference.run(this,src,()->closed||cancelled,this::aiProgress);
+    labels=inference.labels;localMetrics=inference.summary();aiProgress(localMetrics);
+   }else{
    File tmp=File.createTempFile("semantic-",".tmp",work);
    labels=new byte[ImageMaskEngine.count(w,h)];
    try{
@@ -447,7 +449,7 @@ public final class ImageCutoutActivity extends Activity {
      hintJson=hints.toString();combined=candidate;note+=" · เพิ่มแขนจากหลักฐานร่วม "+(combined.layers.size()-plan.layers.size())+" Layer";
     }else note+=" · ไม่มีแขนที่ผ่านหลักฐานร่วม";
    }catch(Exception e){check();note+=" · ใช้ Semantic Map เท่านั้น (Landmark ไม่พร้อมหรือไม่ตรง)";}
-   check();previewGuidedPlan(src,bg,combined,note+" · ต้องตรวจ Layer",hintJson);
+   check();previewGuidedPlan(src,bg,combined,note+" · ต้องตรวจ Layer"+(localMetrics.isEmpty()?"":"\n"+localMetrics),hintJson);
    return "เตรียมแผนจาก Semantic Map "+combined.layers.size()+" Layer แล้ว";
   });
  }

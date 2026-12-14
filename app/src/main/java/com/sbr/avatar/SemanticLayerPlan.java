@@ -4,8 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 import org.json.*;
-/** Imported AnimeSeg Mask2Former palette evidence. Not on-device model inference,
- * not a proof of semantic correctness or hidden geometry. */
+/** Exact AnimeSeg palette evidence from imported maps or the local adapter.
+ * Planning only, not a proof of semantic correctness or hidden geometry. */
 final class SemanticLayerPlan {
  static final int SIDE=768,N=SIDE*SIDE;
  // Fixed square input matches the documented Mask2Former pipeline.
