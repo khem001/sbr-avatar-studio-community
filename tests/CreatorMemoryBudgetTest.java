@@ -31,6 +31,12 @@ public final class CreatorMemoryBudgetTest{
   ok(!CreatorMemoryBudget.permitSemantic(system,-1,false,weight,true));
   ok(CreatorMemoryBudget.semanticThreads(8,8)==8&&CreatorMemoryBudget.semanticThreads(6,4)==4);
   ok(CreatorMemoryBudget.semanticThreads(3,8)==2&&CreatorMemoryBudget.semanticThreads(1,0)==1);
+  long high=4096L*4096,editor=CreatorMemoryBudget.editorReserve(high,false),restore=CreatorMemoryBudget.editorReserve(high,true);
+  ok(editor==320*m&&restore==576*m);
+  ok(CreatorMemoryBudget.permitEditor(system+editor,system,false,high,false));
+  ok(!CreatorMemoryBudget.permitEditor(system+editor-1,system,false,high,false));
+  ok(!CreatorMemoryBudget.permitEditor(system+restore,system,true,high,true));
+  ok(!CreatorMemoryBudget.permitEditor(Long.MAX_VALUE,system,false,high+1,true));
   CreatorMemoryBudget.Gate gate=new CreatorMemoryBudget.Gate();
   ok(gate.due(100)&&!gate.allowed());
   gate.sample(100,false);ok(!gate.due(15099)&&gate.due(15100)&&!gate.allowed());

@@ -26,6 +26,14 @@ final class CreatorMemoryBudget {
   void sample(long now,boolean ok){allowed=ok;next=now+(ok?SAMPLE_MS:RECOVERY_MS);}
   void reset(){next=0;allowed=false;}
  }
+ // 4K bitmap/mask admission heuristic, not a measured peak.
+ static long editorReserve(long pixels,boolean restore){
+  if(pixels<1||pixels>16L*1024*1024)throw new IllegalArgumentException("Editor pixels");
+  return (restore?192:128)*MIB+pixels*(restore?24:12);
+ }
+ static boolean permitEditor(long available,long threshold,boolean low,long pixels,boolean restore){
+  return !low&&threshold>=0&&available>=threshold&&pixels>=1&&pixels<=16L*1024*1024&&available-threshold>=editorReserve(pixels,restore);
+ }
  // Memory admission only. No application thermal policy or wait loop.
  static boolean permitImport(long available,long threshold,boolean lowMemory){
   return !lowMemory&&threshold>=0&&available>=threshold&&available-threshold>=512*MIB;

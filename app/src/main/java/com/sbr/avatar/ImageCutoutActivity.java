@@ -17,7 +17,7 @@ import java.util.zip.*;
 /** Foreground manual selection. Source bitmap is immutable; exports are separate aligned layers. */
 public final class ImageCutoutActivity extends Activity {
  private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106,IMPORT_DEPTH=107,EXPORT_STRUCTURE=108,IMPORT_DEPTH_MODEL=109,EXPORT_FACE_HINTS=110,IMPORT_SEMANTIC=111,IMPORT_SEMANTIC_MODEL=112;
- private static final long INPUT_MAX=24L*1024*1024,PNG_MAX=2L*1024*1024;
+ private static final long INPUT_MAX=24L*1024*1024,EDITOR_INPUT_MAX=68L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private volatile boolean closed,cancelled;private boolean busy;
  private File work,readyZip,batchReady;
@@ -67,7 +67,7 @@ public final class ImageCutoutActivity extends Activity {
   toolsScroll=new ScrollView(this);toolsScroll.setFillViewport(true);workspace.addView(toolsScroll);
   page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(12),dp(8),dp(12),dp(12));StudioStyle.panel(page);toolsScroll.addView(page);
   label(page,"เครื่องมือสร้างตัวละคร",16).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-  imageUsage=label(page,"ยังไม่มีภาพ · สูงสุด 2048 × 2048",12);
+  imageUsage=label(page,"ยังไม่มีภาพ · แก้ภาพสูงสุด 4096 × 4096",12);
   cancel=new Button(this);cancel.setText("ยกเลิกงาน");StudioStyle.button(cancel,false);cancel.setEnabled(false);cancel.setVisibility(View.GONE);cancel.setOnClickListener(v->{cancelled=true;status.setText("กำลังยกเลิก");});root.addView(cancel);
   common=column(page);
   label(common,"บีบสองนิ้วเพื่อซูม · ลากเพื่อเลื่อนเมื่อซูม · แตะเพื่อเลือกจุด",12);
@@ -102,7 +102,7 @@ public final class ImageCutoutActivity extends Activity {
   featherLabel=label(polyTools,"Feather 0 px",14);feather=new SeekBar(this);feather.setMax(ImageMaskEngine.MAX_FEATHER);polyTools.addView(feather);
   feather.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){featherLabel.setText("Feather "+v+" px");if(user)invalidateResult();}});
   btn(polyTools,"สร้าง Polygon Mask",this::render);
-  label(polyTools,"แตะขอบอย่างน้อย 3 จุด สูงสุด 128 จุด",12);
+  label(polyTools,"แตะขอบอย่างน้อย 3 จุด สูงสุด 512 จุด",12);
   label(fill,"ภาพทำงาน / เติมส่วนที่เลือก",18);
   label(fill,"สร้าง Mask ของพื้นที่ที่จะเติมก่อน · AI สร้างพิกเซลใหม่ ไม่ใช่การกู้ภาพต้นฉบับ · ทดลองส่วนตัวเท่านั้น",13);
   btn(fill,"เติมพื้นที่ที่เลือก · MI-GAN",this::runInpaint);
@@ -180,7 +180,7 @@ public final class ImageCutoutActivity extends Activity {
    File next=new File(getCacheDir(),"cutout-"+UUID.randomUUID());if(!next.mkdir())throw new IOException("สร้างพื้นที่เปิดโปรเจกต์ไม่ได้");
    ImageProjectArchive.State loaded=null;boolean published=false;
    try{
-    loaded=ImageProjectArchive.load(rev.file,next,()->closed||cancelled);check();final ImageProjectArchive.State s=loaded;
+    loaded=ImageProjectArchive.load(rev.file,next,()->closed||cancelled,(w,h)->editorMemory(w,h,true));check();final ImageProjectArchive.State s=loaded;
     runOnUiThread(()->{
      if(closed||cancelled){s.recycle();removeWork(next);return;}
      Bitmap old=source,backup=originalSource;invalidateResult();source=s.source;originalSource=s.original;backgroundMask=s.background;
@@ -196,15 +196,28 @@ public final class ImageCutoutActivity extends Activity {
  private void invalidateResult(){Bitmap previous=result;result=null;mask=null;inpaintResult=false;showResult=false;if(previous!=null)previous.recycle();updateImageUsage();if(canvas!=null)canvas.invalidate();}
  private void updateImageUsage(){
   if(imageUsage==null)return;
-  if(source==null||source.isRecycled()){imageUsage.setText("ยังไม่มีภาพ · สูงสุด 2048 × 2048");return;}
+  if(source==null||source.isRecycled()){imageUsage.setText("ยังไม่มีภาพ · แก้ภาพสูงสุด 4096 × 4096");return;}
   long bytes=0;java.util.Set<Bitmap> seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Bitmap,Boolean>());
   for(Bitmap b:new Bitmap[]{source,originalSource,result})if(b!=null&&!b.isRecycled()&&seen.add(b))bytes+=b.getAllocationByteCount();
   if(mask!=null)bytes+=mask.length;if(backgroundMask!=null&&backgroundMask!=mask)bytes+=backgroundMask.length;
-  imageUsage.setText("ภาพ "+source.getWidth()+" × "+source.getHeight()+" · Bitmap/Mask ที่ถืออยู่ "+CreatorTextureUsage.mib(bytes)+" MiB\nไม่รวม RAM ทั้งแอปหรือหน่วยความจำ GPU");
+  imageUsage.setText("ภาพ "+source.getWidth()+" × "+source.getHeight()+" · Bitmap/Mask ที่ถืออยู่ "+CreatorTextureUsage.mib(bytes)+" MiB\nไม่รวม RAM ทั้งแอปหรือ GPU"+(manualHigh()?"\n4K · Polygon / Mask / PNG / โปรเจกต์ · One Click เพื่อสร้างสำเนา AI":""));
  }
  private void refreshLayers(){updateImageUsage();StringBuilder s=new StringBuilder();for(String k:AlignedRigSource.ORDER){File f=new File(work,k+".png");if(f.isFile()){if(s.length()>0)s.append(", ");s.append(k);}}layerStatus.setText(s.length()==0?"ยังไม่มีเลเยอร์":"เลเยอร์: "+s);}
  private void pick(){if(source!=null)new AlertDialog.Builder(this).setTitle("เปลี่ยนภาพต้นฉบับ?").setMessage("จะเริ่มโปรเจกต์ใหม่เมื่อโหลดภาพสำเร็จ · บันทึกงานเดิมก่อนหากต้องการกลับมาทำต่อ").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือก",(d,w)->pickFile()).show();else pickFile();}
  private void pickFile(){startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),PICK);}
+ private boolean manualHigh(){return source!=null&&ImageMaskEngine.highResolution(source.getWidth(),source.getHeight());}
+ private boolean aiSizeReady(){
+  if(!manualHigh())return true;
+  status.setText("ภาพ 4K ใช้เครื่องมือแก้ภาพและ PNG ได้ · สร้างสำเนา 2048 สำหรับ AI / Rig");return false;
+ }
+ private void editorMemory(int w,int h,boolean restore)throws IOException{
+  int pixels=ImageMaskEngine.editorCount(w,h);
+  if(!ImageMaskEngine.highResolution(w,h))return;
+  ActivityManager am=getSystemService(ActivityManager.class);if(am==null)throw new IOException("ตรวจ RAM ไม่ได้");
+  ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();am.getMemoryInfo(info);
+  if(!CreatorMemoryBudget.permitEditor(info.availMem,info.threshold,info.lowMemory,pixels,restore))
+   throw new IOException("RAM สำหรับภาพ 4K: ต้องการสำรอง "+CreatorMemoryBudget.editorReserve(pixels,restore)/1048576+" MiB เหนือเกณฑ์ Android");
+ }
  private void check()throws IOException{ImageMaskEngine.check(()->cancelled||closed||Thread.currentThread().isInterrupted());}
  private interface Work {String run()throws Exception;}
  private void job(DiagnosticLog.Event event,String text,Work workItem){cancelled=false;busy(true,text);
@@ -218,12 +231,12 @@ public final class ImageCutoutActivity extends Activity {
  private void load(Uri uri){job(DiagnosticLog.Event.IMAGE_IMPORT,"กำลังอ่านภาพ",()->{
   File tmp=new File(work,"source.tmp");Bitmap loaded=null;boolean delivered=false;
   try{
-   try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(tmp)){if(in==null)throw new IOException("เปิดภาพไม่ได้");byte[] b=new byte[65536];long total=0;int n;while((n=in.read(b))!=-1){check();if(n>INPUT_MAX-total)throw new IOException("ไฟล์ภาพเกิน 24 MiB");out.write(b,0,n);total+=n;}}
+   try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(tmp)){if(in==null)throw new IOException("เปิดภาพไม่ได้");byte[] b=new byte[65536];long total=0;int n;while((n=in.read(b))!=-1){check();if(n>EDITOR_INPUT_MAX-total)throw new IOException("ไฟล์ภาพเกิน 68 MiB");out.write(b,0,n);total+=n;}}
    BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(tmp.getPath(),bounds);
    if(!"image/png".equals(bounds.outMimeType)&&!"image/jpeg".equals(bounds.outMimeType))throw new IOException("รองรับ PNG/JPG เท่านั้น");
-   ImageMaskEngine.count(bounds.outWidth,bounds.outHeight);check();
+   editorMemory(bounds.outWidth,bounds.outHeight,false);check();
    BitmapFactory.Options opts=new BitmapFactory.Options();opts.inPreferredConfig=Bitmap.Config.ARGB_8888;opts.inScaled=false;
-   loaded=BitmapFactory.decodeFile(tmp.getPath(),opts);if(loaded==null)throw new IOException("ถอดรหัสภาพไม่ได้");ImageMaskEngine.count(loaded.getWidth(),loaded.getHeight());check();
+   loaded=BitmapFactory.decodeFile(tmp.getPath(),opts);if(loaded==null)throw new IOException("ถอดรหัสภาพไม่ได้");ImageMaskEngine.editorCount(loaded.getWidth(),loaded.getHeight());check();
    // The previous working set is discarded only after a successful decode.
    for(String k:AlignedRigSource.ORDER)Files.deleteIfExists(new File(work,k+".png").toPath());
    Files.deleteIfExists(new File(work,"aligned.zip").toPath());
@@ -243,14 +256,14 @@ public final class ImageCutoutActivity extends Activity {
    try{
     try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(tmp)){
      if(in==null)throw new IOException("เปิด Mask ไม่ได้");byte[] b=new byte[65536];long total=0;int n;
-     while((n=in.read(b))!=-1){check();if(n>INPUT_MAX-total)throw new IOException("Mask เกิน 24 MiB");out.write(b,0,n);total+=n;}
+     while((n=in.read(b))!=-1){check();if(n>EDITOR_INPUT_MAX-total)throw new IOException("Mask เกิน 68 MiB");out.write(b,0,n);total+=n;}
     }
     BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(tmp.getPath(),bounds);
-    int w=src.getWidth(),h=src.getHeight();ImageMaskEngine.count(bounds.outWidth,bounds.outHeight);
+    int w=src.getWidth(),h=src.getHeight();ImageMaskEngine.editorCount(bounds.outWidth,bounds.outHeight);editorMemory(w,h,false);
     if(!"image/png".equals(bounds.outMimeType)||bounds.outWidth!=w||bounds.outHeight!=h)throw new IOException("ต้องเป็น PNG ขนาดตรงกับภาพต้นฉบับ");
     BitmapFactory.Options opts=new BitmapFactory.Options();opts.inPreferredConfig=Bitmap.Config.ARGB_8888;opts.inScaled=false;
     decoded=BitmapFactory.decodeFile(tmp.getPath(),opts);if(decoded==null||decoded.getWidth()!=w||decoded.getHeight()!=h)throw new IOException("อ่าน Mask ไม่ได้");
-    byte[] a=new byte[ImageMaskEngine.count(w,h)];int[] row=new int[w];boolean visible=false;
+    byte[] a=new byte[ImageMaskEngine.editorCount(w,h)];int[] row=new int[w];boolean visible=false;
     for(int y=0;y<h;y++){check();decoded.getPixels(row,0,w,0,y,w,1);ImageMaskEngine.importMaskRow(row,a,y*w,w,alpha);for(int x=0;x<w;x++)visible|=(a[y*w+x]&255)>0;}
     if(!visible)throw new IOException("Mask ไม่มีพื้นที่เก็บ");check();
     String message=applyMask(src,a,"PNG Mask");
@@ -319,7 +332,7 @@ public final class ImageCutoutActivity extends Activity {
   });
  }
  private void aiProgress(String msg){runOnUiThread(()->{if(!closed&&!cancelled)status.setText(msg);});}
- private void runBackground(){
+ private void runBackground(){if(!aiSizeReady())return;
   if(source==null){status.setText("นำเข้าภาพก่อน");return;}
   final Bitmap src=source;
   job(DiagnosticLog.Event.IMAGE_ISNET,"ISNet",()->{
@@ -330,7 +343,7 @@ public final class ImageCutoutActivity extends Activity {
    return msg;
   });
  }
- private void runInpaint(){
+ private void runInpaint(){if(!aiSizeReady())return;
   if(source==null||mask==null||result==null||inpaintResult){status.setText("สร้าง Mask ของพื้นที่ที่จะเติมก่อน");return;}
   new AlertDialog.Builder(this).setTitle("เติมภาพในพื้นที่ Mask?").setMessage("สร้างภาพใหม่เฉพาะพื้นที่ Mask ตั้งแต่ 128 ขึ้นไป ไม่เกิน 50% ของภาพ · พื้นที่นอก Mask คงเดิม · ทดลองส่วนตัว ไม่รับประกันรายละเอียดเดิม")
    .setNegativeButton("ยกเลิก",null).setPositiveButton("เติมภาพ",(d,v)->{
@@ -347,6 +360,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void clearBatch(){if(batchSnapshot!=null)batchSnapshot.discard();batchSnapshot=null;batchReady=null;batchRegistration=null;structureReport=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;}
  private void batchWorkflow(){
+  if(manualHigh()){new AlertDialog.Builder(this).setTitle("ภาพความละเอียดสูง").setMessage("งานแก้ภาพและ PNG ใช้ต้นฉบับได้สูงสุด 4096 · AI / Rig ยังรองรับ 2048 · สร้างโปรเจกต์สำเนาโดยไม่ย่อไฟล์ต้นฉบับ").setNegativeButton("กลับ",null).setPositiveButton("สร้างสำเนา 2048",(d,v)->aiCopy()).show();return;}
   String phase=guidedModel!=null?"บันทึกโมเดลแล้ว · "+guidedModel:batchSnapshot!=null?(batchRegistration!=null?"ชุด Layer ยืนยันแล้ว · พร้อมเปิด Creator":"แยก Layer แล้ว · ต้องตรวจภาพ"):source!=null?"เลือกวิธีสร้างแผน":"ยังไม่ได้เปิดภาพ";
   ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
   if(batchSnapshot!=null){
@@ -368,6 +382,26 @@ public final class ImageCutoutActivity extends Activity {
   }
   names.add("ข้อมูลแผนและหลักฐานสำหรับ GPT");actions.add(this::batchAgentTools);
   new AlertDialog.Builder(this).setTitle("One Click · "+phase).setItems(names.toArray(new String[0]),(d,i)->{if(idle())actions.get(i).run();}).setNegativeButton("ปิด",null).show();
+ }
+ private void aiCopy(){
+  if(!idle()||!manualHigh())return;
+  final Bitmap src=source;
+  new AlertDialog.Builder(this).setTitle("สร้างโปรเจกต์สำเนาสำหรับ AI?").setMessage("คงไฟล์ต้นฉบับและโปรเจกต์ที่บันทึกไว้ · งานแก้ไขที่ยังไม่ได้บันทึกจะไม่ถูกย้าย · สำเนาใหม่ใช้ภาพทำงาน ไม่รวม Mask หรือ Layer เดิม")
+   .setNegativeButton("ยกเลิก",null).setPositiveButton("สร้างสำเนา",(d,v)->{
+    if(!idle()||source!=src)return;
+    job(DiagnosticLog.Event.IMAGE_IMPORT,"กำลังสร้างสำเนา",()->{
+     int[] size=ImageMaskEngine.aiCopySize(src.getWidth(),src.getHeight());Bitmap next=Bitmap.createScaledBitmap(src,size[0],size[1],true);
+     boolean delivered=false;try{
+      check();File newWork=new File(getCacheDir(),"cutout-"+UUID.randomUUID());if(!newWork.mkdir())throw new IOException("สร้างพื้นที่สำเนาไม่ได้");
+      final File previous=work;
+      runOnUiThread(()->{
+       if(closed||cancelled||source!=src){next.recycle();removeWork(newWork);return;}
+       Bitmap backup=originalSource;resetSourceMasks();source=next;originalSource=null;work=newWork;readyZip=null;projectId=projectName=null;projectRevision=0;
+       src.recycle();if(backup!=null&&backup!=src)backup.recycle();resetZoom();updateProjectLabel();refreshLayers();worker.execute(()->removeWork(previous));
+      });delivered=true;return "สำเนา "+size[0]+" × "+size[1]+" · พร้อมสร้าง AI";
+     }finally{if(!delivered)next.recycle();}
+    });
+   }).show();
  }
  private void guidedPlanTools(){
   final Bitmap src=source;final byte[] bg=backgroundMask;if(src==null)return;
@@ -820,7 +854,7 @@ public final class ImageCutoutActivity extends Activity {
    return "สร้างชุด AI "+plan.layers.size()+" เลเยอร์แล้ว · เปิดรายงานและตรวจภาพ";
   });
  }
- private void runSam(){
+ private void runSam(){if(!aiSizeReady())return;
   if(source==null||!legacyPromptLabels.contains(1f)){status.setText("นำเข้าภาพและแตะจุด + ก่อน");return;}
   final Bitmap src=source;final byte[] base=backgroundMask;final float[] xy=floats(legacyPromptPoints),tags=floats(legacyPromptLabels);final long ticket=samCache.ticket();
   invalidateResult();
@@ -832,13 +866,13 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void render(){if(source==null||points.size()<6){status.setText("เลือกภาพและแตะอย่างน้อย 3 จุด");return;}
   final Bitmap src=source;final byte[] base=backgroundMask;float[] xy=new float[points.size()];for(int i=0;i<xy.length;i++)xy[i]=points.get(i);boolean inv=invert.isChecked();int blur=feather.getProgress();invalidateResult();
-  job(DiagnosticLog.Event.IMAGE_POLYGON,"กำลังสร้าง Mask",()->{byte[] a=ImageMaskEngine.polygon(src.getWidth(),src.getHeight(),xy,inv,blur,()->cancelled||closed);
+  job(DiagnosticLog.Event.IMAGE_POLYGON,"กำลังสร้าง Mask",()->{editorMemory(src.getWidth(),src.getHeight(),false);byte[] a=ImageMaskEngine.polygon(src.getWidth(),src.getHeight(),xy,inv,blur,()->cancelled||closed);
    if(base!=null)ImageMaskEngine.intersect(a,base,()->cancelled||closed);
    return applyMask(src,a,base==null?"Polygon":"Mask + Polygon");
   });
  }
  private String applyMask(Bitmap src,byte[] a,String mode)throws Exception{
-   int w=src.getWidth(),h=src.getHeight();if(a.length!=ImageMaskEngine.count(w,h))throw new IOException("ขนาด Mask ไม่ตรง");
+   int w=src.getWidth(),h=src.getHeight();editorMemory(w,h,false);if(a.length!=ImageMaskEngine.editorCount(w,h))throw new IOException("ขนาด Mask ไม่ตรง");
    Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);boolean delivered=false,nonempty=false,transparent=false;
    try{int[] row=new int[w];for(int y=0;y<h;y++){check();src.getPixels(row,0,w,0,y,w,1);ImageMaskEngine.applyRow(row,a,y*w,w);for(int px:row){nonempty|=(px>>>24)>0;transparent|=(px>>>24)<255;}out.setPixels(row,0,w,0,y,w,1);}
     if(!nonempty)throw new IOException("ผลลัพธ์ไม่มีพิกเซลที่มองเห็น");check();final boolean hasAlpha=transparent;
@@ -848,7 +882,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void exportRequest(int req,String filename){if(result==null||mask==null){status.setText("สร้าง Mask ก่อนส่งออก");return;}createFile(req,"image/png",filename);}
  private void createFile(int req,String mime,String filename){startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE,filename),req);}
- private void saveLayer(){if(inpaintResult){status.setText("ใช้ผลเติมภาพเป็นภาพทำงาน แล้วแยกชิ้นส่วนก่อนเก็บเลเยอร์");return;}if(result==null){status.setText("สร้าง Mask ก่อนเก็บเลเยอร์");return;}String k=AlignedRigSource.ORDER[kind.getSelectedItemPosition()];File dest=new File(work,k+".png");if(dest.exists())new AlertDialog.Builder(this).setTitle("แทนที่ "+k+" ในชุดชั่วคราว?").setNegativeButton("ยกเลิก",null).setPositiveButton("แทนที่",(d,w)->save(k)).show();else save(k);}
+ private void saveLayer(){if(!aiSizeReady())return;if(inpaintResult){status.setText("ใช้ผลเติมภาพเป็นภาพทำงาน แล้วแยกชิ้นส่วนก่อนเก็บเลเยอร์");return;}if(result==null){status.setText("สร้าง Mask ก่อนเก็บเลเยอร์");return;}String k=AlignedRigSource.ORDER[kind.getSelectedItemPosition()];File dest=new File(work,k+".png");if(dest.exists())new AlertDialog.Builder(this).setTitle("แทนที่ "+k+" ในชุดชั่วคราว?").setNegativeButton("ยกเลิก",null).setPositiveButton("แทนที่",(d,w)->save(k)).show();else save(k);}
  private void save(String k){final Bitmap current=result;if(current==null)return;readyZip=null;job(DiagnosticLog.Event.LAYER_SAVE,"กำลังเก็บเลเยอร์ "+k,()->{
   File temp=new File(work,"layer.tmp"),dest=new File(work,k+".png");
   try{
@@ -861,7 +895,7 @@ public final class ImageCutoutActivity extends Activity {
   }finally{temp.delete();}
  });}
  private void deleteLayer(){String k=AlignedRigSource.ORDER[kind.getSelectedItemPosition()];if(!new File(work,k+".png").isFile()){status.setText("ยังไม่มี "+k);return;}new AlertDialog.Builder(this).setTitle("ลบ "+k+" จากชุดชั่วคราว?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->job(DiagnosticLog.Event.LAYER_DELETE,"กำลังลบ",()->{Files.deleteIfExists(new File(work,k+".png").toPath());runOnUiThread(()->readyZip=null);return "ลบแล้ว";})).show();}
- private void openIkiEditor(){
+ private void openIkiEditor(){if(!aiSizeReady())return;
   if(!idle()||readyZip==null||!readyZip.isFile()){status.setText("ตรวจชุดเลเยอร์ก่อนสร้าง SBR Mesh V3");return;}
   final File sourceZip=readyZip;
   job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังเตรียมชุดเลเยอร์ Iki",()->{
@@ -885,7 +919,7 @@ public final class ImageCutoutActivity extends Activity {
    }finally{temp.delete();}
   });
  }
- private void prepareZip(){readyZip=null;job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจชุดเลเยอร์ด้วย Creator",()->{
+ private void prepareZip(){if(!aiSizeReady())return;readyZip=null;job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจชุดเลเยอร์ด้วย Creator",()->{
   for(String k:AlignedRigSource.REQUIRED)if(!new File(work,k+".png").isFile())throw new IOException("ขาด "+k);
   File zip=new File(work,"aligned.zip");boolean ready=false;
   try{
@@ -927,7 +961,7 @@ public final class ImageCutoutActivity extends Activity {
   if(req==ZIP){final File zip=readyZip;readyZip=null;if(zip==null||!zip.isFile())return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออก ZIP",()->{try(InputStream in=new FileInputStream(zip);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){check();out.write(b,0,n);}}finally{zip.delete();}return "ส่งออก ZIP แล้ว · นำเข้าใน Creator > ZIP layers";});return;}
   if((req==PNG||req==MASK)&&result!=null&&mask!=null){final Bitmap bitmap=result;final byte[] alpha=mask;
    job(DiagnosticLog.Event.EXPORT_PNG,"กำลังส่งออก PNG",()->{Bitmap output=bitmap;try{
-    if(req==MASK){int w=bitmap.getWidth(),h=bitmap.getHeight();output=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);int[] row=new int[w];for(int y=0;y<h;y++){check();ImageMaskEngine.maskRow(row,alpha,y*w,w);output.setPixels(row,0,w,0,y,w,1);}}
+    if(req==MASK){int w=bitmap.getWidth(),h=bitmap.getHeight();editorMemory(w,h,false);output=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);int[] row=new int[w];for(int y=0;y<h;y++){check();ImageMaskEngine.maskRow(row,alpha,y*w,w);output.setPixels(row,0,w,0,y,w,1);}}
     check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null||!output.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException("ส่งออก PNG ไม่สำเร็จ");}return "ส่งออก PNG แล้ว";
    }finally{if(output!=bitmap)output.recycle();}});
   }

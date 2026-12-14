@@ -6,13 +6,22 @@ import java.util.function.BooleanSupplier;
 
 /** Pixel-center even/odd polygon fill, bounded separable feather and alpha intersection. */
 final class ImageMaskEngine {
- static final int MAX_SIDE=2048,MAX_PIXELS=4*1024*1024,MAX_POINTS=128,MAX_FEATHER=16;
+ // AI/legacy protocol stays at 2048; manual editor has a separate envelope.
+ static final int MAX_SIDE=2048,MAX_PIXELS=4*1024*1024,EDITOR_SIDE=4096,EDITOR_PIXELS=16*1024*1024,MAX_POINTS=512,MAX_FEATHER=64;
+ static boolean highResolution(int w,int h){return w>MAX_SIDE||h>MAX_SIDE;}
+ static int editorCount(int w,int h)throws IOException{
+  if(w<1||h<1||w>EDITOR_SIDE||h>EDITOR_SIDE||(long)w*h>EDITOR_PIXELS)throw new IOException("ขนาดภาพเกิน 4096 × 4096");return w*h;
+ }
+ static int[] aiCopySize(int w,int h)throws IOException{
+  editorCount(w,h);double scale=Math.min(1,MAX_SIDE/(double)Math.max(w,h));
+  return new int[]{Math.max(1,(int)Math.round(w*scale)),Math.max(1,(int)Math.round(h*scale))};
+ }
  static int count(int w,int h)throws IOException{
   if(w<1||h<1||w>MAX_SIDE||h>MAX_SIDE||(long)w*h>MAX_PIXELS)throw new IOException("ขนาดภาพเกิน 2048 × 2048");return w*h;
  }
  static void check(BooleanSupplier cancel)throws InterruptedIOException{if(cancel.getAsBoolean())throw new InterruptedIOException("ยกเลิกแล้ว");}
  static byte[] polygon(int w,int h,float[] xy,boolean invert,int feather,BooleanSupplier cancel)throws IOException{
-  int n=count(w,h);if(xy==null||xy.length<6||(xy.length&1)!=0||xy.length>MAX_POINTS*2||feather<0||feather>MAX_FEATHER)throw new IOException("Polygon หรือ Feather ไม่ถูกต้อง");
+  int n=editorCount(w,h);if(xy==null||xy.length<6||(xy.length&1)!=0||xy.length>MAX_POINTS*2||feather<0||feather>MAX_FEATHER)throw new IOException("Polygon หรือ Feather ไม่ถูกต้อง");
   for(int i=0;i<xy.length;i+=2)if(!Float.isFinite(xy[i])||!Float.isFinite(xy[i+1])||xy[i]<0||xy[i]>w||xy[i+1]<0||xy[i+1]>h)throw new IOException("จุดอยู่นอกภาพ");
   byte[] mask=new byte[n];double[] cross=new double[xy.length/2];boolean covered=false;
   for(int y=0;y<h;y++){check(cancel);double py=y+.5;int k=0;
@@ -26,12 +35,14 @@ final class ImageMaskEngine {
   check(cancel);return mask;
  }
  private static byte[] blur(byte[] input,int w,int h,int r,BooleanSupplier cancel)throws IOException{
-  byte[] temp=new byte[input.length],out=new byte[input.length];int span=2*r+1;
+  byte[] temp=new byte[input.length],out=input;int span=2*r+1;
   // Clamp to image edge: feather is an approximate box filter, not Gaussian.
   for(int y=0;y<h;y++){check(cancel);int off=y*w,sum=0;for(int x=-r;x<=r;x++)sum+=input[off+Math.max(0,Math.min(w-1,x))]&255;
    for(int x=0;x<w;x++){temp[off+x]=(byte)((sum+span/2)/span);sum+=(input[off+Math.min(w-1,x+r+1)]&255)-(input[off+Math.max(0,x-r)]&255);}}
-  for(int x=0;x<w;x++){check(cancel);int sum=0;for(int y=-r;y<=r;y++)sum+=temp[Math.max(0,Math.min(h-1,y))*w+x]&255;
-   for(int y=0;y<h;y++){out[y*w+x]=(byte)((sum+span/2)/span);sum+=(temp[Math.min(h-1,y+r+1)*w+x]&255)-(temp[Math.max(0,y-r)*w+x]&255);}}
+  int[] sums=new int[w];
+  for(int y=-r;y<=r;y++){int off=Math.max(0,Math.min(h-1,y))*w;for(int x=0;x<w;x++)sums[x]+=temp[off+x]&255;}
+  for(int y=0;y<h;y++){check(cancel);int off=y*w,add=Math.min(h-1,y+r+1)*w,sub=Math.max(0,y-r)*w;
+   for(int x=0;x<w;x++){out[off+x]=(byte)((sums[x]+span/2)/span);sums[x]+=(temp[add+x]&255)-(temp[sub+x]&255);}}
   return out;
  }
  /** Intersect imported and authored alpha masks, preserving partial alpha. */
