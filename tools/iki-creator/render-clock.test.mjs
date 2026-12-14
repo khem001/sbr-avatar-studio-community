@@ -14,3 +14,10 @@ test("cap change, invalid values and pinned draw compatibility",()=>{
  const p={n:0,stopped:false,stop(){this.stopped=true;},renderFrame(){this.n++;}};
  const draw=bindDraw(p);draw();assert.equal(p.n,1);assert.ok(p.stopped);assert.throws(()=>bindDraw({stop(){}}));
 });
+
+
+test("duplicate or backward display callbacks cannot draw even on a cap change",()=>{
+ const c=new RenderClock(60);assert.ok(c.due(100,60));assert.ok(!c.due(100,15));assert.ok(!c.due(90,15));assert.equal(c.cap,60);
+ assert.ok(c.due(120,15));assert.ok(!c.due(119,60));assert.equal(c.cap,15);
+ c.reset();assert.ok(c.due(1,15));
+});

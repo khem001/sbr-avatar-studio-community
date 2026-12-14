@@ -40,6 +40,12 @@ public class TrackingContinuityTest {
   packet[51]=Float.NaN;check(!wire.changed(packet,true));packet[51]=.001f;check(wire.changed(packet,true));
   wire.clear();check(wire.changed(packet,true));check(wire.changed(new float[20],true));
   for(float x:new float[]{-30,-.1235f,0,.1235f,1,Float.NaN,Float.POSITIVE_INFINITY})check(TrackingContinuity.wireValue(x)==Math.round((Float.isFinite(x)?x:0f)*1000f));
+  TrackingContinuity.CameraFrames frames=new TrackingContinuity.CameraFrames();
+  check(!frames.accept(-1)&&frames.accept(100)&&!frames.accept(100)&&!frames.accept(99)&&frames.accept(101));
+  check(!frames.geometryChanged(640,480,0)&&!frames.geometryChanged(640,480,0));
+  check(frames.geometryChanged(640,480,90)&&!frames.geometryChanged(640,480,90));
+  check(frames.geometryChanged(480,360,90));
+  check(!frames.accept(100)&&frames.accept(102));
   System.out.println("Tracking continuity: hold, recovery, time-normalized motion, jaw response and invalid values passed");
  }
 }

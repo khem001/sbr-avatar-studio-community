@@ -104,5 +104,8 @@ final class UpperTracking implements AutoCloseable {
   for(int i=0;i<2&&UpperTrackingMath.WRIST_OFFSET+i<out.length;i++)
    out[UpperTrackingMath.WRIST_OFFSET+i]=wristBends.value(i,now,0);
  }
- public void close(){if(pose!=null){try{pose.close();}catch(Exception ignored){}pose=null;}if(hands!=null){try{hands.close();}catch(Exception ignored){}hands=null;}body.clear();grip.clear();wrists.clear();handWristHistory.clear();screenLeftShoulder=-1;shoulderOrderAt=-1;digits.clear();forearms.clear();wristBends.clear();}
+ // Geometry changes invalidate screen-side identities and retained coordinates,
+ // but the existing MediaPipe instances and monotonic VIDEO clock stay alive.
+ void clearObservations(){body.clear();grip.clear();wrists.clear();handWristHistory.clear();screenLeftShoulder=-1;shoulderOrderAt=-1;digits.clear();forearms.clear();wristBends.clear();}
+ public void close(){if(pose!=null){try{pose.close();}catch(Exception ignored){}pose=null;}if(hands!=null){try{hands.close();}catch(Exception ignored){}hands=null;}clearObservations();}
 }

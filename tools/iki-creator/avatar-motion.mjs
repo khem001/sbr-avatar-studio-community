@@ -34,7 +34,8 @@ export function fingerBindingPlan(parameters,blocked=new Set()){
  return result;
 }
 export function fingerParameterValue(binding,pose){
- const bend=Math.max(0,...binding.indices.map(i=>Number.isFinite(pose[i])?clamp(pose[i],0,1):0));
+ let bend=0;
+ for(const i of binding.indices)if(Number.isFinite(pose[i]))bend=Math.max(bend,clamp(pose[i],0,1));
  return binding.neutral+(binding.max-binding.neutral)*bend;
 }
 // Native direction is positive toward screen-left from a hanging arm.
@@ -67,7 +68,7 @@ export class PoseMotion {
  hold(value){if(this.held===!!value)return;this.held=!!value;this.last=null;if(this.held)this.target=this.current.slice();}
  resetClock(){this.last=null;}
  step(now){
-  if(!Number.isFinite(now)||this.held)return this.current;
+  if(!Number.isFinite(now)||this.held||(this.last!==null&&now<this.last))return this.current;
   const dt=this.last===null?0:clamp((now-this.last)/1000,0,.05);
   this.last=now;this.time+=dt*1000;
   for(let i=0;i<this.current.length;i++){

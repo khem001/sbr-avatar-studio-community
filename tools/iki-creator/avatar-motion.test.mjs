@@ -45,3 +45,11 @@ test("upper body maps mirrored shoulders and elbows, exclusive wrist owner, neut
  const pose=new PoseMotion();pose.set(values);pose.step(0);pose.step(50);const previous=pose.current.slice();pose.hold(true);pose.set(old);pose.step(5000);assert.deepEqual(pose.current,previous);
  pose.hold(false);pose.set(old);pose.step(5050);pose.step(5100);assert.ok(pose.current[42]<previous[42]);
 });
+
+
+test("backward pose timestamps do not rewind the active clock",()=>{
+ const a=new PoseMotion(),b=new PoseMotion();for(const p of [a,b]){p.set([30]);p.step(100);p.step(120);}
+ const before=a.current.slice();a.step(90);a.step(Infinity);assert.deepEqual(a.current,before);
+ a.step(140);b.step(140);assert.equal(a.time,b.time);assert.deepEqual(a.current,b.current);
+ a.resetClock();a.step(1);assert.equal(a.time,b.time);
+});

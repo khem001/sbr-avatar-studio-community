@@ -19,6 +19,16 @@ final class TrackingContinuity {
   }
   void clear(){length=-1;}
  }
+ // Camera frame identity is local to one analyzer generation. Compare sensor
+ // timestamps only to each other; never mix their epoch with uptimeMillis.
+ static final class CameraFrames{
+  private long last=-1;private int width=-1,height=-1,rotation=-1;
+  boolean accept(long timestamp){if(timestamp<0||timestamp<=last)return false;last=timestamp;return true;}
+  boolean geometryChanged(int w,int h,int degrees){
+   boolean changed=width!=-1&&(width!=w||height!=h||rotation!=degrees);
+   width=w;height=h;rotation=degrees;return changed;
+  }
+ }
  static boolean hold(boolean enabled,boolean found){return enabled&&!found;}
  static boolean update(float[] smooth,float[] sample,boolean first,boolean hold){
   return update(smooth,sample,first,hold,REFERENCE_MS);
