@@ -236,6 +236,9 @@ public class MainActivity extends Activity {
         LinearLayout voiceOptions=advanced(panel,"ปรับเสียงและประสิทธิภาพ");
         slider(voiceOptions,"Pitch สำหรับครั้งถัดไป","streamVoicePitch",-12,12,0,-12," semitones");
         selector(voiceOptions,"โปรไฟล์ AI สำหรับครั้งถัดไป","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · 3 threads","เร็ว · 4 threads"},1,false);
+        toggle(voiceOptions,"หยุดเมื่อ AI ตามไม่ทัน 5 ช่วง",VoiceMath.STOP_ON_PRESSURE,false);
+        toggle(voiceOptions,"หยุดเมื่อเครื่องร้อนระดับ Severe",VoiceMath.STOP_ON_HEAT,false);
+        add(voiceOptions,text("ค่าเริ่มต้นแจ้งเตือนและข้ามเสียงเก่า · ใช้ค่าเมื่อเริ่มเสียงใหม่",12,MUTED,false),0);
         add(panel,text("ต้องใช้หูฟังสาย/USB",13,MUTED,false),8);
         startBoth=button("เริ่มตัวละคร + เสียง AI",true,()->startGamingVoice(true));add(panel,startBoth,8);
         voiceStop=button("หยุดเฉพาะเสียง AI",false,this::stopGamingVoice);add(panel,voiceStop,8);

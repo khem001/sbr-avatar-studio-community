@@ -47,7 +47,9 @@ final class LiveVoiceEngine {
  final class LiveSession{
   static final int IN=16000,OUT=48000,OVERLAP=640;
   final int coreMs,coreIn,coreOut;
-  final File pack;final int semitones,profile;final AudioDeviceInfo device;final boolean shareCapture;
+  final File pack;final int semitones,profile;final AudioDeviceInfo device;final boolean shareCapture,stopOnPressure,stopOnHeat;
+  volatile boolean pressureWarning,heatWarning;
+  String warningText(){return (pressureWarning?" · AI ตามไม่ทัน/ข้ามเสียงเก่า":"")+(heatWarning?" · เครื่องร้อน":"");}
   final ArrayBlockingQueue<LiveChunk> queue=new ArrayBlockingQueue<>(1);
   final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();
   final ArrayBlockingQueue<RenderedChunk> rendered=new ArrayBlockingQueue<>(1);
@@ -73,7 +75,10 @@ final class LiveVoiceEngine {
   void sampleMouth(AudioTrack track){long now=SystemClock.elapsedRealtime();if(!VoiceMath.liveMeterDue(lastMeterAt,now))return;lastMeterAt=now;mouth.accept(meter.level(Integer.toUnsignedLong(track.getPlaybackHeadPosition()),now));}
   LiveSession(File p,int s,int profile,AudioDeviceInfo d,boolean share){
    pack=p;semitones=s;this.profile=profile;device=d;shareCapture=share;
-   coreMs=VoiceMath.liveChunkMillis(context.getSharedPreferences("avatar",Context.MODE_PRIVATE).getInt("liveVoiceChunkMs",1000));
+   android.content.SharedPreferences prefs=context.getSharedPreferences("avatar",Context.MODE_PRIVATE);
+   coreMs=VoiceMath.liveChunkMillis(prefs.getInt("liveVoiceChunkMs",1000));
+   stopOnPressure=prefs.getBoolean(VoiceMath.STOP_ON_PRESSURE,false);
+   stopOnHeat=prefs.getBoolean(VoiceMath.STOP_ON_HEAT,false);
    coreIn=IN*coreMs/1000;coreOut=OUT*coreMs/1000;
   }
   boolean active(){return !cancelled&&allowed.getAsBoolean();}
@@ -163,7 +168,7 @@ final class LiveVoiceEngine {
      int n=mixer.render(chunk.sequence,output.samples,output.rate,pcm,resume);
      if(!write(track,pcm,n,SystemClock.elapsedRealtime()+1600))break;
      played++;underruns=track.getUnderrunCount();
-     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+"\nหลังรับเสียงครบ "+age+" ms · คิว AudioTrack "+(pendingMs<0?"ไม่ทราบ":pendingMs+" ms")+" (ไม่ใช่ความหน่วงถึง Discord)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
+     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+warningText()+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+"\nหลังรับเสียงครบ "+age+" ms · คิว AudioTrack "+(pendingMs<0?"ไม่ทราบ":pendingMs+" ms")+" (ไม่ใช่ความหน่วงถึง Discord)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
     }
    }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
    catch(Exception|LinkageError e){playbackError="เสียงออก: "+e.getMessage();}
@@ -185,13 +190,21 @@ final class LiveVoiceEngine {
     if(!active())return;
     input=new Thread(this::capture,"SBR-LiveMic");input.start();
     msg(shareCapture?"Live Voice · เปิดให้จับเสียง · เริ่มพูดได้":"Live Voice · เริ่มพูดได้");
-    int overload=0,lastDrops=0,invalidConsecutive=0;
+    VoiceMath.LivePressureState pressure=new VoiceMath.LivePressureState();
+    int lastDrops=0,invalidConsecutive=0;
+    PowerManager power=context.getSystemService(PowerManager.class);
     while(active()){
-     PowerManager power=context.getSystemService(PowerManager.class);
-     if(power!=null&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("เครื่องร้อน · หยุด Live Voice");
      LiveChunk chunk=queue.poll(100,TimeUnit.MILLISECONDS);if(chunk==null)continue;
+     int thermal=power==null?-1:power.getCurrentThermalStatus();
+     boolean hot=thermal>=PowerManager.THERMAL_STATUS_SEVERE;
+     if(hot!=heatWarning){heatWarning=hot;diagnostics.voiceTransition(ticket,hot?DiagnosticLog.VoiceTransition.HEAT_HIGH:DiagnosticLog.VoiceTransition.HEAT_RECOVERED,thermal,pressure.consecutive,stopOnHeat,stopOnPressure);msg("Live Voice"+warningText()+(hot?"":" · ความร้อนลดลง"));}
+     if(VoiceMath.stopForHeat(hot,stopOnHeat))throw new IOException("เครื่องร้อน · หยุด Live Voice ตามที่ตั้งไว้");
      long inputAge=SystemClock.elapsedRealtime()-chunk.at;
-     if(!VoiceMath.liveInputFresh(inputAge)){dropped.incrementAndGet();overload=VoiceMath.livePressure(overload,0,inputAge,true,coreMs);if(overload>=5)throw new IOException("เสียงเข้าค้างต่อเนื่อง · หยุดเพื่อไม่ให้สะสมความหน่วง");continue;}
+     if(!VoiceMath.liveInputFresh(inputAge)){
+      dropped.incrementAndGet();lastDrops=dropped.get()+outputDropped.get();
+      if(pressure.observe(0,inputAge,true,coreMs)){pressureWarning=pressure.warning;diagnostics.voiceTransition(ticket,DiagnosticLog.VoiceTransition.PRESSURE_HIGH,thermal,pressure.consecutive,stopOnHeat,stopOnPressure);msg("Live Voice"+warningText());}
+      if(pressure.stop(stopOnPressure))throw new IOException("เสียงเข้าค้างต่อเนื่อง · หยุดตามที่ตั้งไว้");continue;
+     }
      long started=SystemClock.elapsedRealtime();
      RvcPreview.Audio output=engine.run(chunk.samples,semitones,ignored->{});
      long elapsed=SystemClock.elapsedRealtime()-started;
@@ -206,8 +219,12 @@ final class LiveVoiceEngine {
      invalidConsecutive=0;
      // Include queue pressure as well as compute time. Never expand queues.
      long age=SystemClock.elapsedRealtime()-chunk.at;int drops=dropped.get()+outputDropped.get();
-     overload=VoiceMath.livePressure(overload,elapsed,age,drops!=lastDrops,coreMs);lastDrops=drops;
-     if(overload>=5)throw new IOException("เสียง AI ตามไม่ทัน 5 ช่วงติดกัน · ลองลดภาระเกมหรือเลือกโปรไฟล์อื่น");
+     boolean changed=pressure.observe(elapsed,age,drops!=lastDrops,coreMs);lastDrops=drops;
+     if(changed){
+      pressureWarning=pressure.warning;diagnostics.voiceTransition(ticket,pressureWarning?DiagnosticLog.VoiceTransition.PRESSURE_HIGH:DiagnosticLog.VoiceTransition.PRESSURE_RECOVERED,thermal,pressure.consecutive,stopOnHeat,stopOnPressure);
+      msg("Live Voice"+warningText()+(pressureWarning?"":" · ประมวลผลทันแล้ว"));
+     }
+     if(pressure.stop(stopOnPressure))throw new IOException("เสียง AI ตามไม่ทัน 5 ช่วงติดกัน · หยุดตามที่ตั้งไว้");
      if(!VoiceMath.liveOutputFresh(age)){dropped.incrementAndGet();continue;}
      RenderedChunk converted=new RenderedChunk(chunk,output,elapsed);
      if(!rendered.offer(converted)){if(rendered.poll()!=null)outputDropped.incrementAndGet();rendered.offer(converted);}

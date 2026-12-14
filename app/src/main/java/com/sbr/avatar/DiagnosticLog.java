@@ -185,6 +185,11 @@ final class DiagnosticLog {
   if(t<0||t!=ticket())return;
   try{enqueue(t,base(Event.IMAGE_SEMANTIC,Outcome.OK).put("cache_hit",before<0).put("verify_ms",verify).put("prepare_ms",prepare).put("load_ms",load).put("inference_ms",infer).put("project_ms",project).put("pss_before_kib",before).put("pss_loaded_kib",loaded).put("pss_output_kib",output));}catch(Exception ignored){}
  }
+ enum VoiceTransition {HEAT_HIGH,HEAT_RECOVERED,PRESSURE_HIGH,PRESSURE_RECOVERED}
+ void voiceTransition(long t,VoiceTransition transition,int thermal,int consecutive,boolean stopHeat,boolean stopPressure){
+  if(t<0||t!=ticket())return;
+  try{enqueue(t,base(Event.VOICE_LIVE,Outcome.SAMPLE).put("transition",transition.name()).put("thermal_status",thermal).put("pressure_streak",consecutive).put("stop_on_heat",stopHeat).put("stop_on_pressure",stopPressure));}catch(Exception ignored){}
+ }
  void voice(long t,Outcome outcome,long duration,int core,int played,int inDrops,int outDrops,int invalid,int underruns,long maxPending,long inferCount,long inferSum,long inferMax){
   if(t<0||t!=ticket())return;
   try{JSONObject j=base(Event.VOICE_LIVE,outcome).put("duration_ms",duration).put("core_ms",core).put("played_chunks",played).put("input_dropped",inDrops).put("output_dropped",outDrops).put("invalid_chunks",invalid).put("underruns",underruns).put("max_pending_ms",maxPending).put("inference_count",inferCount).put("inference_max_ms",inferMax);

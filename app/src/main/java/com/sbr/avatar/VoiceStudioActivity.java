@@ -57,6 +57,10 @@ public final class VoiceStudioActivity extends Activity{
   chunkChoice.setSelection(VoiceMath.liveChunkMillis(computePrefs.getInt("liveVoiceChunkMs",1000))==500?1:0);
   chunkChoice.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int n,long id){computePrefs.edit().putInt("liveVoiceChunkMs",n==1?500:1000).apply();}});
   root.addView(text("เลือก 500 ms หลัง Benchmark และทดสอบเสียงจริง · ใช้ค่าที่เลือกเมื่อเริ่มเซสชันใหม่ ไม่เปลี่ยนอัตโนมัติ"));
+  LinearLayout livePolicy=fold(root,"เมื่อเสียงตามไม่ทัน / เครื่องร้อน");
+  CheckBox stopPressure=new CheckBox(this);stopPressure.setText("หยุดเมื่อ AI ตามไม่ทัน 5 ช่วงติดกัน");stopPressure.setChecked(computePrefs.getBoolean(VoiceMath.STOP_ON_PRESSURE,false));livePolicy.addView(stopPressure);stopPressure.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.STOP_ON_PRESSURE,on).apply());
+  CheckBox stopHeat=new CheckBox(this);stopHeat.setText("หยุดเมื่อ Android แจ้งความร้อนระดับ Severe");stopHeat.setChecked(computePrefs.getBoolean(VoiceMath.STOP_ON_HEAT,false));livePolicy.addView(stopHeat);stopHeat.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.STOP_ON_HEAT,on).apply());
+  livePolicy.addView(text("ปิดทั้งสอง: แจ้งเตือนและข้ามเสียงเก่า · ไม่ลดคุณภาพเอง · Android ยังจัดการความร้อนตามปกติ · หยุดเมื่อไมค์หรือเสียงออกเสียหาย · ใช้ค่าในเซสชันถัดไป"));
   root.addView(text("Live Voice · ฟังเสียง AI ต่อเนื่องจนกดหยุด · ต้องใช้หูฟังแบบสาย/USB · โหมดฟังส่วนตัวไม่อนุญาตให้จับเสียงและไม่บันทึกไฟล์"));
   button(root,"เริ่ม Live Voice",()->startLive(false));
   LinearLayout discordTools=fold(root,"ทดสอบเสียงกับ Discord");

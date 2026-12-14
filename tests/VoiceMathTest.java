@@ -30,6 +30,15 @@ public class VoiceMathTest {
   check(VoiceMath.livePressure(4,900,900,false,1000)==0);
   check(VoiceMath.liveMeterDue(100,120)&&!VoiceMath.liveMeterDue(100,119)&&!VoiceMath.liveMeterDue(100,99));
   check(!VoiceMath.liveMicStalled(0,2999)&&VoiceMath.liveMicStalled(0,3000)&&!VoiceMath.liveMicStalled(90000000,90000001));
+  VoiceMath.LivePressureState pressure=new VoiceMath.LivePressureState();
+  for(int n=0;n<4;n++){check(!pressure.observe(1100,1100,false,1000));check(!pressure.stop(true));}
+  check(pressure.observe(1100,1100,false,1000)&&pressure.warning);
+  check(pressure.stop(true)&&!pressure.stop(false));
+  for(int n=0;n<20;n++)check(!pressure.observe(1200,1600,true,1000)&&pressure.warning&&!pressure.stop(false));
+  check(!pressure.observe(500,500,false,1000)&&pressure.warning);
+  check(!pressure.observe(500,500,false,1000)&&pressure.warning);
+  check(pressure.observe(500,500,false,1000)&&!pressure.warning&&!pressure.stop(true));
+  check(VoiceMath.stopForHeat(true,true)&&!VoiceMath.stopForHeat(true,false)&&!VoiceMath.stopForHeat(false,true));
   System.out.println("Voice math tests passed");
  }
 }

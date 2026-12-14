@@ -32,6 +32,20 @@ final class VoiceMath {
  static int livePressure(int consecutive,long inferenceMs,long age,boolean dropped,int coreMs){
   return inferenceMs>liveChunkMillis(coreMs)||!liveInputFresh(age)||dropped?Math.min(5,consecutive+1):0;
  }
+ static final String STOP_ON_PRESSURE="liveVoiceStopOnPressure",STOP_ON_HEAT="liveVoiceStopOnHeat";
+ // Pressure policy is independent of stale/invalid PCM validation.
+ static final class LivePressureState {
+  int consecutive,good;boolean warning;
+  boolean observe(long inferenceMs,long age,boolean dropped,int coreMs){
+   consecutive=livePressure(consecutive,inferenceMs,age,dropped,coreMs);
+   good=consecutive==0?Math.min(3,good+1):0;
+   boolean previous=warning;
+   if(consecutive>=5)warning=true;else if(good>=3)warning=false;
+   return warning!=previous;
+  }
+  boolean stop(boolean requested){return requested&&consecutive>=5;}
+ }
+ static boolean stopForHeat(boolean severe,boolean requested){return severe&&requested;}
  static boolean liveMicStalled(long last,long now){return now>=last&&now-last>=3000;}
  static boolean liveMeterDue(long last,long now){return now>=last&&now-last>=20;}
  static int profile(int p){return p>=0&&p<=2?p:1;}
