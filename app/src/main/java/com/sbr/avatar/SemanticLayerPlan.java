@@ -8,6 +8,92 @@ import org.json.*;
  * Planning only, not a proof of semantic correctness or hidden geometry. */
 final class SemanticLayerPlan {
  static final int SIDE=768,N=SIDE*SIDE;
+ static final class Cache{
+  private long epoch;private String source,model;private int width,height;private byte[] labels;
+  synchronized long ticket(){return epoch;}
+  synchronized byte[] get(long ticket,String sha,String key,int w,int h){
+   return ticket==epoch&&sha!=null&&sha.equals(source)&&key!=null&&key.equals(model)&&w==width&&h==height&&labels!=null?labels.clone():null;
+  }
+  synchronized boolean put(long ticket,String sha,String key,int w,int h,byte[] value)throws IOException{
+   if(ticket!=epoch||sha==null||key==null||value==null||value.length!=ImageMaskEngine.count(w,h))return false;
+   for(byte v:value)if((v&255)>=12)return false;
+   source=sha;model=key;width=w;height=h;labels=value.clone();return true;
+  }
+  synchronized void clear(){epoch++;source=model=null;labels=null;width=height=0;}
+ }
+ static JSONObject reviewRow(JSONObject report,String role)throws Exception{
+  JSONArray rows=report.getJSONArray("layers");
+  for(int j=0;j<rows.length();j++){JSONObject r=rows.getJSONObject(j);if(role.equals(r.getString("role")))return r;}
+  throw new IOException("Missing review role");
+ }
+ private static boolean roleClass(String role,int cls){
+  switch(role){
+   case "face":return cls==2;
+   case "body":case "arm_L":case "arm_R":return cls==1||cls==10;
+   case "mouth":return cls==9;
+   case "nose":return cls==8;
+   case "eye_L":case "eye_R":return cls==4||cls==5;
+   case "brow_L":case "brow_R":return cls==6||cls==7;
+   case "hair_front":case "hair_back":return cls==3;
+   case "extra_body_clothes":return cls==10;
+   default:return false;
+  }
+ }
+ // Reinforce a warned prompt with a nearby solid same-class pixel.
+ // Only existing roles and original prompt signs, no hidden-art guesses.
+ static LayerPromptPlan repairProposal(LayerPromptPlan prior,JSONObject review,byte[] labels,String role,BooleanSupplier cancel)throws Exception{
+  int w=prior.width,h=prior.height;
+  if(labels==null||labels.length!=ImageMaskEngine.count(w,h)||!"sbr-layer-review/1".equals(review.getString("format")))throw new IOException("Semantic repair evidence");
+  JSONObject row=reviewRow(review,role);
+  if(row.has("reconstruction")||row.getInt("positive_missing")+row.getInt("negative_retained")<=0)throw new IOException("No eligible prompt warning");
+  String source=review.getString("source_sha256"),bg=review.isNull("background_sha256")?null:review.getString("background_sha256");
+  prior.bind(source,bg,prior.parentHash);
+  JSONObject json=new JSONObject(prior.boundJson(source,bg,prior.parentHash)).put("parent_bundle_sha256",review.getString("bundle_sha256"));
+  JSONArray layers=json.getJSONArray("layers");int added=0;
+  for(int j=0;j<layers.length();j++){
+   JSONObject layer=layers.getJSONObject(j);if(!role.equals(layer.getString("role")))continue;
+   JSONArray pts=layer.getJSONArray("points");int count=pts.length();
+   for(int k=0;k<count&&added<2&&pts.length()<SamMaskMath.MAX_POINTS;k++){
+    ImageMaskEngine.check(cancel);JSONArray p=pts.getJSONArray(k);int tag=p.getInt(2);
+    if(tag==1&&row.getInt("positive_missing")==0||tag==0&&row.getInt("negative_retained")==0)continue;
+    int x=(int)p.getDouble(0),y=(int)p.getDouble(1),cls=labels[y*w+x]&255;
+    if(cls>=12||!roleClass(role,cls)&&tag==1||roleClass(role,cls)&&tag==0)continue;
+    boolean found=false;
+    for(int dist:new int[]{6,4,3}){
+     for(int[] dir:new int[][]{{1,0},{-1,0},{0,1},{0,-1}}){
+      int nx=x+dir[0]*dist,ny=y+dir[1]*dist;
+      if(nx<1||nx>=w-1||ny<1||ny>=h-1)continue;
+      boolean solid=true;
+      for(int step=0;step<=dist&&solid;step++)if((labels[(y+dir[1]*step)*w+x+dir[0]*step]&255)!=cls)solid=false;
+      for(int dy=-1;dy<=1&&solid;dy++)for(int dx=-1;dx<=1;dx++)if((labels[(ny+dy)*w+nx+dx]&255)!=cls)solid=false;
+      for(int z=0;z<pts.length()&&solid;z++){JSONArray q=pts.getJSONArray(z);if(Math.hypot(nx-q.getDouble(0),ny-q.getDouble(1))<3)solid=false;}
+      if(solid){pts.put(new JSONArray().put(nx).put(ny).put(tag));added++;found=true;break;}
+     }
+     if(found)break;
+    }
+   }
+  }
+  if(added==0)throw new IOException("No additional supported repair points");
+  return LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(StandardCharsets.UTF_8)),w,h);
+ }
+ static boolean repairImproves(JSONObject before,JSONObject after,String role)throws Exception{
+  if(!before.getString("bundle_sha256").equals(after.getString("parent_bundle_sha256"))||!before.getString("source_sha256").equals(after.getString("source_sha256"))||!Objects.equals(before.optString("background_sha256"),after.optString("background_sha256")))return false;
+  JSONArray rows=before.getJSONArray("layers");
+  if(rows.length()!=after.getJSONArray("layers").length()||after.getInt("generated")!=1)return false;
+  for(int j=0;j<rows.length();j++){
+   JSONObject old=rows.getJSONObject(j),next=reviewRow(after,old.getString("role"));
+   if(!role.equals(old.getString("role"))&&!old.getString("sha256").equals(next.getString("sha256")))return false;
+  }
+  JSONObject a=reviewRow(before,role),b=reviewRow(after,role);
+  int ap=a.getInt("positive_missing"),an=a.getInt("negative_retained"),bp=b.getInt("positive_missing"),bn=b.getInt("negative_retained");
+  long area=a.getLong("visible_pixels"),next=b.getLong("visible_pixels");
+  if(bp>ap||bn>an||bp+bn>=ap+an||next*2<area||next>area*2||b.getJSONArray("warnings").toString().contains("near_full_canvas"))return false;
+  Map<String,Integer> overlaps=new HashMap<>();
+  JSONArray oldPairs=before.getJSONArray("paired_overlap"),newPairs=after.getJSONArray("paired_overlap");
+  for(int j=0;j<oldPairs.length();j++){JSONObject p=oldPairs.getJSONObject(j);overlaps.put(p.getString("a")+"|"+p.getString("b"),p.getInt("overlap_pixels"));}
+  for(int j=0;j<newPairs.length();j++){JSONObject p=newPairs.getJSONObject(j);if(p.getInt("overlap_pixels")>overlaps.getOrDefault(p.getString("a")+"|"+p.getString("b"),0))return false;}
+  return true;
+ }
  // Fixed square input matches the documented Mask2Former pipeline.
  // Explicitly composite transparent pixels against white before normalization.
  static void rgb(float[] input,int at,int argb){

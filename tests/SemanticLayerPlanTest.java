@@ -89,6 +89,23 @@ public class SemanticLayerPlanTest {
   ok(java.util.Arrays.equals(SemanticLayerPlan.resizeLabels(raw,2,2,()->false),new byte[]{4,5,8,9}));
   raw[0]=12;try{SemanticLayerPlan.resizeLabels(raw,2,2,()->false);throw new AssertionError();}catch(IOException expected){}
   raw[0]=0;try{SemanticLayerPlan.resizeLabels(raw,2,2,()->true);throw new AssertionError();}catch(InterruptedIOException expected){}
+  SemanticLayerPlan.Cache cache=new SemanticLayerPlan.Cache();long ticket=cache.ticket();
+  ok(cache.put(ticket,hash,"pin",w,h,detailed));
+  byte[] copy=cache.get(ticket,hash,"pin",w,h);ok(copy!=null);copy[0]=99;
+  ok(cache.get(ticket,hash,"pin",w,h)[0]!=99);
+  ok(cache.get(ticket,hash,"other",w,h)==null&&cache.get(ticket,"other","pin",w,h)==null&&cache.get(ticket,hash,"pin",h,w)==null);
+  cache.clear();ok(cache.get(ticket,hash,"pin",w,h)==null&&!cache.put(ticket,hash,"pin",w,h,detailed));
+  JSONObject report=new JSONObject().put("format","sbr-layer-review/1").put("source_sha256",hash).put("background_sha256",JSONObject.NULL).put("bundle_sha256","b".repeat(64)).put("paired_overlap",new JSONArray());
+  JSONArray rows=new JSONArray();
+  for(LayerPromptPlan.Layer l:plan.layers)rows.put(new JSONObject().put("role",l.role).put("sha256",hash).put("positive_missing",l.role.equals("eye_R")?1:0).put("negative_retained",0).put("visible_pixels",100).put("warnings",new JSONArray()));
+  report.put("layers",rows);
+  LayerPromptPlan repair=SemanticLayerPlan.repairProposal(plan,report,map,"eye_R",()->false);
+  ok(repair.parentHash.equals("b".repeat(64))&&repair.layers.get(2).tags.length>plan.layers.get(2).tags.length);
+  for(int j=0;j<plan.layers.size();j++)if(j!=2)ok(java.util.Arrays.equals(plan.layers.get(j).xy,repair.layers.get(j).xy));
+  JSONObject after=new JSONObject(report.toString()).put("parent_bundle_sha256","b".repeat(64)).put("generated",1);
+  SemanticLayerPlan.reviewRow(after,"eye_R").put("positive_missing",0);
+  ok(SemanticLayerPlan.repairImproves(report,after,"eye_R"));
+  SemanticLayerPlan.reviewRow(after,"body").put("sha256","c".repeat(64));ok(!SemanticLayerPlan.repairImproves(report,after,"eye_R"));
   map[0]=99;try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}map[0]=0;
   rect(map,w,25,40,15,10,2);try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
   System.out.println("Semantic palette, supported points, optional clothing/hair, source binding and refusal passed");

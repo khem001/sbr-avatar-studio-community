@@ -27,18 +27,23 @@ final class SemanticInference {
    this.labels=labels;this.verifyMs=verifyMs;this.prepareMs=prepareMs;this.loadMs=loadMs;this.inferenceMs=inferenceMs;this.projectMs=projectMs;this.pssBeforeKiB=pssBeforeKiB;this.pssLoadedKiB=pssLoadedKiB;this.pssOutputKiB=pssOutputKiB;
   }
   String summary(){
+   if(pssBeforeKiB<0)return "ใช้ผล Semantic เดิม · ตรวจ SHA "+verifyMs+" ms · ไม่โหลดหรือรันโมเดลซ้ำ";
    return "CPU 2 threads · SHA "+verifyMs+" ms · เตรียมภาพ "+prepareMs+" ms · โหลด "+loadMs+" ms · inference "+inferenceMs+" ms · จัดแนว "+projectMs+" ms · PSS ก่อน/โหลด/ผล "+(pssBeforeKiB/1024)+"/"+(pssLoadedKiB/1024)+"/"+(pssOutputKiB/1024)+" MiB (ตัวอย่างรายช่วง ไม่ใช่ RAM สูงสุด)";
   }
  }
- static Result run(Context context,Bitmap source,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+ static final String CACHE_KEY=PinnedSamModels.Kind.SEMANTIC.sha+":rgb-white-768-v1";
+ static Result run(Context context,Bitmap source,String sourceHash,SemanticLayerPlan.Cache cache,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   synchronized(PinnedSamModels.LOCK){
    ImageMaskEngine.count(source.getWidth(),source.getHeight());
-   guard(context,0);ImageMaskEngine.check(cancel);progress.update("AnimeSeg ONNX · ตรวจ SHA-256");
+   ImageMaskEngine.check(cancel);progress.update("AnimeSeg ONNX · ตรวจ SHA-256");
+   long ticket=cache.ticket();
    long start=SystemClock.elapsedRealtime();
    PinnedSamModels models=new PinnedSamModels(new File(context.getFilesDir(),"pinned-sam-v1"));
    File file=models.verify(PinnedSamModels.Kind.SEMANTIC,cancel);
    if(file.length()!=468065838L)throw new IOException("Semantic model size");
    long verifyMs=SystemClock.elapsedRealtime()-start;
+   byte[] cached=cache.get(ticket,sourceHash,CACHE_KEY,source.getWidth(),source.getHeight());
+   if(cached!=null){ImageMaskEngine.check(cancel);return new Result(cached,verifyMs,0,0,0,0,-1,-1,-1);}
    guard(context,file.length());start=SystemClock.elapsedRealtime();
    int side=SemanticLayerPlan.SIDE;
    float[] input=new float[3*SemanticLayerPlan.N];
@@ -85,6 +90,7 @@ final class SemanticInference {
    progress.update("กำลังจัดแนวคลาสกลับสู่ภาพต้นฉบับ");
    start=SystemClock.elapsedRealtime();
    byte[] labels=SemanticLayerPlan.resizeLabels(raw,source.getWidth(),source.getHeight(),cancel);
+   ImageMaskEngine.check(cancel);cache.put(ticket,sourceHash,CACHE_KEY,source.getWidth(),source.getHeight(),labels);
    return new Result(labels,verifyMs,prepareMs,loadMs,inferenceMs,SystemClock.elapsedRealtime()-start,pssBefore,pssLoaded,pssOutput);
   }
  }

@@ -28,7 +28,7 @@ public final class ImageCutoutActivity extends Activity {
  private Bitmap source,result,originalSource;private byte[] mask,backgroundMask;
  private boolean inpaintResult;
  private final ArrayList<Float> points=new ArrayList<>(),legacyPromptPoints=new ArrayList<>(),legacyPromptLabels=new ArrayList<>();
- private int pointMode;private Spinner pointModeSelector;private final SamEmbeddingCache samCache=new SamEmbeddingCache();
+ private int pointMode;private Spinner pointModeSelector;private final SamEmbeddingCache samCache=new SamEmbeddingCache();private final SemanticLayerPlan.Cache semanticCache=new SemanticLayerPlan.Cache();
  private final ImageViewport viewport=new ImageViewport();
  private LinearLayout[] stages;
  private Spinner stageSelector;private TextView zoomLabel;
@@ -99,7 +99,7 @@ public final class ImageCutoutActivity extends Activity {
   btn(samTools,"ล้างจุด AI",()->{legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();});
   btn(samTools,"สร้าง Mask ด้วย MobileSAM",this::runSam);
   btn(samTools,"จัดการโมเดลภาพ AI",this::samModels);
-  btn(samTools,"คืน RAM ผลวิเคราะห์ภาพ",()->{samCache.clear();status.setText("ล้าง embedding แล้ว");});
+  btn(samTools,"คืน RAM ผลวิเคราะห์ภาพ",()->{samCache.clear();semanticCache.clear();status.setText("ล้างผลวิเคราะห์ภาพแล้ว");});
   invert=new CheckBox(this);invert.setText("กลับด้าน Polygon");polyTools.addView(invert);invert.setOnCheckedChangeListener((b,v)->{if(!restoring)invalidateResult();});
   featherLabel=label(polyTools,"Feather 0 px",14);feather=new SeekBar(this);feather.setMax(ImageMaskEngine.MAX_FEATHER);polyTools.addView(feather);
   feather.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){featherLabel.setText("Feather "+v+" px");if(user)invalidateResult();}});
@@ -188,7 +188,7 @@ public final class ImageCutoutActivity extends Activity {
      if(closed||cancelled){s.recycle();removeWork(next);return;}
      Bitmap old=source,backup=originalSource;invalidateResult();source=s.source;originalSource=s.original;backgroundMask=s.background;
      work=next;faceHints=null;readyZip=null;batchReady=null;batchSnapshot=null;batchRegistration=null;structureReport=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;projectId=rev.id;projectName=s.name;projectRevision=rev.number;restoring=true;
-     copyPoints(points,s.polygon);copyPoints(legacyPromptPoints,s.sam);copyPoints(legacyPromptLabels,s.labels);samCache.clear();pointMode=Math.max(0,Math.min(2,s.mode));pointModeSelector.setSelection(pointMode);invert.setChecked(s.inverted);feather.setProgress(s.feather);stageSelector.setSelection(s.stage);kind.setSelection(s.kind);
+     copyPoints(points,s.polygon);copyPoints(legacyPromptPoints,s.sam);copyPoints(legacyPromptLabels,s.labels);samCache.clear();semanticCache.clear();pointMode=Math.max(0,Math.min(2,s.mode));pointModeSelector.setSelection(pointMode);invert.setChecked(s.inverted);feather.setProgress(s.feather);stageSelector.setSelection(s.stage);kind.setSelection(s.kind);
      result=s.result;mask=s.mask;inpaintResult=s.inpaint;showResult=s.preview;restoring=false;resetZoom();updateProjectLabel();refreshLayers();
      if(old!=null)old.recycle();if(backup!=null&&backup!=old)backup.recycle();
      worker.execute(()->removeWork(previousWork));
@@ -229,7 +229,7 @@ public final class ImageCutoutActivity extends Activity {
    // The previous working set is discarded only after a successful decode.
    for(String k:AlignedRigSource.ORDER)Files.deleteIfExists(new File(work,k+".png").toPath());
    Files.deleteIfExists(new File(work,"aligned.zip").toPath());
-   final Bitmap next=loaded;runOnUiThread(()->{if(closed){next.recycle();return;}Bitmap previous=source,backup=originalSource;source=next;faceHints=null;samCache.clear();originalSource=null;projectId=projectName=null;projectRevision=0;updateProjectLabel();resetZoom();backgroundMask=null;readyZip=null;clearBatch();points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();if(previous!=null)previous.recycle();if(backup!=null&&backup!=previous)backup.recycle();refreshLayers();});delivered=true;
+   final Bitmap next=loaded;runOnUiThread(()->{if(closed){next.recycle();return;}Bitmap previous=source,backup=originalSource;source=next;faceHints=null;samCache.clear();semanticCache.clear();originalSource=null;projectId=projectName=null;projectRevision=0;updateProjectLabel();resetZoom();backgroundMask=null;readyZip=null;clearBatch();points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();if(previous!=null)previous.recycle();if(backup!=null&&backup!=previous)backup.recycle();refreshLayers();});delivered=true;
    return "ภาพ "+loaded.getWidth()+" × "+loaded.getHeight()+" · แตะตามขอบชิ้นส่วน (ใช้พิกัดพิกเซลเดิม)";
   }finally{tmp.delete();if(!delivered&&loaded!=null)loaded.recycle();}
  });}
@@ -261,7 +261,7 @@ public final class ImageCutoutActivity extends Activity {
    }finally{tmp.delete();if(decoded!=null)decoded.recycle();}
   });
  }
- private void resetSourceMasks(){faceHints=null;clearBatch();samCache.clear();backgroundMask=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();}
+ private void resetSourceMasks(){faceHints=null;clearBatch();samCache.clear();semanticCache.clear();backgroundMask=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();}
  private void adoptInpaint(){
   if(!inpaintResult||result==null){status.setText("ต้องสร้างผล Inpainting ก่อน");return;}
   new AlertDialog.Builder(this).setTitle("ใช้ผลเติมภาพเป็นภาพทำงาน?").setMessage("เปลี่ยนเฉพาะภาพทำงานโดยรักษาต้นฉบับไว้ในหน่วยความจำ · ล้าง Mask และจุดเลือกเดิม · เลเยอร์ที่เก็บไว้ไม่ถูกเปลี่ยนและต้องตรวจความสอดคล้องเอง").setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ผล",(d,v)->{
@@ -294,7 +294,7 @@ public final class ImageCutoutActivity extends Activity {
  private void importPinned(Uri uri,PinnedSamModels.Kind k){
   job(DiagnosticLog.Event.AI_MODEL_IMPORT,"กำลังตรวจโมเดล",()->{
    try(InputStream in=getContentResolver().openInputStream(uri)){new PinnedSamModels(new File(getFilesDir(),"pinned-sam-v1")).install(k,in,()->closed||cancelled);}
-   samCache.clear();return "บันทึกโมเดลที่ตรง SHA-256 แล้ว";
+   samCache.clear();semanticCache.clear();return "บันทึกโมเดลที่ตรง SHA-256 แล้ว";
   });
  }
  private void aiProgress(String msg){runOnUiThread(()->{if(!closed&&!cancelled)status.setText(msg);});}
@@ -399,9 +399,10 @@ public final class ImageCutoutActivity extends Activity {
  private void draftSemantic(Uri uri,Bitmap src,byte[] bg,boolean leftRight,boolean hairFront){
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจ Semantic Map",()->{
    samCache.clear();int w=src.getWidth(),h=src.getHeight();
+   String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
    byte[] labels;String localMetrics="";
    if(uri==null){
-    SemanticInference.Result inference=SemanticInference.run(this,src,()->closed||cancelled,this::aiProgress);
+    SemanticInference.Result inference=SemanticInference.run(this,src,sha,semanticCache,()->closed||cancelled,this::aiProgress);
     labels=inference.labels;localMetrics=inference.summary();aiProgress(localMetrics);
    }else{
    File tmp=File.createTempFile("semantic-",".tmp",work);
@@ -419,7 +420,6 @@ public final class ImageCutoutActivity extends Activity {
     finally{bitmap.recycle();}
    }finally{tmp.delete();}
    }
-   String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
    String bgHash=LayerSourceIdentity.mask(w,h,bg,()->closed||cancelled);
    String mapHash=LayerSourceIdentity.mask(w,h,labels,()->closed||cancelled);
    LayerPromptPlan plan=SemanticLayerPlan.create(labels,w,h,sha,bgHash,leftRight,hairFront,()->closed||cancelled);
@@ -641,7 +641,7 @@ public final class ImageCutoutActivity extends Activity {
        }
       }
      }catch(org.json.JSONException ignored){}
-     AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ตรวจชุด Layer").setView(scroll).setNegativeButton("กลับไปแก้",null).setPositiveButton("ยืนยันและสร้าง Rig",(d,v)->{if(idle()&&batchSnapshot==snap)registerReviewedBatch(true);}).create();
+     AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ตรวจชุด Layer").setView(scroll).setNegativeButton("กลับไปแก้",null).setNeutralButton("เสนอซ่อม Layer",(d,v)->{if(idle()&&batchSnapshot==snap)semanticRepairTools(snap);}).setPositiveButton("ยืนยันและสร้าง Rig",(d,v)->{if(idle()&&batchSnapshot==snap)registerReviewedBatch(true);}).create();
      dialog.setOnDismissListener(d->{for(Bitmap b:thumbs)b.recycle();});dialog.show();
     });delivered=true;return "ตรวจภาพตัวอย่างแล้ว · ยืนยันก่อนสร้าง Rig";
    }finally{if(!delivered)for(Bitmap b:thumbs)b.recycle();}
@@ -701,6 +701,46 @@ public final class ImageCutoutActivity extends Activity {
    }
    check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));}
    return "ส่งออกข้อมูล GPT แล้ว";
+  });
+ }
+ private void semanticRepairTools(SamLayerBatch.Snapshot snap){
+  if(!idle()||source!=snap.source||batchSnapshot!=snap)return;
+  try{
+   org.json.JSONObject report=new org.json.JSONObject(snap.reportJson);org.json.JSONArray rows=report.getJSONArray("layers");
+   ArrayList<String> roles=new ArrayList<>();
+   for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(!row.has("reconstruction")&&row.getInt("positive_missing")+row.getInt("negative_retained")>0)roles.add(row.getString("role"));}
+   if(roles.isEmpty()){status.setText("ไม่มีคำเตือนจุดเก็บ/ตัดที่ซ่อมด้วย Semantic ได้");return;}
+   new AlertDialog.Builder(this).setTitle("ทดลองซ่อมจากหลักฐาน Semantic").setItems(roles.toArray(new String[0]),(d,v)->{
+    if(idle()&&batchSnapshot==snap)runSemanticRepair(snap,roles.get(v));
+   }).setNegativeButton("ยกเลิก",null).show();
+  }catch(Exception e){status.setText("อ่านรายงานไม่ได้");}
+ }
+ private void runSemanticRepair(SamLayerBatch.Snapshot snap,String role){
+  final Bitmap src=source;final byte[] bg=snap.background;
+  if(src!=snap.source||snap.plan.useBackground&&backgroundMask!=bg)return;
+  job(DiagnosticLog.Event.IMAGE_SAM,"กำลังทดลองซ่อม "+role,()->{
+   int w=src.getWidth(),h=src.getHeight();String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,w,0,y,w,1),()->closed||cancelled);
+   org.json.JSONObject before=new org.json.JSONObject(snap.reportJson);
+   if(!sha.equals(before.getString("source_sha256")))throw new IOException("ภาพต้นทางเปลี่ยน");
+   byte[] labels=semanticCache.get(semanticCache.ticket(),sha,SemanticInference.CACHE_KEY,w,h);
+   if(labels==null)throw new IOException("ไม่มีผล AnimeSeg ใน RAM · ใช้ AnimeSeg ในเครื่องกับภาพเดิมก่อน หรือใช้แผนแก้ JSON");
+   LayerPromptPlan plan=SemanticLayerPlan.repairProposal(snap.plan,before,labels,role,()->closed||cancelled);
+   if(!guidedPointsValid(plan,src,bg))throw new IOException("จุดซ่อมไม่ตรงภาพ");
+   SamLayerBatch.Snapshot candidate=SamLayerBatch.run(this,src,bg,plan,samCache,work,snap,()->closed||cancelled,this::aiProgress);
+   boolean offered=false;
+   try{
+    if(!SemanticLayerPlan.repairImproves(before,new org.json.JSONObject(candidate.reportJson),role))return "ผลตรวจไม่ดีขึ้น · เก็บชุดเดิม";
+    check();runOnUiThread(()->{
+     if(closed||cancelled||batchSnapshot!=snap||source!=src||snap.plan.useBackground&&backgroundMask!=bg){candidate.discard();return;}
+     final boolean[] accepted={false};
+     AlertDialog d=new AlertDialog.Builder(this).setTitle("ผลตรวจดีขึ้น · "+role).setMessage(candidate.report+"\nชุดเดิมยังอยู่จนกว่าจะยืนยัน · ต้องตรวจภาพทุก Layer อีกครั้ง")
+      .setNegativeButton("เก็บชุดเดิม",null).setPositiveButton("ใช้ผลและตรวจภาพ",(dialog,v)->{
+       if(!idle()||batchSnapshot!=snap||source!=src||snap.plan.useBackground&&backgroundMask!=bg)return;
+       accepted[0]=true;clearBatch();batchSnapshot=candidate;batchReady=candidate.bundle;reviewBatchImages();
+      }).create();
+     d.setOnDismissListener(dialog->{if(!accepted[0])candidate.discard();});d.show();
+    });offered=true;return "ทดลองซ่อมแล้ว · รอเลือกผล";
+   }finally{if(!offered)candidate.discard();}
   });
  }
  private void batchReview(){
@@ -867,11 +907,11 @@ public final class ImageCutoutActivity extends Activity {
    }finally{if(output!=bitmap)output.recycle();}});
   }
  }
- @Override protected void onStop(){super.onStop();samCache.clear();if(busy)cancelled=true;}
- @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)samCache.clear();}
- @Override public void onLowMemory(){super.onLowMemory();samCache.clear();}
+ @Override protected void onStop(){super.onStop();samCache.clear();semanticCache.clear();if(busy)cancelled=true;}
+ @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW){samCache.clear();semanticCache.clear();}}
+ @Override public void onLowMemory(){super.onLowMemory();samCache.clear();semanticCache.clear();}
  @Override public void onBackPressed(){if(busy){cancelled=true;status.setText("กำลังยกเลิกงาน");return;}new AlertDialog.Builder(this).setTitle("ออกจาก Image Editor?").setMessage("การแก้ไขหลังบันทึกล่าสุดจะหาย · โปรเจกต์ที่บันทึกและไฟล์ส่งออกแล้วไม่ถูกลบ").setNegativeButton("อยู่ต่อ",null).setPositiveButton("ออก",(d,w)->super.onBackPressed()).show();}
- @Override protected void onDestroy(){closed=true;cancelled=true;samCache.clear();final File dir=work;final Bitmap a=source,b=result,c=originalSource;source=result=originalSource=null;mask=backgroundMask=null;worker.execute(()->{if(a!=null)a.recycle();if(b!=null&&b!=a)b.recycle();if(c!=null&&c!=a&&c!=b)c.recycle();if(dir!=null){File[] fs=dir.listFiles();if(fs!=null)for(File f:fs)f.delete();dir.delete();}});worker.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){closed=true;cancelled=true;samCache.clear();semanticCache.clear();final File dir=work;final Bitmap a=source,b=result,c=originalSource;source=result=originalSource=null;mask=backgroundMask=null;worker.execute(()->{if(a!=null)a.recycle();if(b!=null&&b!=a)b.recycle();if(c!=null&&c!=a&&c!=b)c.recycle();if(dir!=null){File[] fs=dir.listFiles();if(fs!=null)for(File f:fs)f.delete();dir.delete();}});worker.shutdown();super.onDestroy();}
  private final class CutView extends View{
   final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);final RectF area=new RectF();float downX,downY,lastX,lastY,lastFocusX,lastFocusY;boolean tap,multi,dragging;
   final ScaleGestureDetector pinch;
