@@ -61,7 +61,8 @@ final class CreatorProjectStore {
  void saveRecovery(String id,long base,Writer writer)throws Exception{synchronized(LOCK){
   withLatest(id,base,latest->{
    File d=dir(id),dest=recoveryFile(id,base),stage=new File(d,".stage-"+newId());
-   if(root.getUsableSpace()<revisionLimit+RESERVE||used()>totalLimit-revisionLimit)throw new IOException("Recovery storage budget");
+   long replaced=dest.isFile()?dest.length():0;
+   if(root.getUsableSpace()<revisionLimit+RESERVE||used()-replaced>totalLimit-revisionLimit)throw new IOException("Recovery storage budget");
    try{
     writer.write(stage);if(!stage.isFile()||stage.length()<1||stage.length()>revisionLimit||root.getUsableSpace()<RESERVE)throw new IOException("Recovery archive size or space");
     try(RandomAccessFile f=new RandomAccessFile(stage,"rw")){f.getFD().sync();}

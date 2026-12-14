@@ -14,6 +14,7 @@ public final class IkiCreatorActivity extends Activity {
  private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android&storage=split";
  private static final int PICK=301,PSD=303;
  private String guidedToken,guidedSource,guidedArmHints;
+ private static final String RESTORE_DRAFT="restore_iki_draft";private volatile boolean openDraft;private volatile IkiDraftStore.Draft recovery;private String recoveredSource;
  private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
  private boolean saving,awaitingLayerImport,resumed;private final android.os.Handler importHandler=new android.os.Handler(android.os.Looper.getMainLooper());private volatile boolean closed;private volatile IkiSplitModel openArchive;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
  static boolean highResources(Context context){
@@ -30,6 +31,8 @@ public final class IkiCreatorActivity extends Activity {
   android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(mem);
   return CreatorMemoryBudget.permitImport(mem.availMem,mem.threshold,mem.lowMemory);
  }
+ private IkiDraftStore drafts(){return new IkiDraftStore(new File(getFilesDir(),"iki-rig-draft-v1"));}
+ private File sourceDirectory(){return new File(getFilesDir(),"iki-source-v1");}
  private File directory(){File d=new File(getFilesDir(),"models");d.mkdirs();return d;}
  private Button button(LinearLayout row,String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->{if(!saving)action.run();});row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
  @Override public void onCreate(Bundle state){super.onCreate(state);
@@ -47,19 +50,33 @@ public final class IkiCreatorActivity extends Activity {
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
   LinearLayout tools=new LinearLayout(this);root.addView(tools);
   button(tools,"กลับ",this::finish);save=button(tools,"บันทึก",this::confirmSave);psdButton=button(tools,"นำเข้า PSD / Layer",this::pickPsd);
-  LinearLayout aiTools=new LinearLayout(this);root.addView(aiTools);button(aiTools,"สร้าง Layer ด้วย AI ภายนอก",this::openSeparationGuide);
+  LinearLayout aiTools=new LinearLayout(this);root.addView(aiTools);button(aiTools,"สร้าง Layer ด้วย AI ภายนอก",this::openSeparationGuide);button(aiTools,"Rig Draft",this::draftTools);
   status=new TextView(this);status.setText("พร้อมนำเข้า");root.addView(status);if(guidedToken!=null){psdButton.setEnabled(false);save.setEnabled(false);}
   web=RendererHost.create(this);web.getSettings().setAllowContentAccess(true);web.getSettings().setBlockNetworkLoads(false);
   if(getIntent().getBooleanExtra("local_iki_handoff",false)){File handoff=new File(getCacheDir(),"iki-aligned-handoff.json");if(handoff.isFile()&&handoff.length()<=IkiPsdImport.MAX_BUNDLE)stagedBundle=handoff;}
   openModel=getIntent().getStringExtra("iki_model_id");if(openModel!=null)try{ModelLibrary.ikiFile(this,openModel);openHash=ModelLibrary.runtimeRightsHash(this,openModel);parentModel=openModel;parentHash=openHash;}catch(Exception e){openModel=null;status.setText("ไม่พบโมเดลหรือข้อมูลสิทธิ์");}
+  openDraft=getIntent().getBooleanExtra(RESTORE_DRAFT,false);
+  if(openDraft&&(guidedToken!=null||openModel!=null||stagedBundle!=null)){finish();return;}
   web.setWebViewClient(new WebViewClient(){
-   @Override public void onPageFinished(WebView v,String url){if(!closed&&home.equals(url)&&openModel!=null){v.evaluateJavascript("window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false",value->{if(!"true".equals(value))status.setText("เปิดโมเดลเดิมไม่ได้");});}else if(!closed&&home.equals(url)&&stagedBundle!=null){startLayerImport();}}
+   @Override public void onPageFinished(WebView v,String url){if(!closed&&home.equals(url)&&(openModel!=null||openDraft)){v.evaluateJavascript("window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false",value->{if(!"true".equals(value))status.setText("เปิดโมเดลเดิมไม่ได้");});}else if(!closed&&home.equals(url)&&stagedBundle!=null){startLayerImport();}}
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
     Uri u=r.getUrl();String p=u.getPath();
     if("data".equals(u.getScheme()))return null;
     if(!"https".equals(u.getScheme())||!"iki.sbr.invalid".equals(u.getHost())||u.getPort()!=-1||!"GET".equals(r.getMethod())||p==null)return blocked();
     try{
+     if(p.equals("/iki/local-model")&&!r.isForMainFrame()&&openDraft){
+      IkiDraftStore.Draft draft=drafts().open();
+      if(draft.source!=null)IkiLayerBundle.verified(sourceDirectory(),draft.source);
+      if(draft.parent!=null&&(!draft.parentHash.equals(ModelLibrary.runtimeRightsHash(IkiCreatorActivity.this,draft.parent))||!draft.parentHash.equals(MeshRevision.hashIkiFile(ModelLibrary.ikiFile(IkiCreatorActivity.this,draft.parent)))))return blocked();
+      IkiSplitModel candidate=IkiSplitModel.open(draft.file,()->closed);boolean adopted=false;
+      try{
+       candidate.requireDeviceBudget(home.contains("ramTier=high")&&highResources(IkiCreatorActivity.this));
+       if(!draft.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(draft.file))))return blocked();
+       synchronized(IkiCreatorActivity.this){if(closed)return blocked();if(openArchive!=null)openArchive.close();openArchive=candidate;recovery=draft;recoveredSource=draft.source;parentModel=draft.parent;parentHash=draft.parentHash;openDraft=false;adopted=true;}
+       return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),candidate.descriptor());
+      }finally{if(!adopted)candidate.close();}
+     }
      if(p.equals("/iki/local-model")&&!r.isForMainFrame()){String id=openModel,hash=openHash;if(id==null||hash==null)return blocked();File f=ModelLibrary.ikiFile(IkiCreatorActivity.this,id);if(!hash.equals(MeshRevision.hashIkiFile(f)))return blocked();InputStream stream;
       if(IkiSplitModel.isArchive(f)){IkiSplitModel candidate=IkiSplitModel.open(f,()->closed);boolean adopted=false;
        try{candidate.requireDeviceBudget(home.contains("ramTier=high")&&highResources(IkiCreatorActivity.this));if(!hash.equals(MeshRevision.hashIkiFile(f)))return blocked();synchronized(IkiCreatorActivity.this){if(closed)return blocked();if(openArchive!=null)openArchive.close();openArchive=candidate;stream=candidate.descriptor();adopted=true;}}
@@ -99,7 +116,8 @@ public final class IkiCreatorActivity extends Activity {
     snapshot=IkiSplitExport.receive(source,dest,()->!closed&&!cancelled,home.contains("ramTier=high")&&highResources(this));
     String sourceHash=null;
     if(snapshot.source!=null){synchronized(consumedBundles){File bundle=consumedBundles.get(snapshot.source);if(bundle==null)throw new IOException("Source bundle lost");sourceHash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),bundle);}}
-    else if(snapshot.parent&&parent!=null)sourceHash=ModelLibrary.ikiSourceHash(this,parent);
+    else if(snapshot.parent)sourceHash=recoveredSource!=null?recoveredSource:parent==null?null:ModelLibrary.ikiSourceHash(this,parent);
+    if(sourceHash!=null)IkiLayerBundle.verified(sourceDirectory(),sourceHash);
     if(guidedToken!=null)CreatorBatchHandoff.requireSource(guidedSource,sourceHash);
     id=ModelLibrary.storeIki(this,dest,note,snapshot.parent?parent:null,snapshot.parent?hash:null,sourceHash,()->!closed&&!cancelled);
     newHash=ModelLibrary.runtimeRightsHash(this,id);
@@ -109,7 +127,7 @@ public final class IkiCreatorActivity extends Activity {
    runOnUiThread(()->{
     if(closed)return;
     if(error==null&&saved!=null){
-     parentModel=saved;parentHash=savedHash;
+     parentModel=saved;parentHash=savedHash;recoveredSource=null;
      getSharedPreferences("avatar",MODE_PRIVATE).edit().putString("model",saved).apply();
      Intent receipt=new Intent().putExtra("model",saved);if(guidedToken!=null)receipt.putExtra(CreatorBatchHandoff.TOKEN,guidedToken).putExtra(CreatorBatchHandoff.SOURCE,guidedSource).putExtra(CreatorBatchHandoff.MODEL_HASH,savedHash);
      setResult(RESULT_OK,receipt);status.setText("บันทึกเข้าคลังโมเดลแล้ว · "+saved);
@@ -118,6 +136,37 @@ public final class IkiCreatorActivity extends Activity {
     setSaving(false);
    });
   },"IkiSplitSave").start();
+ }
+ private void draftTools(){
+  if(saving||closed)return;
+  new AlertDialog.Builder(this).setTitle("Rig Draft · ในเครื่อง")
+   .setItems(new String[]{"บันทึก Rig ที่กำลังแก้","เปิด Rig Draft ล่าสุด","ลบ Rig Draft"},(d,i)->{
+    if(saving||closed)return;
+    if(i==0)new AlertDialog.Builder(this).setTitle("บันทึกฉบับร่าง?").setMessage("เก็บ Mesh, Texture, Keyform และข้อมูล Rig ปัจจุบันไว้ในเครื่อง 1 ฉบับ · แทนฉบับร่างเดิมเมื่อบันทึกสำเร็จเท่านั้น · ไม่เข้าคลังโมเดลไลฟ์").setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก", (dd,v)->beginDraft()).show();
+    else if(i==1){
+     if(!drafts().exists()){status.setText("ยังไม่มี Rig Draft");return;}
+     new AlertDialog.Builder(this).setTitle("เปิดฉบับร่างล่าสุด?").setMessage("งานที่ยังไม่ได้บันทึกในหน้าปัจจุบันจะหายไป · เปิดจากฉบับร่างที่เก็บไว้").setNegativeButton("ยกเลิก",null).setPositiveButton("เปิด",(dd,v)->{if(!saving&&!closed){startActivity(new Intent(this,IkiCreatorActivity.class).putExtra(RESTORE_DRAFT,true));finish();}}).show();
+    }else new AlertDialog.Builder(this).setTitle("ลบ Rig Draft?").setMessage("ลบเฉพาะฉบับร่าง ไม่ลบโมเดลหรือ Layer ต้นฉบับ").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(dd,v)->{try{drafts().discard();status.setText("ลบ Rig Draft แล้ว");}catch(IOException e){status.setText("ลบ Rig Draft ไม่สำเร็จ");}}).show();
+   }).setNegativeButton("ปิด",null).show();
+ }
+ private void beginDraft(){
+  if(saving||closed)return;setSaving(true);status.setText("กำลังเก็บ Rig Draft · ไม่ลดคุณภาพ");
+  final WebView view=web;final String parent=parentModel,hash=parentHash,restored=recoveredSource;
+  new Thread(()->{
+   File dest=null;String failure=null;
+   try{
+    IkiDraftStore store=drafts();dest=store.stage();
+    IkiSplitExport.Result snapshot=IkiSplitExport.receive(view,dest,()->!closed&&!cancelled,home.contains("ramTier=high")&&highResources(this));
+    String sourceHash=null;
+    if(snapshot.source!=null){synchronized(consumedBundles){File bundle=consumedBundles.get(snapshot.source);if(bundle==null)throw new IOException("Source bundle lost");sourceHash=IkiLayerBundle.retain(sourceDirectory(),bundle);}}
+    else if(snapshot.parent)sourceHash=restored!=null?restored:parent==null?null:ModelLibrary.ikiSourceHash(this,parent);
+    if(guidedToken!=null)CreatorBatchHandoff.requireSource(guidedSource,sourceHash);
+    if(sourceHash!=null)IkiLayerBundle.verified(sourceDirectory(),sourceHash);
+    store.commit(dest,sourceHash,snapshot.parent?parent:null,snapshot.parent?hash:null,()->!closed&&!cancelled);
+   }catch(Exception|OutOfMemoryError e){failure=e.getMessage()==null?"บันทึกฉบับร่างไม่สำเร็จ":e.getMessage();}
+   finally{if(dest!=null)dest.delete();}
+   final String error=failure;runOnUiThread(()->{if(closed)return;web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);status.setText(error==null?"บันทึก Rig Draft แล้ว · เปิดทำต่อได้จากเมนู Rig Draft":error);setSaving(false);});
+  },"IkiDraftSave").start();
  }
  private void openSeparationGuide(){
   new AlertDialog.Builder(this).setTitle("แยกภาพและเติมส่วนที่ถูกบัง · See-through")

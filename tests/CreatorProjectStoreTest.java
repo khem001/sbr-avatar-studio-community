@@ -21,6 +21,17 @@ public final class CreatorProjectStoreTest{
    ok(s.readVisual(id,7)[0]==8&&s.readVisual(id,6)==null);s.clearVisual(id);ok(s.visualRevisions(id).isEmpty()&&s.revisions(id).size()==3);
    ok(s.saveVisual(id,30,new byte[]{1},()->true));s.delete(id);ok(s.projects().isEmpty()&&s.used()==0&&s.visualRevisions(id).isEmpty());
   }finally{if(!s.projects().isEmpty())s.delete(id);root.delete();}
+  File budgetRoot=Files.createTempDirectory("sbr-recovery-budget").toFile();
+  CreatorProjectStore limited=new CreatorProjectStore(budgetRoot,8,16);String project=CreatorProjectStore.newId();
+  try{
+   limited.save(project,f->Files.write(f.toPath(),new byte[8]));
+   limited.saveRecovery(project,1,f->Files.write(f.toPath(),new byte[8]));
+   ok(limited.used()==16);
+   limited.saveRecovery(project,1,f->Files.write(f.toPath(),new byte[]{9,8,7,6,5,4,3,2}));
+   ok(limited.used()==16&&Files.readAllBytes(limited.recovery(project).file.toPath())[0]==9);
+   try{limited.saveRecovery(project,1,f->{throw new IOException("cancel");});throw new AssertionError();}catch(IOException expected){}
+   ok(Files.readAllBytes(limited.recovery(project).file.toPath())[0]==9);
+  }finally{limited.delete(project);budgetRoot.delete();}
   System.out.println("Creator project atomic commit, interrupted save, revision retention and path tests passed");
  }
 }
