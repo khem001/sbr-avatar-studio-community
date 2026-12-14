@@ -1569,6 +1569,29 @@ try{
  await page.goto(origin+"/runtime.html?view=1&physics=0");
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
  assert.equal(await page.evaluate(()=>window.sbrState),"error","Corrupt separate PNG must fail closed");
+ // Separate rear-only hair and aligned two-drawing mouth fixture. Reuse
+ // the actual import/rig/render path rather than asserting a mock spring.
+ const rearLayers=await page.evaluate(()=>{
+  const out=[];
+  for(const [name,x,y,rx,ry,color] of [["hair_back",128,91,77,84,"#4b3750"],["mouth_open",128,151,14,9,"#8b4253"]]){
+   const c=document.createElement("canvas");c.width=c.height=256;const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
+   out.push({name:name+".png",png:c.toDataURL("image/png").split(",")[1]});
+  }return out;
+ });
+ const rearBundle={...bundle,layers:[...bundle.layers.filter(l=>/^(body|face|eye_[LR]|iris_[LR]|brow_[LR]|mouth)\.png$/.test(l.name)),...rearLayers]};
+ await page.unroute("**/local-layers");
+ await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(rearBundle)}));
+ await page.goto(origin+"/index.html?host=android");
+ await page.waitForFunction(()=>typeof window.sbrIkiImportNativePsd==="function");
+ assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+ await page.waitForFunction(()=>window.sbrIkiLayerImportResult().state!=="pending",{},{timeout:60000});
+ const rearReceipt=await page.evaluate(()=>window.sbrIkiLayerImportResult());assert.equal(rearReceipt.state,"committed",JSON.stringify(rearReceipt));
+ const rear=decode(await readExport());
+ assert.ok(rear.physics.some(r=>r.id==="hairBack"&&r.output.parameter==="ParamHairBackSway"));
+ assert.ok(!rear.physics.some(r=>r.id==="hairSway"||r.id==="hairTilt"));
+ const rearPart=rear.parts.find(p=>p.id==="hair_back");assert.ok(rearPart.warps.some(w=>w.parameter==="ParamHairBackSway"));
+ assert.ok(rear.parameters.some(p=>p.id==="ParamAmbientSway"));
+ assert.ok(rear.parts.some(p=>p.id==="mouth_open"));
  assert.deepEqual(errors,[]);
  console.log("Synthetic aligned layers, embedded and split runtime, sequential texture decode and hash rejection passed");
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

@@ -95,3 +95,14 @@ test("observed wrist ranks only alpha-supported candidates",async()=>{
  assert.equal(wristEvidence(runs,30,99,{row:71,x:30})?.row,71);
  assert.equal(wristEvidence(Array.from({length:100},()=>[20,40]),30,99,{row:71,x:30}),undefined);
 });
+
+test("shared feature knots preserve base endpoints and bounded spacing",async()=>{
+ const {featureKnots,pairedMouthFrame}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ assert.deepEqual(featureKnots([0,20,40],[10,30,1,39,100]),[0,10,20,30,40]);
+ assert.deepEqual(featureKnots([0,20,40],[10,30,15,25],3,2),[0,10,20,30,40]);
+ assert.deepEqual(featureKnots([0,20,40],[20,NaN,Infinity]),[0,20,40]);
+ const closed={x0:10,x1:30,y0:5,y1:9},open={x0:9,x1:31,y0:0,y1:9};
+ assert.deepEqual(pairedMouthFrame(closed,open),{c:20,half:11,amp:1.2});
+ assert.equal(pairedMouthFrame(closed,{...open,x0:40,x1:62}),undefined);
+ assert.equal(pairedMouthFrame(closed,{...open,y0:30,y1:39}),undefined);
+});

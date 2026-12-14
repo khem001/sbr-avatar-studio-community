@@ -551,8 +551,8 @@ export function mouthForm(
 
 /** The open drawing grows out of the closed lips: shut, it is a line along
  *  its own top lip; open, it is as wide as the profile's mouth gets. */
-export function mouthOpenGrow(mesh: IkiMesh, box: Box): IkiWarp {
-  const c = cx(box);
+export function mouthOpenGrow(mesh: IkiMesh, box: Box,frame: MouthFrame = mouthFrameOf(box)): IkiWarp {
+  const c = frame.c;
   return localWarp(P.MouthOpen, mesh, box, [0, 1], ([x, y], v) =>
     v === 1
       ? [(AMPLITUDE.mouthOpenWidth - 1) * (x - c), 0]

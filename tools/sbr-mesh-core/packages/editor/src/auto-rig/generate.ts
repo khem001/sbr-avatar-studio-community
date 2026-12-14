@@ -64,7 +64,7 @@ import { checkHeadEdges, checkLayers, checkStrandEdges } from "./checks";
 import { renderedLander, sideIrises, solveContext } from "./context";
 import { buildHeadFrame, type HeadFrame } from "./head";
 import { buildFaceMesh, type Region } from "./face-mesh";
-import { contourRows } from "./adaptive-geometry";
+import { contourRows, featureKnots, pairedMouthFrame } from "./adaptive-geometry";
 import { applyPatches } from "./patches";
 import { applyBakes, parseBakes } from "./bakes";
 import {
@@ -230,7 +230,7 @@ export function generateIkiFromLayerSet(
   const plateHalf = byRole.get("face")!.cropW / 2;
 
   checkHeadEdges(options.headEdges, byRole);
-  const physics = has("hair_front") ? hairPhysics(has("hair_back")) : undefined;
+  const physics = has("hair_front")||has("hair_back") ? hairPhysics(has("hair_front"),has("hair_back")) : undefined;
   const arms = new Map<ArmRole, ArmGeometry>();
   for (const spec of ROLE_TABLE) {
     const layer = byRole.get(spec.role);
@@ -700,8 +700,14 @@ function buildPart(
     // Only generic meshes: specialized face, lip, arm and hair-front grids
     // keep their coupled semantic knots and topology.
     const refined = contourRows(base, byRole.get(spec.role)?.rowRuns, bh(b));
-    mesh = refined.length === base.length ? gridMesh(cols, rows) : columnMesh(b,{
-      xs: Array.from({length: cols+1},(_,i)=>b.x0+bw(b)*i/cols),
+    const baseX=Array.from({length: cols+1},(_,i)=>b.x0+bw(b)*i/cols);
+    const match=/^(?:eye|lash|lash_lower)_([LR])$/.exec(spec.role);
+    // White and both lashes sample the same curved closing line in
+    // shared eye coordinates, not independently normalized crop positions.
+    const eye=match?box("eye_"+match[1]):undefined;
+    const xs=eye?featureKnots(baseX,[cx(eye),eye.x0+bw(eye)*.25,eye.x0+bw(eye)*.75],Math.max(2,bw(eye)*.04),3):baseX;
+    mesh = refined.length === base.length && xs.length===baseX.length ? gridMesh(cols, rows) : columnMesh(b,{
+      xs,
       ys: refined.map(y=>b.y1-y),
     });
   }
@@ -724,6 +730,7 @@ function buildPart(
     );
   };
   const hh = frame.hh;
+  const mouthPair=byRole.has("mouth")&&byRole.has("mouth_open")?pairedMouthFrame(box("mouth"),box("mouth_open")):undefined;
   const swayAmp = plan.hair.sway * plan.profile.AMPLITUDE.sway * hh;
   switch (spec.role) {
     case "face":
@@ -802,9 +809,9 @@ function buildPart(
       break;
     }
     case "mouth":
-      warps.push(mouthForm(mesh!, b));
+      warps.push(mouthForm(mesh!, b,mouthPair));
       if (byRole.has("mouth_open")) {
-        warps.push(mouthWiden(mesh!, b));
+        warps.push(mouthWiden(mesh!, b,mouthPair));
         // Two multiplying fades: the closed lips are gone by the time the
         // open drawing is half grown.
         bindings.push(
@@ -846,7 +853,7 @@ function buildPart(
       }
       break;
     case "mouth_open":
-      warps.push(mouthForm(mesh!, b), mouthOpenGrow(mesh!, b));
+      warps.push(mouthForm(mesh!, b,mouthPair), mouthOpenGrow(mesh!, b,mouthPair));
       bindings.push({
         parameter: P.MouthOpen,
         channel: "opacity",
@@ -887,15 +894,13 @@ function buildPart(
       break;
     case "hair_front":
     case "hair_back":
-      if (byRole.has("hair_front")) {
-        if (spec.role === "hair_front") {
-          warps.push(
-            hairSway(P.HairSwayX, mesh!, b, swayAmp),
-            hairSway(P.HairSwayZ, mesh!, b, swayAmp),
-          );
-        } else {
-          warps.push(hairSway(P.HairBackSway, mesh!, b, swayAmp));
-        }
+      if (spec.role === "hair_front") {
+        warps.push(
+          hairSway(P.HairSwayX, mesh!, b, swayAmp),
+          hairSway(P.HairSwayZ, mesh!, b, swayAmp),
+        );
+      } else {
+        warps.push(hairSway(P.HairBackSway, mesh!, b, swayAmp));
       }
       warps.push(tiltHang(mesh!, b, pivot, hairHangWeight(frame.chinY, b.y0)));
       break;
@@ -1126,9 +1131,9 @@ function deformers(
  *  low and the ambient weight high so only the head-driven response is cut:
  *  a -30 to +30 sweep in 200 ms drove a scale-11 back to 23.6. A one-frame jump of `AmbientSway` (a slider) snaps the
  *  back by its bound, as `AngleX` already does. */
-function hairPhysics(hasBack: boolean): IkiPhysics[] {
+function hairPhysics(hasFront: boolean,hasBack: boolean): IkiPhysics[] {
   const spring = { mass: 1, stiffness: 77, damping: 7 };
-  const rigs: IkiPhysics[] = [
+  const rigs: IkiPhysics[] = hasFront?[
     {
       id: "hairSway",
       inputs: [
@@ -1144,7 +1149,7 @@ function hairPhysics(hasBack: boolean): IkiPhysics[] {
       output: { parameter: P.HairSwayZ, scale: 9 },
       ...spring,
     },
-  ];
+  ]:[];
   if (hasBack) {
     rigs.push({
       id: "hairBack",
@@ -1223,10 +1228,10 @@ function declareParameters(roles: Set<string>): IkiParameter[] {
   if (roles.has("hair_front")) {
     add(P.HairSwayX, "Hair Sway X", -SWAY_RANGE, SWAY_RANGE, 0);
     add(P.HairSwayZ, "Hair Sway Z", -SWAY_RANGE, SWAY_RANGE, 0);
-    if (roles.has("hair_back")) {
-      add(P.HairBackSway, "Hair Back Sway", -SWAY_RANGE, SWAY_RANGE, 0);
-    }
-    add(P.AmbientSway, "Ambient Sway", -1, 1, 0);
   }
+  if (roles.has("hair_back")) {
+    add(P.HairBackSway, "Hair Back Sway", -SWAY_RANGE, SWAY_RANGE, 0);
+  }
+  if(roles.has("hair_front")||roles.has("hair_back"))add(P.AmbientSway, "Ambient Sway", -1, 1, 0);
   return out;
 }

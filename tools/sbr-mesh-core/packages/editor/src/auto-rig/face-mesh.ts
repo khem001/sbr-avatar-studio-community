@@ -12,6 +12,7 @@
 
 import type { IkiMesh } from "@ikijs/format";
 import { fadeToOutline, type HeadFrame } from "./head";
+import { featureKnots } from "./adaptive-geometry";
 import {
   bh,
   bw,
@@ -333,13 +334,19 @@ export function buildFaceMesh(
   const cols = cellsFor(bw(b), head.px, head.min, head.max);
   const rows = cellsFor(bh(b), head.px, head.min, head.max);
   const xs = columns(b.x0, b.x1, cols);
+  // Sample the existing cheek/jaw field at its measured transition rows,
+  // sharing normalized row positions across all columns of the head island.
+  // Neck and ear islands retain their original semantic cuts.
+  const span=b.y1-Math.max(b.y0,frame.cutAt(frame.axisX));
+  const base=Array.from({length:rows+1},(_,r)=>r*span/rows);
+  const knots=span>=24?featureKnots(base,[b.y1-frame.cheekY,b.y1-frame.jawY,b.y1-frame.mouthY],Math.max(3,span/rows*.25),3):base;
   indices.push(
     ...island(
       xs,
       (x) => {
         const bottom = Math.max(b.y0, frame.cutAt(x));
-        return Array.from({ length: rows + 1 }, (_, r) => {
-          const y = b.y1 - ((b.y1 - bottom) * r) / rows;
+        return (span>0?knots.map(k=>k/span):Array.from({length:rows+1},(_,r)=>r/rows)).map(t=>{
+          const y = b.y1 - (b.y1-bottom)*t;
           return { y, uy: y };
         });
       },

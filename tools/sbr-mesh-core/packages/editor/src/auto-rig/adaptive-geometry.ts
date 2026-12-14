@@ -165,3 +165,26 @@ export function wristShift(row:number,wrist:WristEvidence,value:number):number{
  const t=Math.max(0,Math.min(1,(row-wrist.row)/wrist.span));
  return Math.max(-1,Math.min(1,value))*Math.min(10,wrist.span*.18)*t*t;
 }
+
+/** Preserve every existing knot; add a few well-spaced samples of a shared
+ * feature curve. Coordinates are model pixels, not guessed landmarks. */
+export function featureKnots(base:number[],candidates:number[],spacing=3,limit=3):number[]{
+ if(base.length<2||!base.every(Number.isFinite)||base.some((v,i)=>i>0&&v<=base[i-1])||!Number.isFinite(spacing)||spacing<=0)return base;
+ const out=base.slice(),lo=base[0],hi=base[base.length-1];
+ for(const value of candidates){
+  if(out.length>=base.length+limit)break;
+  if(Number.isFinite(value)&&value>lo&&value<hi&&out.every(v=>Math.abs(v-value)>=spacing))out.push(value);
+ }
+ return out.sort((x,y)=>x-y);
+}
+/** A shared expression frame only when both mouth drawings plausibly align.
+ * An offset or unrelated drawing retains its previous independent rig. */
+export function pairedMouthFrame(closed:{x0:number;x1:number;y0:number;y1:number},open:{x0:number;x1:number;y0:number;y1:number}):{c:number;half:number;amp:number}|undefined{
+ const w=closed.x1-closed.x0,h=closed.y1-closed.y0,ow=open.x1-open.x0,oh=open.y1-open.y0;
+ if(![w,h,ow,oh,closed.x0,closed.y0,open.x0,open.y0].every(Number.isFinite)||Math.min(w,h,ow,oh)<=0)return undefined;
+ const c=(closed.x0+closed.x1)/2,oc=(open.x0+open.x1)/2;
+ if(Math.abs(c-oc)>Math.min(w,ow)*.15||Math.min(w,ow)/Math.max(w,ow)<.6||Math.abs(closed.y1-open.y1)>Math.max(h,oh)*.6)return undefined;
+ const half=Math.max(Math.abs(open.x0-c),Math.abs(open.x1-c),w/2);
+ // Preserve the closed drawing's conservative lift; never increase it.
+ return {c,half,amp:Math.min(.3*h,.12*2*half)};
+}
