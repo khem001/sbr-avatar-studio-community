@@ -1,0 +1,7 @@
+# Iki frame-local GPU reuse and cleanup
+
+The original Iki player remains the only renderer. For each synchronous renderFrame, dynamic positions are evaluated/uploaded at most once per part index. Normal draws, coverage writes, nested masks and occlusion use the same per-frame VBO, with all material, projection, alpha, stencil and draw-order operations retained. A new frame always recomputes dynamic geometry, not a stale cross-frame cache. Atlas texture binding is reused only within that frame; sampler unit set once, reset cached binding at frame start so asynchronous model loads cannot leak stale state. No texture resampling, atlas size changes, quality or FPS reduction. Reuse the already evaluated part transform for warp children.
+
+Cleanup removes the duplicate index-buffer deletion on allocation failure, detaches/releases compiled shader objects after linking and releases partial program/shaders on failure. Destroy releases references to the old model, parameters and clip/occlusion tables in addition to existing GL resources. Existing pending-load generation protection retained.
+
+Browser regression extends the existing real nested-mask pixel oracle with a dynamic inner mesh and counts actual bufferSubData calls; expect one dynamic upload per frame while retaining original framebuffer colors. CI and device benchmark required; no measured Android GPU/RAM improvement claimed. No Site, Plugin, external dependency, weights or APK changes.

@@ -69,6 +69,8 @@ interface PartMesh {
    * or a `warp2d`, or hangs off a warp deformer.
    */
   scratch?: Float32Array;
+  /** Last synchronous frame that uploaded this mesh's dynamic positions. */
+  uploadedFrame?: number;
   warps?: IkiWarp[];
   /** The part's two-parameter keyforms, summed with `warps`. */
   warp2d?: IkiGrid2DWarp;
@@ -130,6 +132,10 @@ export class IkiPlayer {
    * (NOT by part id — duplicate ids must not swap buffers).
    */
   private partMeshes = new Map<number, PartMesh>();
+  // Valid only inside a synchronous renderFrame call. Loads can change GL
+  // bindings between frames, so never carry texture state across frames.
+  private frameSerial = 0;
+  private frameTexture: WebGLTexture | undefined;
   /**
    * Clip groups resolved once per `load()`: consumer part index (into `this.parts`)
    * → its mask part indices. A part absent from this map is unclipped.
@@ -453,7 +459,6 @@ export class IkiPlayer {
       const meshUploadError = gl.getError();
       if (meshUploadError !== gl.NO_ERROR) {
         for (const b of currentPartBuffers) gl.deleteBuffer(b);
-        gl.deleteBuffer(indexBuf);
         deletePartMeshBuffers(gl, nextPartMeshes);
         deleteUploadedTextures(gl, uploaded);
         throw new Error(
@@ -626,8 +631,14 @@ export class IkiPlayer {
       if (texture) gl.deleteTexture(texture);
     }
     this.textures = [];
+    this.frameTexture = undefined;
     deletePartMeshBuffers(gl, this.partMeshes);
     this.partMeshes = new Map();
+    this.partClipGroups.clear();
+    this.partOcclusions.clear();
+    this.parts = [];
+    this.model = undefined;
+    this.params = new ParameterStore([]);
     gl.deleteBuffer(this.quad);
     gl.deleteProgram(this.program);
   }
@@ -660,6 +671,10 @@ export class IkiPlayer {
     );
 
     gl.useProgram(this.program);
+    ++this.frameSerial;
+    this.frameTexture = undefined;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(this.uTex, 0);
 
     // Every deformer for this frame: matrix worlds, and warp grids (grid
     // keyforms + parent matrix affine). Warp-child mesh parts sample the grids
@@ -913,9 +928,10 @@ export class IkiPlayer {
     if (part.texture && texture) {
       const { uv } = part.texture;
       gl.uniform1i(this.uUseTexture, 1);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.uniform1i(this.uTex, 0);
+      if (this.frameTexture !== texture) {
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        this.frameTexture = texture;
+      }
       gl.uniform2f(this.uUvOffset, uv.x, uv.y);
       gl.uniform2f(this.uUvScale, uv.width, uv.height);
     } else {
@@ -937,7 +953,7 @@ export class IkiPlayer {
       // For warped meshes, compute morphed positions and upload to the
       // DYNAMIC_DRAW VBO. Warp-less meshes skip this — their VBO already
       // holds `rest` from load().
-      if (pm.warpDeformer) {
+      if (pm.warpDeformer && pm.uploadedFrame !== this.frameSerial) {
         // --- Warp-deformer (group warp) child pipeline ---
         // Coordinate invariant (top bug risk): BIND against the RAW rest grid
         // (warpDeformer.grid — no keyform offsets, no parent affine), SAMPLE
@@ -948,11 +964,8 @@ export class IkiPlayer {
         // 1. part-local mesh warps into the local scratch (no-op if none).
         applyPartKeyforms(pm.rest, pm.warps, pm.warp2d, this.params, pm.local!);
         // 2. live part TRS (eye/mouth open etc.), baked into the vertices.
-        const trs = evaluateTransform(
-          part.transform,
-          part.bindings,
-          this.params,
-        );
+        // Already evaluated above for this same draw.
+        const trs = t;
         const partAffine = multiply(
           multiply(translate(trs.x, trs.y), rotate(trs.rotation)),
           scale(part.width * trs.scaleX, part.height * trs.scaleY),
@@ -968,7 +981,9 @@ export class IkiPlayer {
         );
         gl.bindBuffer(gl.ARRAY_BUFFER, pm.position);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, pm.scratch!);
-      } else if ((pm.warps && pm.warps.length > 0) || pm.warp2d) {
+        pm.uploadedFrame = this.frameSerial;
+      } else if (!pm.warpDeformer && pm.uploadedFrame !== this.frameSerial &&
+                 ((pm.warps && pm.warps.length > 0) || pm.warp2d)) {
         // scratch is always allocated for such a part (see load())
         applyPartKeyforms(
           pm.rest,
@@ -979,6 +994,7 @@ export class IkiPlayer {
         );
         gl.bindBuffer(gl.ARRAY_BUFFER, pm.position);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, pm.scratch!);
+        pm.uploadedFrame = this.frameSerial;
       }
 
       // Position VBO (DYNAMIC_DRAW — morphed for warped parts, rest otherwise).
@@ -1184,15 +1200,25 @@ function createProgram(
 ): WebGLProgram {
   const program = gl.createProgram();
   if (!program) throw new Error("failed to allocate WebGL program");
-  gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, vertexSrc));
-  gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, fragmentSrc));
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(program);
-    gl.deleteProgram(program);
-    throw new Error(`program link failed: ${log}`);
+  const shaders: WebGLShader[] = [];
+  let linked = false;
+  try {
+    shaders.push(compileShader(gl, gl.VERTEX_SHADER, vertexSrc));
+    shaders.push(compileShader(gl, gl.FRAGMENT_SHADER, fragmentSrc));
+    for (const shader of shaders) gl.attachShader(program, shader);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(`program link failed: ${gl.getProgramInfoLog(program)}`);
+    }
+    linked = true;
+    return program;
+  } finally {
+    // A linked program retains its executable, not the shader objects.
+    // Also release the first shader/program if the second compile fails.
+    if (linked) for (const shader of shaders) gl.detachShader(program, shader);
+    else gl.deleteProgram(program);
+    for (const shader of shaders) gl.deleteShader(shader);
   }
-  return program;
 }
 
 function compileShader(

@@ -1443,17 +1443,27 @@ try{
   piece("outer",0,160,[0,1,0,1],3,{masks:["middle","other"],nested:true}),
   {id:"sentinel",width:20,height:20,order:4,color:[1,1,1,1],transform:{x:0,y:65}}
  ];
+ // The inner mesh is drawn normally and reused by both stencil passes.
+ // Zero-valued keyforms keep the pixel oracle unchanged while exercising the
+ // actual dynamic VBO path (including subsequent frames).
+ const dynamicParam=nestedFixture.parameters.find(p=>p.id==="ParamAngleX");
+ assert.ok(dynamicParam);
+ nestedFixture.parts[0].warps=[{parameter:dynamicParam.id,keyforms:[{value:dynamicParam.min,offsets:Array(8).fill(0)},{value:dynamicParam.max,offsets:Array(8).fill(0)}]}];
  nestedFixture.deformers=[];nestedFixture.physics=[];nestedFixture.physicsChains=[];
  delete nestedFixture.expressions;delete nestedFixture.motions;delete nestedFixture.loops;
  saved=Buffer.from(JSON.stringify(nestedFixture));
  await page.addInitScript(()=>{
   if(!new URLSearchParams(location.search).has("nestedProof"))return;
-  const proto=WebGL2RenderingContext.prototype,draw=proto.drawArrays;
-  window.sbrNestedPixels=null;
+  const proto=WebGL2RenderingContext.prototype,draw=proto.drawArrays,clear=proto.clear,upload=proto.bufferSubData;
+  let uploads=0;
+  window.sbrNestedPixels=null;window.sbrNestedUploads=[];
+  proto.clear=function(mask){if(mask&this.COLOR_BUFFER_BIT)uploads=0;return clear.call(this,mask);};
+  proto.bufferSubData=function(...args){if(args[0]===this.ARRAY_BUFFER)uploads++;return upload.apply(this,args);};
   proto.drawArrays=function(...args){
    const result=draw.apply(this,args),v=window.sbrIkiMotionState?.().view;
    if(v){
     const w=this.drawingBufferWidth,h=this.drawingBufferHeight,fit=Math.min(w/v.width,h/v.height);
+    if(window.sbrNestedUploads.length<8)window.sbrNestedUploads.push(uploads);
     window.sbrNestedPixels=[[-45,0],[0,0],[45,0],[65,0],[0,65]].map(([x,y])=>{
      const px=new Uint8Array(4);this.readPixels(Math.floor(w/2+(x-v.x)*fit),Math.floor(h/2+(y-v.y)*fit),1,1,this.RGBA,this.UNSIGNED_BYTE,px);return [...px];
     });
@@ -1464,6 +1474,8 @@ try{
  await page.goto(origin+"/runtime.html?view=1&physics=0&nestedProof=1");
  await page.waitForFunction(()=>window.sbrState==="loaded"&&Array.isArray(window.sbrNestedPixels),{},{timeout:30000});
  assert.deepEqual(await page.evaluate(()=>window.sbrNestedPixels),[[255,0,0,255],[0,255,0,255],[0,0,0,0],[0,255,0,255],[255,255,255,255]]);
+ await page.waitForFunction(()=>window.sbrNestedUploads.length>=3);
+ assert.ok((await page.evaluate(()=>window.sbrNestedUploads)).every(n=>n===1),"Dynamic mask uploads once per frame, including nested stencil reuse");
  for(const invalid of ["missing-opt-in","cycle","depth"]){
   const bad=structuredClone(nestedFixture);
   if(invalid==="missing-opt-in")delete bad.parts.find(p=>p.id==="outer").clip.nested;
