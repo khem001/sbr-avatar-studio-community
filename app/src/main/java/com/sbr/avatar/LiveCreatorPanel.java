@@ -13,13 +13,13 @@ final class LiveCreatorPanel extends LinearLayout {
  private final ProgressBar working;
  private final SimpleDateFormat clock=new SimpleDateFormat("HH:mm:ss",Locale.getDefault());
  LiveCreatorPanel(Context c,Runnable settings,Runnable stop,Runnable replay){
-  super(c);setOrientation(VERTICAL);setPadding(dp(14),dp(12),dp(14),dp(12));setBackground(StudioStyle.shape(c,0xff201c30,14,0xff41354f));
+  super(c);setOrientation(VERTICAL);setPadding(dp(14),dp(12),dp(14),dp(12));setBackground(StudioStyle.shape(c,StudioLayout.DARK_PANEL,14,StudioLayout.DARK_LINE));
   ScrollView scroll=new ScrollView(c);scroll.setFillViewport(true);LinearLayout body=new LinearLayout(c);body.setOrientation(VERTICAL);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));addView(scroll,new LayoutParams(-1,0,1));
-  TextView title=text("Live Creator · ChatGPT",20,0xfff8f4ff);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(title);
-  state=text("",14,0xffcbbbe7);body.addView(state);current=text("",17,0xfff8f4ff);current.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(current);
-  summary=text("",12,0xffcbbbe7);body.addView(summary);
+  TextView title=text("Live Creator · ChatGPT",20,StudioLayout.DARK_TEXT);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(title);
+  state=text("",14,StudioLayout.DARK_MUTED);body.addView(state);current=text("",17,StudioLayout.DARK_TEXT);current.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(current);
+  summary=text("",12,StudioLayout.DARK_MUTED);body.addView(summary);
   working=new ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal);working.setIndeterminate(true);working.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffa66df7));body.addView(working,new LayoutParams(-1,dp(8)));working.setVisibility(GONE);
-  LinearLayout bar=new LinearLayout(c);String[] names={"เหตุการณ์","แผนงาน","ตรวจคุณภาพ"};for(int i=0;i<tabs.length;i++){final int index=i;Button b=new Button(c);tabs[i]=b;b.setText(names[i]);StudioStyle.darkButton(b,i==0);b.setTextSize(11);b.setPadding(0,0,0,0);b.setOnClickListener(v->{tab=index;for(int j=0;j<tabs.length;j++){StudioStyle.darkButton(tabs[j],j==tab);tabs[j].setTextSize(11);tabs[j].setPadding(0,0,0,0);}showTab();});bar.addView(b,new LayoutParams(0,-2,1));}body.addView(bar);
+  LinearLayout bar=new LinearLayout(c);String[] names={"เหตุการณ์","แผนงาน","ตรวจคุณภาพ"};for(int i=0;i<tabs.length;i++){final int index=i;Button b=new Button(c);tabs[i]=b;b.setText(names[i]);StudioStyle.darkButton(b,i==0);b.setTextSize(12);b.setPadding(dp(4),dp(4),dp(4),dp(4));b.setOnClickListener(v->{tab=index;for(int j=0;j<tabs.length;j++){StudioStyle.darkButton(tabs[j],j==tab);tabs[j].setTextSize(12);tabs[j].setPadding(dp(4),dp(4),dp(4),dp(4));}showTab();});bar.addView(b,new LayoutParams(0,-2,1));}body.addView(bar);
   reportHeading=text("",12,0xffe1caff);body.addView(reportHeading);history=text("",13,0xffe9e1f7);history.setTextIsSelectable(true);
 
   body.addView(history,new LayoutParams(-1,-2));

@@ -30,16 +30,16 @@ final class LiveRevisionWorkspace {
   void release(){for(Layer layer:layers)if(layer.thumb!=null&&!layer.thumb.isRecycled())layer.thumb.recycle();layers.clear();html=null;if(split!=null){split.close();split=null;}}
  }
  LiveRevisionWorkspace(Activity a,FrameLayout canvas){
-  activity=a;this.canvas=canvas;layerPanel=new LinearLayout(a);layerPanel.setOrientation(LinearLayout.VERTICAL);layerPanel.setPadding(dp(10),dp(8),dp(10),dp(8));layerPanel.setBackground(StudioStyle.shape(a,0xff201c30,14,0xff41354f));
+  activity=a;this.canvas=canvas;layerPanel=new LinearLayout(a);layerPanel.setOrientation(LinearLayout.VERTICAL);layerPanel.setPadding(dp(10),dp(8),dp(10),dp(8));layerPanel.setBackground(StudioStyle.shape(a,StudioLayout.DARK_PANEL,14,StudioLayout.DARK_LINE));
   title=text("Layers · รอ Revision",16);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);layerPanel.addView(title);
   layerSearch=new EditText(a);layerSearch.setSingleLine(true);layerSearch.setTextSize(13);layerSearch.setTextColor(StudioLayout.DARK_TEXT);layerSearch.setHintTextColor(StudioLayout.DARK_MUTED);layerSearch.setHint("ค้นหาเลเยอร์ / กลุ่ม");layerSearch.setBackground(StudioStyle.shape(a,StudioLayout.DARK_BG,8,StudioLayout.DARK_LINE));layerSearch.setPadding(dp(8),dp(6),dp(8),dp(6));layerPanel.addView(layerSearch);
-  notice=text("รอคำสั่งสร้างหรือบันทึก Draft จริง",12);layerPanel.addView(notice);
+  notice=text("รอ Draft",12);layerPanel.addView(notice);
   Button graphButton=new Button(a);graphButton.setText("โครง Rig · จุดควบคุม");StudioStyle.darkButton(graphButton,false);graphButton.setOnClickListener(v->showRig());layerPanel.addView(graphButton);
   quality=new Spinner(a);quality.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"ประหยัด · Layers / Mesh เท่านั้น","สมดุล · Canvas 15 FPS","ละเอียด · Canvas 30 FPS"}));quality.setSelection(1);layerPanel.addView(quality);
 
-  recordHistory=new CheckBox(a);recordHistory.setText("เก็บประวัติภาพ Revision");recordHistory.setTextColor(0xffeee5fb);layerPanel.addView(recordHistory);historyStatus=text("ปิด · เก็บเฉพาะภาพที่เรนเดอร์จริงเมื่อเปิดใช้งาน",11);layerPanel.addView(historyStatus);
+  recordHistory=new CheckBox(a);recordHistory.setText("เก็บประวัติภาพ Revision");recordHistory.setTextColor(StudioLayout.DARK_TEXT);layerPanel.addView(recordHistory);historyStatus=text("ปิด · เก็บเฉพาะภาพที่เรนเดอร์จริงเมื่อเปิดใช้งาน",11);layerPanel.addView(historyStatus);
   recordHistory.setOnCheckedChangeListener((button,on)->{recordEnabled=on;recordEpoch++;activeCapture=0;recording=false;historyStatus.setText(on?"เปิด · สูงสุด 24 ภาพต่อโปรเจกต์":"ปิดการเก็บภาพใหม่");if(on&&web!=null){captured=null;main.post(probe);}});
-  splitPreview=new CheckBox(a);splitPreview.setText("ทดลอง Texture จากดิสก์");splitPreview.setTextColor(0xffeee5fb);layerPanel.addView(splitPreview);
+  splitPreview=new CheckBox(a);splitPreview.setText("ทดลอง Texture จากดิสก์");splitPreview.setTextColor(StudioLayout.DARK_TEXT);layerPanel.addView(splitPreview);
   splitPreview.setOnCheckedChangeListener((v,on)->{splitEnabled=on;destroyWeb();loaded=null;clearData();page=0;drawRows();if(!paused&&!busy&&wanted!=null)load();});
   ScrollView scroll=new ScrollView(a);rows=new LinearLayout(a);rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);layerPanel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout buttons=new LinearLayout(a);prev=new Button(a);next=new Button(a);prev.setText("‹");next.setText("›");prev.setContentDescription("เลเยอร์หน้าก่อน");next.setContentDescription("เลเยอร์หน้าถัดไป");StudioStyle.darkButton(prev,false);StudioStyle.darkButton(next,false);buttons.addView(prev,new LinearLayout.LayoutParams(0,-2,1));buttons.addView(next,new LinearLayout.LayoutParams(0,-2,1));layerPanel.addView(buttons);
@@ -56,10 +56,10 @@ final class LiveRevisionWorkspace {
   return ref!=null&&HubQueueService.running&&new HubCredentials(activity).creatorGranted()&&(selectedProject==null?HubQueueService.monitorRevision()==ref:selectedProject.equals(ref.project)&&wanted==ref);
  }
  private int dp(int n){return StudioStyle.dp(activity,n);}
- private TextView text(String s,int size){TextView t=new TextView(activity);t.setText(s);t.setTextSize(size);t.setTextColor(0xffeee5fb);t.setPadding(dp(3),dp(4),dp(3),dp(4));return t;}
+ private TextView text(String s,int size){TextView t=new TextView(activity);t.setText(s);t.setTextSize(size);t.setTextColor(StudioLayout.DARK_TEXT);t.setPadding(dp(3),dp(4),dp(3),dp(4));return t;}
  void update(LiveRevisionRef ref,boolean allowed,boolean pose){
   if(closed)return;poseVisible=pose;if(ref!=null&&selectedProject!=null&&!selectedProject.equals(ref.project))ref=null;
-  if(!allowed||ref==null){if(wanted!=null||loaded!=null){wanted=null;loaded=null;destroyWeb();clearData();page=0;drawRows();notice.setText("รอคำสั่งสร้างหรือบันทึก Draft จริง");}return;}
+  if(!allowed||ref==null){if(wanted!=null||loaded!=null){wanted=null;loaded=null;destroyWeb();clearData();page=0;drawRows();notice.setText("รอ Draft");}return;}
   if(wanted!=ref){wanted=ref;loaded=null;destroyWeb();clearData();page=0;drawRows();notice.setText("กำลังอ่าน Revision "+ref.revision+" ในเครื่อง");}
   if(!paused&&!busy&&loaded!=wanted)load();
   if(web!=null&&poseVisible)destroyWeb();
@@ -98,7 +98,7 @@ final class LiveRevisionWorkspace {
  private void drawRows(){
   rows.removeAllViews();ArrayList<Layer> visible=filtered();page=Math.max(0,Math.min(page,Math.max(0,(visible.size()-1)/PAGE)));prev.setEnabled(page>0);next.setEnabled((page+1)*PAGE<visible.size());
   if(data==null){title.setText("Layers");return;}int start=page*PAGE,end=Math.min(visible.size(),start+PAGE);title.setText(data.name+" · Layers ("+data.layers.size()+")\n"+(visible.isEmpty()?"ไม่พบเลเยอร์":(start+1)+"–"+end+" / "+visible.size()));String group=null;
-  for(int i=start;i<end;i++){Layer item=visible.get(i);String nextGroup=item.group.isEmpty()?item.kind:item.group;if(!nextGroup.equals(group)){group=nextGroup;TextView header=text(group,12);header.setTypeface(Typeface.DEFAULT,Typeface.BOLD);header.setBackgroundColor(0xff302840);rows.addView(header);}LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(3),dp(3),dp(3),dp(3));if(item.requested)row.setBackground(StudioStyle.shape(activity,0xff513080,8,0xffa66df7));
+  for(int i=start;i<end;i++){Layer item=visible.get(i);String nextGroup=item.group.isEmpty()?item.kind:item.group;if(!nextGroup.equals(group)){group=nextGroup;TextView header=text(group,12);header.setTypeface(Typeface.DEFAULT,Typeface.BOLD);header.setBackgroundColor(StudioLayout.DARK_CONTROL);rows.addView(header);}LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(3),dp(3),dp(3),dp(3));if(item.requested)row.setBackground(StudioStyle.shape(activity,0xff513080,8,0xffa66df7));
    ImageView img=new ImageView(activity);img.setScaleType(ImageView.ScaleType.FIT_CENTER);img.setImageBitmap(item.thumb);row.addView(img,new LinearLayout.LayoutParams(dp(42),dp(42)));
    TextView label=text(item.name+"\n"+(item.group.isEmpty()?item.kind:item.group)+(item.hidden?" · ซ่อน":"")+(item.locked?" · ล็อก":"")+(item.requested?" · ระบุในคำสั่งล่าสุด":""),12);row.addView(label,new LinearLayout.LayoutParams(0,-2,1));row.setOnClickListener(v->showGeometry(item));rows.addView(row);
   }
@@ -116,7 +116,7 @@ final class LiveRevisionWorkspace {
  private void showRig(){
   if(data==null||!valid(loaded)||data.graph==null)return;
   LinearLayout box=new LinearLayout(activity);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(12),dp(8),dp(12),dp(8));
-  box.setBackgroundColor(0xff201c30);box.addView(text("จุดควบคุม "+data.graph.nodes.size()+" · พิกัด Neutral จาก Revision "+loaded.revision,13));
+  box.setBackgroundColor(StudioLayout.DARK_PANEL);box.addView(text("จุดควบคุม "+data.graph.nodes.size()+" · พิกัด Neutral จาก Revision "+loaded.revision,13));
   box.addView(new LiveRigDiagram(activity,data.graph),new LinearLayout.LayoutParams(-1,dp(240)));
   ScrollView scroll=new ScrollView(activity);LinearLayout rows=new LinearLayout(activity);rows.setOrientation(LinearLayout.VERTICAL);int n=0;
   for(LiveRigGraph.Node node:data.graph.nodes)rows.addView(text((++n)+". "+node.id+" · "+node.param+" · parent "+(node.parent.isEmpty()?"root":node.parent),12));

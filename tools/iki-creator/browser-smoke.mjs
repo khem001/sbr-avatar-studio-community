@@ -50,6 +50,9 @@ try{
  await page.setViewportSize({width:900,height:1000});
  await panelNav.getByRole("button",{name:"Auto",exact:true}).click();
  assert(await page.locator(".sbr-layers-panel").isVisible()&&await page.locator(".sbr-inspector-panel").isVisible());
+ const searchLayers=page.getByRole("searchbox",{name:"Search layers and deformers"});
+ await searchLayers.fill("sbr_nonexistent_layer_qa");assert(await page.getByText("No matching layers",{exact:true}).isVisible());
+ await searchLayers.fill("");assert(await page.getByText("No matching layers",{exact:true}).isHidden());
  // Synthetic original shapes, no third-party art. The fixture is not an AI inference result.
  const bundle=await page.evaluate(()=>{
   const layers=[];

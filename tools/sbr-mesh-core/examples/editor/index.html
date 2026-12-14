@@ -68,14 +68,23 @@
       .sbr-android-editor > .sbr-inspector-panel { width:clamp(220px,28vw,300px) !important; }
       .sbr-android-editor > main { min-height:0; background:#13111e !important; }
       .sbr-android-editor .sbr-preview-toolbar { flex-wrap:wrap; }
-      .sbr-android-editor button { max-width:100%; overflow-wrap:anywhere; }
+      .sbr-workspace-status { flex:0 0 auto; max-height:20vh; overflow:auto; padding:6px 10px; background:#302840; color:#f8f4ff; font-size:13px; overflow-wrap:anywhere; }
+      .sbr-workspace-status[role="alert"] { background:#572338; }
+      .sbr-android-editor button { max-width:100%; overflow-wrap:anywhere; min-height:40px; }
+      .sbr-android-editor input[type="search"] { box-sizing:border-box; width:100%; min-height:40px; padding:6px 8px; border:1px solid #41354f; border-radius:8px; background:#13111e; color:#f8f4ff; font:inherit; }
+      .sbr-android-editor .sbr-tree-item { min-height:44px; }
+      .sbr-android-editor .sbr-tree-item[aria-pressed="true"] { background:#7044c2 !important; }
+      .sbr-android-editor .sbr-tree-item span { min-width:0; overflow-wrap:anywhere; }
+      .sbr-android-editor .sbr-rig-tools summary { padding:8px 4px; min-height:24px; }
+      .sbr-android-editor .sbr-rig-tools fieldset { border-radius:8px; }
+      .sbr-android-editor .sbr-rig-tools select,.sbr-android-editor .sbr-rig-tools input:not([type="checkbox"]):not([type="range"]) { min-height:36px; }
       .sbr-android-editor select,.sbr-android-editor input { max-width:100%; min-width:0; accent-color:#bca2ff; }
       .sbr-android-editor[data-panels="layers"] > .sbr-inspector-panel,
       .sbr-android-editor[data-panels="inspector"] > .sbr-layers-panel,
       .sbr-android-editor[data-panels="canvas"] > aside { display:none !important; }
       .sbr-android-editor[data-panels="canvas"] .sbr-parameter-sliders { display:none !important; }
       .sbr-editor-shell > aside { box-sizing:border-box; flex-shrink:0; }
-      .sbr-editor-shell > aside:first-child { background:#241936 !important; }
+      .sbr-editor-shell:not(.sbr-android-editor) > aside:first-child { background:#241936 !important; }
       .sbr-open { display:flex; flex-direction:column; gap:6px; margin-bottom:16px; color:#fff; font-size:13px; }
       .sbr-open input { max-width:100%; color:#fff; }
       .sbr-editor-shell button { min-height:34px; }

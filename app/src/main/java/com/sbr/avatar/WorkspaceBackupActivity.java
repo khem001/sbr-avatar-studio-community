@@ -22,11 +22,12 @@ public final class WorkspaceBackupActivity extends Activity {
  @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
   ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(14),dp(18),dp(18));root.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);
   text(root,"Storage & Backup",24);
-  text(root,"ข้อมูลหลักอยู่ในอุปกรณ์ · ขนาดที่เห็นเป็นไฟล์ในโฟลเดอร์ที่ระบุ ไม่ใช่โควต้า Hub หรือขนาดแอปทั้งหมด",14);
+  text(root,"พื้นที่ไฟล์ในเครื่อง",14);
   storage=new TextView(this);storage.setText("ยังไม่ได้ตรวจพื้นที่");StudioStyle.status(storage);root.addView(storage);
-  refreshStorage=button(root,"ตรวจพื้นที่ในเครื่อง",false,()->scanStorage());text(root,"สำรองโมเดลและโปรเจกต์ที่บันทึกแล้ว รวม Texture V2 พร้อมประวัติที่ยังอยู่ในเครื่อง และการตั้งค่าบางส่วน · ไม่รวมข้อมูลจับคู่ Token กุญแจ หรือเสียง",14);
-  if(BuildConfig.IKI_CREATOR_ENABLED)text(root,"Workspace ZIP รวมโมเดล Iki ที่บันทึกแล้ว · ตรวจ SHA-256 และโครงสร้างก่อนกู้คืน · ต้องตรวจการแสดงผลหลังเปิดโมเดลจริง · รวม Layer ต้นฉบับที่อ้างอิงในโมเดลและ Iki Rig Draft · ไม่รวมแพ็กเสียงหรือ Checkpoint งานแยก Layer",14);
-  text(root,"ไฟล์มีภาพและข้อมูลส่วนตัว เลือกที่จัดเก็บที่คุณควบคุมได้ · ZIP ไม่ได้เข้ารหัส · กู้คืนเฉพาะไฟล์สำรองของคุณเอง · ไม่เขียนทับข้อมูลเดิม",14);
+  refreshStorage=button(root,"ตรวจพื้นที่ในเครื่อง",false,()->scanStorage());text(root,"สำรองโมเดล โปรเจกต์ และประวัติ",14);
+  if(BuildConfig.IKI_CREATOR_ENABLED)text(root,"รวม Iki Rig Draft และ Layer ต้นฉบับที่อ้างอิง",14);
+  text(root,"ZIP ไม่เข้ารหัส · ไม่เขียนทับข้อมูลเดิม",14);
+  button(root,"รายละเอียด Backup",false,()->new AlertDialog.Builder(this).setTitle("Workspace Backup").setMessage("ตรวจ SHA-256 และโครงสร้างก่อนกู้คืน แล้วเปิดโมเดลตรวจอีกครั้ง\nไม่รวมข้อมูลจับคู่ Token กุญแจ แพ็กเสียง หรือ Checkpoint แยก Layer\nใช้ไฟล์ของตนเองและเก็บในพื้นที่ที่ควบคุมได้").setPositiveButton("ปิด",null).show());
   status=new TextView(this);status.setText("พร้อม");StudioStyle.status(status);root.addView(status);
   export=button(root,"สร้างไฟล์สำรอง ZIP",true,()->choose(EXPORT));
   verify=button(root,"ตรวจสอบไฟล์สำรอง",false,()->choose(VERIFY));

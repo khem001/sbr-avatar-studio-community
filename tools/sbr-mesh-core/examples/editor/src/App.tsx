@@ -35,6 +35,9 @@ export function App() {
   const exportError = useEditorStore((s) => s.exportError);
   const setExportError = useEditorStore((s) => s.setExportError);
   const editError = useEditorStore((s) => s.editError);
+  const generatorError=useEditorStore(s=>s.generatorError);
+  const importing=useEditorStore(s=>s.importing);
+  const importProgress=useEditorStore(s=>s.importProgress);
 
   function handleExport() {
     try {
@@ -53,6 +56,7 @@ export function App() {
       {([["auto","Auto"],["layers","Layers"],["inspector","Inspector"],["canvas","Canvas"]] as const).map(([mode,label])=>
         <button type="button" key={mode} aria-pressed={panels===mode} onClick={()=>setPanels(mode)}>{label}</button>)}
     </nav>}
+    {androidHost&&(exportError||editError||generatorError||importing)&&<div className="sbr-workspace-status" role={exportError||editError||generatorError?"alert":"status"}>{exportError||editError||generatorError||importProgress||"Importing…"}</div>}
     <div className={"sbr-editor-shell"+(androidHost?" sbr-android-editor":"")} data-panels={panels} style={{ display: "flex", flex: 1, overflow: "hidden" }}>
       <aside className="sbr-layers-panel" aria-label="Layers panel"
         style={{
@@ -112,7 +116,7 @@ export function App() {
         <SbrLocalSource />
         <Inspector />
         <SbrRigTools key={doc.getModel().name} />
-        {editError && (
+        {!androidHost&&editError && (
           <p
             style={{
               margin: 0,
@@ -128,7 +132,7 @@ export function App() {
             {editError}
           </p>
         )}
-        {exportError && (
+        {!androidHost&&exportError && (
           <p
             style={{
               margin: 0,

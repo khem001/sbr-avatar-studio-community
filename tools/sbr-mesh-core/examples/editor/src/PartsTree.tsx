@@ -1,4 +1,4 @@
-import { type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { useEditorStore } from "./store";
 
@@ -22,6 +22,7 @@ const addButtonStyle: CSSProperties = {
  * what re-renders this list.
  */
 export function PartsTree() {
+  const [query,setQuery]=useState("");
   const selectedPartId = useEditorStore((s) => s.selectedPartId);
   const select = useEditorStore((s) => s.select);
   const selectedDeformerId = useEditorStore((s) => s.selectedDeformerId);
@@ -38,20 +39,28 @@ export function PartsTree() {
   // Display sorted by paint order (renderer parity) WITHOUT mutating the array.
   const parts = [...model.parts].sort((a, b) => a.order - b.order);
   const deformers = model.deformers ?? [];
+  const needle=query.trim().toLocaleLowerCase();
+  const matches=(id:string)=>!needle||id.toLocaleLowerCase().includes(needle);
+  const filteredParts=parts.filter(part=>matches(part.id));
+  const filteredDeformers=deformers.filter(part=>matches(part.id));
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="sbr-parts-tree" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <input type="search" aria-label="Search layers and deformers" placeholder="Search layers" value={query} onChange={event=>setQuery(event.currentTarget.value)} />
+      {needle&&filteredParts.length===0&&filteredDeformers.length===0&&<small>No matching layers</small>}
       <div>
         <p style={{ margin: "0 0 8px", fontSize: 12, color: "#9a9aa5" }}>
           Parts
         </p>
         <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-          {parts.map((part) => {
+          {filteredParts.map((part) => {
             const selected = part.id === selectedPartId;
             return (
               <li key={part.id}>
                 <button
                   type="button"
+                  aria-pressed={selected}
+                  className="sbr-tree-item"
                   onClick={() => select(part.id)}
                   style={{
                     display: "block",
@@ -72,7 +81,7 @@ export function PartsTree() {
             );
           })}
         </ul>
-        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <div style={{ display: "flex", flexWrap:"wrap", gap: 6, marginTop: 8 }}>
           <button type="button" onClick={addPart} style={addButtonStyle}>
             + Part
           </button>
@@ -93,18 +102,20 @@ export function PartsTree() {
         </div>
       </div>
 
-      {deformers.length > 0 && (
+      {filteredDeformers.length > 0 && (
         <div>
           <p style={{ margin: "0 0 8px", fontSize: 12, color: "#9a9aa5" }}>
             Deformers
           </p>
           <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-            {deformers.map((deformer) => {
+            {filteredDeformers.map((deformer) => {
               const selected = deformer.id === selectedDeformerId;
               return (
                 <li key={deformer.id}>
                   <button
                     type="button"
+                    aria-pressed={selected}
+                    className="sbr-tree-item"
                     onClick={() => selectDeformer(deformer.id)}
                     style={{
                       display: "flex",
@@ -122,7 +133,7 @@ export function PartsTree() {
                     }}
                   >
                     <span>{deformer.id}</span>
-                    <span style={{ color: "#6f6f7a" }}>
+                    <span style={{ color: "#cbbbe7" }}>
                       {deformer.kind ?? "matrix"}
                     </span>
                   </button>

@@ -29,11 +29,12 @@ public final class VoiceStudioActivity extends Activity{
  private boolean idle(){if(busy||BackgroundVoiceService.busy||AvatarService.running||AvatarService.streamFinalizing){msg("หยุดเซสชันอื่นและงานที่กำลังทำก่อน");return false;}return true;}
  @Override public void onCreate(Bundle state){super.onCreate(state);if(AvatarService.running||AvatarService.streamFinalizing){finish();return;}bank=new File(getFilesDir(),"voicePacks");work=new File(getFilesDir(),"voiceWork");bank.mkdirs();work.mkdirs();if(state!=null)pending=state.getString("pending","");
   ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(12),dp(18),dp(18));root.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);
-  TextView title=text("Voice Studio");StudioStyle.title(title);root.addView(title);root.addView(text("เปลี่ยนเนื้อเสียงในเครื่อง · ทดสอบเสียง 4 วินาที · ใช้กับ Stream แบบแปลงหลังบันทึกได้ · ทดลองแชร์เสียงสดผ่าน Screen Share ได้ (ผู้รับต้องยืนยัน)"));
+  TextView title=text("Voice Studio");StudioStyle.title(title);root.addView(title);root.addView(text("แปลงเสียงในเครื่อง"));
   status=text("เลือกแพ็กเสียง");StudioStyle.status(status);root.addView(status);
   storage=text("");root.addView(storage);list=new Spinner(this);root.addView(list);
-  button(root,"ติดตั้ง Cool Style จากไฟล์ Export",this::pickCool);
-  button(root,"นำเข้าแพ็กเสียง ONNX ZIP",this::pick);
+  LinearLayout importTools=fold(root,"นำเข้าแพ็กเสียง");
+  button(importTools,"ติดตั้ง Cool Style",this::pickCool);
+  button(importTools,"นำเข้า ONNX ZIP",this::pick);
   Button cancelInstall=new Button(this);cancelInstall.setAllCaps(false);cancelInstall.setText("ยกเลิกติดตั้ง Cool Style");StudioStyle.button(cancelInstall,false);root.addView(cancelInstall);cancelInstall.setOnClickListener(v->{if(presetBusy){presetCancelled=true;msg("กำลังยกเลิกการติดตั้ง");}else msg("ไม่มีการติดตั้งที่กำลังทำงาน");});
   LinearLayout packTools=fold(root,"จัดการแพ็กเสียง");
   button(packTools,"ล้างไฟล์ติดตั้ง Cool Style ที่ค้าง",()->{if(!idle()||!CoolVoiceInstaller.STAGING.compareAndSet(false,true))return;try{VoicePack.remove(new File(bank,CoolVoiceInstaller.STAGE));msg("ล้างไฟล์ติดตั้งที่ค้างแล้ว");}finally{CoolVoiceInstaller.STAGING.set(false);}});
@@ -45,9 +46,10 @@ public final class VoiceStudioActivity extends Activity{
   SharedPreferences computePrefs=getSharedPreferences("avatar",MODE_PRIVATE);
   root.addView(text("การประมวลผล AI (ใช้ร่วมกับ Studio)"));
   Spinner compute=new Spinner(this);compute.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"ประหยัด RAM · 1 thread","สมดุล · สูงสุด 3 threads","เร็ว · สูงสุด 4 threads"}));root.addView(compute);compute.setSelection(VoiceMath.profile(computePrefs.getInt("voiceComputeProfile",1)));compute.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int n,long id){computePrefs.edit().putInt("voiceComputeProfile",VoiceMath.profile(n)).apply();}});
-  root.addView(text("โหมดประหยัดลดการสำรอง RAM ของ ONNX ด้วย · ไม่เปลี่ยนความละเอียดหรือโมเดลเสียง"));
+
   int savedPitch=Math.max(-12,Math.min(12,computePrefs.getInt("streamVoicePitch",0)));pitchValue=text("Pitch "+savedPitch+" semitones");root.addView(pitchValue);pitch=new SeekBar(this);pitch.setMax(24);pitch.setProgress(savedPitch+12);root.addView(pitch);pitch.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar v){}public void onStopTrackingTouch(SeekBar v){}public void onProgressChanged(SeekBar v,int n,boolean u){pitchValue.setText("Pitch "+(n-12)+" semitones");if(u)computePrefs.edit().putInt("streamVoicePitch",n-12).apply();}});
-  button(root,"อัดเสียง 4 วินาที",this::record);button(root,"ฟังต้นฉบับ",()->play(new File(work,"original.wav")));button(root,"แปลงเสียง AI",this::convert);button(root,"ฟังผลลัพธ์",()->play(new File(work,"converted.wav")));
+  LinearLayout testTools=fold(root,"ทดสอบและแปลงเสียง");
+  button(testTools,"อัดเสียง 4 วินาที",this::record);button(testTools,"ฟังต้นฉบับ",()->play(new File(work,"original.wav")));button(testTools,"แปลงเสียง AI",this::convert);button(testTools,"ฟังผลลัพธ์",()->play(new File(work,"converted.wav")));
   LinearLayout benchmarkTools=fold(root,"Benchmark และประสิทธิภาพ");
   button(benchmarkTools,"ทดสอบความเร็วเสียงสด (Benchmark)",this::benchmark);
   Button cancelBenchmark=new Button(this);cancelBenchmark.setAllCaps(false);cancelBenchmark.setText("ยกเลิก Benchmark");cancelBenchmark.setOnClickListener(v->{benchmarkCancelled=true;});StudioStyle.button(cancelBenchmark,false);benchmarkTools.addView(cancelBenchmark);
@@ -56,12 +58,12 @@ public final class VoiceStudioActivity extends Activity{
   Spinner chunkChoice=new Spinner(this);chunkChoice.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"1 วินาที · ค่าเดิม","500 ms · ทดลองลดความหน่วง"}));root.addView(chunkChoice);
   chunkChoice.setSelection(VoiceMath.liveChunkMillis(computePrefs.getInt("liveVoiceChunkMs",1000))==500?1:0);
   chunkChoice.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int n,long id){computePrefs.edit().putInt("liveVoiceChunkMs",n==1?500:1000).apply();}});
-  root.addView(text("เลือก 500 ms หลัง Benchmark และทดสอบเสียงจริง · ใช้ค่าที่เลือกเมื่อเริ่มเซสชันใหม่ ไม่เปลี่ยนอัตโนมัติ"));
+  root.addView(text("500 ms: ทดลองหลัง Benchmark · มีผลกับเซสชันถัดไป"));
   LinearLayout livePolicy=fold(root,"เมื่อเสียงตามไม่ทัน / เครื่องร้อน");
   CheckBox stopPressure=new CheckBox(this);stopPressure.setText("หยุดเมื่อ AI ตามไม่ทัน 5 ช่วงติดกัน");stopPressure.setChecked(computePrefs.getBoolean(VoiceMath.STOP_ON_PRESSURE,false));livePolicy.addView(stopPressure);stopPressure.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.STOP_ON_PRESSURE,on).apply());
   CheckBox stopHeat=new CheckBox(this);stopHeat.setText("หยุดเมื่อ Android แจ้งความร้อนระดับ Severe");stopHeat.setChecked(computePrefs.getBoolean(VoiceMath.STOP_ON_HEAT,false));livePolicy.addView(stopHeat);stopHeat.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.STOP_ON_HEAT,on).apply());
   livePolicy.addView(text("ปิดทั้งสอง: แจ้งเตือนและข้ามเสียงเก่า · ไม่ลดคุณภาพเอง · Android ยังจัดการความร้อนตามปกติ · หยุดเมื่อไมค์หรือเสียงออกเสียหาย · ใช้ค่าในเซสชันถัดไป"));
-  root.addView(text("Live Voice · ฟังเสียง AI ต่อเนื่องจนกดหยุด · ต้องใช้หูฟังแบบสาย/USB · โหมดฟังส่วนตัวไม่อนุญาตให้จับเสียงและไม่บันทึกไฟล์"));
+  root.addView(text("Live Voice · หูฟังสาย/USB · ฟังส่วนตัว"));
   button(root,"เริ่ม Live Voice",()->startLive(false));
   LinearLayout discordTools=fold(root,"ทดสอบเสียงกับ Discord");
   discordTools.addView(text("ทดสอบ Discord Audio Capture · เปิดแชร์ทั้งหน้าจอใน Discord ก่อน กลับมาที่หน้านี้และให้ผู้รับยืนยันเสียง · ไม่ใช่ไมโครโฟนเสมือน"));
@@ -69,12 +71,12 @@ public final class VoiceStudioActivity extends Activity{
   button(discordTools,"ทดสอบแชร์เสียง AI ที่แปลงแล้ว",()->confirmCapture(()->play(new File(work,"converted.wav"),true)));
   button(discordTools,"ทดลองแชร์เสียง AI สด",()->confirmCapture(()->startLive(true)));
   Button stopLive=new Button(this);stopLive.setAllCaps(false);stopLive.setText("หยุด Live Voice");stopLive.setOnClickListener(v->stopLive());StudioStyle.button(stopLive,false);root.addView(stopLive,new LinearLayout.LayoutParams(-1,-2));
-  root.addView(text("Background Voice · ใช้ต่อเนื่อง · ใช้หูฟังสาย/USB · สลับแอปได้ · เริ่มจากหน้านี้และหยุดที่แถบแจ้งเตือน · ไม่รับประกันว่า Discord จะจับเสียงได้"));
+  root.addView(text("Background Voice · หูฟังสาย/USB · หยุดจากแถบแจ้งเตือน"));
   button(root,"เริ่มเสียง AI เบื้องหลัง (ส่วนตัว)",()->startBackground(false));
   button(discordTools,"เริ่มเสียง AI เบื้องหลังสำหรับแชร์",()->confirmCapture(()->startBackground(true)));
   Button stopBackground=new Button(this);stopBackground.setAllCaps(false);stopBackground.setText("หยุดเสียงเบื้องหลัง");stopBackground.setOnClickListener(view->{if(BackgroundVoiceService.busy){try{startService(new Intent(this,BackgroundVoiceService.class).setAction("STOP"));msg("กำลังหยุดเสียงเบื้องหลัง");}catch(Exception e){msg("หยุดจากแถบแจ้งเตือน");}}else msg("ไม่มีเสียงเบื้องหลัง");});StudioStyle.button(stopBackground,false);root.addView(stopBackground,new LinearLayout.LayoutParams(-1,-2));
   Button bgStatus=new Button(this);bgStatus.setAllCaps(false);bgStatus.setText("ดูสถานะเสียงเบื้องหลัง");bgStatus.setOnClickListener(view->msg(BackgroundVoiceService.status));StudioStyle.button(bgStatus,false);root.addView(bgStatus);
-  button(root,"ส่งออก WAV",()->{if(!new File(work,"converted.wav").isFile()){msg("ยังไม่มีผลลัพธ์");return;}startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav").putExtra(Intent.EXTRA_TITLE,"SBR-voice.wav"),82);});button(root,"กลับ Studio",this::finish);reload();
+  button(testTools,"ส่งออก WAV",()->{if(!new File(work,"converted.wav").isFile()){msg("ยังไม่มีผลลัพธ์");return;}startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav").putExtra(Intent.EXTRA_TITLE,"SBR-voice.wav"),82);});button(root,"กลับ Studio",this::finish);reload();
  }
  private File[] packs(){return StreamVoice.list(getFilesDir());}
  private String selection(){return getSharedPreferences("avatar",MODE_PRIVATE).getString("streamVoicePack","");}

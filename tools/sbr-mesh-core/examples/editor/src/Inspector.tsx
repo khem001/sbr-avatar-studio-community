@@ -214,7 +214,7 @@ export function Inspector() {
       {/* Model-level: auto-rig from named PNG layers */}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <span style={labelStyle}>Auto-rig from layers</span>
-        <p style={{ margin: 0, fontSize: 11, color: "#9a9aa5" }}>
+        {!androidHost&&<p style={{ margin: 0, fontSize: 11, color: "#9a9aa5" }}>
           Named PNG layers: face, eye_L, eye_R, mouth, … · extra_head_*, extra_ear_*, extra_face_*, extra_body_* {androidHost ? "· PSD: use the Android toolbar" : "or a single .psd"} (
           <a
             href="https://github.com/zeikar/iki#auto-rig-layers-you-already-have"
@@ -225,7 +225,7 @@ export function Inspector() {
             layer names
           </a>
           )
-        </p>
+        </p>}
         <input
           ref={layerSetInputRef}
           aria-label="SBR aligned layer set"
@@ -243,8 +243,8 @@ export function Inspector() {
         >
           {importing ? "Importing…" : "Import layer set"}
         </button>
-        {importing && importProgress && <p role="status" style={labelStyle}>{importProgress}</p>}
-        {generatorError && <p style={errorStyle}>{generatorError}</p>}
+        {!androidHost&&importing && importProgress && <p role="status" style={labelStyle}>{importProgress}</p>}
+        {!androidHost&&generatorError && <p style={errorStyle}>{generatorError}</p>}
       </div>
 
       {/* Model-level: physics rig CRUD + tuning */}

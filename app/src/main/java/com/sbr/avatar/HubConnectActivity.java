@@ -67,13 +67,13 @@ public final class HubConnectActivity extends Activity {
   LinearLayout header=page;
   LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
   Button back=new Button(this);back.setText("‹ กลับ");StudioStyle.button(back,false);back.setOnClickListener(v->onBackPressed());titleRow.addView(back,new LinearLayout.LayoutParams(-2,-2));
-  TextView title=new TextView(this);title.setText("Connect Hub");title.setTextColor(StudioLayout.INK);title.setTextSize(23);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(titleRow);
+  TextView title=new TextView(this);title.setText("Connect Hub");StudioStyle.title(title);titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(titleRow);
   connectColumns=new LinearLayout(this);header.addView(connectColumns,new LinearLayout.LayoutParams(-1,-2));
   primaryColumn=new LinearLayout(this);primaryColumn.setOrientation(LinearLayout.VERTICAL);connectColumns.addView(primaryColumn);
   secondaryColumn=new LinearLayout(this);secondaryColumn.setOrientation(LinearLayout.VERTICAL);connectColumns.addView(secondaryColumn);layoutConnect(getResources().getConfiguration());
   sections=primaryColumn;
   section("การเชื่อมต่อ");
-  status=label("",17);status.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+  status=label("",17);StudioStyle.status(status);status.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
   permissionState=label("",14);deliveryState=label("",14);queueState=label("",15);
   connect=setting("เชื่อมต่อ ChatGPT",this::toggleSession);
   monitorButton=btn("เปิด Live Monitor",()->showMonitor(true));StudioStyle.button(monitorButton,true);
@@ -91,25 +91,25 @@ public final class HubConnectActivity extends Activity {
   diagnosticsGrant=setting("อนุญาตอ่าน Log ระยะไกล",this::toggleDiagnostics);
   permissionHint=label("",13);
   page=permissionsCard;
-  section("การเชื่อมต่อขั้นสูง");
+  section("เครื่องมือ");
   LinearLayout advancedCard=page;
-  Button advancedToggle=btn("การเชื่อมต่อและวินิจฉัย +",()->{});
+  Button advancedToggle=btn("รายละเอียดและการกู้คืน +",()->{});
   advancedPanel=new LinearLayout(this);advancedPanel.setOrientation(LinearLayout.VERTICAL);advancedPanel.setVisibility(android.view.View.GONE);advancedCard.addView(advancedPanel,new LinearLayout.LayoutParams(-1,-2));page=advancedPanel;
-  advancedToggle.setOnClickListener(v->{boolean open=advancedPanel.getVisibility()!=android.view.View.VISIBLE;advancedPanel.setVisibility(open?android.view.View.VISIBLE:android.view.View.GONE);advancedToggle.setText(open?"การเชื่อมต่อและวินิจฉัย −":"การเชื่อมต่อและวินิจฉัย +");});
+  advancedToggle.setOnClickListener(v->{boolean open=advancedPanel.getVisibility()!=android.view.View.VISIBLE;advancedPanel.setVisibility(open?android.view.View.VISIBLE:android.view.View.GONE);advancedToggle.setText(open?"รายละเอียดและการกู้คืน −":"รายละเอียดและการกู้คืน +");});
   receive=btn("รับคำสั่งด้วยตนเอง",()->{HubQueueService.signal();show("ขอตรวจคิวด้วยตนเองแล้ว");});
   recoverReceipt=btn("กู้ Receipt เดิม (ไม่ส่งไฟล์ซ้ำ)",()->{HubQueueService.signalReceiptRecovery();show("ขอตรวจ Receipt ของคำสั่งเดิมแล้ว");});
   health=btn("ตรวจสอบ Hub / FCM ใหม่",this::checkHealth);
   btn("ตรวจประสิทธิภาพและปัญหา",()->startActivity(new Intent(this,DiagnosticsActivity.class)));
-  label("หน้าจอ Connect ป้องกันการบันทึกภาพเพื่อรักษาข้อมูลจับคู่ · วิดีโออาจแสดงเป็นสีดำ",13);
+  label("ป้องกันการจับภาพหน้าจอใน Connect",13);
   label("APK "+BuildConfig.VERSION_NAME+" · "+HubQueueContract.CAPABILITY,12).setTextColor(StudioLayout.MUTED);
-  label("ไม่ตรวจคิวตามเวลาเมื่อคิวว่าง · FCM ต้องตั้งค่าฝั่ง Hub และเปิดใน APK · หากยังไม่พร้อม ใช้ปุ่มรับคำสั่งเอง",13);
-  forget=btn("ลืมการจับคู่ในแอป",this::forgetDialog);forget.setTextColor(0xff8e304b);
+  label("หาก FCM ไม่พร้อม ให้รับคำสั่งด้วยตนเอง",13);
+  forget=btn("ลืมการจับคู่ในแอป",this::forgetDialog);StudioStyle.destructiveButton(forget);
   page=advancedCard;
   refresh();if(selectedProject!=null||getIntent().getBooleanExtra("live_monitor",false))showMonitor(true);
  }
  private void layoutConnect(android.content.res.Configuration c){
   if(connectColumns==null)return;
-  boolean wide=c.screenWidthDp>=840&&c.screenHeightDp>=360&&c.screenWidthDp>c.screenHeightDp;
+  boolean wide=StudioLayout.rail(c.screenWidthDp,c.screenHeightDp);
   connectColumns.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
   connectColumns.setGravity(android.view.Gravity.TOP);
   LinearLayout.LayoutParams a=wide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2);
@@ -140,7 +140,7 @@ public final class HubConnectActivity extends Activity {
   boolean fresh=pending!=null&&pending.fresh(System.currentTimeMillis());
   String state=paired?"มีข้อมูลจับคู่ในเครื่อง":"ยังไม่ได้จับคู่";
   if(!paired&&fresh)state="รอนำเข้าไฟล์ตอบกลับจาก Hub";
-  if(!notice.isEmpty())state+="\n"+notice;changed(status,state);status.setTextColor(running?StudioLayout.PURPLE:StudioLayout.INK);
+  if(running)state="Connect เปิดอยู่";else if(paired)state="Connect ปิดอยู่ · จับคู่แล้ว";if(!notice.isEmpty())state+="\n"+notice;changed(status,state);status.setTextColor(running?StudioLayout.PURPLE:StudioLayout.INK);
   changed(permissionState,paired?(creator?"สิทธิ์ในแอป: สร้างและแก้ไข Draft"+(credentials.publishGranted()?" · เพิ่มโมเดลเข้าคลังได้":""):allowed?"สิทธิ์ในแอป: อ่านข้อมูล":"สิทธิ์ในแอป: ยังไม่ได้อนุญาต"):"ต้องจับคู่ก่อนอนุญาตสิทธิ์");
   changed(deliveryState,HubWakePolicy.deliveryLabel(BuildConfig.FIREBASE_ENABLED,running,HubQueueService.delivery,HubQueueService.receivedFcm));
   changed(queueState,!running&&credentials.timedOut()?"Android พัก Connect · เปิดใหม่ได้โดยใช้สิทธิ์เดิม":HubQueueService.status);

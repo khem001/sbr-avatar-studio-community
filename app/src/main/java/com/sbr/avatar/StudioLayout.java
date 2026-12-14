@@ -17,6 +17,6 @@ final class StudioLayout {
  static int layerWidth(int w){return Math.max(180,Math.min(240,w/5));}
  static int imageInspectorWidth(int w){return Math.max(300,Math.min(420,w*38/100));}
  static int previewHeight(int h,boolean wide){return wide?Math.max(230,Math.min(480,h-190)):h<520?230:320;}
- static final int DARK_BG=0xff13111e,DARK_PANEL=0xff201c30,DARK_LINE=0xff41354f,DARK_TEXT=0xfff8f4ff,DARK_MUTED=0xffcbbbe7;
+ static final int DARK_BG=0xff13111e,DARK_PANEL=0xff201c30,DARK_LINE=0xff41354f,DARK_TEXT=0xfff8f4ff,DARK_MUTED=0xffcbbbe7,DARK_CONTROL=0xff302840,DARK_CANVAS=0xff191625,DANGER=0xff8e304b;
  private StudioLayout(){}
 }
