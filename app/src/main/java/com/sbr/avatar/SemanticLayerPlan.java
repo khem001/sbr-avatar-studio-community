@@ -163,14 +163,29 @@ final class SemanticLayerPlan {
   if(pts.length()>=SamMaskMath.MAX_POINTS)throw new IOException("Combined prompt budget");
   pts.put(new JSONArray().put(x).put(y).put(tag));
  }
+ // Optional facial features must belong to the same visible face.
+ // Retain the palette's eye/brow pairing before sorting by image x.
+ private static boolean plausibleBrow(Seed brow,Seed eye,Seed other,int span){
+  return brow!=null&&eye.y-brow.y>=Math.max(2,span*.04)&&eye.y-brow.y<=span*.65&&Math.abs(brow.x-eye.x)<=span*.35&&Math.abs(brow.x-eye.x)<Math.abs(brow.x-other.x)&&brow.count<=eye.count*2L;
+ }
+ private static boolean plausibleNose(Seed nose,Seed a,Seed b,Seed mouth,int span){
+  return nose!=null&&nose.x>=a.x+span*.20&&nose.x<=b.x-span*.20&&nose.y>=Math.min(a.y,b.y)-span*.10&&nose.y<mouth.y-Math.max(2,span*.06)&&Math.abs(nose.x-mouth.x)<=span*.30&&nose.count<=Math.max(a.count,b.count)*2L;
+ }
+ private static boolean room(JSONArray layers,int pixels){
+  return layers.length()<LayerPromptPlan.MAX_LAYERS&&(long)pixels*(layers.length()+1)<=32_000_000L;
+ }
  static LayerPromptPlan create(byte[] labels,int w,int h,String source,String bg,boolean leftRight,boolean hairFront,BooleanSupplier cancel)throws Exception{
+  return create(labels,w,h,source,bg,leftRight,hairFront,true,cancel);
+ }
+ static LayerPromptPlan create(byte[] labels,int w,int h,String source,String bg,boolean leftRight,boolean hairFront,boolean facialDetails,BooleanSupplier cancel)throws Exception{
   int n=ImageMaskEngine.count(w,h);
   if(labels==null||labels.length!=n)throw new IOException("Semantic map dimensions");
   for(int i=0;i<n;i++){if((i&65535)==0)ImageMaskEngine.check(cancel);if((labels[i]&255)>=PALETTE.length)throw new IOException("Unknown semantic class");}
   Components components=new Components(n);
   Seed face=components.seed(labels,w,h,2,0,cancel),a=components.seed(labels,w,h,4,0,cancel),b=components.seed(labels,w,h,5,0,cancel),mouth=components.seed(labels,w,h,9,0,cancel);
   if(face==null||a==null||b==null||mouth==null)throw new IOException("Map needs face, two eyes and mouth with interior pixels");
-  if(a.x>b.x){Seed tmp=a;a=b;b=tmp;}
+  boolean swap=a.x>b.x;
+  if(swap){Seed tmp=a;a=b;b=tmp;}
   int span=b.x-a.x;
   if(span<8||Math.abs(a.y-b.y)>span*.5||mouth.y<=Math.max(a.y,b.y)||mouth.y-Math.min(a.y,b.y)>span*1.6||mouth.x<a.x||mouth.x>b.x||face.x<a.x-span*.5||face.x>b.x+span*.5||Math.abs(face.y-mouth.y)>span*1.5)throw new IOException("Ambiguous face geometry; use manual plan");
   int below=mouth.y+Math.max(3,span/5);
@@ -195,6 +210,35 @@ final class SemanticLayerPlan {
   }
   if(separateClothes){
    layers.put(broadRole("extra_body_clothes",clothes,span,skin,face,a,b,mouth,hair));
+  }
+  // The 12-class provider has explicit brow and nose classes. They are
+  // visible-region prompts only: no iris, hidden skin or eyelash inferred.
+  // Reuse the same component workspace and reject weak or misplaced art.
+  if(facialDetails&&room(layers,n)){
+   Seed browA=components.seed(labels,w,h,swap?7:6,0,cancel),browB=components.seed(labels,w,h,swap?6:7,0,cancel);
+   Seed nose=components.seed(labels,w,h,8,0,cancel);
+   if(!plausibleBrow(browA,a,b,span))browA=null;
+   if(!plausibleBrow(browB,b,a,span))browB=null;
+   if(!plausibleNose(nose,a,b,mouth,span))nose=null;
+   // Prefer the central nose before optional brows if the canvas budget
+   // permits only one additional layer. No extra positive on the face
+   // plate is removed; missing backing art still requires user review.
+   if(nose!=null&&room(layers,n))layers.put(role("nose",nose,a,b,mouth,face,hair,browA,browB));
+   if(browA!=null&&room(layers,n))layers.put(role(leftRight?"brow_R":"brow_L",browA,a,b,face,hair,nose,browB));
+   if(browB!=null&&room(layers,n))layers.put(role(leftRight?"brow_L":"brow_R",browB,a,b,face,hair,nose,browA));
+   // Prevent eye extraction from following a nearby eyebrow or nose.
+   // Only add negatives for admitted optional layers, never conflicting
+   // with a positive. The face plate is not carved automatically.
+   for(int i=0;i<layers.length();i++){
+    JSONObject layer=layers.getJSONObject(i);if(!layer.getString("role").startsWith("eye_"))continue;
+    JSONArray pts=layer.getJSONArray("points");
+    for(int j=0;j<layers.length();j++){
+     JSONObject detail=layers.getJSONObject(j);String name=detail.getString("role");
+     if(!name.equals("nose")&&!name.startsWith("brow_"))continue;
+     JSONArray p=detail.getJSONArray("points").getJSONArray(0);
+     addUnique(pts,(float)p.getDouble(0),(float)p.getDouble(1),0);
+    }
+   }
   }
   JSONObject plan=new JSONObject().put("format","sbr-layer-prompts/2").put("width",w).put("height",h).put("useBackground",bg!=null)
    .put("source_sha256",source).put("background_sha256",bg==null?JSONObject.NULL:bg).put("parent_bundle_sha256",JSONObject.NULL).put("layers",layers);

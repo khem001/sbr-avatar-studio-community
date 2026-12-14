@@ -56,6 +56,31 @@ public class SemanticLayerPlanTest {
   LayerPromptPlan opposite=LayerPromptPlan.read(new ByteArrayInputStream(swapped.toString().getBytes(StandardCharsets.UTF_8)),w,h);
   ok(SemanticLayerPlan.mergeObservedArms(plan,opposite,arms,()->false)==plan);
   try{SemanticLayerPlan.mergeObservedArms(plan,guide,arms,()->true);throw new AssertionError();}catch(InterruptedIOException expected){}
+  // Optional facial palette classes: actual connected, interior
+  // evidence at plausible positions, without claiming hidden pixels.
+  byte[] detailed=map.clone();
+  rect(detailed,w,27,34,11,5,6);rect(detailed,w,62,34,11,5,7);rect(detailed,w,47,53,6,8,8);
+  LayerPromptPlan features=SemanticLayerPlan.create(detailed,w,h,hash,null,true,true,()->false);
+  ok(features.layers.size()==10);
+  java.util.Map<String,LayerPromptPlan.Layer> named=new java.util.HashMap<>();
+  for(LayerPromptPlan.Layer l:features.layers)named.put(l.role,l);
+  ok(named.get("brow_R").xy[0]<40&&named.get("brow_L").xy[0]>60&&named.get("nose").xy[1]>50);
+  for(String role:new String[]{"brow_R","brow_L","nose"}){
+   LayerPromptPlan.Layer l=named.get(role);int cls=role.equals("nose")?8:role.equals("brow_R")?6:7,x=(int)l.xy[0],y=(int)l.xy[1];
+   for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++)ok(detailed[(y+dy)*w+x+dx]==cls);
+  }
+  ok(named.get("eye_R").tags.length==plan.layers.get(2).tags.length+3);
+  ok(SemanticLayerPlan.create(detailed,w,h,hash,null,true,true,false,()->false).layers.size()==7);
+  byte[] flipped=detailed.clone();
+  for(int i=0;i<flipped.length;i++){if(flipped[i]==4)flipped[i]=5;else if(flipped[i]==5)flipped[i]=4;else if(flipped[i]==6)flipped[i]=7;else if(flipped[i]==7)flipped[i]=6;}
+  LayerPromptPlan flippedPlan=SemanticLayerPlan.create(flipped,w,h,hash,null,true,true,()->false);
+  ok(flippedPlan.layers.stream().anyMatch(l->l.role.equals("brow_R")&&l.xy[0]<40));
+  byte[] misplaced=map.clone();rect(misplaced,w,25,110,10,6,6);rect(misplaced,w,65,110,10,6,7);rect(misplaced,w,47,110,6,8,8);
+  ok(SemanticLayerPlan.create(misplaced,w,h,hash,null,true,true,()->false).layers.size()==7);
+  byte[] ambiguousBrow=detailed.clone();rect(ambiguousBrow,w,2,2,11,5,6);
+  ok(SemanticLayerPlan.create(ambiguousBrow,w,h,hash,null,true,true,()->false).layers.stream().noneMatch(l->l.role.equals("brow_R")));
+  byte[] hybridFeatures=detailed.clone();rect(hybridFeatures,w,5,87,12,46,10);
+  ok(SemanticLayerPlan.mergeObservedArms(features,guide,hybridFeatures,()->false).layers.size()==11);
   map[0]=99;try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}map[0]=0;
   rect(map,w,25,40,15,10,2);try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
   System.out.println("Semantic palette, supported points, optional clothing/hair, source binding and refusal passed");

@@ -330,7 +330,7 @@ public final class ImageCutoutActivity extends Activity {
   ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
   if(source!=null){
    names.add("AI สร้างแผน Layer จากใบหน้าและร่างกาย");actions.add(this::guidedPlanTools);
-   names.add("นำเข้า Semantic Map · ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
+   names.add("นำเข้า Semantic Map · ใบหน้า/ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
    names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
    names.add("1 · นำเข้าแผนแยก Layer");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
   }else{names.add("1 · เปิดภาพ");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),PICK));}
@@ -374,7 +374,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void confirmSemantic(Uri uri){
   final Bitmap src=source;final byte[] bg=backgroundMask;if(src==null)return;
-  new AlertDialog.Builder(this).setTitle("Semantic Map · AnimeSeg 12 สี").setMessage("ยืนยันว่า PNG สีทึบมาจากภาพเดียวกัน ขนาดตรงกัน ไม่ปรับสีหรือย่อขยาย · โปรแกรมไม่ได้รัน AnimeSeg เอง แต่จะลองตรวจใบหน้าและแขนด้วยโมเดลในเครื่องร่วมกัน · ผมทั้งชุดอาจเสนอเป็น hair_front เพียงชั้นเดียว ต้องตรวจลำดับและส่วนที่ถูกบังเอง")
+  new AlertDialog.Builder(this).setTitle("Semantic Map · AnimeSeg 12 สี").setMessage("ยืนยันว่า PNG สีทึบมาจากภาพเดียวกัน ขนาดตรงกัน ไม่ปรับสีหรือย่อขยาย · โปรแกรมไม่ได้รัน AnimeSeg เอง แต่จะลองตรวจใบหน้าและแขนด้วยโมเดลในเครื่องร่วมกัน · คิ้วและจมูกจะเพิ่มเมื่อมีหลักฐานตำแหน่งเพียงพอ · ผมทั้งชุดอาจเสนอเป็น hair_front เพียงชั้นเดียว ต้องตรวจลำดับและส่วนที่ถูกบังเอง")
    .setNegativeButton("ยกเลิก",null).setNeutralButton("L ซ้ายภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(uri,src,bg,false);})
    .setPositiveButton("L ขวาภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(uri,src,bg,true);}).show();
  }
@@ -403,8 +403,17 @@ public final class ImageCutoutActivity extends Activity {
    String bgHash=LayerSourceIdentity.mask(w,h,bg,()->closed||cancelled);
    String mapHash=LayerSourceIdentity.mask(w,h,labels,()->closed||cancelled);
    LayerPromptPlan plan=SemanticLayerPlan.create(labels,w,h,sha,bgHash,leftRight,hairFront,()->closed||cancelled);
-   if(!guidedPointsValid(plan,src,bg))throw new IOException("Semantic Map มีจุดนอกตัวละคร · ตรวจภาพต้นทางและ Mask");
-   LayerPromptPlan combined=plan;String hintJson=null,note="Semantic Map นำเข้า · "+mapHash.substring(0,12)+" · ผม/เสื้อผ้าเป็นข้อเสนอ";
+   boolean facialFallback=false;
+   if(!guidedPointsValid(plan,src,bg)){
+    // A weak optional facial proposal must not prevent the original
+    // verified five-role plan from being used. Required points still
+    // go through exactly the same source/background validation.
+    plan=SemanticLayerPlan.create(labels,w,h,sha,bgHash,leftRight,hairFront,false,()->closed||cancelled);
+    facialFallback=true;
+    if(!guidedPointsValid(plan,src,bg))throw new IOException("Semantic Map มีจุดนอกตัวละคร · ตรวจภาพต้นทางและ Mask");
+   }
+   int details=0;for(LayerPromptPlan.Layer l:plan.layers)if(l.role.equals("nose")||l.role.startsWith("brow_"))details++;
+   LayerPromptPlan combined=plan;String hintJson=null,note="Semantic Map นำเข้า · "+mapHash.substring(0,12)+" · ผม/เสื้อผ้าเป็นข้อเสนอ · คิ้ว/จมูก "+details+" Layer"+(facialFallback?" (ข้ามจุดเสริมที่ไม่ตรง Mask)":"");
    // Optional existing inference, sequential sessions, no new provider.
    // If either detector is unavailable or disagrees, retain the valid map.
    try{
