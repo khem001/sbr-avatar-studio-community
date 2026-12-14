@@ -21,6 +21,7 @@ let expressionStarted=0,expressionDuration=0,expressionProgress=1;
 const eyeChannel=(id:string)=>id===P.EyeOpenLeft||id===P.EyeOpenRight;
 const expressionAllowed=new Set<string>([P.MouthForm,P.EyeOpenLeft,P.EyeOpenRight,P.EyeSmileLeft,P.EyeSmileRight,P.BrowLeftY,P.BrowRightY,P.BrowLeftAngle,P.BrowRightAngle,P.Cheek]);
 let expressionPhysics=new Set<string>(),expressionDefaults=new Map<string,number>();
+let expressionParameters=new Map<string,IkiModel["parameters"][number]>();
 // Local host candidate; no network endpoint or automatic expression driver.
 w.sbrSetExpressionMix=(input:unknown)=>{
  if(dead||!player||!model||!Array.isArray(input)||input.length>4)return false;
@@ -62,7 +63,7 @@ function tick(now:number){
   idle?.update(pose.time);
   if(model&&(expressionMix.length||expressionApplied.size||expressionFrom.size||expressionProgress<1)){
    const base=(id:string)=>{const i=ids.indexOf(id as typeof ids[number]);return i<0?expressionDefaults.get(id)??0:i===1||i===8?-v[i]:i===3||i===4?1-v[i]:v[i];};
-   const byId=new Map(model.parameters.map(p=>[p.id,p]));
+   const byId=expressionParameters;
    const reference=(id:string)=>eyeChannel(id)?byId.get(id)?.max??1:base(id);
    const mixed=mixExpressionFrame(model.expressions,model.parameters,expressionMix,reference,term=>expressionAllowed.has(term.parameter)&&!expressionPhysics.has(term.parameter)&&(!eyeChannel(term.parameter)||term.blend==="multiply"));
    const bounded=(id:string,n:number)=>{const p=byId.get(id)!;return Math.max(p.min,Math.min(p.max,n));};
@@ -112,6 +113,7 @@ async function readRuntimeModel(response:Response):Promise<{model:IkiModel;resol
 (async()=>{try{
  const response=await fetch("./local-model",{cache:"no-store"});if(!response.ok)throw Error("Local model unavailable");
  const loaded=await readRuntimeModel(response);model=loaded.model;framing=measurePosedFraming(model);
+ expressionParameters=new Map(model.parameters.map(p=>[p.id,p]));
  expressionDefaults=new Map(model.parameters.map(p=>[p.id,p.default]));expressionPhysics=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
  fingerBindings=fingerBindingPlan(model.parameters,expressionPhysics);
  upperBindings=upperBodyBindingPlan(model.parameters,expressionPhysics);

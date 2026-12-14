@@ -3,6 +3,22 @@ package com.sbr.avatar;
 final class TrackingContinuity {
  static final String KEY="stayAtPose";
  static final long REFERENCE_MS=45,MIN_MS=8,MAX_MS=100;
+ // Match the existing wire precision exactly. No new threshold, FPS
+ // cap or pose prediction. Owned exclusively by the UI dispatch thread.
+ static int wireValue(float value){return Math.round((Float.isFinite(value)?value:0f)*1000f);}
+ static final class WirePose{
+  private final int[] last=new int[52];
+  private int length=-1;private boolean held;
+  boolean changed(float[] pose,boolean hold){
+   if(pose.length>last.length)throw new IllegalArgumentException("Pose packet length");
+   boolean changed=length!=pose.length||held!=hold;
+   for(int i=0;i<pose.length;i++){
+    int v=wireValue(pose[i]);if(last[i]!=v)changed=true;last[i]=v;
+   }
+   length=pose.length;held=hold;return changed;
+  }
+  void clear(){length=-1;}
+ }
  static boolean hold(boolean enabled,boolean found){return enabled&&!found;}
  static boolean update(float[] smooth,float[] sample,boolean first,boolean hold){
   return update(smooth,sample,first,hold,REFERENCE_MS);

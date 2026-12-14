@@ -42,7 +42,7 @@ public class AvatarService extends LifecycleService {
     static boolean linkedVoiceReady(String token){return StudioVoiceLink.matches(token,overlayVoiceToken,running,faceSession)&&actualFps>0;}
     private String notificationBody(){if(streamMode&&streamFinalizing)return streamStatus;if(streamMode)return "บันทึกภาพและตัวละครในเครื่อง"+(streamMic?" · เปิดไมโครโฟน":" · ปิดไมโครโฟน");return demoMode?"โหมดจำลอง · ไม่เปิดกล้อง":"จับใบหน้าในเครื่อง"+(hidden?" · ซ่อนตัวละคร (กล้องยังเปิด)":"");}
     private void updateNotification(){getSystemService(NotificationManager.class).notify(11,notification(notificationBody()));}
-    private void toggleVisibility(){if(web==null||!ready){Toast.makeText(this,"รอโมเดลพร้อมก่อน",Toast.LENGTH_SHORT).show();return;}hidden=!hidden;overlayHidden=hidden;gestureEpoch++;geometryEpoch++;lastRenderCount=-1;lastRenderSample=0;renderFps=hidden?0:-1;actualFps=0;
+    private void toggleVisibility(){if(web==null||!ready){Toast.makeText(this,"รอโมเดลพร้อมก่อน",Toast.LENGTH_SHORT).show();return;}hidden=!hidden;overlayHidden=hidden;gestureEpoch++;geometryEpoch++;lastRenderCount=-1;lastRenderSample=0;renderFps=hidden?0:-1;actualFps=0;sentPose.clear();
         web.evaluateJavascript("if(window.sbrSetPaused)window.sbrSetPaused("+hidden+");else window.sbrPaused="+hidden+";",null);
         if(hidden){params.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;updateWindow();web.setVisibility(View.GONE);web.onPause();}else{if(!locked)params.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;updateWindow();web.onResume();web.setVisibility(View.VISIBLE);if(latestPose!=null)pose(latestPose);refreshBounds(true);}
         updateNotification();
@@ -57,7 +57,7 @@ public class AvatarService extends LifecycleService {
         try{wm.updateViewLayout(web,params);getSharedPreferences("avatar",MODE_PRIVATE).edit().putBoolean("locked",locked).apply();updateNotification();}catch(Exception e){fail(generation,"เปลี่ยนการล็อกไม่ได้");}
     }
 
-    private boolean jsBusy=false;
+    private boolean jsBusy=false;private final TrackingContinuity.WirePose sentPose=new TrackingContinuity.WirePose();
     private float[] pendingPose=null;private boolean trackingHeld=false;private volatile boolean stayAtPose=true;
     static volatile float actualFps=0f, inferenceMs=0f;
     static volatile boolean heatLimited=false;
@@ -83,7 +83,7 @@ public class AvatarService extends LifecycleService {
     private void clearLiveExpressions(){liveExpressionIds=new String[0];liveExpressionSession="";}
     static volatile String activeModel="";
     static volatile float[] latestPose=null;
-    private static class TrackingState { final float[] smooth=new float[UpperTrackingMath.POSE_SIZE]; boolean first=true,wasHeld=false; long last=0,lastResult=0,filterAt=0; float cost=0,fps=0; final float[] neutral=new float[5]; final NeutralCalibration calibration=new NeutralCalibration(); int epoch=-1; long request=0; }
+    private static class TrackingState { final float[] smooth=new float[UpperTrackingMath.POSE_SIZE],sample=new float[UpperTrackingMath.POSE_SIZE]; final Matrix rotationMatrix=new Matrix(); boolean first=true,wasHeld=false; long last=0,lastResult=0,filterAt=0; float cost=0,fps=0; final float[] neutral=new float[5]; final NeutralCalibration calibration=new NeutralCalibration(); int epoch=-1; long request=0; }
     private void loadLiveExpressions(){
         clearLiveExpressions();final WebView target=web;
         if(target==null||!IkiRuntimeRenderer.attached(target))return;
@@ -359,15 +359,16 @@ public class AvatarService extends LifecycleService {
         refreshBounds(false);
     }
     private void pose(float[] p){
-        if(dead)return;latestPose=p.clone();if(!streamMode&&BackgroundVoiceService.linkedTo(overlayVoiceToken)){latestPose[5]=BackgroundVoiceService.playedMouth();if(latestPose.length>12){latestPose[11]=0;latestPose[12]=0;}mouthOutput=latestPose[5];}pendingPose=latestPose;flushPose();
+        if(dead)return;float[] next=p.clone();if(!streamMode&&BackgroundVoiceService.linkedTo(overlayVoiceToken)){next[5]=BackgroundVoiceService.playedMouth();if(next.length>12){next[11]=0;next[12]=0;}mouthOutput=next[5];}latestPose=next;pendingPose=next;flushPose();
     }
     private void flushPose(){
         if(dead||hidden||!ready||web==null||jsBusy||pendingPose==null)return;
         float[] p=pendingPose;pendingPose=null;WebView target=web;
+        if(!sentPose.changed(p,trackingHeld))return;
         StringBuilder js=new StringBuilder("if(window.sbrSetTrackingHold)window.sbrSetTrackingHold(").append(trackingHeld).append(");window.setPose(");
-        for(int i=0;i<p.length;i++){if(i>0)js.append(',');float v=Float.isFinite(p[i])?p[i]:0f;js.append(Math.round(v*1000f)/1000f);}
+        for(int i=0;i<p.length;i++){if(i>0)js.append(',');js.append(TrackingContinuity.wireValue(p[i])/1000f);}
         jsBusy=true;
-        try{target.evaluateJavascript(js.append(')').toString(),result->{if(target!=web)return;jsBusy=false;flushPose();});}catch(Exception e){jsBusy=false;fail(generation,"แสดงตัวละครไม่สำเร็จ");}
+        try{target.evaluateJavascript(js.append(')').toString(),result->{if(target!=web)return;jsBusy=false;flushPose();});}catch(Exception e){jsBusy=false;sentPose.clear();fail(generation,"แสดงตัวละครไม่สำเร็จ");}
     }
     private void startCamera(){
         final int token=++generation;
@@ -402,7 +403,7 @@ public class AvatarService extends LifecycleService {
     }
     private void readAdaptiveSettings(){android.content.SharedPreferences p=getSharedPreferences("avatar",MODE_PRIVATE);adaptive=p.getBoolean(PerformanceBudget.ADAPTIVE_KEY,false);adaptiveMesh=p.getBoolean("adaptiveMeshV3",false);stayAtPose=p.getBoolean(TrackingContinuity.KEY,true);trackingHeld=false;budget.update(0,false);meshBudget.update(0,false);thermalLevel=0;}
     private static float limit(float n,float a,float b){return Math.max(a,Math.min(b,n));}
-    private void analyze(ImageProxy img,FaceLandmarker local,int token,TrackingState st,UpperTracking extra){Bitmap raw=null,rot=null;MPImage input=null;try{long now=SystemClock.uptimeMillis();if(dead||token!=generation)return;lastFrame=now;if(hidden)return;int level=thermalLevel;boolean voice=!streamMode&&BackgroundVoiceService.busy;int effective=PerformanceBudget.sharedInterval(interval,level,st.cost,adaptive,voice);boolean hot=level>=1;if(now-st.last<effective)return;st.last=now;raw=img.toBitmap();int w=raw.getWidth(),h=raw.getHeight();int rotation=img.getImageInfo().getRotationDegrees();if(rotation==0)rot=raw;else{Matrix m=new Matrix();m.postRotate(rotation);rot=Bitmap.createBitmap(raw,0,0,w,h,m,true);}input=new BitmapImageBuilder(rot).build();var r=local.detectForVideo(input,now);float[] q=new float[UpperTrackingMath.POSE_SIZE];float lipGap=Float.NaN;boolean found=false;if(!r.faceLandmarks().isEmpty()&&r.faceLandmarks().get(0).size()>308){var landmarks=r.faceLandmarks().get(0);var le=landmarks.get(33);var re=landmarks.get(263);var nose=landmarks.get(1);float iw=rot.getWidth(),ih=rot.getHeight();if(landmarks.size()>308){var u=landmarks.get(13);var d=landmarks.get(14);var ml=landmarks.get(78);var mr=landmarks.get(308);float gap=(float)Math.hypot((u.x()-d.x())*iw,(u.y()-d.y())*ih);float mouth=(float)Math.hypot((ml.x()-mr.x())*iw,(ml.y()-mr.y())*ih);if(Float.isFinite(gap)&&Float.isFinite(mouth)&&mouth>=8)lipGap=LipTracking.clamp(gap/mouth,0f,1f);}found=FacePoseMath.estimate(le.x()*iw,le.y()*ih,re.x()*iw,re.y()*ih,nose.x()*iw,nose.y()*ih,q);if(r.faceBlendshapes().isPresent()&&!r.faceBlendshapes().get().isEmpty()){for(var c:r.faceBlendshapes().get().get(0)){if(!Float.isFinite(c.score())||c.score()<0||c.score()>1)continue;switch(c.categoryName()){case "eyeBlinkLeft":q[3]=c.score();break;case "eyeBlinkRight":q[4]=c.score();break;case "jawOpen":q[5]=c.score();break;case "mouthSmileLeft":case "mouthSmileRight":q[6]+=c.score()*.5f;break;
+    private void analyze(ImageProxy img,FaceLandmarker local,int token,TrackingState st,UpperTracking extra){Bitmap raw=null,rot=null;MPImage input=null;try{long now=SystemClock.uptimeMillis();if(dead||token!=generation)return;lastFrame=now;if(hidden)return;int level=thermalLevel;boolean voice=!streamMode&&BackgroundVoiceService.busy;int effective=PerformanceBudget.sharedInterval(interval,level,st.cost,adaptive,voice);boolean hot=level>=1;if(now-st.last<effective)return;st.last=now;raw=img.toBitmap();int w=raw.getWidth(),h=raw.getHeight();int rotation=img.getImageInfo().getRotationDegrees();if(rotation==0)rot=raw;else{st.rotationMatrix.setRotate(rotation);rot=Bitmap.createBitmap(raw,0,0,w,h,st.rotationMatrix,true);}input=new BitmapImageBuilder(rot).build();var r=local.detectForVideo(input,now);float[] q=st.sample;java.util.Arrays.fill(q,0f);float lipGap=Float.NaN;boolean found=false;if(!r.faceLandmarks().isEmpty()&&r.faceLandmarks().get(0).size()>308){var landmarks=r.faceLandmarks().get(0);var le=landmarks.get(33);var re=landmarks.get(263);var nose=landmarks.get(1);float iw=rot.getWidth(),ih=rot.getHeight();if(landmarks.size()>308){var u=landmarks.get(13);var d=landmarks.get(14);var ml=landmarks.get(78);var mr=landmarks.get(308);float gap=(float)Math.hypot((u.x()-d.x())*iw,(u.y()-d.y())*ih);float mouth=(float)Math.hypot((ml.x()-mr.x())*iw,(ml.y()-mr.y())*ih);if(Float.isFinite(gap)&&Float.isFinite(mouth)&&mouth>=8)lipGap=LipTracking.clamp(gap/mouth,0f,1f);}found=FacePoseMath.estimate(le.x()*iw,le.y()*ih,re.x()*iw,re.y()*ih,nose.x()*iw,nose.y()*ih,q);if(r.faceBlendshapes().isPresent()&&!r.faceBlendshapes().get().isEmpty()){for(var c:r.faceBlendshapes().get().get(0)){if(!Float.isFinite(c.score())||c.score()<0||c.score()>1)continue;switch(c.categoryName()){case "eyeBlinkLeft":q[3]=c.score();break;case "eyeBlinkRight":q[4]=c.score();break;case "jawOpen":q[5]=c.score();break;case "mouthSmileLeft":case "mouthSmileRight":q[6]+=c.score()*.5f;break;
                     case "eyeLookInLeft":case "eyeLookOutRight":q[7]+=c.score()*.5f;break;
                     case "eyeLookOutLeft":case "eyeLookInRight":q[7]-=c.score()*.5f;break;
                     case "eyeLookDownLeft":case "eyeLookDownRight":q[8]+=c.score()*.5f;break;
@@ -448,6 +449,6 @@ public class AvatarService extends LifecycleService {
         FaceLandmarker old=tracker;tracker=null;UpperTracking oldUpper=upper;upper=null;
         if(old!=null||oldUpper!=null)executor.execute(()->{try{if(old!=null)old.close();}finally{if(oldUpper!=null)oldUpper.close();}});
     }
-    private void removeOverlay(){clearLiveExpressions();geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}RendererHost.release(old);}}
+    private void removeOverlay(){clearLiveExpressions();geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;sentPose.clear();metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}RendererHost.release(old);}}
     @Override public void onDestroy(){telemetryWeb=null;DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_STOP,DiagnosticLog.Outcome.OK);dead=true;overlayVoiceToken="";running=false;if(streamMode){streamActive=false;if(stream!=null){streamFinalizing=true;stream.close();stream=null;}}faceSession=false;overlayHidden=false;overlayLocked=false;calibrationStatus="";latestPose=null;activeModel="";if(status.startsWith("กำลังจับใบหน้า")||status.equals("กำลังเปิดกล้อง")||status.startsWith("ไม่พบ")||status.equals("โหมดจำลอง"))status="หยุดแล้ว";main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();executor.shutdown();if(power!=null&&thermalListener!=null)try{power.removeThermalStatusListener(thermalListener);}catch(Exception ignored){}actualFps=0;mouthOutput=0;inferenceMs=0;renderFps=-1;renderCap=0;heatLimited=false;removeOverlay();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }
