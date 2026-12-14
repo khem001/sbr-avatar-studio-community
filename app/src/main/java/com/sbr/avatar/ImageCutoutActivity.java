@@ -39,7 +39,7 @@ public final class ImageCutoutActivity extends Activity {
  private Spinner kind;private CheckBox invert;private SeekBar feather;private Button cancel;private boolean showResult;
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private boolean idle(){if(busy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){status.setText("หยุด Studio หรืองานที่กำลังทำก่อน");return false;}return true;}
- private TextView label(LinearLayout l,String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xff292638);v.setPadding(0,dp(5),0,dp(5));l.addView(v);return v;}
+ private TextView label(LinearLayout l,String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(StudioLayout.INK);v.setPadding(0,dp(5),0,dp(5));l.addView(v);return v;}
  private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->{if(idle())r.run();});l.addView(b);StudioStyle.sectionButton(b,false);return b;}
  private void setEnabledTree(View v,boolean enabled){v.setEnabled(enabled);if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)setEnabledTree(g.getChildAt(i),enabled);}}
  private void busy(boolean b,String s){busy=b;status.setText(s);setEnabledTree(controls,!b);setEnabledTree(common,!b);cancel.setEnabled(b);cancel.setVisibility(b?View.VISIBLE:View.GONE);canvas.invalidate();}

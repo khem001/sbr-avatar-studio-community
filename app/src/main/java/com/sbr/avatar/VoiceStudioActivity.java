@@ -18,7 +18,7 @@ public final class VoiceStudioActivity extends Activity{
  private volatile LiveVoiceEngine.LiveSession live;
  private File bank,work,selected;private Spinner list;private SeekBar pitch;private TextView status,pitchValue,storage;private File[] displayed=new File[0];private float[] recording;private MediaPlayer player;private String pending="";
  private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
- private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(0xff292638);t.setPadding(0,dp(6),0,dp(6));return t;}
+ private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(StudioLayout.INK);t.setPadding(0,dp(6),0,dp(6));return t;}
  private void msg(String s){runOnUiThread(()->{if(!closed)status.setText(s);});}
  private void button(LinearLayout l,String s,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{if(!busy&&!BackgroundVoiceService.busy)action.run();else msg("หยุดเสียงเบื้องหลังหรืองานที่กำลังทำก่อน");});StudioStyle.button(b,false);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);l.addView(b,p);}
  private LinearLayout fold(LinearLayout root,String title){
@@ -28,9 +28,9 @@ public final class VoiceStudioActivity extends Activity{
  }
  private boolean idle(){if(busy||BackgroundVoiceService.busy||AvatarService.running||AvatarService.streamFinalizing){msg("หยุดเซสชันอื่นและงานที่กำลังทำก่อน");return false;}return true;}
  @Override public void onCreate(Bundle state){super.onCreate(state);if(AvatarService.running||AvatarService.streamFinalizing){finish();return;}bank=new File(getFilesDir(),"voicePacks");work=new File(getFilesDir(),"voiceWork");bank.mkdirs();work.mkdirs();if(state!=null)pending=state.getString("pending","");
-  ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(12),dp(18),dp(18));root.setBackgroundColor(0xfff6f5f9);scroll.addView(root);setContentView(scroll);
-  TextView title=text("Voice Studio");title.setTextSize(24);root.addView(title);root.addView(text("เปลี่ยนเนื้อเสียงในเครื่อง · ทดสอบเสียง 4 วินาที · ใช้กับ Stream แบบแปลงหลังบันทึกได้ · ทดลองแชร์เสียงสดผ่าน Screen Share ได้ (ผู้รับต้องยืนยัน)"));
-  status=text("เลือกแพ็กเสียง");root.addView(status);
+  ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(12),dp(18),dp(18));root.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);
+  TextView title=text("Voice Studio");StudioStyle.title(title);root.addView(title);root.addView(text("เปลี่ยนเนื้อเสียงในเครื่อง · ทดสอบเสียง 4 วินาที · ใช้กับ Stream แบบแปลงหลังบันทึกได้ · ทดลองแชร์เสียงสดผ่าน Screen Share ได้ (ผู้รับต้องยืนยัน)"));
+  status=text("เลือกแพ็กเสียง");StudioStyle.status(status);root.addView(status);
   storage=text("");root.addView(storage);list=new Spinner(this);root.addView(list);
   button(root,"ติดตั้ง Cool Style จากไฟล์ Export",this::pickCool);
   button(root,"นำเข้าแพ็กเสียง ONNX ZIP",this::pick);

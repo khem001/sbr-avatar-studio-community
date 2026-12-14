@@ -13,21 +13,25 @@ public final class DiagnosticsActivity extends Activity {
  private DiagnosticLog log;private TextView status,metrics;private Switch enabled;private Button export,clear,refresh,policyButton;private int exportDays=7;private String exportFilter="all";
  private final Handler main=new Handler(Looper.getMainLooper());
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
- private TextView text(LinearLayout l,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(0xff292638);t.setPadding(0,dp(5),0,dp(8));l.addView(t);return t;}
- private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->{if(!busy)r.run();});l.addView(b);return b;}
+ private TextView text(LinearLayout l,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(StudioLayout.INK);t.setPadding(0,dp(5),0,dp(8));l.addView(t);return t;}
+ private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);StudioStyle.button(b,false);b.setOnClickListener(v->{if(!busy)r.run();});l.addView(b);return b;}
  @Override public void onCreate(Bundle b){super.onCreate(b);log=DiagnosticLog.get(this);
-  ScrollView s=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(18),dp(12),dp(18),dp(18));l.setBackgroundColor(0xfff6f5f9);s.addView(l);setContentView(s);
-  text(l,"Diagnostics Center",24);text(l,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);text(l,"เก็บข้อมูลในเครื่อง · ไม่มีการส่งอัตโนมัติ · พื้นที่เป็นเพดาน ไม่จองล่วงหน้า",14);
+  ScrollView s=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(18),dp(12),dp(18),dp(18));l.setBackgroundColor(StudioLayout.BG);s.setFillViewport(true);s.addView(l);setContentView(s);
+  StudioStyle.title(text(l,"Diagnostics Center",24));text(l,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);text(l,"เก็บข้อมูลในเครื่อง · ไม่มีการส่งอัตโนมัติ · พื้นที่เป็นเพดาน ไม่จองล่วงหน้า",14);
   enabled=new Switch(this);enabled.setText("เปิดบันทึกตามเหตุการณ์");enabled.setChecked(log.enabled());l.addView(enabled);
   enabled.setOnCheckedChangeListener((v,on)->{if(!busy){log.setEnabled(on);HubQueueService.refreshConnection();status.setText(on?"เปิดบันทึกแล้ว · ไปใช้งาน Studio หรือ Creator ตามปกติ":"หยุดบันทึกใหม่ · ข้อมูลเดิมยังอยู่จนกว่าจะลบหรือหมดอายุ");}});
-  metrics=text(l,"",15);status=text(l,"พร้อม",14);
+  metrics=text(l,"",15);status=text(l,"พร้อม",14);StudioStyle.status(status);
   policyButton=btn(l,"พื้นที่ / ระยะเวลา / ประเภท Log",this::policyDialog);
   refresh=btn(l,"ตรวจขนาด Log / อัปเดต",this::reload);
   export=btn(l,"ส่งออก Diagnostic Report (.jsonl)",this::exportDialog);
   clear=btn(l,"ลบ Log ทั้งหมด",()->new AlertDialog.Builder(this).setTitle("ลบข้อมูลวิเคราะห์ทั้งหมด?").setMessage("ไม่ลบโมเดลหรือการตั้งค่า Studio").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->run("กำลังลบ",()->{log.clear();return "ลบ Log แล้ว";})).show());
-  text(l,"Connect: บันทึก FCM, คิว Legacy, Direct QA capability, Lease, Negotiation, Status, GET/PUT, Verify, Journal และ Native ACK พร้อมข้อผิดพลาดแบบรหัส · ไม่มี Token หรือภาพ · อ่านระยะไกลได้เมื่อ Hub รองรับและเปิดสิทธิ์แยกใน Connect",13);
-  text(l,"Render updates/s ไม่ใช่ FPS ของเกม · PSS เฉพาะโปรเซสหลัก ไม่รวม WebView renderer ทั้งหมด · CPU เทียบหนึ่งคอร์ จึงเกิน 100% ได้ · AI time เป็นเวลางานรวม ไม่ใช่ inference เพียงอย่างเดียว",13);
-  text(l,"บันทึกเมื่อเริ่มงาน เปลี่ยนสถานะ พบความผิดปกติ และจบงาน · มีสรุปสำรองเฉพาะเซสชันที่ทำงาน · RAM ใช้ตัวอย่างจาก Monitor เดิม · P95 เป็นสถิติ CPU draw ไม่ใช่ GPU frame time · ยังไม่วัด GPU load หรือ A/V drift",13);
+  StudioStyle.button(export,true);
+  LinearLayout notes=new LinearLayout(this);notes.setOrientation(LinearLayout.VERTICAL);notes.setVisibility(android.view.View.GONE);
+  Button details=btn(l,"รายละเอียดการวัด +",()->{});
+  details.setOnClickListener(view->{boolean shown=notes.getVisibility()==android.view.View.VISIBLE;notes.setVisibility(shown?android.view.View.GONE:android.view.View.VISIBLE);details.setText(shown?"รายละเอียดการวัด +":"รายละเอียดการวัด −");});l.addView(notes);
+  text(notes,"Connect: บันทึก FCM, คิว Legacy, Direct QA capability, Lease, Negotiation, Status, GET/PUT, Verify, Journal และ Native ACK พร้อมข้อผิดพลาดแบบรหัส · ไม่มี Token หรือภาพ · อ่านระยะไกลได้เมื่อ Hub รองรับและเปิดสิทธิ์แยกใน Connect",13);
+  text(notes,"Render updates/s ไม่ใช่ FPS ของเกม · PSS เฉพาะโปรเซสหลัก ไม่รวม WebView renderer ทั้งหมด · CPU เทียบหนึ่งคอร์ จึงเกิน 100% ได้ · AI time เป็นเวลางานรวม ไม่ใช่ inference เพียงอย่างเดียว",13);
+  text(notes,"บันทึกเมื่อเริ่มงาน เปลี่ยนสถานะ พบความผิดปกติ และจบงาน · มีสรุปสำรองเฉพาะเซสชันที่ทำงาน · RAM ใช้ตัวอย่างจาก Monitor เดิม · P95 เป็นสถิติ CPU draw ไม่ใช่ GPU frame time · ยังไม่วัด GPU load หรือ A/V drift",13);
   btn(l,"Renderer Benchmark · 24 / 64 / 128 / 198 / 262 / 320 Layers",()->startActivity(new Intent(this,BenchmarkActivity.class)));
   btn(l,"กลับ Settings",this::finish);reload();
  }

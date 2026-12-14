@@ -35,6 +35,21 @@ try{
  page.on("console",m=>{if(m.type()==="error")console.log("browser:",m.text());});
  await page.goto(origin+"/index.html?host=android");
  await page.waitForFunction(()=>typeof window.sbrIkiExportBegin==="function");
+ // Panel layout keeps the same live canvas mounted while switching.
+ const initialCanvas=await page.locator("main canvas").elementHandle();
+ const panelNav=page.getByRole("navigation",{name:"Workspace panels"});
+ await panelNav.getByRole("button",{name:"Canvas",exact:true}).click();
+ assert(await page.locator(".sbr-layers-panel").isHidden()&&await page.locator(".sbr-inspector-panel").isHidden());
+ assert(await initialCanvas.evaluate(el=>el.isConnected));
+ await page.setViewportSize({width:420,height:760});
+ await panelNav.getByRole("button",{name:"Layers",exact:true}).click();
+ assert(await page.locator(".sbr-layers-panel").isVisible()&&await page.locator(".sbr-inspector-panel").isHidden());
+ await panelNav.getByRole("button",{name:"Inspector",exact:true}).click();
+ assert(await page.locator(".sbr-inspector-panel").isVisible()&&await page.locator(".sbr-layers-panel").isHidden());
+ assert(await initialCanvas.evaluate(el=>el.isConnected&&el.getBoundingClientRect().height>0));
+ await page.setViewportSize({width:900,height:1000});
+ await panelNav.getByRole("button",{name:"Auto",exact:true}).click();
+ assert(await page.locator(".sbr-layers-panel").isVisible()&&await page.locator(".sbr-inspector-panel").isVisible());
  // Synthetic original shapes, no third-party art. The fixture is not an AI inference result.
  const bundle=await page.evaluate(()=>{
   const layers=[];

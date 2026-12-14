@@ -15,7 +15,7 @@ public final class IkiCreatorActivity extends Activity {
  private static final int PICK=301,PSD=303;
  private String guidedToken,guidedSource,guidedArmHints;
  private static final String RESTORE_DRAFT="restore_iki_draft";private volatile boolean openDraft;private String recoveredSource;
- private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
+ private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton,moreButton;
  private boolean saving,awaitingLayerImport,resumed;private final android.os.Handler importHandler=new android.os.Handler(android.os.Looper.getMainLooper());private volatile boolean closed;private volatile IkiSplitModel openArchive;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
  static boolean highResources(Context context){
   android.app.ActivityManager manager=context.getSystemService(android.app.ActivityManager.class);
@@ -34,7 +34,15 @@ public final class IkiCreatorActivity extends Activity {
  private IkiDraftStore drafts(){return new IkiDraftStore(new File(getFilesDir(),"iki-rig-draft-v1"));}
  private File sourceDirectory(){return new File(getFilesDir(),"iki-source-v1");}
  private File directory(){File d=new File(getFilesDir(),"models");d.mkdirs();return d;}
- private Button button(LinearLayout row,String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->{if(!saving)action.run();});row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
+ private Button button(LinearLayout row,String title,boolean primary,Runnable action){Button b=new Button(this);b.setText(title);StudioStyle.button(b,primary);b.setOnClickListener(v->{if(!saving)action.run();});row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
+ private void moreTools(){
+  if(saving||closed)return;
+  PopupMenu menu=new PopupMenu(this,moreButton);
+  menu.getMenu().add(0,1,0,"Rig Draft");
+  if(guidedToken==null)menu.getMenu().add(0,2,1,"สร้าง Layer ด้วย AI ภายนอก");
+  menu.setOnMenuItemClickListener(item->{if(saving||closed)return false;if(item.getItemId()==1){draftTools();return true;}if(item.getItemId()==2){openSeparationGuide();return true;}return false;});
+  menu.show();
+ }
  @Override public void onCreate(Bundle state){super.onCreate(state);
   guidedToken=getIntent().getStringExtra(CreatorBatchHandoff.TOKEN);guidedSource=getIntent().getStringExtra(CreatorBatchHandoff.SOURCE);
   if(!BuildConfig.IKI_CREATOR_ENABLED||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){if(getIntent().getBooleanExtra("local_iki_handoff",false))new File(getCacheDir(),"iki-aligned-handoff.json").delete();finish();return;}
@@ -47,11 +55,10 @@ public final class IkiCreatorActivity extends Activity {
   }
   try(InputStream asset=getAssets().open("iki/index.html")){}catch(IOException e){finish();return;}
   if(highResources(this))home=HOME+"&ramTier=high";
-  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-  LinearLayout tools=new LinearLayout(this);root.addView(tools);
-  button(tools,"กลับ",this::finish);save=button(tools,"บันทึก",this::confirmSave);psdButton=button(tools,"นำเข้า PSD / Layer",this::pickPsd);
-  LinearLayout aiTools=new LinearLayout(this);root.addView(aiTools);button(aiTools,"สร้าง Layer ด้วย AI ภายนอก",this::openSeparationGuide);button(aiTools,"Rig Draft",this::draftTools);
-  status=new TextView(this);status.setText("พร้อมนำเข้า");root.addView(status);if(guidedToken!=null){psdButton.setEnabled(false);save.setEnabled(false);}
+  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(StudioLayout.BG);
+  LinearLayout tools=new LinearLayout(this);tools.setPadding(StudioStyle.dp(this,6),StudioStyle.dp(this,2),StudioStyle.dp(this,6),StudioStyle.dp(this,2));tools.setBackgroundColor(StudioLayout.WHITE);root.addView(tools,new LinearLayout.LayoutParams(-1,-2));
+  button(tools,"กลับ",false,this::finish);psdButton=button(tools,"นำเข้า",false,this::pickPsd);psdButton.setContentDescription("นำเข้า PSD / Layer");moreButton=button(tools,"เพิ่มเติม",false,this::moreTools);save=button(tools,"บันทึก",true,this::confirmSave);
+  status=new TextView(this);StudioStyle.status(status);status.setText("พร้อมนำเข้า PSD / Layer");root.addView(status,new LinearLayout.LayoutParams(-1,-2));if(guidedToken!=null){psdButton.setEnabled(false);save.setEnabled(false);moreButton.setEnabled(false);}
   web=RendererHost.create(this);web.getSettings().setAllowContentAccess(true);web.getSettings().setBlockNetworkLoads(false);
   if(getIntent().getBooleanExtra("local_iki_handoff",false)){File handoff=new File(getCacheDir(),"iki-aligned-handoff.json");if(handoff.isFile()&&handoff.length()<=IkiPsdImport.MAX_BUNDLE)stagedBundle=handoff;}
   openModel=getIntent().getStringExtra("iki_model_id");if(openModel!=null)try{ModelLibrary.ikiFile(this,openModel);openHash=ModelLibrary.runtimeRightsHash(this,openModel);parentModel=openModel;parentHash=openHash;}catch(Exception e){openModel=null;status.setText("ไม่พบโมเดลหรือข้อมูลสิทธิ์");}
@@ -101,7 +108,7 @@ public final class IkiCreatorActivity extends Activity {
   root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);web.loadUrl(home);
  }
  private static WebResourceResponse blocked(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
- private void setSaving(boolean value){saving=value;save.setEnabled(!value);psdButton.setEnabled(!value&&guidedToken==null);}
+ private void setSaving(boolean value){saving=value;save.setEnabled(!value);psdButton.setEnabled(!value&&guidedToken==null);moreButton.setEnabled(!value);}
  private void confirmSave(){
   if(!LibraryStorage.enough(directory().getUsableSpace(),1)){status.setText("พื้นที่ว่างไม่พอ");return;}
   EditText declaration=new EditText(this);declaration.setHint("ระบุที่มาและสิทธิ์ที่คุณมี");

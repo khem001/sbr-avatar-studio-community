@@ -14,15 +14,15 @@ public final class BenchmarkActivity extends Activity {
  private WebView web;private LinearLayout host;private TextView status,result;private Spinner counts,modes;private Button start,stop;
  private boolean running,closed,resumed;private int generation,phase,n,mode;private long deadline,phaseStart,firstFrame,lastFrame,loadMs,measureCpu,measureStart,ticket;private int thermalStart;private PowerManager power;
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
- private TextView label(LinearLayout l,String text,int size){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);t.setPadding(0,dp(5),0,dp(5));l.addView(t);return t;}
+ private TextView label(LinearLayout l,String text,int size){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);t.setTextColor(StudioLayout.INK);if(size>=23)StudioStyle.title(t);t.setPadding(0,dp(5),0,dp(5));l.addView(t);return t;}
  private Spinner spin(LinearLayout l,String... names){Spinner s=new Spinner(this);s.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));l.addView(s);return s;}
- private Button button(LinearLayout l,String name,Runnable r){Button b=new Button(this);b.setAllCaps(false);b.setText(name);b.setOnClickListener(v->r.run());l.addView(b);return b;}
+ private Button button(LinearLayout l,String name,Runnable r){Button b=new Button(this);b.setText(name);StudioStyle.button(b,false);b.setOnClickListener(v->r.run());l.addView(b);return b;}
  @Override public void onCreate(Bundle b){
   super.onCreate(b);power=getSystemService(PowerManager.class);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-  LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(16),dp(12),dp(16),dp(12));setContentView(l);
+  LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(16),dp(12),dp(16),dp(12));l.setBackgroundColor(StudioLayout.BG);setContentView(l);
   label(l,"Renderer Benchmark",23);label(l,"โมเดลจำลอง 128×128 ต่อชิ้น · Grid 8 (24/64), 6 (128), 5 (198), Mixed Mesh (262/320) · 30 FPS เป้าหมาย · อุ่นเครื่อง 2 วินาที / วัด 10 วินาที · ไม่ใช้กล้องหรือเสียง",13);
   counts=spin(l,"24 เลเยอร์","64 เลเยอร์","128 เลเยอร์ (V5)","198 เลเยอร์ (V12)","262 เลเยอร์ (V13)","320 เลเยอร์ (V14)");modes=spin(l,"Texture แยก · Grid ต้นฉบับ","Atlas อัตโนมัติ · Grid ต้นฉบับ","Atlas อัตโนมัติ · Adaptive Mesh ระดับ 2");
-  LinearLayout buttons=new LinearLayout(this);l.addView(buttons);start=button(buttons,"เริ่มทดสอบ",this::begin);stop=button(buttons,"หยุด",()->finishRun(DiagnosticLog.Outcome.CANCELLED,"หยุดโดยผู้ใช้"));stop.setEnabled(false);
+  LinearLayout buttons=new LinearLayout(this);l.addView(buttons);start=button(buttons,"เริ่มทดสอบ",this::begin);stop=button(buttons,"หยุด",()->finishRun(DiagnosticLog.Outcome.CANCELLED,"หยุดโดยผู้ใช้"));StudioStyle.button(start,true);stop.setEnabled(false);
   status=label(l,"พร้อม · ควรทดสอบในอุณหภูมิและสภาพเครื่องใกล้เคียงกัน",14);result=label(l,"ผลจะปรากฏที่นี่ · เปิด Diagnostics ก่อนทดสอบเพื่อบันทึกลงรายงาน",13);
   host=new LinearLayout(this);l.addView(host,new LinearLayout.LayoutParams(-1,0,1));
  }

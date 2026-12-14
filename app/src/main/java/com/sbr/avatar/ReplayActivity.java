@@ -27,7 +27,7 @@ public final class ReplayActivity extends Activity {
  @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   if(!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();finish();return;}
   store=new CreatorProjectStore(new File(getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);requestedProject=getIntent().getStringExtra("project_id");
-  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(0xff13111e);
+  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(StudioLayout.DARK_BG);
   title=label("Replay · Revision Timeline",20);root.addView(title);state=label("เลือกโปรเจกต์ในเครื่อง",13);root.addView(state);
   choose=button("เลือกโปรเจกต์",this::chooseProject);root.addView(choose);
   FrameLayout canvas=new FrameLayout(this);canvas.setBackground(StudioStyle.shape(this,0xff191625,12,0xff41354f));root.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));
@@ -35,11 +35,11 @@ public final class ReplayActivity extends Activity {
   FrameLayout host=new FrameLayout(this);host.setVisibility(View.GONE);int w=Math.min(480,getResources().getDisplayMetrics().widthPixels),h=Math.min(640,getResources().getDisplayMetrics().heightPixels/2);FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(w,h,Gravity.CENTER);canvas.addView(host,hp);renderer=new HubPosePreview(this,host);
   LinearLayout nav=new LinearLayout(this);prev=button("ก่อนหน้า",()->showRevision(selected-1));next=button("ถัดไป",()->showRevision(selected+1));play=button("เล่นย้อนหลัง",this::play);for(Button v:new Button[]{prev,next,play})nav.addView(v,new LinearLayout.LayoutParams(0,-2,1));root.addView(nav);
   clearHistory=button("ล้างเฉพาะภาพประวัติ",this::confirmClearHistory);root.addView(clearHistory);
-  export=button("ส่งออก Time-lapse MP4",this::exportVideo);StudioStyle.button(export,true);root.addView(export);cancel=button("ยกเลิกงาน",()->{epoch++;copyEpoch++;state.setText("กำลังหยุดงาน…");});root.addView(cancel);
+  export=button("ส่งออก Time-lapse MP4",this::exportVideo);StudioStyle.darkButton(export,true);root.addView(export);cancel=button("ยกเลิกงาน",()->{epoch++;copyEpoch++;state.setText("กำลังหยุดงาน…");});root.addView(cancel);
   Button back=button("กลับ",this::finish);root.addView(back);setContentView(root);controls();
  }
- private TextView label(String s,int size){TextView t=new TextView(this);t.setTextColor(0xffeee5fb);t.setTextSize(size);t.setText(s);t.setPadding(0,dp(3),0,dp(3));return t;}
- private Button button(String text,Runnable run){Button b=new Button(this);b.setText(text);StudioStyle.button(b,false);b.setOnClickListener(v->run.run());return b;}
+ private TextView label(String s,int size){TextView t=new TextView(this);t.setTextColor(StudioLayout.DARK_TEXT);t.setTextSize(size);t.setText(s);t.setPadding(0,dp(3),0,dp(3));return t;}
+ private Button button(String text,Runnable run){Button b=new Button(this);b.setText(text);StudioStyle.darkButton(b,false);b.setOnClickListener(v->run.run());return b;}
  private void controls(){if(choose==null)return;boolean ready=!busy&&!choosingFile&&visible&&idle();choose.setEnabled(ready);prev.setEnabled(ready&&selected>0);next.setEnabled(ready&&selected+1<revisions.length);play.setEnabled(ready&&revisions.length>=2);export.setEnabled(ready&&revisions.length>=2);cancel.setEnabled(busy&&!choosingFile);clearHistory.setEnabled(ready&&!project.isEmpty());}
  @Override protected void onResume(){super.onResume();visible=true;if(renderer!=null)renderer.attachLocal();controls();if(ProjectSelection.valid(requestedProject)){String id=requestedProject;requestedProject=null;loadProject(id);}}
  @Override protected void onPause(){visible=false;epoch++;if(renderer!=null)renderer.detach();super.onPause();}

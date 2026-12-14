@@ -20,8 +20,8 @@ public final class StreamSceneActivity extends Activity {
   Point sc=new Point();getWindowManager().getDefaultDisplay().getRealSize(sc);
   output=StreamGeometry.output(sc.x,sc.y,profile,p.getInt("streamAspect",0),2,2);content=StreamGeometry.fit(sc.x,sc.y,output[0],output[1]);b=StreamGeometry.buffer(profile,frame);
   nx=p.getInt("streamX",-1);ny=p.getInt("streamY",-1);size=p.getInt("streamSize",20);corner=p.getInt("streamCorner",0);
-  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(16),dp(16),dp(16));root.setBackgroundColor(0xfff6f5f9);
-  TextView title=new TextView(this);title.setText("Scene Layout · "+output[0]+" × "+output[1]);title.setTextSize(22);title.setTextColor(0xff242230);root.addView(title);
+  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(16),dp(16),dp(16));root.setBackgroundColor(StudioLayout.BG);
+  TextView title=new TextView(this);title.setText("Scene Layout · "+output[0]+" × "+output[1]);StudioStyle.title(title);root.addView(title);
   hint=new TextView(this);hint.setText("ลากตัวละครไปยังตำแหน่งที่ต้องการ · พื้นเทาแทนภาพเกม (ไม่ใช่ภาพจับจอจริง)");root.addView(hint);
   FrameLayout area=new FrameLayout(this);root.addView(area,new LinearLayout.LayoutParams(-1,0,1));scene=new FrameLayout(this);scene.setBackgroundColor(0xff171920);FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(1,1,Gravity.CENTER);area.addView(scene,sp);
   View game=new View(this);game.setBackgroundColor(0xff52596a);scene.addView(game,new FrameLayout.LayoutParams(1,1));
@@ -31,8 +31,8 @@ public final class StreamSceneActivity extends Activity {
   });scene.addView(web,new FrameLayout.LayoutParams(1,1));
   View touch=new View(this);touch.setContentDescription("ลากเพื่อจัดตำแหน่งตัวละคร");scene.addView(touch,new FrameLayout.LayoutParams(-1,-1));touch.setOnTouchListener((v,e)->move(e));
   SeekBar zoom=new SeekBar(this);zoom.setMax(23);zoom.setProgress(StreamGeometry.clamp(size,12,35)-12);root.addView(zoom);zoom.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar v){}public void onStopTrackingTouch(SeekBar v){save();}public void onProgressChanged(SeekBar v,int n,boolean user){size=n+12;place();}});
-  Button reset=new Button(this);reset.setText("คืนตำแหน่ง");root.addView(reset);reset.setOnClickListener(v->{nx=ny=-1;place();save();});
-  Button done=new Button(this);done.setText("บันทึกตำแหน่งและกลับ");root.addView(done);done.setOnClickListener(v->{save();finish();});
+  Button reset=new Button(this);reset.setText("คืนตำแหน่ง");StudioStyle.button(reset,false);root.addView(reset);reset.setOnClickListener(v->{nx=ny=-1;place();save();});
+  Button done=new Button(this);done.setText("บันทึกตำแหน่งและกลับ");StudioStyle.button(done,true);root.addView(done);done.setOnClickListener(v->{save();finish();});
   setContentView(root);
   final String modelId=id;
   scene.addOnLayoutChangeListener((vv,x,y,rr,bb,ox,oy,orr,obb)->{if(closed||scene.getWidth()<4||scene.getHeight()<4)return;FrameLayout.LayoutParams gp=(FrameLayout.LayoutParams)game.getLayoutParams();int gw=scaleX(content[0]),gh=scaleY(content[1]);if(gp.width!=gw||gp.height!=gh){gp.width=gw;gp.height=gh;gp.leftMargin=scaleX((output[0]-content[0])/2);gp.topMargin=scaleY((output[1]-content[1])/2);game.setLayoutParams(gp);}place();if(!loaded){loaded=true;web.post(()->{if(!closed&&web!=null)try{ModelLibrary.loadStream(this,web,modelId,frame,true);}catch(Exception ex){hint.setText("โหลดโมเดลไม่ได้: "+ex.getMessage());}});}});

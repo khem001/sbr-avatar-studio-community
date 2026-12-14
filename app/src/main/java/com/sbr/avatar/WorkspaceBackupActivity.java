@@ -17,21 +17,22 @@ public final class WorkspaceBackupActivity extends Activity {
  private volatile boolean closed,cancelled;private boolean busy;private TextView status,storage;private Button export,verify,restore,cancel,refreshStorage;private boolean scanning;
  private boolean idle(){return !HubQueueService.running&&!AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
  private int dp(int n){return StudioStyle.dp(this,n);}
- private void text(LinearLayout l,String value,int size){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setPadding(0,dp(6),0,dp(12));l.addView(t);}
+ private void text(LinearLayout l,String value,int size){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(StudioLayout.INK);if(size>=23)StudioStyle.title(t);t.setPadding(0,dp(6),0,dp(12));l.addView(t);}
  private Button button(LinearLayout l,String label,boolean primary,Runnable action){Button b=new Button(this);b.setText(label);StudioStyle.button(b,primary);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);l.addView(b,lp);b.setOnClickListener(v->action.run());return b;}
  @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-  ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(14),dp(18),dp(18));scroll.addView(root);setContentView(scroll);
+  ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(14),dp(18),dp(18));root.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);
   text(root,"Storage & Backup",24);
   text(root,"ข้อมูลหลักอยู่ในอุปกรณ์ · ขนาดที่เห็นเป็นไฟล์ในโฟลเดอร์ที่ระบุ ไม่ใช่โควต้า Hub หรือขนาดแอปทั้งหมด",14);
-  storage=new TextView(this);storage.setText("ยังไม่ได้ตรวจพื้นที่");root.addView(storage);
+  storage=new TextView(this);storage.setText("ยังไม่ได้ตรวจพื้นที่");StudioStyle.status(storage);root.addView(storage);
   refreshStorage=button(root,"ตรวจพื้นที่ในเครื่อง",false,()->scanStorage());text(root,"สำรองโมเดลและโปรเจกต์ที่บันทึกแล้ว รวม Texture V2 พร้อมประวัติที่ยังอยู่ในเครื่อง และการตั้งค่าบางส่วน · ไม่รวมข้อมูลจับคู่ Token กุญแจ หรือเสียง",14);
   if(BuildConfig.IKI_CREATOR_ENABLED)text(root,"Workspace ZIP รวมโมเดล Iki ที่บันทึกแล้ว · ตรวจ SHA-256 และโครงสร้างก่อนกู้คืน · ต้องตรวจการแสดงผลหลังเปิดโมเดลจริง · รวม Layer ต้นฉบับที่อ้างอิงในโมเดลและ Iki Rig Draft · ไม่รวมแพ็กเสียงหรือ Checkpoint งานแยก Layer",14);
   text(root,"ไฟล์มีภาพและข้อมูลส่วนตัว เลือกที่จัดเก็บที่คุณควบคุมได้ · ZIP ไม่ได้เข้ารหัส · กู้คืนเฉพาะไฟล์สำรองของคุณเอง · ไม่เขียนทับข้อมูลเดิม",14);
-  status=new TextView(this);status.setText("พร้อม");root.addView(status);
+  status=new TextView(this);status.setText("พร้อม");StudioStyle.status(status);root.addView(status);
   export=button(root,"สร้างไฟล์สำรอง ZIP",true,()->choose(EXPORT));
   verify=button(root,"ตรวจสอบไฟล์สำรอง",false,()->choose(VERIFY));
   restore=button(root,"กู้คืนจาก ZIP",false,()->new AlertDialog.Builder(this).setTitle("กู้คืน Workspace").setMessage("นำเข้าโมเดลและโปรเจกต์ที่ตรวจสอบแล้ว โดยข้ามชื่อซ้ำ ไม่กู้คืน Token การจับคู่หรือการตั้งค่า กรุณาใช้ไฟล์ของคุณเองและยืนยันสิทธิ์เดิม").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือก ZIP",(d,n)->choose(RESTORE)).show());
   cancel=button(root,"ยกเลิกงาน",false,()->cancelled=true);cancel.setEnabled(false);
+  button(root,"กลับ",false,this::onBackPressed);
   scanStorage();
  }
  private String size(long bytes){return String.format(java.util.Locale.ROOT,"%.2f MiB",bytes/1048576.0);}

@@ -151,7 +151,7 @@ export function Preview({ playerRef }: PreviewProps) {
   }, [idleOn, gridEditMode, meshMode, playerRef, loadGeneration]);
 
   return (
-    <main
+    <main className="sbr-preview-panel"
       style={{
         flex: 1,
         display: "flex",
@@ -161,7 +161,7 @@ export function Preview({ playerRef }: PreviewProps) {
       }}
     >
       {/* Controls bar above the preview canvas */}
-      <div
+      <div className="sbr-preview-toolbar"
         style={{
           padding: "6px 12px",
           borderBottom: "1px solid #2a2b33",
@@ -391,7 +391,7 @@ function ParamSliders({
   const descriptors = playerRef.current?.getParameters() ?? [];
 
   return (
-    <div
+    <div className="sbr-parameter-sliders"
       style={{
         borderTop: "1px solid #2a2b33",
         padding: "12px 16px",

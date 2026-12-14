@@ -1,6 +1,6 @@
 import type { IkiPlayer } from "@ikijs/engine";
 import { IkiFormatError } from "@ikijs/format";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
 import { Inspector } from "./Inspector";
 import { openSbrModel } from "./sbr-model-import";
@@ -27,6 +27,7 @@ function downloadIki(filename: string, json: string): void {
 // document; the center preview + initial load + parameter sliders are fully
 // working. Export button validates + downloads the .iki file.
 export function App() {
+  const [panels,setPanels]=useState<"auto"|"layers"|"inspector"|"canvas">("auto");
   const playerRef = useRef<IkiPlayer | null>(null);
   useReloadPreview(playerRef);
 
@@ -47,8 +48,13 @@ export function App() {
   }
 
   return (
-    <div className="sbr-editor-shell" style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-      <aside
+    <div className="sbr-workspace">
+    {androidHost&&<nav className="sbr-panel-toolbar" aria-label="Workspace panels">
+      {([["auto","Auto"],["layers","Layers"],["inspector","Inspector"],["canvas","Canvas"]] as const).map(([mode,label])=>
+        <button type="button" key={mode} aria-pressed={panels===mode} onClick={()=>setPanels(mode)}>{label}</button>)}
+    </nav>}
+    <div className={"sbr-editor-shell"+(androidHost?" sbr-android-editor":"")} data-panels={panels} style={{ display: "flex", flex: 1, overflow: "hidden" }}>
+      <aside className="sbr-layers-panel" aria-label="Layers panel"
         style={{
           width: 220,
           background: "#1c1d24",
@@ -57,7 +63,7 @@ export function App() {
           overflowY: "auto",
         }}
       >
-        <p style={{ margin: "0 0 12px", fontSize: 11, color: "#9a9aa5" }}>
+        {!androidHost&&<p style={{ margin: "0 0 12px", fontSize: 11, color: "#9a9aa5" }}>
           <a
             href="../"
             target="_blank"
@@ -75,7 +81,7 @@ export function App() {
           >
             Star on GitHub
           </a>
-        </p>
+        </p>}
         <label className="sbr-open">Open .iki model
           <input aria-label="Open .iki model" type="file" accept=".iki,.sbrmesh3,application/json"
             onChange={async (event) => {
@@ -91,7 +97,7 @@ export function App() {
 
       <Preview playerRef={playerRef} />
 
-      <aside
+      <aside className="sbr-inspector-panel" aria-label="Inspector panel"
         style={{
           width: 260,
           background: "#1c1d24",
@@ -147,6 +153,7 @@ export function App() {
           Export .iki
         </button>
       </aside>
+    </div>
     </div>
   );
 }
