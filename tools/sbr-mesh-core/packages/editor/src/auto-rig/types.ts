@@ -42,6 +42,8 @@ export interface LayerInput {
    *  An upper lash's give its body apart from a lid crease drawn in the same
    *  layer: the body is what closes the eye. */
   rowRuns?: number[][];
+  /** Optional observed joints in original canvas px, accepted only against measured alpha. */
+  armJointHint?: {shoulder:[number,number];elbow:[number,number];wrist:[number,number]};
   /** Nose only: the tight box of its alpha ≥ 128 pixels, canvas px. */
   denseCore?: { x: number; y: number; w: number; h: number };
   /** Face only: per crop column, the canvas row of the last pixel of the

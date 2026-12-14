@@ -13,7 +13,7 @@ import java.util.*;
 public final class IkiCreatorActivity extends Activity {
  private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android&storage=split";
  private static final int PICK=301,PSD=303;
- private String guidedToken,guidedSource;
+ private String guidedToken,guidedSource,guidedArmHints;
  private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton;
  private boolean saving,awaitingLayerImport,resumed;private final android.os.Handler importHandler=new android.os.Handler(android.os.Looper.getMainLooper());private volatile boolean closed;private volatile IkiSplitModel openArchive;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
  static boolean highResources(Context context){
@@ -37,6 +37,8 @@ public final class IkiCreatorActivity extends Activity {
   if(!BuildConfig.IKI_CREATOR_ENABLED||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){if(getIntent().getBooleanExtra("local_iki_handoff",false))new File(getCacheDir(),"iki-aligned-handoff.json").delete();finish();return;}
   if(guidedToken!=null||guidedSource!=null){
    if(!CreatorBatchHandoff.validToken(guidedToken)||!MeshRevision.validHash(guidedSource)||getIntent().getBooleanExtra("local_iki_handoff",false)||getIntent().hasExtra("iki_model_id")){finish();return;}
+   String hints=getIntent().getStringExtra("guided_arm_hints");
+   if(hints!=null&&hints.length()<=2048&&hints.matches("[ -~]+"))try{org.json.JSONObject h=new org.json.JSONObject(hints);if("sbr-arm-hints/1".equals(h.optString("format"))&&guidedSource.equals(h.optString("bundle_sha256")))guidedArmHints=hints;}catch(Exception ignored){}
    try{File f=CreatorBatchHandoff.file(getCacheDir(),guidedToken);if(!f.isFile()||f.length()<1||f.length()>CreatorBatchHandoff.MAX){finish();return;}stagedBundle=f;}
    catch(IOException e){finish();return;}
   }
@@ -65,7 +67,7 @@ public final class IkiCreatorActivity extends Activity {
       else stream=new FileInputStream(f);
       openModel=null;return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),stream);}
      if(!r.isForMainFrame()&&u.getQuery()==null&&p.matches("/iki/local-texture/[a-f0-9]{64}\\.png")){IkiSplitModel archive=openArchive;if(archive==null||closed)return blocked();return new WebResourceResponse("image/png",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),archive.texture(p.substring("/iki/local-texture/".length(),p.length()-4)));}
-     if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return blocked();if(guidedToken!=null){File verified=CreatorBatchHandoff.verified(getCacheDir(),guidedToken,guidedSource);if(!verified.equals(f))return blocked();}synchronized(consumedBundles){if(consumedBundles.size()>=4)return blocked();String token=UUID.randomUUID().toString();InputStream stream=new FileInputStream(f);consumedBundles.put(token,f);stagedBundle=null;Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-SBR-Source",token);return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,stream);}}
+     if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return blocked();if(guidedToken!=null){File verified=CreatorBatchHandoff.verified(getCacheDir(),guidedToken,guidedSource);if(!verified.equals(f))return blocked();}synchronized(consumedBundles){if(consumedBundles.size()>=4)return blocked();String token=UUID.randomUUID().toString();InputStream stream=new FileInputStream(f);consumedBundles.put(token,f);stagedBundle=null;Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-SBR-Source",token);if(guidedToken!=null&&guidedArmHints!=null)headers.put("X-SBR-Arm-Hints",guidedArmHints);return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,stream);}}
      if(!p.equals("/iki/index.html")&&!p.matches("/iki/assets/[a-zA-Z0-9_.-]+\\.(js|css)"))return blocked();
      String mime=p.endsWith(".js")?"application/javascript":p.endsWith(".css")?"text/css":"text/html";
      return new WebResourceResponse(mime,"UTF-8",getAssets().open(p.substring(1)));

@@ -206,7 +206,9 @@ if (androidHost) {
           const files=await readNativeLayers(response);
           const current=useEditorStore.getState();
           if (current.doc!==before.doc || current.revision!==before.revision || current.importSeq!==before.importSeq || current.importing || current.capture) throw Error("Document changed during import");
-          await current.importLayerSet(files);
+          const rawHints=response.headers.get("X-SBR-Arm-Hints");let hints:unknown;
+          if(rawHints&&rawHints.length<=2048)try{hints=JSON.parse(rawHints);}catch{/* optional local evidence */}
+          await current.importLayerSet(files,hints);
           const after=useEditorStore.getState();
           if(after.doc===before.doc||after.generatorError)throw Error(after.generatorError??"Rig was not committed");
           if(token&&/^[a-f0-9-]{36}$/.test(token)){sourceDoc=after.doc;sourceToken=token;}

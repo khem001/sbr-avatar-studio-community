@@ -50,7 +50,7 @@ import {
   type IkiPart,
 } from "@ikijs/format";
 import { BODY_WARP_ID } from "./body";
-import { elbowRow } from "./adaptive-geometry";
+import { elbowRow, landmarkElbowRow } from "./adaptive-geometry";
 import { bh, boxOfLayer, bw, cx, cy, roundTo } from "./layout";
 import { LayerGeometryError, type LayerInput } from "./types";
 
@@ -236,7 +236,8 @@ export function armGeometry(layer: LayerInput, bodyAxisX: number): ArmGeometry {
 
   const { point: shoulder, radius: ru, row: ks } = endPivot(layer, "top");
   const nominal = Math.round(ks + ELBOW_AT * (last - ks));
-  const ke = elbowRow(rowRuns, ks, last, nominal);
+  const measuredElbow = elbowRow(rowRuns, ks, last, nominal);
+  const ke = landmarkElbowRow(rowRuns,bbox,ks,last,measuredElbow,layer.armJointHint);
   if (ke <= ks) {
     throw new LayerGeometryError(
       `auto-rig: layer "${layer.fileName}": the arm is too short for its width to place a shoulder above an elbow (draw the arm hanging, shoulder at the top)`,

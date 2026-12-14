@@ -366,7 +366,7 @@ public final class ImageCutoutActivity extends Activity {
    if(!guidedPointsValid(proposed,src,bg)){proposed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight);poseStatus="จุดท่าร่างกายไม่ตรงภาพ · ใช้แผนใบหน้าแทน";}
    if(!guidedPointsValid(proposed,src,bg))throw new IOException("จุดเสนออยู่นอกตัวละคร · ใช้แผน GPT หรือกำหนดจุดเอง");
    final LayerPromptPlan plan=proposed;final String note=poseStatus;
-   hints.put("guided_plan_roles",plan.layers.size()).put("body_pose_status",note);
+   hints.put("guided_plan_roles",plan.layers.size()).put("body_pose_status",note).put("guided_plan_json",plan.boundJson(sha,bgHash,null)).put("character_left_is_right",leftRight);
    if(pose!=null){org.json.JSONArray rows=new org.json.JSONArray();for(int i=0;i<pose.length;i++)if(pose[i]!=null)rows.put(new org.json.JSONObject().put("id",BodyHintMath.IDS[i]).put("xy",new org.json.JSONArray().put(pose[i][0]).put(pose[i][1])));hints.put("body_landmarks",rows);}
    previewGuidedPlan(src,bg,plan,note,hints.toString());
    return "เตรียมแผน "+plan.layers.size()+" Layer แล้ว · ตรวจตำแหน่งก่อนรัน MobileSAM";
@@ -612,7 +612,10 @@ public final class ImageCutoutActivity extends Activity {
      String hash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),snapshot.bundle);
      if(!expected.equals(hash))throw new IOException("Source identity mismatch");
      File retained=IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),hash);check();
-     String image=new org.json.JSONObject(snapshot.reportJson).getString("source_sha256");
+     org.json.JSONObject evidence=new org.json.JSONObject(snapshot.reportJson);String image=evidence.getString("source_sha256");
+     String bgHash=evidence.isNull("background_sha256")?null:evidence.getString("background_sha256");
+     String optionalHints=null;if(launch)try{optionalHints=GuidedLayerPlan.rigHints(faceHints,snapshot.plan,image,bgHash,hash);}catch(Exception ignored){}
+     final String jointHints=optionalHints;
      String receipt=new org.json.JSONObject().put("format","sbr-layer-registration/1").put("visual_accepted",true).put("source_sha256",hash).put("image_sha256",image).put("bytes",snapshot.bundle.length()).put("rig_created",false).toString();
      final String token=launch?CreatorBatchHandoff.stage(getCacheDir(),retained,hash,()->closed||cancelled):null;
      runOnUiThread(()->{
@@ -622,7 +625,7 @@ public final class ImageCutoutActivity extends Activity {
       batchRegistration=receipt;
       if(token!=null){
        guidedToken=token;guidedSource=hash;guidedModel=null;guidedModelHash=null;
-       try{startActivityForResult(new Intent(this,IkiCreatorActivity.class).putExtra(CreatorBatchHandoff.TOKEN,token).putExtra(CreatorBatchHandoff.SOURCE,hash),GUIDED_CREATOR);}
+       try{startActivityForResult(new Intent(this,IkiCreatorActivity.class).putExtra(CreatorBatchHandoff.TOKEN,token).putExtra(CreatorBatchHandoff.SOURCE,hash).putExtra("guided_arm_hints",jointHints),GUIDED_CREATOR);}
        catch(Exception e){try{CreatorBatchHandoff.file(getCacheDir(),token).delete();}catch(IOException ignored){}guidedToken=null;guidedSource=null;status.setText("เปิด Creator ไม่สำเร็จ");}
       }
      });

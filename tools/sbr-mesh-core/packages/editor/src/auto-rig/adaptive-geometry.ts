@@ -52,3 +52,20 @@ export function elbowRow(runs: number[][] | undefined, shoulder: number, last: n
 export function weightRampCells(span: number, original: number): number {
   return Math.max(original, Math.min(4, Math.max(1, Math.floor(span/12))));
 }
+
+/** Refine a seam only when all observed joints agree with the same painted hanging arm. */
+export function landmarkElbowRow(runs:number[][]|undefined,box:{x:number;y:number;w:number;h:number},shoulder:number,last:number,fallback:number,hint?:{shoulder:[number,number];elbow:[number,number];wrist:[number,number]}):number{
+ if(!runs||!hint||last-shoulder<30)return fallback;
+ const pts=[hint.shoulder,hint.elbow,hint.wrist];
+ if(pts.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)))return fallback;
+ const [s,e,w]=pts, length=last-shoulder,k=Math.floor(e[1])-box.y;
+ if(e[1]-s[1]<length*.18||w[1]-e[1]<length*.18||Math.abs(s[1]-box.y-shoulder)>Math.max(8,length*.18)||k<shoulder+length*.28||k>shoulder+length*.65||Math.abs(k-fallback)>length*.18)return fallback;
+ const contained=(p:[number,number])=>{
+  const row=runs[Math.floor(p[1])-box.y];
+  return !!row&&row.length===2&&row[1]-row[0]>=3&&p[0]>=row[0]&&p[0]<row[1];
+ };
+ if(!pts.every(contained))return fallback;
+ const middle=runs[k];if(!middle||middle.length!==2||Math.abs(e[0]-(middle[0]+middle[1])/2)>(middle[1]-middle[0])*.35)return fallback;
+ for(let j=k-2;j<=k+2;j++)if(singleWidth(runs[j])<3)return fallback;
+ return k;
+}

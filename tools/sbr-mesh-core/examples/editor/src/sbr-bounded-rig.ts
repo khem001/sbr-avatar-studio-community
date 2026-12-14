@@ -143,7 +143,7 @@ function addSupplementalSway(model:IkiModel,part:IkiPart){
   }else (model.physics??=[]).push({id:"sbrSpring_"+part.id,input:{parameter:driver,weight:1,mode:"lag"},output:{parameter,scale:.75},mass:1,stiffness:body?32:60,damping:body?5:7});
 }
 
-export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false) {
+export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false,hints?:unknown) {
   await preflightNativePng(files);
   const [w,h]=pngSize(await files[0].slice(0,33).arrayBuffer());
   const measured=await measureFiles(files,w,h,status);
@@ -183,7 +183,21 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   // A swapped eye pair may also fail alpha intersection. Report placement
   // first; reject all remaining pixel-level mismatches before rig generation.
   if(measured.alphaAlignmentError)throw Error(measured.alphaAlignmentError);
-  const model=generateIkiFromLayerSet(measured.layers,{width:w,height:h},measured.turnOptions);
+  // Optional private guided evidence is checked against measured layer alpha.
+  const evidence=hints as {format?:unknown;bundle_sha256?:unknown;width?:unknown;height?:unknown;arms?:Record<string,unknown>}|undefined;
+  let hinted=measured.layers;
+  if(evidence?.format==="sbr-arm-hints/1"&&typeof evidence.bundle_sha256==="string"&&/^[a-f0-9]{64}$/.test(evidence.bundle_sha256)&&evidence.width===w&&evidence.height===h&&evidence.arms){
+    const point=(v:unknown):[number,number]|undefined=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite)&&v[0]>=0&&v[0]<w&&v[1]>=0&&v[1]<h?[v[0],v[1]]:undefined;
+    hinted=measured.layers.map(l=>{
+      if(!/^arm_[LR]$/.test(l.role))return l;
+      const raw=evidence.arms?.[l.role] as {shoulder?:unknown;elbow?:unknown;wrist?:unknown}|undefined;
+      const shoulder=point(raw?.shoulder),elbow=point(raw?.elbow),wrist=point(raw?.wrist);
+      return shoulder&&elbow&&wrist?{...l,armJointHint:{shoulder,elbow,wrist}}:l;
+    });
+  }
+  let model:ReturnType<typeof generateIkiFromLayerSet>;
+  try{model=generateIkiFromLayerSet(hinted,{width:w,height:h},measured.turnOptions);}
+  catch(error){if(hinted===measured.layers)throw error;status("Landmark geometry rejected · using measured silhouette");model=generateIkiFromLayerSet(measured.layers,{width:w,height:h},measured.turnOptions);}
   // Keep supplemental art as independent mesh/texture parts. Explicitly
   // named dangling pieces may receive bounded secondary motion.
   const original=model.parts.slice().sort((a,b)=>a.order-b.order);

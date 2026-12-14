@@ -5,6 +5,23 @@ import java.util.*;
 import org.json.*;
 /** A draft from observed landmarks plus a proposed body seed, not semantic segmentation. */
 final class GuidedLayerPlan {
+ static String rigHints(String hintJson,LayerPromptPlan plan,String image,String bg,String bundle)throws Exception{
+  if(hintJson==null||plan==null||bundle==null||!bundle.matches("[a-f0-9]{64}")||plan.parentHash!=null)return null;
+  JSONObject h=new JSONObject(hintJson);
+  if(!image.equals(h.optString("source_sha256"))||!plan.boundJson(image,bg,null).equals(h.optString("guided_plan_json"))||!h.optBoolean("character_left_is_right",false))return null;
+  JSONArray rows=h.optJSONArray("body_landmarks");if(rows==null||rows.length()>8)return null;
+  Map<Integer,float[]> points=new HashMap<>();for(int i=0;i<rows.length();i++){JSONObject r=rows.getJSONObject(i);int id=r.getInt("id");JSONArray xy=r.getJSONArray("xy");if(xy.length()!=2)return null;float[] q={(float)xy.getDouble(0),(float)xy.getDouble(1)};if(!BodyHintMath.valid(q,plan.width,plan.height)||points.put(id,q)!=null)return null;}
+  float[] s=points.get(11),t=points.get(12);if(s==null||t==null)return null;
+  int left=s[0]>t[0]?11:12,right=left==11?12:11;
+  JSONObject arms=new JSONObject();
+  for(LayerPromptPlan.Layer l:plan.layers){if(!l.role.equals("arm_L")&&!l.role.equals("arm_R"))continue;
+   int id=l.role.equals("arm_L")?left:right;float[] shoulder=points.get(id),elbow=points.get(id+2),wrist=points.get(id+4);
+   if(shoulder==null||elbow==null||wrist==null)continue;
+   arms.put(l.role,new JSONObject().put("shoulder",new JSONArray().put(shoulder[0]).put(shoulder[1])).put("elbow",new JSONArray().put(elbow[0]).put(elbow[1])).put("wrist",new JSONArray().put(wrist[0]).put(wrist[1])));
+  }
+  if(arms.length()!=2)return null;
+  return new JSONObject().put("format","sbr-arm-hints/1").put("bundle_sha256",bundle).put("width",plan.width).put("height",plan.height).put("arms",arms).toString();
+ }
  private static JSONArray point(float[] p,int tag)throws JSONException{return new JSONArray().put(p[0]).put(p[1]).put(tag);}
  private static JSONObject layer(String role,float[] yes,float[]... no)throws JSONException{
   JSONArray points=new JSONArray().put(point(yes,1));for(float[] v:no)points.put(point(v,0));return new JSONObject().put("role",role).put("points",points);

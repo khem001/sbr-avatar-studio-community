@@ -25,3 +25,14 @@ test("weight ramp respects available length and never reduces existing sampling"
  assert.equal(weightRampCells(48,2),4);
  assert.equal(weightRampCells(400,8),8);
 });
+
+test("observed elbow must agree with actual hanging-arm alpha and original seam",async()=>{
+ const {landmarkElbowRow}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const runs=Array.from({length:100},()=>[20,40]),box={x:20,y:10,w:20,h:100};
+ const hint={shoulder:[30,20],elbow:[30,63],wrist:[30,100]};
+ assert.equal(landmarkElbowRow(runs,box,10,99,47,hint),53);
+ assert.equal(landmarkElbowRow(runs,box,10,99,47,{...hint,elbow:[55,63]}),47);
+ assert.equal(landmarkElbowRow(runs,box,10,99,47,{...hint,wrist:[30,40]}),47);
+ runs[53]=[20,25,35,40];assert.equal(landmarkElbowRow(runs,box,10,99,47,hint),47);
+ assert.equal(landmarkElbowRow(runs,box,10,99,47),47);
+});
