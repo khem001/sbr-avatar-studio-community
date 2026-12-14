@@ -954,10 +954,10 @@ try{
   await page.getByLabel("SBR transfer target",{exact:true}).selectOption(transferTarget.id);
   await page.getByLabel("SBR transfer parameter",{exact:true}).selectOption(transferDriver.id);
   await seamPanel.locator("select").nth(3).selectOption("seam");
-  let proposal="";
-  page.once("dialog",async d=>{proposal=d.message();await d.dismiss();});
+  let seamRepairProposal="";
+  page.once("dialog",async d=>{seamRepairProposal=d.message();await d.dismiss();});
   await page.getByRole("button",{name:"Repair matching seam",exact:true}).click();
-  assert.ok(proposal.includes("Matching seam:")&&proposal.includes("→ 0.000 px"),proposal);
+  assert.ok(seamRepairProposal.includes("Matching seam:")&&seamRepairProposal.includes("→ 0.000 px"),seamRepairProposal);
   assert.deepEqual(await snapshot(),before,"Cancelled repair cannot change the model");
   page.once("dialog",d=>d.accept());
   await page.getByRole("button",{name:"Repair matching seam",exact:true}).click();
