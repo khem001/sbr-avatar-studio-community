@@ -61,6 +61,26 @@ public class StreamVoiceMathTest{
   try{StreamVoiceMath.requireCoverage(new float[47999],48000,0,48000);throw new AssertionError("short audio");}catch(java.io.IOException expected){}
   float[] invalid=new float[480];invalid[100]=Float.NaN;
   try{StreamVoiceMath.requireCoverage(invalid,48000,0,480);throw new AssertionError("nonfinite audio");}catch(java.io.IOException expected){}
-  System.out.println("AI stream overlap, resampling, duration, output coverage and storage tests passed");
+  // Full and shortened overlap, sequence gaps, invalid core and nonfinite output.
+  for(int rate:new int[]{32000,40000,48000}){
+   int frames=(int)((long)(48000+1920)*rate/48000);
+   float[] full=new float[frames];java.util.Arrays.fill(full,.25f);
+   float[] next=new float[frames];java.util.Arrays.fill(next,.5f);
+   short[] pcm=new short[48000];StreamVoiceMath.LiveMixer live=new StreamVoiceMath.LiveMixer();
+   check(live.render(0,full,rate,pcm)==46080&&pcm[0]==0);
+   check(live.contiguous(1)&&live.render(1,next,rate,pcm)==48000);
+   check(pcm[0]==VoiceMath.pcm(.25f)&&pcm[1919]==VoiceMath.pcm(.5f));
+   float[] shortTail=java.util.Arrays.copyOf(full,rate+rate/100);
+   check(live.render(2,shortTail,rate,pcm)==48000);
+   check(live.render(3,next,rate,pcm)==48000);
+   check(pcm[0]==VoiceMath.pcm(.25f)&&pcm[479]==VoiceMath.pcm(.5f)&&pcm[1000]==VoiceMath.pcm(.5f));
+   check(!live.contiguous(5)&&live.render(5,next,rate,pcm)==46080&&pcm[0]==0);
+   try{live.render(6,new float[rate-1],rate,pcm);throw new AssertionError("missing live core");}catch(java.io.IOException expected){}
+   check(live.contiguous(6));
+   float[] bad=full.clone();bad[rate/2]=Float.NaN;
+   try{live.render(6,bad,rate,pcm);throw new AssertionError("nonfinite live audio");}catch(java.io.IOException expected){}
+   check(live.render(6,full,rate,pcm)==48000);
+  }
+  System.out.println("AI stream overlap, resampling, duration, output coverage, live continuity and storage tests passed");
  }
 }

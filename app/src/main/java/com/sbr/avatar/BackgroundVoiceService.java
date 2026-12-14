@@ -79,7 +79,7 @@ public final class BackgroundVoiceService extends Service{
       if(destroyed||local.cancelled)return;
       if(!AvatarService.linkedVoiceReady(link)){report("ตัวละครหรือกล้องไม่พร้อม · ยังไม่ได้เปิดไมค์");return;}
      }
-     report("กำลังโหลดโมเดลเสียง · ใช้ต่อเนื่องจนกดหยุด");
+     report(share?"กำลังโหลดโมเดลเสียง · อนุญาตให้จับเสียง · ให้ผู้รับยืนยันผล":"กำลังโหลดโมเดลเสียง · ฟังส่วนตัว · ใช้ต่อเนื่องจนกดหยุด");
      ran=true;local.run();
     }catch(InterruptedException e){Thread.currentThread().interrupt();report("หยุดการเตรียมเสียง AI");}
     finally{if(!ran)main.post(this::complete);}

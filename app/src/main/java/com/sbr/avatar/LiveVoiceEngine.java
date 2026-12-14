@@ -36,7 +36,7 @@ final class LiveVoiceEngine {
   RenderedChunk(LiveChunk chunk,RvcPreview.Audio audio,long elapsed){sequence=chunk.sequence;at=chunk.at;this.audio=audio;this.elapsed=elapsed;}
  }
  final class LiveSession{
-  static final int IN=16000,OUT=48000,CORE=16000,OVERLAP=640,FADE=1920;
+  static final int IN=16000,OUT=48000,CORE=16000,OVERLAP=640;
   final File pack;final int semitones,profile;final AudioDeviceInfo device;final boolean shareCapture;
   final ArrayBlockingQueue<LiveChunk> queue=new ArrayBlockingQueue<>(1);
   final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();
@@ -45,7 +45,8 @@ final class LiveVoiceEngine {
   final java.util.concurrent.atomic.AtomicInteger outputDropped=new java.util.concurrent.atomic.AtomicInteger();
   volatile boolean cancelled=false,routeReady=false;
   volatile String captureError="",playbackError="";
-  volatile int played=0;
+  volatile int played=0,discontinuities=0,underruns=0;
+  final java.util.concurrent.atomic.AtomicInteger invalidAudio=new java.util.concurrent.atomic.AtomicInteger();
   final LiveVoiceMeter meter=new LiveVoiceMeter();
   long lastMeterAt=0;
   void sampleMouth(AudioTrack track){long now=SystemClock.elapsedRealtime();if(!VoiceMath.liveMeterDue(lastMeterAt,now))return;lastMeterAt=now;mouth.accept(meter.level(Integer.toUnsignedLong(track.getPlaybackHeadPosition()),now));}
@@ -98,7 +99,7 @@ final class LiveVoiceEngine {
    }return n==length;
   }
   void playback(){
-   AudioTrack track=null;long last=-2;float[] tail=new float[FADE];short[] pcm=new short[OUT];
+   AudioTrack track=null;StreamVoiceMath.LiveMixer mixer=new StreamVoiceMath.LiveMixer();short[] pcm=new short[OUT];
    try{
     if(!active())return;
     int min=AudioTrack.getMinBufferSize(OUT,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
@@ -118,21 +119,11 @@ final class LiveVoiceEngine {
      long age=SystemClock.elapsedRealtime()-chunk.at;
      if(!VoiceMath.liveOutputFresh(age)){outputDropped.incrementAndGet();continue;}
      RvcPreview.Audio output=chunk.audio;
-     boolean contiguous=last+1==chunk.sequence&&played>0;
-     int n=0;
-     if(contiguous)for(int k=0;k<FADE;k++){
-      float f=k/(float)FADE;
-      pcm[n++]=VoiceMath.pcm(tail[k]*(1-f)+StreamVoiceMath.interpolate(output.samples,StreamVoiceMath.samplePosition(k,output.rate,OUT))*f);
-     }
-     for(int k=0;k<OUT-FADE;k++){
-      float value=StreamVoiceMath.interpolate(output.samples,StreamVoiceMath.samplePosition(FADE+k,output.rate,OUT));
-      if(!contiguous&&k<240)value*=k/240f;
-      pcm[n++]=VoiceMath.pcm(value);
-     }
-     for(int k=0;k<FADE;k++)tail[k]=StreamVoiceMath.interpolate(output.samples,StreamVoiceMath.samplePosition(OUT+k,output.rate,OUT));
+     if(played>0&&!mixer.contiguous(chunk.sequence))discontinuities++;
+     int n=mixer.render(chunk.sequence,output.samples,output.rate,pcm);
      if(!write(track,pcm,n,SystemClock.elapsedRealtime()+1600))break;
-     last=chunk.sequence;played++;
-     msg("Live Voice · AI "+chunk.elapsed+" ms / 1000 ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/1000.0)+"\nรอหลังรับเสียงครบ "+age+" ms (ก่อนส่งเข้า AudioTrack)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get());
+     played++;underruns=track.getUnderrunCount();
+     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · AI "+chunk.elapsed+" ms / 1000 ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/1000.0)+"\nรอหลังรับเสียงครบ "+age+" ms (ก่อนส่งเข้า AudioTrack)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns);
     }
    }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
    catch(Exception|LinkageError e){playbackError="เสียงออก: "+e.getMessage();}
@@ -151,7 +142,7 @@ final class LiveVoiceEngine {
     if(!active())return;
     input=new Thread(this::capture,"SBR-LiveMic");input.start();
     msg(shareCapture?"Live Voice · เปิดให้จับเสียง · เริ่มพูดได้":"Live Voice · เริ่มพูดได้");
-    int overload=0,lastDrops=0;
+    int overload=0,lastDrops=0,invalidConsecutive=0;
     while(active()){
      PowerManager power=context.getSystemService(PowerManager.class);
      if(power!=null&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("เครื่องร้อน · หยุด Live Voice");
@@ -162,6 +153,13 @@ final class LiveVoiceEngine {
      RvcPreview.Audio output=engine.run(chunk.samples,semitones,ignored->{});
      long elapsed=SystemClock.elapsedRealtime()-started;
      if(!active())break;
+     try{StreamVoiceMath.liveAvailable(output.samples,output.rate);}
+     catch(IOException bad){
+      invalidAudio.incrementAndGet();dropped.incrementAndGet();
+      if(++invalidConsecutive>=5)throw new IOException("ผลเสียง AI ไม่ครอบคลุมหรือผิดรูปแบบ 5 ช่วงติดกัน",bad);
+      continue;
+     }
+     invalidConsecutive=0;
      // Include queue pressure as well as compute time. Never expand queues.
      long age=SystemClock.elapsedRealtime()-chunk.at;int drops=dropped.get()+outputDropped.get();
      overload=VoiceMath.livePressure(overload,elapsed,age,drops!=lastDrops);lastDrops=drops;
@@ -181,7 +179,7 @@ final class LiveVoiceEngine {
     queue.clear();rendered.clear();
     if(!captureError.isEmpty())result=captureError;
     else if(!playbackError.isEmpty())result=playbackError;
-    msg(result+" · ส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get());
+    msg(result+" · ส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+" · ข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns);
     finished.run();
    }
   }

@@ -71,6 +71,39 @@ final class StreamVoiceMath {
   if(pos<0||pos>=a.length)return 0;int i=(int)pos;float f=(float)(pos-i),x=a[i],y=a[Math.min(i+1,a.length-1)];
   return Float.isFinite(x)&&Float.isFinite(y)?x+(y-x)*f:0;
  }
+ // 40 ms preceding context; one second of new input. Retain only
+ // real output samples for the next contiguous overlap.
+ static final int LIVE_OVERLAP=1920;
+ static int liveAvailable(float[] samples,int rate)throws IOException{
+  if(samples==null||rate<16000||rate>48000)throw new IOException("Invalid live audio");
+  int end=(int)Math.min(RATE+LIVE_OVERLAP,(long)samples.length*RATE/rate);
+  if(end<RATE)throw new IOException("Live AI output missing core");
+  requireCoverage(samples,rate,0,end);return end;
+ }
+ static final class LiveMixer{
+  private final float[] tail=new float[LIVE_OVERLAP];
+  private int tailLength=0;
+  private long last=-1;
+  boolean contiguous(long sequence){return last>=0&&sequence==last+1;}
+  int render(long sequence,float[] samples,int rate,short[] pcm)throws IOException{
+   if(sequence<0||sequence<=last||pcm.length<RATE)throw new IOException("Invalid live audio timeline");
+   int available=liveAvailable(samples,rate),n=0;
+   boolean consecutive=contiguous(sequence);
+   if(consecutive)for(int k=0;k<LIVE_OVERLAP;k++){
+    float incoming=interpolate(samples,samplePosition(k,rate,RATE));
+    float f=k<tailLength?Math.min(1,k/(float)Math.max(1,tailLength-1)):1;
+    pcm[n++]=VoiceMath.pcm(f==1?incoming:tail[k]*(1-f)+incoming*f);
+   }
+   for(int k=LIVE_OVERLAP;k<RATE;k++){
+    float value=interpolate(samples,samplePosition(k,rate,RATE));
+    if(!consecutive&&k-LIVE_OVERLAP<240)value*=(k-LIVE_OVERLAP)/240f;
+    pcm[n++]=VoiceMath.pcm(value);
+   }
+   tailLength=available-RATE;
+   for(int k=0;k<tailLength;k++)tail[k]=interpolate(samples,samplePosition(RATE+k,rate,RATE));
+   last=sequence;return n;
+  }
+ }
  static float[] downsample(short[] src){
   float[] out=new float[(src.length+2)/3];double[] filter=new double[31];double norm=0;
   for(int k=-15;k<=15;k++){double w=.5+.5*Math.cos(Math.PI*k/16),h=k==0?7.0/24:Math.sin(Math.PI*k*7/24)/(Math.PI*k);filter[k+15]=h*w;norm+=h*w;}

@@ -61,7 +61,8 @@ public final class VoiceStudioActivity extends Activity{
   button(discordTools,"ทดลองแชร์เสียง AI สด",()->confirmCapture(()->startLive(true)));
   Button stopLive=new Button(this);stopLive.setAllCaps(false);stopLive.setText("หยุด Live Voice");stopLive.setOnClickListener(v->stopLive());StudioStyle.button(stopLive,false);root.addView(stopLive,new LinearLayout.LayoutParams(-1,-2));
   root.addView(text("Background Voice · ใช้ต่อเนื่อง · ใช้หูฟังสาย/USB · สลับแอปได้ · เริ่มจากหน้านี้และหยุดที่แถบแจ้งเตือน · ไม่รับประกันว่า Discord จะจับเสียงได้"));
-  button(root,"เริ่มเสียง AI เบื้องหลัง",()->confirmCapture(this::startBackground));
+  button(root,"เริ่มเสียง AI เบื้องหลัง (ส่วนตัว)",()->startBackground(false));
+  button(discordTools,"เริ่มเสียง AI เบื้องหลังสำหรับแชร์",()->confirmCapture(()->startBackground(true)));
   Button stopBackground=new Button(this);stopBackground.setAllCaps(false);stopBackground.setText("หยุดเสียงเบื้องหลัง");stopBackground.setOnClickListener(view->{if(BackgroundVoiceService.busy){try{startService(new Intent(this,BackgroundVoiceService.class).setAction("STOP"));msg("กำลังหยุดเสียงเบื้องหลัง");}catch(Exception e){msg("หยุดจากแถบแจ้งเตือน");}}else msg("ไม่มีเสียงเบื้องหลัง");});StudioStyle.button(stopBackground,false);root.addView(stopBackground,new LinearLayout.LayoutParams(-1,-2));
   Button bgStatus=new Button(this);bgStatus.setAllCaps(false);bgStatus.setText("ดูสถานะเสียงเบื้องหลัง");bgStatus.setOnClickListener(view->msg(BackgroundVoiceService.status));StudioStyle.button(bgStatus,false);root.addView(bgStatus);
   button(root,"ส่งออก WAV",()->{if(!new File(work,"converted.wav").isFile()){msg("ยังไม่มีผลลัพธ์");return;}startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav").putExtra(Intent.EXTRA_TITLE,"SBR-voice.wav"),82);});button(root,"กลับ Studio",this::finish);reload();
@@ -182,7 +183,7 @@ public final class VoiceStudioActivity extends Activity{
   live=session;msg("Live Voice · กำลังโหลดโมเดล");
   worker.execute(session::run);
  }
- private void startBackground(){
+ private void startBackground(boolean shareCapture){
   if(!idle()||!visible||selected==null){msg("เลือกแพ็กเสียงและหยุดงานอื่นก่อน");return;}
   if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},83);return;}
   if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},87);msg("อนุญาตแจ้งเตือนเพื่อหยุดเสียงได้ แล้วกดเริ่มใหม่");return;}
@@ -190,9 +191,9 @@ public final class VoiceStudioActivity extends Activity{
   if(nm==null||!nm.areNotificationsEnabled()){msg("เปิดการแจ้งเตือนของแอปก่อน");return;}
   if(LiveVoiceEngine.wiredHeadset(this)==null){msg("ต่อหูฟังแบบสายหรือ USB ก่อน");return;}
   stopPlayer();
-  Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START").putExtra("share_capture",true).putExtra("pack",selected.getName()).putExtra("pitch",pitch.getProgress()-12).putExtra("profile",VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)));
+  Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START").putExtra("share_capture",shareCapture).putExtra("pack",selected.getName()).putExtra("pitch",pitch.getProgress()-12).putExtra("profile",VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)));
   BackgroundVoiceService.busy=true;
-  try{startForegroundService(i);msg("ส่งคำสั่งเริ่มเสียงเบื้องหลัง · ดูแถบแจ้งเตือน");}
+  try{startForegroundService(i);msg(shareCapture?"เริ่มเสียงเบื้องหลังสำหรับแชร์ · ให้ผู้รับยืนยันผล":"เริ่มเสียงเบื้องหลังส่วนตัว · ดูแถบแจ้งเตือน");}
   catch(Exception e){BackgroundVoiceService.busy=false;msg("เริ่มบริการไม่ได้: "+e.getMessage());}
  }
  private void stopLive(){LiveVoiceEngine.LiveSession s=live;if(s!=null){s.cancelled=true;msg("กำลังหยุด Live Voice · รอการประมวลผลช่วงปัจจุบัน");}}
