@@ -63,7 +63,7 @@ jobs:
         run: |
           node tools/iki-upstream/prepare.mjs upstream-iki --android-only
           npm install -g pnpm@11.25.0
-          (cd upstream-iki && pnpm --filter @ikijs/editor-app... install --frozen-lockfile --ignore-scripts && pnpm --filter @ikijs/editor-app typecheck && pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android)
+          (cd upstream-iki && pnpm --filter @ikijs/editor-app... install --frozen-lockfile --ignore-scripts && pnpm --filter @ikijs/editor-app typecheck && (cd examples/editor && node physics-clock-proof.mjs) && pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android)
           (cd tools/iki-creator && npx --no-install vite build --mode sbr-runtime)
           node tools/iki-upstream/package-android.mjs upstream-iki
       - name: Exercise unified SBR Creator and runtime in Chromium

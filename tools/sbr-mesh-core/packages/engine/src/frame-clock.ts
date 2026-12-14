@@ -40,15 +40,19 @@ export class FixedStepClock {
   /**
    * Fold `nowMs` into the accumulator and return how many {@link FIXED_DT_S}
    * sub-steps to run this frame. On the seed frame it only records the
-   * timestamp and returns 0. A non-monotonic `nowMs` floors to 0 — no rewind.
+   * timestamp and returns 0. A backward timestamp is ignored without moving the time origin.
    */
+  accepts(nowMs: number): boolean {
+    return Number.isFinite(nowMs) && (this.prevNowMs === undefined || nowMs >= this.prevNowMs);
+  }
+
   advance(nowMs: number): number {
     // Host-supplied timestamp, so the same rule as ParameterStore.set: reject
     // non-finite input at the boundary. `clamp(NaN, ...)` is NaN, which would
     // make the accumulator NaN and every `NaN >= FIXED_DT_S` false FOREVER —
     // the rig would freeze silently with no way back. Pre-existing; hardened
     // here so both host entry points behave the same way.
-    if (!Number.isFinite(nowMs)) return 0;
+    if (!this.accepts(nowMs)) return 0;
     if (this.prevNowMs === undefined) {
       this.prevNowMs = nowMs;
       return 0;

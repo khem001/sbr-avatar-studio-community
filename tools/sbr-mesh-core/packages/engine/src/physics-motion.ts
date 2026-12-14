@@ -40,6 +40,7 @@ interface RigInput {
   parameter: string;
   weight: number;
   lag: boolean;
+  lastShare: number;
 }
 
 /**
@@ -86,6 +87,7 @@ export class PhysicsMotion {
   private readonly resetCounts: number[];
   private readonly rigs: readonly IkiPhysics[];
   private readonly inputs: readonly (readonly RigInput[])[];
+  private readonly targets: {target:number;lag:number}[];
   private readonly read: (id: string) => number;
   private readonly sink: (id: string, value: number) => void;
   private readonly params: Map<string, IkiParameter>;
@@ -106,8 +108,10 @@ export class PhysicsMotion {
         parameter,
         weight,
         lag: mode === "lag",
+        lastShare: 0,
       })),
     );
+    this.targets = rigs.map(() => ({target:0,lag:0}));
     this.read = read;
     this.sink = sink;
     this.params = new Map(params.map((p) => [p.id, p]));
@@ -135,6 +139,12 @@ export class PhysicsMotion {
    * integrator are what keep it stable across hitches.
    */
   update(nowMs: number): void {
+    if (this.rigs.length === 0) return;
+    // Invalid or backward frames cannot seed, integrate or refresh inputs.
+    if (!this.clock.accepts(nowMs)) {
+      if (!this.clock.isSeedFrame) for (let i = 0; i < this.rigs.length; i++) this.emit(i, this.state[i]);
+      return;
+    }
     if (this.clock.isSeedFrame) {
       this.clock.advance(nowMs);
       for (let i = 0; i < this.rigs.length; i++) {
@@ -148,18 +158,12 @@ export class PhysicsMotion {
       return;
     }
 
-    // A dropped frame (the clock rejects it as well). Re-emit from the stored
-    // `L` rather than read the inputs, or a lag rig's output would move on it.
-    if (!Number.isFinite(nowMs)) {
-      for (let i = 0; i < this.rigs.length; i++) this.emit(i, this.state[i]);
-      return;
-    }
-
     const steps = this.clock.advance(nowMs);
 
     // update() is synchronous, so the inputs cannot change mid-loop — read each
     // rig's target ONCE per frame and reuse it across the sub-steps.
-    const targets = this.rigs.map((_, i) => this.targetFor(i));
+    for (let i = 0; i < this.rigs.length; i++) this.targetFor(i);
+    const targets = this.targets;
 
     for (let s = 0; s < steps; s++) {
       for (let i = 0; i < this.rigs.length; i++) {
@@ -197,11 +201,18 @@ export class PhysicsMotion {
     for (const input of this.inputs[index]) {
       const param = this.params.get(input.parameter);
       const value = this.read(input.parameter);
-      const share = (param ? signedNormalized(value, param) : 0) * input.weight;
-      target += share;
-      if (input.lag) lag += share;
+      // Match ParameterStore's dropped-input behavior: a bad sample holds
+      // the last finite contribution, not a sudden neutral or NaN.
+      if (Number.isFinite(value)) {
+        const share = (param ? signedNormalized(value, param) : 0) * input.weight;
+        if (Number.isFinite(share)) input.lastShare = share;
+      }
+      target += input.lastShare;
+      if (input.lag) lag += input.lastShare;
     }
-    return { target, lag };
+    const result = this.targets[index];
+    result.target = target; result.lag = lag;
+    return result;
   }
 
   /** One semi-implicit (symplectic) Euler sub-step of FIXED_DT_S seconds. */

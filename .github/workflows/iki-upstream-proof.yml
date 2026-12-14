@@ -38,6 +38,7 @@ jobs:
           npm install -g pnpm@11.25.0
           pnpm --filter @ikijs/editor-app... install --frozen-lockfile --ignore-scripts
           pnpm --filter @ikijs/editor-app typecheck
+          (cd examples/editor && node physics-clock-proof.mjs)
           pnpm --filter @ikijs/editor-app build --base=./
           cp LICENSE examples/editor/dist/SBR-IKI-LICENSE.txt
           pnpm --filter @ikijs/editor-app build --base=./ --mode sbr-android --outDir dist-android

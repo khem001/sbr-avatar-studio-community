@@ -70,6 +70,7 @@ export class HairChainMotion {
   readonly resets: readonly number[];
   private readonly resetCounts: number[];
   private readonly chainData: ChainData[];
+  private readonly anchorAnglesRad: number[];
   private readonly params: Map<string, IkiParameter>;
   private readonly deformers: IkiDeformer[];
   private readonly store: ParameterStore;
@@ -111,6 +112,7 @@ export class HairChainMotion {
         return { min: Math.min(a,b), max: Math.max(a,b) };
       }),
     }));
+    this.anchorAnglesRad = chains.map(() => 0);
     this.drivenParameterIds = chains.flatMap((c) =>
       c.segments.map((s) => s.output.parameter),
     );
@@ -136,6 +138,13 @@ export class HairChainMotion {
     // IkiMotion steps this driver every frame even for a chainless model;
     // with nothing to integrate or emit, skip the per-frame deformer resolve.
     if (this.chainData.length === 0) return;
+    if (!this.clock.accepts(nowMs)) {
+      if (!this.clock.isSeedFrame) {
+        let flat=0;
+        for (const cd of this.chainData) for (let i=0;i<cd.chain.segments.length;i++) this.emitSegment(flat++,cd.chain.segments[i],cd.state[i]);
+      }
+      return;
+    }
     if (this.clock.isSeedFrame) {
       // FIRST FRAME: seed rest, emit outDefault for every segment, NO integration.
       this.clock.advance(nowMs);
@@ -158,13 +167,14 @@ export class HairChainMotion {
     for (const param of this.params.values()) {
       this.store.set(param.id, this.read(param.id));
     }
-    const worldMap = resolveDeformers(this.deformers, this.store).worlds;
-
-    // Read each chain's anchor world angle ONCE per frame (consistent across substeps,
-    // like physics-motion.ts:122 `targets`).
-    const anchorAnglesRad = this.chainData.map((cd) =>
-      this.anchorWorldAngleRad(worldMap, cd.chain.anchorDeformer),
-    );
+    // A zero-step frame still remembers finite inputs for the next step,
+    // but no integration reads a world angle until a step is due.
+    const anchorAnglesRad = this.anchorAnglesRad;
+    if (steps > 0) {
+      const worldMap = resolveDeformers(this.deformers, this.store).worlds;
+      for (let i=0;i<this.chainData.length;i++)
+        anchorAnglesRad[i]=this.anchorWorldAngleRad(worldMap,this.chainData[i].chain.anchorDeformer);
+    }
 
     for (let s = 0; s < steps; s++) {
       for (let c = 0; c < this.chainData.length; c++) {
