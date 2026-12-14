@@ -13,11 +13,11 @@ export function createAgentTask({id,model,source_sha256,capabilities}){
  requireThat(ID.test(id)&&typeof id==="string"&&capabilities?.agent===true,"Agent unavailable");
  requireThat(!!model!==!!source_sha256,"Choose one input");
  if(source_sha256)requireThat(HASH.test(source_sha256)&&capabilities.write===true&&capabilities.publish===true,"Creation unavailable");
- return {version:1,id,input:source_sha256?{source_sha256}:modelRef(model),model:model?modelRef(model):null,phase:model?"plan":"create",sequence:0,round:0,pending:null,events:[],cases:[],captures:[],registry:[],geometry:null};
+ return {version:1,id,input:source_sha256?{source_sha256}:modelRef(model),model:model?modelRef(model):null,phase:model?"plan":"create",writeAllowed:capabilities.write===true&&capabilities.publish===true,sequence:0,round:0,pending:null,events:[],cases:[],captures:[],registry:[],geometry:null};
 }
-function event(s,type,detail={}){requireThat(s.events.length<64,"Task event budget");s.events.push({type,...detail});}
+function event(s,type,detail={}){requireThat(s.events.length<160,"Task event budget");s.events.push({type,...detail});}
 function command(s,operation,args){
- requireThat(!s.pending&&s.sequence<40,"Pending command or step budget");
+ requireThat(!s.pending&&s.sequence<48,"Pending command or step budget");
  const request={request_id:s.id+"-"+(++s.sequence),operation,args:copy(args)};
  s.pending=request;event(s,"submitted",{request_id:request.request_id,operation});
  return {task:s,request:copy(request)};
@@ -56,24 +56,25 @@ export function acceptNativeReceipt(task,receipt){
   requireThat(b.active_model_changed===false&&b.render_ready===true&&b.storage==="split","Invalid split write receipt");
   if(p.operation==="iki.create")requireThat(b.source_sha256===s.input.source_sha256,"Source identity conflict");
   else requireThat(b.parent_model_id===s.model.model_id&&b.parent_sha256===s.model.sha256&&b.model_id!==s.model.model_id,"Parent identity conflict");
-  s.model=modelRef(b);s.phase="plan";s.cases=[];s.captures=[];s.registry=[];s.geometry=null;break;
+  s.model=modelRef(b);s.phase="plan";s.cases=[];s.captures=[];s.registry=[];s.geometry=null;delete s.reviewEvidence;delete s.planEvidence;break;
  }
  case "iki.agent_plan":{
   bind(b,s.model);requireThat(b.agent_protocol==="sbr-iki-agent/1"&&b.report?.ok===true&&b.report.protocol==="sbr-agent-review/1"&&b.report.visualReview==="required","Invalid plan receipt");
   s.cases=validCases(b.report.cases);
+  s.planEvidence=copy(b.report);requireThat(new TextEncoder().encode(JSON.stringify(s.planEvidence)).length<=65536,"Plan evidence budget");
   const r=b.native_registry;
-  s.registry=r?.split_write_negotiated===true&&r.publish_granted===true&&Array.isArray(r.edit_operations)?r.edit_operations.filter(x=>EDITS.has(x)||(r.advanced_rig_negotiated===true&&(ADVANCED_EDITS.has(x)||(r.detailed_rig_negotiated===true&&(DETAILED_EDITS.has(x)||(r.transfer_rig_negotiated===true&&(x==="keyform.transfer"||(r.template_rig_negotiated===true&&(["keyform.transfer_batch","keyform.create"].includes(x)||(r.pose_rig_negotiated===true&&(["parameter.create","keyform.create2d","keyform.pose_batch"].includes(x)||(r.physics_rig_negotiated===true&&x==="physics.tune_batch")))))))))))):[];
+  s.registry=s.writeAllowed===true&&r?.split_write_negotiated===true&&r.publish_granted===true&&Array.isArray(r.edit_operations)?r.edit_operations.filter(x=>EDITS.has(x)||(r.advanced_rig_negotiated===true&&(ADVANCED_EDITS.has(x)||(r.detailed_rig_negotiated===true&&(DETAILED_EDITS.has(x)||(r.transfer_rig_negotiated===true&&(x==="keyform.transfer"||(r.template_rig_negotiated===true&&(["keyform.transfer_batch","keyform.create"].includes(x)||(r.pose_rig_negotiated===true&&(["parameter.create","keyform.create2d","keyform.pose_batch"].includes(x)||(r.physics_rig_negotiated===true&&x==="physics.tune_batch")))))))))))):[];
   s.phase="review";break;
  }
  case "iki.agent_review":
   bind(b,s.model);requireThat(b.report?.ok===true&&b.report.protocol==="sbr-agent-review/1"&&["passed","issues"].includes(b.report.geometry)&&Number.isSafeInteger(b.report.testedPoses)&&b.report.testedPoses>0&&b.report.visualReview==="required","Invalid review receipt");
-  s.geometry=b.report.geometry;s.phase="preview";break;
+  s.geometry=b.report.geometry;s.reviewEvidence=copy(b.report);requireThat(new TextEncoder().encode(JSON.stringify(s.reviewEvidence)).length<=65536,"Review evidence budget");s.phase="preview";break;
  case "iki.preview":{
   bind(b,s.model);
   requireThat(b.mime_type==="image/png"&&HASH.test(b.sha256)&&Number.isSafeInteger(b.total_bytes)&&b.total_bytes>0&&b.total_bytes<=2097152&&samePose(b.pose,p.args.pose),"Invalid preview receipt");
   // A receipt is not a visual judgement. The caller must assemble and hash
   // the actual PNG before recording evidence; no bytes are retained here.
-  s.phase="image_required";s.image={name:s.cases[s.captures.length].name,sha256:b.sha256,bytes:b.total_bytes};break;
+  s.phase="image_required";s.image={name:s.cases[s.captures.length].name,sha256:b.sha256,bytes:b.total_bytes,request_id:p.request_id};break;
  }
  default:throw Error("Unexpected operation");
  }
@@ -89,7 +90,7 @@ export function decideAgentReview(task,{accept,edits=[]}){
  const s=copy(task);requireThat(!s.pending&&s.phase==="visual_required"&&typeof accept==="boolean","Visual review incomplete");
  if(accept){requireThat(s.geometry==="passed"&&edits.length===0,"Geometry issues remain");s.phase="reviewed";event(s,"visual_accepted");return {task:s,request:null};}
  if(!edits.length||s.round>=2){s.phase="manual_review";event(s,"manual_review_required");return {task:s,request:null};}
- requireThat(Array.isArray(edits)&&edits.length<=16&&edits.every(e=>e&&s.registry.includes(e.type)),"Edit capability unavailable");
+ requireThat(s.writeAllowed===true&&Array.isArray(edits)&&edits.length<=16&&edits.every(e=>e&&s.registry.includes(e.type)),"Edit capability unavailable");
  requireThat(new TextEncoder().encode(JSON.stringify(edits)).length<=6000,"Edit budget");
  s.round++;s.phase="edit";return command(s,"iki.edit",{...s.model,edits});
 }

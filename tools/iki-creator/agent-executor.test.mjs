@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {createAgentTask} from "./agent-task.mjs";
+import {executionState,driveCreator,applyCreatorDecision,reconcileCreator} from "./agent-executor.mjs";
+const sha="a".repeat(64),model={model_id:"Test.iki",sha256:sha};
+const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7h8AAAAASUVORK5CYII=","base64");
+const hash=createHash("sha256").update(png).digest("hex");
+const receipt=(q,result)=>({protocol:"sbr-avatar-local/1",source:"android-local",request_id:q.request_id,operation:q.operation,status:"ok",result});
+const caps={agent:true,write:true,publish:true};
+function fixture({corrupt=false,lost=false,cases=2}={}){
+ let persisted,images=[],requests=[];
+ const poses=Array.from({length:cases},(_,i)=>({name:i?"pose_"+i:"neutral",pose:i?{ParamAngleX:i}: {}}));
+ const io={now:()=>1000,persist:async s=>{persisted=s;},storeImage:async i=>{assert.deepEqual(Buffer.from(i.bytes),png);images.push(i);},submit:async q=>{
+  requests.push(q);const base={model_id:model.model_id,model_sha256:sha};
+  if(q.operation==="iki.agent_plan")return receipt(q,{...base,agent_protocol:"sbr-iki-agent/1",report:{ok:true,protocol:"sbr-agent-review/1",visualReview:"required",cases:poses},native_registry:{split_write_negotiated:true,publish_granted:true,edit_operations:["part.order"]}});
+  if(q.operation==="iki.agent_review")return receipt(q,{...base,report:{ok:true,protocol:"sbr-agent-review/1",geometry:"passed",testedPoses:85,visualReview:"required",issues:[]}});
+  if(q.operation==="iki.preview")return receipt(q,{...base,mime_type:"image/png",sha256:hash,total_bytes:png.length,pose:q.args.pose});
+  if(q.operation==="iki.preview_read"){const b=Buffer.from(png);if(corrupt)b[30]^=1;return receipt(q,{...base,project_id:sha,revision:1,sha256:hash,mime_type:"image/png",width:1,height:1,total_bytes:b.length,offset:0,next_offset:b.length,done:true,base64:b.toString("base64")});}
+  if(q.operation==="iki.edit"&&lost)throw Error("lost ACK");
+  throw Error("unexpected "+q.operation);
+ }};
+ return {io,images,requests,get state(){return persisted;}};
+}
+const initial=()=>executionState(createAgentTask({id:"qa",model,capabilities:caps}));
+test("exact bytes stored before verified and review remains explicit",async()=>{
+ const f=fixture();let s=await driveCreator(initial(),f.io);
+ assert.equal(s.task.phase,"visual_required");assert.equal(f.images.length,2);assert.equal(s.task.reviewEvidence.testedPoses,85);
+ s=await applyCreatorDecision(s,{accept:true},f.io);assert.equal(s.task.phase,"reviewed");
+ assert.equal(f.requests.filter(q=>q.operation==="iki.edit").length,0);
+});
+test("corrupt bytes never recorded as verified",async()=>{
+ const f=fixture({corrupt:true});await assert.rejects(driveCreator(initial(),f.io),/SHA-256/);
+ assert.equal(f.state.task.phase,"image_required");assert.equal(f.images.length,0);
+});
+test("lost mutation persists original; reconciliation never resubmits",async()=>{
+ const f=fixture({lost:true});const s=await driveCreator(initial(),f.io);
+ await assert.rejects(applyCreatorDecision(s,{accept:false,edits:[{type:"part.order",id:"face",value:2}]},f.io),/lost ACK/);
+ const pending=f.state;assert.equal(pending.original.operation,"iki.edit");assert.equal(pending.original.expires_at,1300);
+ await assert.rejects(driveCreator(pending,f.io),/Reconcile/);
+ const checkpoint={checkpoint_protocol:"sbr-iki-agent-checkpoint/1",original_request_id:pending.original.request_id,operation:"iki.edit",retry_authorized:false,state:"uncertain"};
+ const blocked=await reconcileCreator(pending,checkpoint,f.io);assert.deepEqual(blocked.original,pending.original);
+ const output={model_id:"New.iki",sha256:"b".repeat(64),storage:"split",parent_model_id:model.model_id,parent_sha256:sha,active_model_changed:false,render_ready:true};
+ const recovered=await reconcileCreator(blocked,{...checkpoint,state:"native_completed",native_receipt:receipt(pending.original,output)},f.io);
+ assert.equal(recovered.task.phase,"plan");assert.equal(recovered.original,null);assert.equal(f.requests.filter(q=>q.operation==="iki.edit").length,1);
+});
+test("maximum pose count, safe resumable continuation and read-only grant",async()=>{
+ const f=fixture({cases:12});let s=await driveCreator(executionState(createAgentTask({id:"readonly",model,capabilities:{agent:true}})),f.io);
+ if(s.task.phase!=="visual_required")s=await driveCreator(s,f.io);
+ assert.equal(s.task.captures.length,12);assert.equal(s.task.phase,"visual_required");
+ await assert.rejects(applyCreatorDecision(s,{accept:false,edits:[{type:"part.order",id:"face",value:2}]},f.io),/capability/);
+});
