@@ -11,6 +11,11 @@ public class GuidedLayerPlanTest{
   ok(plan.layers.size()==5&&plan.layers.get(2).role.equals("eye_R")&&plan.layers.get(3).role.equals("eye_L")&&plan.layers.get(0).xy[1]>85);
   ok(GuidedLayerPlan.create(hints,100,160,hash,null,false).layers.get(2).role.equals("eye_L"));
   try{GuidedLayerPlan.create(hints,100,160,"b".repeat(64),null,true);throw new AssertionError();}catch(IOException expected){}
+  float[][] pose={{78,98},{22,98},{82,120},{18,120},{84,145},{16,145},{70,150},{30,150}};
+  var seven=GuidedLayerPlan.create(hints,100,160,hash,null,true,pose);
+  ok(seven.layers.size()==7&&seven.layers.get(5).role.equals("arm_R")&&seven.layers.get(6).role.equals("arm_L")&&seven.layers.get(0).xy[1]>98);
+  ok(seven.layers.get(5).tags[seven.layers.get(5).tags.length-1]==1);
+  pose[4]=new float[]{50,145};ok(GuidedLayerPlan.create(hints,100,160,hash,null,true,pose).layers.size()==5);
   hints.put("height",100);try{GuidedLayerPlan.create(hints,100,100,hash,null,true);throw new AssertionError();}catch(IOException expected){}
   System.out.println("Guided landmark plan, role convention, source identity and cropped-body refusal passed");
  }

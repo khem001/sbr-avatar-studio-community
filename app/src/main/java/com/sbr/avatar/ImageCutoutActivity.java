@@ -346,7 +346,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void guidedPlanTools(){
   final Bitmap src=source;final byte[] bg=backgroundMask;if(src==null)return;
-  new AlertDialog.Builder(this).setTitle("AI แผนเริ่มต้น 5 Layer").setMessage("ตรวจใบหน้าอัตโนมัติและเสนอจุดลำตัว · เหมาะกับภาพครึ่งตัวหน้าตรง · ยังไม่แยกผมหรือชิ้นส่วนซับซ้อน · เลือกว่าตา L อยู่ด้านใดของภาพตามชื่อ Rig ที่ต้องการ")
+  new AlertDialog.Builder(this).setTitle("AI แผนเริ่มต้น 5–7 Layer").setMessage("ตรวจใบหน้าและท่าร่างกายจากภาพ · หากเห็นแขนห้อยทั้งสองข้างชัดเจนจะเสนอ Layer แขนเพิ่ม · ยังไม่แยกผมหรือเสื้อผ้าซับซ้อน · เลือกว่าด้าน L อยู่ด้านใดของภาพตามชื่อ Rig")
    .setNegativeButton("ยกเลิก",null).setNeutralButton("L ซ้ายภาพ",(d,v)->{if(idle()&&source==src)draftGuidedPlan(src,bg,false);})
    .setPositiveButton("L ขวาภาพ",(d,v)->{if(idle()&&source==src)draftGuidedPlan(src,bg,true);}).show();
  }
@@ -355,24 +355,43 @@ public final class ImageCutoutActivity extends Activity {
    samCache.clear();int w=src.getWidth(),h=src.getHeight();String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
    String bgHash=LayerSourceIdentity.mask(w,h,bg,()->closed||cancelled);
    org.json.JSONObject hints=FaceHintInference.run(this,src,()->closed||cancelled).put("source_sha256",sha);
-   LayerPromptPlan plan=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight);
-   for(LayerPromptPlan.Layer l:plan.layers){int x=(int)l.xy[0],y=(int)l.xy[1];if((src.getPixel(x,y)>>>24)<=32||bg!=null&&(bg[y*w+x]&255)<=32)throw new IOException("จุดเสนออยู่นอกตัวละคร: "+l.role+" · ใช้แผน GPT หรือกำหนดจุดเอง");}
+   float[][] pose=null;String poseStatus="ไม่พบจุดร่างกายที่ใช้ได้";
+   try{aiProgress("ตรวจหัวไหล่และแขนจากภาพ");pose=BodyHintInference.run(this,src,()->closed||cancelled);if(pose!=null)poseStatus="ตรวจพบจุดร่างกาย · ผ่านเกณฑ์เฉพาะจุดที่เหมาะสม";}
+   catch(Exception e){check();poseStatus="ใช้แผนใบหน้าแทน · ตัวตรวจท่าร่างกายไม่พร้อม";}
+   check();
+   LayerPromptPlan proposed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight,pose);
+   // If optional arm/torso points fall outside the source foreground, keep
+   // the proven five-role path rather than attempting invalid segmentation.
+   if(!guidedPointsValid(proposed,src,bg)){proposed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight);poseStatus="จุดท่าร่างกายไม่ตรงภาพ · ใช้แผนใบหน้าแทน";}
+   if(!guidedPointsValid(proposed,src,bg))throw new IOException("จุดเสนออยู่นอกตัวละคร · ใช้แผน GPT หรือกำหนดจุดเอง");
+   final LayerPromptPlan plan=proposed;final String note=poseStatus;
+   hints.put("guided_plan_roles",plan.layers.size()).put("body_pose_status",note);
+   if(pose!=null){org.json.JSONArray rows=new org.json.JSONArray();for(int i=0;i<pose.length;i++)if(pose[i]!=null)rows.put(new org.json.JSONObject().put("id",BodyHintMath.IDS[i]).put("xy",new org.json.JSONArray().put(pose[i][0]).put(pose[i][1])));hints.put("body_landmarks",rows);}
    float scale=Math.min(1f,640f/Math.max(w,h));Bitmap thumb=Bitmap.createScaledBitmap(src,Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)),true);
    Bitmap marked=thumb.copy(Bitmap.Config.ARGB_8888,true);if(thumb!=src)thumb.recycle();if(marked==null)throw new IOException("Plan preview unavailable");
    try{
     Canvas cv=new Canvas(marked);Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);paint.setTextSize(16);paint.setStrokeWidth(3);
-    for(LayerPromptPlan.Layer l:plan.layers){float x=l.xy[0]*marked.getWidth()/w,y=l.xy[1]*marked.getHeight()/h;paint.setColor(Color.WHITE);cv.drawCircle(x,y,7,paint);paint.setColor(0xff6e31bd);cv.drawCircle(x,y,5,paint);paint.setColor(Color.BLACK);paint.setStyle(Paint.Style.STROKE);cv.drawText(l.role,x+8,y,paint);paint.setStyle(Paint.Style.FILL);paint.setColor(Color.WHITE);cv.drawText(l.role,x+8,y,paint);}
+    for(LayerPromptPlan.Layer l:plan.layers)for(int k=0;k<l.tags.length;k++){if(l.tags[k]!=1)continue;float x=l.xy[k*2]*marked.getWidth()/w,y=l.xy[k*2+1]*marked.getHeight()/h;paint.setColor(Color.WHITE);cv.drawCircle(x,y,7,paint);paint.setColor(0xff6e31bd);cv.drawCircle(x,y,5,paint);paint.setColor(Color.BLACK);paint.setStyle(Paint.Style.STROKE);cv.drawText(l.role,x+8,y,paint);paint.setStyle(Paint.Style.FILL);paint.setColor(Color.WHITE);cv.drawText(l.role,x+8,y,paint);}
     check();
    }catch(Exception|OutOfMemoryError e){marked.recycle();throw e;}
    final String hintJson=hints.toString();runOnUiThread(()->{
     if(closed||cancelled||source!=src||backgroundMask!=bg){marked.recycle();return;}faceHints=hintJson;
     ImageView view=new ImageView(this);view.setImageBitmap(marked);view.setAdjustViewBounds(true);view.setMaxHeight(dp(420));view.setScaleType(ImageView.ScaleType.FIT_CENTER);
-    AlertDialog dlg=new AlertDialog.Builder(this).setTitle("ตรวจจุดที่ AI เสนอ").setMessage("จุดม่วงคือจุดเก็บ · ลำตัวเป็นข้อเสนอจากรูปทรงใบหน้า ไม่ใช่การตรวจพบจริง · ถ้าจุดไม่ตรง ให้กลับไปใช้แผน JSON").setView(view)
+    AlertDialog dlg=new AlertDialog.Builder(this).setTitle("ตรวจจุดที่ AI เสนอ").setMessage(note+" · "+plan.layers.size()+" Layer\nจุดม่วงคือจุดเก็บ · จุดลำตัวและแขนเป็นข้อเสนอจาก Landmarks ไม่ใช่ Mask หรือข้อต่อ Rig ที่ยืนยันแล้ว · ถ้าไม่ตรงให้ใช้แผน JSON").setView(view)
      .setNegativeButton("ยกเลิก",null).setPositiveButton("ยืนยันแยก Layer",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)runLayerBatch(src,plan,null);}).create();
     dlg.setOnDismissListener(d->{view.setImageDrawable(null);marked.recycle();});dlg.show();
    });
-   return "เตรียมแผน 5 Layer แล้ว · ตรวจตำแหน่งก่อนรัน MobileSAM";
+   return "เตรียมแผน "+plan.layers.size()+" Layer แล้ว · ตรวจตำแหน่งก่อนรัน MobileSAM";
   });
+ }
+ private boolean guidedPointsValid(LayerPromptPlan plan,Bitmap src,byte[] bg)throws IOException{
+  int w=src.getWidth();
+  for(LayerPromptPlan.Layer l:plan.layers)for(int k=0;k<l.tags.length;k++){
+   check();if(l.tags[k]!=1)continue;
+   int x=(int)l.xy[k*2],y=(int)l.xy[k*2+1];
+   if((src.getPixel(x,y)>>>24)<=32||bg!=null&&(bg[y*w+x]&255)<=32)return false;
+  }
+  return true;
  }
  private void hiddenLayerTools(){
   final SamLayerBatch.Snapshot snap=batchSnapshot;if(snap==null)return;
