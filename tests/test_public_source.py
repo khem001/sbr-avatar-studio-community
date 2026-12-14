@@ -51,6 +51,16 @@ class PublicSourceTest(unittest.TestCase):
         self.assertTrue(self.inspect({path.replace("adaptive-geometry", "unreviewed"): "export {}"}))
         self.assertTrue(self.inspect({path: "https://owner." + "chatgpt.site"}))
 
+    def test_physics_clock_proof_exact_path(self):
+        path = "tools/sbr-mesh-core/examples/editor/physics-clock-proof.mjs"
+        self.assertEqual(self.inspect({path: "import assert from 'node:assert/strict';"}), [])
+        other = path.replace("physics-clock-proof", "unreviewed")
+        self.assertIn((other, "unsafe or unexpected path"),
+                      self.inspect({other: "export {}"}))
+        self.assertIn((path, "hosted-hub-origin"),
+                      self.inspect({path: "https://owner." + "chatgpt.site"}))
+        self.assertIn((path, "non-text content"), self.inspect({path: b"\x00\xff"}))
+
     def test_retired_editor_overlay(self):
         self.assertTrue(self.inspect({"tools/iki-upstream/editor-source/src/sbr-native.ts": "export {}"}))
         self.assertTrue(self.inspect({"tools/iki-upstream/local-editor-commands.ts": "export {}"}))
