@@ -1,0 +1,5 @@
+# Creator layer structure preflight
+
+Reject missing hair_front for hair_side and missing arm for forearm_pose at prompt-plan import, before MobileSAM. These are existing downstream Iki requirements, not new mesh limits. Review actual alpha (>32) for iris/pupil/highlight against eye mask and teeth/tongue against mouth_inner. Warn when no overlap or majority outside; report exact coverage. Paired identical alpha and missing structural dependencies are advisory, not evidence of duplicate art or an instruction to discard. Show structural warnings above thumbnail review. No automatic image repair, semantic classes, or inferred hidden art. Existing Rig geometry and alpha checks retained.
+
+Use one reusable BitSet intersection workspace per review loop, skip nonoverlapping bounds, and reuse visible counts in pair report. 32 roles still have 496 possible pairs; avoid a fresh mask clone for each. No change to pixel, layer, RAM or model limits. Actual latency/PSS improvement must be measured on device. JVM tests cover clip coverage, parent warnings, same-alpha pairs, reusable scratch and prompt prerequisites. No APK, UI redesign, Site or Plugin changes.

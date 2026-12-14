@@ -685,22 +685,23 @@ public final class ImageCutoutActivity extends Activity {
      if(closed||cancelled||batchSnapshot!=snap){for(Bitmap b:thumbs)b.recycle();return;}
      ScrollView scroll=new ScrollView(this);LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);rows.setPadding(dp(12),dp(8),dp(12),dp(8));scroll.addView(rows);
      label(rows,"ตรวจภาพทุกชิ้นก่อนสร้าง Rig · ภาพย่ออาจไม่แสดงข้อผิดพลาดขนาดเล็ก ต้องตรวจโมเดลจริงใน Creator อีกครั้ง",14);
-     int i=0;for(String role:snap.files.keySet()){
-      label(rows,role,14);ImageView img=new ImageView(this);img.setImageBitmap(thumbs.get(i++));img.setBackgroundColor(0xff78747f);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-      rows.addView(img,new LinearLayout.LayoutParams(-1,dp(180)));
-     }
-     label(rows,snap.report,12);
      try{
       org.json.JSONObject evidence=new org.json.JSONObject(snap.reportJson);
       org.json.JSONObject structure=evidence.optJSONObject("structure");
       if(structure!=null){
        org.json.JSONArray warnings=structure.optJSONArray("warnings");
        if(warnings!=null&&warnings.length()>0){
-        label(rows,"ตรวจจุดเชื่อม Layer ก่อนสร้าง Rig · "+warnings.length()+" รายการ",14);
+        label(rows,"ตรวจโครงสร้างก่อนสร้าง Rig · "+warnings.length()+" รายการ",14);
         for(int k=0;k<Math.min(12,warnings.length());k++)label(rows,warnings.optString(k),12);
        }
       }
      }catch(org.json.JSONException ignored){}
+     int i=0;for(String role:snap.files.keySet()){
+      label(rows,role,14);ImageView img=new ImageView(this);img.setImageBitmap(thumbs.get(i++));img.setBackgroundColor(0xff78747f);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+      rows.addView(img,new LinearLayout.LayoutParams(-1,dp(180)));
+     }
+     label(rows,snap.report,12);
+
      AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ตรวจชุด Layer").setView(scroll).setNegativeButton("กลับไปแก้",null).setNeutralButton("เสนอซ่อม Layer",(d,v)->{if(idle()&&batchSnapshot==snap)semanticRepairTools(snap);}).setPositiveButton("ยืนยันและสร้าง Rig",(d,v)->{if(idle()&&batchSnapshot==snap)registerReviewedBatch(true);}).create();
      dialog.setOnDismissListener(d->{for(Bitmap b:thumbs)b.recycle();});dialog.show();
     });delivered=true;return "ตรวจภาพตัวอย่างแล้ว · ยืนยันก่อนสร้าง Rig";

@@ -91,6 +91,11 @@ final class LayerPromptPlan{
    layers.add(new Layer(role,xy,tags));
   }
   IkiPsdRoles.require(roles);if(!roles.contains("body"))throw new IOException("Body role required for full character batch");
+  // Existing downstream Iki parser prerequisites, checked before SAM.
+  for(String side:new String[]{"L","R"}){
+   if(roles.contains("hair_side_"+side)&&!roles.contains("hair_front"))throw new IOException("hair_side_"+side+" requires hair_front");
+   if(roles.contains("forearm_pose_"+side)&&!roles.contains("arm_"+side))throw new IOException("forearm_pose_"+side+" requires arm_"+side);
+  }
   return new LayerPromptPlan(width,height,o.getBoolean("useBackground"),layers,sourceHash,backgroundHash,parentHash);
  }
 }

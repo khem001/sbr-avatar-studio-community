@@ -17,6 +17,12 @@ public final class LayerPromptPlanTest{
   reject(s.replace("\"role\":\"body\"","\"extra\":\"body\""));
   reject(s.replace("\"role\":\"body\"","\"role\":\"body\",\"extra\":true"));
   LayerPromptPlan.keys(new org.json.JSONObject("{\"b\":2,\"a\":1}"),"a","b");
+  String side=",{\"role\":\"hair_side_L\",\"points\":[[10,20,1]]}";
+  String pose=",{\"role\":\"forearm_pose_R\",\"points\":[[10,20,1]]}";
+  reject(s.substring(0,s.length()-2)+side+"]}");
+  reject(s.substring(0,s.length()-2)+pose+"]}");
+  if(parse(s.substring(0,s.length()-2)+side+side.replace("hair_side_L","hair_front")+"]}").layers.size()!=7)throw new AssertionError("Valid hair prerequisites");
+  if(parse(s.substring(0,s.length()-2)+pose+pose.replace("forearm_pose_R","arm_R")+"]}").layers.size()!=7)throw new AssertionError("Valid arm prerequisites");
   String h="a".repeat(64),pHash="b".repeat(64);
   String v2=s.replace("sbr-layer-prompts/1","sbr-layer-prompts/2").replace("\"layers\":[","\"source_sha256\":\""+h+"\",\"background_sha256\":null,\"parent_bundle_sha256\":null,\"layers\":[");
   LayerPromptPlan bound=parse(v2);bound.bind(h,null,null);

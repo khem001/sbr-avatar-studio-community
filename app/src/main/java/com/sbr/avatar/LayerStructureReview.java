@@ -25,6 +25,17 @@ final class LayerStructureReview {
   if(r.startsWith("hair_")||r.startsWith("eye_")||r.startsWith("brow_")||r.startsWith("blush_")||r.startsWith("mouth")||r.equals("nose")||r.startsWith("extra_ear_")||r.startsWith("extra_head_")||r.startsWith("extra_face_"))return "face";
   return null;
  }
+ // Actual clip target in the current Iki layer pipeline, not a guessed joint.
+ private static String clipParent(String role){
+  if(role.matches("(iris|pupil|highlight)_[LR]"))return "eye_"+role.substring(role.length()-1);
+  if(role.equals("mouth_teeth")||role.equals("mouth_tongue"))return "mouth_inner";
+  return null;
+ }
+ private static String requiredParent(String role){
+  if(role.startsWith("hair_side_"))return "hair_front";
+  if(role.startsWith("forearm_pose_")||role.startsWith("extra_body_finger_")||role.matches("extra_body_(hand|shin|foot)_[LR]"))return parent(role);
+  return clipParent(role);
+ }
  static int quantile(int[] hist,int n,double q){int rank=(int)Math.floor((n-1)*q),sum=0;for(int i=0;i<hist.length;i++){sum+=hist[i];if(sum>rank)return i;}throw new IllegalArgumentException("Depth histogram");}
  static JSONObject analyze(List<LayerAlphaReview.Stats> layers,byte[] depth,boolean brightNear,BooleanSupplier cancel)throws Exception{
   if(layers.size()<1||layers.size()>32)throw new IOException("Structure layer budget");
@@ -35,7 +46,9 @@ final class LayerStructureReview {
    ImageMaskEngine.check(cancel);if(s.w!=w||s.h!=h||s.count()==0||map.put(s.role,s)!=null)throw new IOException("Invalid structure layer");
    if(owners!=null){int seen=0;for(int k=s.visible.nextSetBit(0);k>=0;k=s.visible.nextSetBit(k+1)){if((seen++&4095)==0)ImageMaskEngine.check(cancel);owners[k]++;}}
   }
-  JSONArray nodes=new JSONArray(),edges=new JSONArray(),orders=new JSONArray(),warnings=new JSONArray(),overlaps=new JSONArray();
+  JSONArray nodes=new JSONArray(),edges=new JSONArray(),orders=new JSONArray(),warnings=new JSONArray(),overlaps=new JSONArray(),clips=new JSONArray();
+  BitSet scratch=new BitSet(n);Map<String,Integer> counts=new HashMap<>();
+  for(LayerAlphaReview.Stats layer:layers)counts.put(layer.role,layer.count());
   Map<String,int[]> ranges=new LinkedHashMap<>();int globalLo=255,globalHi=0;
   for(LayerAlphaReview.Stats s:layers){
    ImageMaskEngine.check(cancel);long sx=0,sy=0;int count=0,exclusive=0;int[] hist=new int[256];
@@ -53,24 +66,36 @@ final class LayerStructureReview {
     if(exclusive>=32&&exclusive*4L>=count){int[] range={quantile(hist,exclusive,.1),quantile(hist,exclusive,.5),quantile(hist,exclusive,.9)};ranges.put(s.role,range);row.put("near_score_p10_p50_p90",new JSONArray(Arrays.asList(range[0],range[1],range[2])));}
     else row.put("near_score_p10_p50_p90",JSONObject.NULL);
    }
-   nodes.put(row);String parent=parent(s.role);
-   if(parent!=null&&!map.containsKey(parent)&&(s.role.startsWith("extra_body_finger_")||s.role.matches("extra_body_(hand|shin|foot)_[LR]")))warnings.put("missing_attachment_parent:"+s.role+":"+parent);
+   nodes.put(row);String parent=parent(s.role),required=requiredParent(s.role);
+   if(required!=null&&!map.containsKey(required))warnings.put("missing_attachment_parent:"+s.role+":"+required);
+   String clip=clipParent(s.role);
+   if(clip!=null&&map.containsKey(clip)){
+    int inside=LayerAlphaReview.overlap(s,map.get(clip),scratch);
+    double coverage=inside/(double)count;
+    clips.put(new JSONObject().put("role",s.role).put("mask",clip).put("inside_pixels",inside).put("visible_pixels",count).put("coverage",coverage).put("basis","observed_alpha_gt_32"));
+    if(inside==0)warnings.put("clip_no_overlap:"+s.role+":"+clip);
+    else if(coverage<.5)warnings.put("clip_majority_outside:"+s.role+":"+clip);
+   }
    if(parent!=null&&map.containsKey(parent)){
-    LayerAlphaReview.Stats a=map.get(parent);int overlap=LayerAlphaReview.overlap(a,s);
+    LayerAlphaReview.Stats a=map.get(parent);int overlap=LayerAlphaReview.overlap(a,s,scratch);
     double dx=Math.max(0,Math.max(a.left-s.right,s.left-a.right)),dy=Math.max(0,Math.max(a.top-s.bottom,s.top-a.bottom)),gap=Math.hypot(dx,dy);
     edges.put(new JSONObject().put("child",s.role).put("candidate_parent",parent).put("overlap_pixels",overlap).put("bounds_gap_px",gap).put("basis","role_convention_not_rig"));
     if(gap>Math.max(w,h)*.08)warnings.put("separated_attachment:"+s.role+":"+parent);
    }
   }
   for(int i=0;i<layers.size();i++)for(int j=i+1;j<layers.size();j++){
-   ImageMaskEngine.check(cancel);LayerAlphaReview.Stats a=layers.get(i),b=layers.get(j);int k=LayerAlphaReview.overlap(a,b);
-   if(k>0)overlaps.put(new JSONObject().put("a",a.role).put("b",b.role).put("overlap_pixels",k).put("smaller_fraction",k/(double)Math.min(a.count(),b.count())).put("occluded_art","unknown"));
+   ImageMaskEngine.check(cancel);LayerAlphaReview.Stats a=layers.get(i),b=layers.get(j);int k=LayerAlphaReview.overlap(a,b,scratch);
+   if(k>0){
+    int ac=counts.get(a.role),bc=counts.get(b.role);
+    overlaps.put(new JSONObject().put("a",a.role).put("b",b.role).put("overlap_pixels",k).put("smaller_fraction",k/(double)Math.min(ac,bc)).put("occluded_art","unknown"));
+    if(LayerAlphaReview.paired(a.role,b.role)&&k==ac&&k==bc)warnings.put("paired_identical_alpha:"+a.role+":"+b.role);
+   }
    if(depth==null||globalHi-globalLo<8||k==0)continue;
    int[] ar=ranges.get(a.role),br=ranges.get(b.role);if(ar==null||br==null)continue;
    String front=null,back=null;if(ar[0]-br[2]>=8){front=a.role;back=b.role;}else if(br[0]-ar[2]>=8){front=b.role;back=a.role;}
    if(front!=null)orders.put(new JSONObject().put("front_candidate",front).put("back_candidate",back).put("basis","exclusive_visible_depth_only").put("review_required",true));
   }
   if(depth!=null&&globalHi-globalLo<8)warnings.put("relative_depth_has_insufficient_spread");
-  return new JSONObject().put("format","sbr-layer-structure/1").put("width",w).put("height",h).put("nodes",nodes).put("candidate_attachments",edges).put("overlaps",overlaps).put("depth_order_candidates",orders).put("depth",depth==null?"not_supplied":brightNear?"imported_bright_near":"imported_dark_near").put("warnings",warnings).put("visual_review","required").put("rig_applied",false);
+  return new JSONObject().put("format","sbr-layer-structure/1").put("width",w).put("height",h).put("nodes",nodes).put("candidate_attachments",edges).put("overlaps",overlaps).put("clip_coverage",clips).put("depth_order_candidates",orders).put("depth",depth==null?"not_supplied":brightNear?"imported_bright_near":"imported_dark_near").put("warnings",warnings).put("visual_review","required").put("rig_applied",false);
  }
 }

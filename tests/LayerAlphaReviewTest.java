@@ -12,6 +12,11 @@ public final class LayerAlphaReviewTest{
   ok(LayerAlphaReview.overlap(a,b)==1&&LayerAlphaReview.paired("eye_L","eye_R")&&!LayerAlphaReview.paired("eye_L","iris_L"));
   BitSet fg=new BitSet();fg.set(0,12);ok(LayerAlphaReview.uncovered(fg,Arrays.asList(a,b))==9&&fg.cardinality()==12);
   ok(LayerAlphaReview.warnings(a,1,1).containsAll(Arrays.asList("very_small","touches_canvas_edge","positive_prompt_missing","negative_prompt_retained")));
+  BitSet scratch=new BitSet();scratch.set(11);
+  ok(LayerAlphaReview.overlap(a,b,scratch)==1&&LayerAlphaReview.overlap(b,a,scratch)==1);
+  var c=new LayerAlphaReview.Stats("other",4,3);c.row(2,new int[]{0xff000000,0,0,0});
+  ok(LayerAlphaReview.overlap(a,c,scratch)==0&&LayerAlphaReview.overlap(a,b,scratch)==1);
+  ok(a.count()==2&&b.count()==2);
   System.out.println("Layer alpha, prompt consistency, overlap and coverage tests passed");
  }
 }

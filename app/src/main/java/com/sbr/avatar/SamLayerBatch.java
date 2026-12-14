@@ -117,10 +117,11 @@ final class SamLayerBatch{
     report.append(layer.role).append(": ").append(s.count()).append(" px").append(reuse?" · reused":"").append(warnings.isEmpty()?"":" · "+String.join(", ",warnings)).append('\n');
     stats.add(s);
    }
+   BitSet overlapScratch=new BitSet(n);
    for(int i=0;i<stats.size();i++)for(int j=i+1;j<stats.size();j++){
     ImageMaskEngine.check(cancel);LayerAlphaReview.Stats a=stats.get(i),b=stats.get(j);
     if(!LayerAlphaReview.paired(a.role,b.role))continue;
-    int overlap=LayerAlphaReview.overlap(a,b),small=Math.min(a.count(),b.count());
+    int overlap=LayerAlphaReview.overlap(a,b,overlapScratch),small=Math.min(a.count(),b.count());
     if(overlap>0){boolean review=(long)overlap*100>10L*small;
      pairs.put(new JSONObject().put("a",a.role).put("b",b.role).put("overlap_pixels",overlap).put("smaller_fraction",overlap/(double)small).put("review",review));
      if(review)report.append("Overlap: ").append(a.role).append(" / ").append(b.role).append(" ").append(overlap).append(" px\n");

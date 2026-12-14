@@ -29,9 +29,12 @@ final class LayerAlphaReview {
   }
   boolean edge(){return count()>0&&(left==0||top==0||right==w||bottom==h);}
  }
- static int overlap(Stats a,Stats b){
-  if(a.w!=b.w||a.h!=b.h)throw new IllegalArgumentException("Canvas mismatch");
-  BitSet same=(BitSet)a.visible.clone();same.and(b.visible);return same.cardinality();
+ static int overlap(Stats a,Stats b){return overlap(a,b,new BitSet());}
+ // Reuse scratch storage during a review; never clone for every pair.
+ static int overlap(Stats a,Stats b,BitSet scratch){
+  if(a.w!=b.w||a.h!=b.h||scratch==a.visible||scratch==b.visible)throw new IllegalArgumentException("Canvas mismatch or alias");
+  if(a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top)return 0;
+  scratch.clear();scratch.or(a.visible);scratch.and(b.visible);return scratch.cardinality();
  }
  static int uncovered(BitSet foreground,List<Stats> parts){
   BitSet missing=(BitSet)foreground.clone();for(Stats p:parts)missing.andNot(p.visible);return missing.cardinality();

@@ -26,6 +26,14 @@ public final class LayerStructureReviewTest {
   for(int i=0;i<edges.length();i++){JSONObject edge=edges.getJSONObject(i);parents.put(edge.getString("child"),edge.getString("candidate_parent"));}
   ok("arm_L".equals(parents.get("extra_body_hand_L"))&&"extra_body_hand_L".equals(parents.get("extra_body_finger_index_1_L"))&&"extra_body_finger_index_1_L".equals(parents.get("extra_body_finger_index_2_L")));
   ok(chain.getJSONArray("warnings").toString().contains("missing_attachment_parent:extra_body_finger_middle_2_L"));
+  var clipLayers=List.of(box("eye_L",4,4,12,12),box("eye_R",4,4,12,12),
+   box("iris_L",10,10,18,18),box("highlight_L",20,20,24,24),box("pupil_R",6,6,8,8),
+   box("hair_side_L",4,1,10,4),box("forearm_pose_R",20,8,24,12));
+  JSONObject clip=LayerStructureReview.analyze(clipLayers,null,true,()->false);
+  String warnings=clip.getJSONArray("warnings").toString();
+  ok(warnings.contains("clip_majority_outside:iris_L:eye_L")&&warnings.contains("clip_no_overlap:highlight_L:eye_L"));
+  ok(warnings.contains("paired_identical_alpha:eye_L:eye_R")&&warnings.contains("missing_attachment_parent:hair_side_L:hair_front")&&warnings.contains("missing_attachment_parent:forearm_pose_R:arm_R"));
+  JSONArray clips=clip.getJSONArray("clip_coverage");ok(clips.length()==3&&clips.getJSONObject(0).getInt("inside_pixels")==4&&clips.getJSONObject(2).getDouble("coverage")==1);
   List<LayerAlphaReview.Stats> detailed=new ArrayList<>();for(int n=0;n<32;n++)detailed.add(box("extra_body_piece_"+n,1,1,4,4));
   ok(LayerStructureReview.analyze(detailed,null,true,()->false).getJSONArray("nodes").length()==32);
   detailed.add(box("extra_body_over",1,1,4,4));
