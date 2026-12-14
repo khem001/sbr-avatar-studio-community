@@ -10,32 +10,64 @@ import java.util.concurrent.*;
 
 public final class DiagnosticsActivity extends Activity {
  private final ExecutorService worker=Executors.newSingleThreadExecutor();private volatile boolean closed;private boolean busy;
- private DiagnosticLog log;private TextView status,metrics;private Switch enabled;private Button export,clear,refresh;
+ private DiagnosticLog log;private TextView status,metrics;private Switch enabled;private Button export,clear,refresh,policyButton;private int exportDays=7;private String exportFilter="all";
  private final Handler main=new Handler(Looper.getMainLooper());
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private TextView text(LinearLayout l,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(0xff292638);t.setPadding(0,dp(5),0,dp(8));l.addView(t);return t;}
  private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->{if(!busy)r.run();});l.addView(b);return b;}
  @Override public void onCreate(Bundle b){super.onCreate(b);log=DiagnosticLog.get(this);
   ScrollView s=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(18),dp(12),dp(18),dp(18));l.setBackgroundColor(0xfff6f5f9);s.addView(l);setContentView(s);
-  text(l,"Diagnostics Center",24);text(l,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);text(l,"เก็บข้อมูลในเครื่องเท่านั้น · "+"ปิดเป็นค่าเริ่มต้น"+" · สูงสุด 1 MiB + Log สำคัญ 256 KiB ต่อวัน / 7 วัน (8.75 MiB) · ไม่มีการส่งอัตโนมัติ",14);
+  text(l,"Diagnostics Center",24);text(l,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);text(l,"เก็บข้อมูลในเครื่อง · ไม่มีการส่งอัตโนมัติ · พื้นที่เป็นเพดาน ไม่จองล่วงหน้า",14);
   enabled=new Switch(this);enabled.setText("เปิดบันทึกประสิทธิภาพและ Connect");enabled.setChecked(log.enabled());l.addView(enabled);
   enabled.setOnCheckedChangeListener((v,on)->{if(!busy){log.setEnabled(on);HubQueueService.refreshConnection();status.setText(on?"เปิดบันทึกแล้ว · ไปใช้งาน Studio หรือ Creator ตามปกติ":"หยุดบันทึกใหม่ · ข้อมูลเดิมยังอยู่จนกว่าจะลบหรือหมดอายุ");}});
   metrics=text(l,"",15);status=text(l,"พร้อม",14);
+  policyButton=btn(l,"พื้นที่ / ระยะเวลา / ประเภท Log",this::policyDialog);
   refresh=btn(l,"ตรวจขนาด Log / อัปเดต",this::reload);
-  export=btn(l,"ส่งออก Diagnostic Report (.jsonl)",()->new AlertDialog.Builder(this).setTitle("ส่งออกข้อมูลเพื่อวิเคราะห์?").setMessage("รายงานมีรุ่นเครื่อง Android, สถิติประสิทธิภาพ, เวลางาน AI, เหตุการณ์และรหัสออกจากโปรเซส · ไม่มีภาพ เสียง Token ชื่อไฟล์ หรือข้อความข้อผิดพลาดดิบ · ไฟล์จะบันทึกในตำแหน่งที่คุณเลือกเท่านั้น").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือกที่บันทึก",(d,v)->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"SBR-Diagnostics.jsonl"),101)).show());
+  export=btn(l,"ส่งออก Diagnostic Report (.jsonl)",this::exportDialog);
   clear=btn(l,"ลบ Log ทั้งหมด",()->new AlertDialog.Builder(this).setTitle("ลบข้อมูลวิเคราะห์ทั้งหมด?").setMessage("ไม่ลบโมเดลหรือการตั้งค่า Studio").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->run("กำลังลบ",()->{log.clear();return "ลบ Log แล้ว";})).show());
   text(l,"Connect: บันทึก FCM, คิว Legacy, Direct QA capability, Lease, Negotiation, Status, GET/PUT, Verify, Journal และ Native ACK พร้อมข้อผิดพลาดแบบรหัส · ไม่มี Token หรือภาพ · อ่านระยะไกลได้เมื่อ Hub รองรับและเปิดสิทธิ์แยกใน Connect",13);
   text(l,"Render updates/s ไม่ใช่ FPS ของเกม · PSS เฉพาะโปรเซสหลัก ไม่รวม WebView renderer ทั้งหมด · CPU เทียบหนึ่งคอร์ จึงเกิน 100% ได้ · AI time เป็นเวลางานรวม ไม่ใช่ inference เพียงอย่างเดียว",13);
-  text(l,"บันทึก Runtime ทุก 2 นาที · ค่า RAM/ความร้อนสูงสุดจากตัวอย่างในช่วง · จำนวนเฟรม, Draw Call, Geometry Cache, Vertex Upload และขนาด Buffer · P95 จากตัวอย่างล่าสุด ไม่ใช่ GPU frame time · ยังไม่วัด GPU load, A/V drift หรือ audio underrun",13);
+  text(l,"ความถี่ Runtime ปรับได้ · RAM วัดทุกประมาณ 6 วินาที · P95 เป็นสถิติ CPU draw ไม่ใช่ GPU frame time · ยังไม่วัด GPU load หรือ A/V drift",13);
   btn(l,"Renderer Benchmark · 24 / 64 / 128 / 198 / 262 / 320 Layers",()->startActivity(new Intent(this,BenchmarkActivity.class)));
   btn(l,"กลับ Settings",this::finish);reload();
  }
+ private String usage()throws IOException{
+  DiagnosticStore.Policy p=log.policy();
+  return String.format(Locale.US,"พื้นที่ %.2f / %d MiB · %d วัน · ทุก %d วินาที\\nทิ้งจากคิว/เขียนไม่สำเร็จ %d รายการ · หมุนเวียน %.2f MiB (โปรเซสนี้)",log.size()/1048576.0,p.bytes/1048576,p.days,p.seconds,log.dropped(),log.evicted()/1048576.0);
+ }
+ private void policyDialog(){
+  DiagnosticStore.Policy current=log.policy();LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(18),dp(8),dp(18),dp(12));
+  Spinner presets=new Spinner(this);presets.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"กำหนดเอง","ประหยัด · 50 MiB","ปกติ · 250 MiB","นักพัฒนา · 1 GiB","ละเอียด · 5 GiB"}));form.addView(presets);
+  EditText size=number(form,"พื้นที่สูงสุด (50–5120 MiB)",current.bytes/1048576),days=number(form,"ระยะเวลา (1–180 วัน)",current.days),seconds=number(form,"ช่วงบันทึก (1–120 วินาที)",current.seconds);
+  String[] groups={"ประสิทธิภาพ / Renderer","Creator / ภาพ / AI Model","เสียง AI","Connect","เซสชัน / อื่น ๆ"};CheckBox[] checks=new CheckBox[groups.length];for(int i=0;i<groups.length;i++){checks[i]=new CheckBox(this);checks[i].setText(groups[i]);checks[i].setChecked((current.groups&(1<<i))!=0);form.addView(checks[i]);}
+  presets.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,android.view.View v,int i,long id){if(i==0)return;size.setText(""+new int[]{0,50,250,1024,5120}[i]);days.setText(""+new int[]{0,7,30,90,180}[i]);seconds.setText(""+new int[]{0,60,15,5,1}[i]);}});
+  text(form,"เมื่อใช้ค่าใหม่ ระบบจะลบ Log ที่เกินระยะเวลาหรือพื้นที่ · ส่งออกก่อนหากต้องการเก็บไว้",13);
+  ScrollView scroll=new ScrollView(this);scroll.addView(form);
+  AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ตั้งค่า Log ในเครื่อง").setView(scroll).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ค่า",null).create();
+  dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   try{int mb=Integer.parseInt(size.getText().toString()),ret=Integer.parseInt(days.getText().toString()),sec=Integer.parseInt(seconds.getText().toString()),mask=0;
+    if(mb<50||mb>5120)throw new IllegalArgumentException();for(int i=0;i<checks.length;i++)if(checks[i].isChecked())mask|=1<<i;
+    DiagnosticStore.Policy next=new DiagnosticStore.Policy(mb*DiagnosticStore.MIB,ret,sec,mask);dialog.dismiss();run("กำลังใช้ค่า Log",()->{log.configure(next);return usage();});
+   }catch(IllegalArgumentException e){Toast.makeText(this,"ตรวจค่าพื้นที่ ระยะเวลา และความถี่",Toast.LENGTH_SHORT).show();}
+  }));dialog.show();
+ }
+ private EditText number(LinearLayout form,String title,long value){text(form,title,13);EditText n=new EditText(this);n.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);n.setSingleLine(true);n.setText(""+value);form.addView(n);return n;}
+ private void exportDialog(){
+  LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(18),0,dp(18),dp(8));
+  text(form,"เลือกช่วงเวลาและประเภท · ไม่มีภาพ เสียง หรือ Token",14);
+  Spinner period=new Spinner(this);period.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"24 ชั่วโมง","7 วัน","30 วัน","ทั้งหมด"}));period.setSelection(1);form.addView(period);
+  Spinner filter=new Spinner(this);filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"ทั้งหมด","ข้อผิดพลาด","ประสิทธิภาพ","Connect","Creator","เสียง AI"}));form.addView(filter);
+  new AlertDialog.Builder(this).setTitle("ส่งออก Log").setView(form).setNegativeButton("ยกเลิก",null).setPositiveButton("เลือกที่บันทึก",(d,v)->{
+   exportDays=new int[]{1,7,30,0}[period.getSelectedItemPosition()];exportFilter=new String[]{"all","errors","performance","connect","creator","voice"}[filter.getSelectedItemPosition()];
+   startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"SBR-Diagnostics.jsonl"),101);
+  }).show();
+ }
  private interface Work{String call()throws Exception;}
- private void run(String message,Work w){if(busy)return;busy=true;enabled.setEnabled(false);export.setEnabled(false);clear.setEnabled(false);refresh.setEnabled(false);status.setText(message);worker.execute(()->{String result;try{result=w.call();}catch(Exception e){result="ไม่สำเร็จ · ตรวจพื้นที่จัดเก็บและลองใหม่";}final String done=result;main.post(()->{if(closed)return;busy=false;enabled.setEnabled(true);export.setEnabled(true);clear.setEnabled(true);refresh.setEnabled(true);status.setText(done);});});}
+ private void run(String message,Work w){if(busy)return;busy=true;enabled.setEnabled(false);export.setEnabled(false);clear.setEnabled(false);refresh.setEnabled(false);policyButton.setEnabled(false);status.setText(message);worker.execute(()->{String result;try{result=w.call();}catch(Exception e){result="ไม่สำเร็จ · ตรวจพื้นที่จัดเก็บและลองใหม่";}final String done=result;main.post(()->{if(closed)return;busy=false;enabled.setEnabled(true);export.setEnabled(true);clear.setEnabled(true);refresh.setEnabled(true);policyButton.setEnabled(true);status.setText(done);});});}
  private void reload(){
   if(busy)return;metrics.setText(AvatarService.running?String.format(Locale.US,"Render %.1f updates/s · cap %d\nTracking %.1f FPS · %.1f ms\nPSS %d MiB · Thermal %d",AvatarService.renderFps,AvatarService.renderCap,AvatarService.actualFps,AvatarService.inferenceMs,AvatarService.appPssMb,AvatarService.thermalState):"ไม่มี Studio session ที่กำลังทำงาน");
-  run("กำลังตรวจ Log",()->String.format(Locale.US,"พื้นที่ Log %.2f MiB / 8.75 MiB",log.size()/1048576.0));
+  run("กำลังตรวจ Log",()->usage());
  }
- @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req!=101||res!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();run("กำลังส่งออกรายงาน",()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Open failed");log.export(out);}return "ส่งออกแล้ว · นำไฟล์ JSONL มาให้ ChatGPT วิเคราะห์ได้";});}
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req!=101||res!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();run("กำลังส่งออกรายงาน",()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Open failed");log.export(out,exportDays,exportFilter);}return "ส่งออกแล้ว · นำไฟล์ JSONL มาให้ ChatGPT วิเคราะห์ได้";});}
  @Override protected void onDestroy(){closed=true;worker.shutdown();super.onDestroy();}
 }

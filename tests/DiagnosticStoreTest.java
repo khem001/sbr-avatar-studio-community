@@ -7,13 +7,15 @@ public final class DiagnosticStoreTest{
  public static void main(String[] args)throws Exception{
   File dir=Files.createTempDirectory("diagnostic-test").toFile();
   DiagnosticStore store=new DiagnosticStore(dir);long d=100*DiagnosticStore.DAY;
+  store.configure(new DiagnosticStore.Policy(DiagnosticStore.MAX_DAY+DiagnosticStore.MAX_CRITICAL,7,120,31),d);
   try{
    ok(store.append(d,"{\"event\":1}"));ok(store.append(d+DiagnosticStore.DAY,"{\"event\":2}"));
    ByteArrayOutputStream out=new ByteArrayOutputStream();ok(store.write(d+DiagnosticStore.DAY,out)==2);ok(out.toString("UTF-8").equals("{\"event\":1}\n{\"event\":2}\n"));
    try{store.append(d+DiagnosticStore.DAY,"bad\nline");throw new AssertionError();}catch(IOException expected){}
    try{store.append(d+DiagnosticStore.DAY,"x".repeat(4096));throw new AssertionError();}catch(IOException expected){}
    File f=new File(dir,"d-101.jsonl");try(RandomAccessFile r=new RandomAccessFile(f,"rw")){r.setLength(DiagnosticStore.MAX_DAY);r.seek(DiagnosticStore.MAX_DAY-1);r.write('\n');}
-   ok(!store.append(d+DiagnosticStore.DAY,"{}"));store.clear();ok(store.size(d+DiagnosticStore.DAY)==0);
+   // Full legacy daily file does not block new segments. Preserve its bytes.
+   ok(store.append(d+DiagnosticStore.DAY,"{}"));ok(f.length()==DiagnosticStore.MAX_DAY);store.clear();ok(store.size(d+DiagnosticStore.DAY)==0);
    ok(store.append(d,"{}"));ok(store.append(d+7*DiagnosticStore.DAY,"{\"new\":1}"));out.reset();ok(store.write(d+7*DiagnosticStore.DAY,out)==1);ok(out.toString("UTF-8").equals("{\"new\":1}\n"));
    try(FileOutputStream r=new FileOutputStream(new File(dir,"d-107.jsonl"),true)){r.write("partial".getBytes(StandardCharsets.UTF_8));}
    out.reset();ok(store.write(d+7*DiagnosticStore.DAY,out)==1);ok(!out.toString("UTF-8").contains("partial"));
@@ -29,7 +31,7 @@ public final class DiagnosticStoreTest{
    for(String line:recent.split("\\n"))ok(line.startsWith("{")&&line.endsWith("}"));
    store.clear();
    // Simulate a week of runtime and renderer samples, 120-second cadence, with repeated interrupted writes.
-   store.clear();int days=8,records=720;
+   store.clear();store.configure(new DiagnosticStore.Policy(50*DiagnosticStore.MIB,7,120,31),d);int days=8,records=720;
    for(int day=0;day<days;day++){
     long start=d+day*DiagnosticStore.DAY;
     for(int i=0;i<records;i++){
@@ -45,6 +47,17 @@ public final class DiagnosticStoreTest{
    // A crash before the first complete record must also be recoverable.
    store.clear();File first=new File(dir,"d-100.jsonl");Files.write(first.toPath(),"{\"broken".getBytes(StandardCharsets.UTF_8));
    ok(store.append(d,"{}"));out.reset();ok(store.write(d,out)==1);ok(out.toString("UTF-8").equals("{}\n"));
+   // Existing data remains when budget grows; no daily cap. Retention shrink
+   // is explicit, and remote scan still has its old byte envelope.
+   store.clear();store.configure(new DiagnosticStore.Policy(50*DiagnosticStore.MIB,30,15,31),d);
+   for(int i=0;i<600;i++)ok(store.append(d,"{\"data\":\""+filler+"\"}"));
+   ok(store.size(d)>DiagnosticStore.MAX_DAY);
+   ok(store.append(d+8*DiagnosticStore.DAY,"{\"later\":1}",true));
+   out.reset();ok(store.write(d+8*DiagnosticStore.DAY,out)==601);
+   out.reset();ok(store.write(d+8*DiagnosticStore.DAY,d+8*DiagnosticStore.DAY,d+8*DiagnosticStore.DAY,out)==1);
+   store.configure(new DiagnosticStore.Policy(50*DiagnosticStore.MIB,7,15,31),d+8*DiagnosticStore.DAY);
+   out.reset();ok(store.write(d+8*DiagnosticStore.DAY,out)==1);
+   ok(store.evicted()>0);
   }finally{store.clear();dir.delete();}
   System.out.println("Diagnostic retention, export, daily budget and partial-line tests passed");
  }

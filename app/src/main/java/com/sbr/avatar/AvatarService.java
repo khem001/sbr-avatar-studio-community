@@ -149,7 +149,7 @@ public class AvatarService extends LifecycleService {
             if(ready){
                 if(telemetryWeb!=target){telemetryWeb=target;lastMeshPressure=-1;lastTiming=false;}
                 int pressure=PerformanceBudget.meshPressure(adaptiveMesh&&!streamMode,meshLevel,!streamMode&&BackgroundVoiceService.busy);
-                boolean timing=DiagnosticLog.get(AvatarService.this).enabled();
+                boolean timing=DiagnosticLog.get(AvatarService.this).performance();
                 if(lastMeshPressure!=pressure||lastTiming!=timing){lastMeshPressure=pressure;lastTiming=timing;target.evaluateJavascript("if(window.sbrSetMeshPressure)window.sbrSetMeshPressure("+pressure+");if(window.sbrSetTiming)window.sbrSetTiming("+timing+");",null);}
             }
             if(!metricsBusy){metricsBusy=true;target.evaluateJavascript(RendererGate.READY_PROBE,value->{
@@ -167,9 +167,9 @@ public class AvatarService extends LifecycleService {
         if(ready){
             DiagnosticLog d=DiagnosticLog.get(AvatarService.this);long ticket=d.ticket();
             if(ticket!=diagTicket){diagTicket=ticket;diagSample=0;diagCpu=0;diagPeakPss=0;diagPeakThermal=0;}
-            if(ticket>=0){
+            if(ticket>=0&&d.performance()){
                 diagPeakPss=Math.max(diagPeakPss,appPssMb);diagPeakThermal=Math.max(diagPeakThermal,thermal);
-                if(diagSample==0||now-diagSample>=120000){
+                if(diagSample==0||now-diagSample>=d.policy().seconds*1000L){
                     long cpu=android.os.Process.getElapsedCpuTime();float usage=diagSample==0?-1:100f*(cpu-diagCpu)/Math.max(1,now-diagSample);
                     d.runtime(streamMode,faceSession,hidden,BackgroundVoiceService.busy,renderFps,actualFps,inferenceMs,renderCap,appPssMb,thermal,streamMode&&stream!=null?stream.measuredFps():-1,usage,trackingHeld,now-diagSessionStart,diagPeakPss,diagPeakThermal);
                     diagCpu=cpu;diagSample=now;diagPeakPss=0;diagPeakThermal=0;
@@ -177,7 +177,8 @@ public class AvatarService extends LifecycleService {
                 }
             }
         }
-        main.postDelayed(this,ready?2000:250);
+        DiagnosticLog diag=DiagnosticLog.get(AvatarService.this);
+        main.postDelayed(this,ready?(diag.performance()&&diag.policy().seconds==1?1000:2000):250);
     }};
     private final Runnable watchdog=new Runnable(){public void run(){if(dead)return;if(lastFrame>0 && SystemClock.uptimeMillis()-lastFrame>(cameraBound?10000:30000)){fail(generation,cameraBound?"กล้องไม่ส่งภาพ · เปิดใหม่จาก Studio":"เปิดกล้องไม่สำเร็จ · ลองใหม่");return;}main.postDelayed(this,2000);}};
     private final Runnable demoLoop=new Runnable(){public void run(){if(dead)return;if(hidden){main.postDelayed(this,250);return;}double t=SystemClock.uptimeMillis()/1000.0,b=t%4<.15?1:0;pose(new float[]{(float)Math.sin(t)*18,0,(float)Math.sin(t*.7)*5,(float)b,(float)b,(float)((Math.sin(t*8)+1)*.3),.35f,(float)Math.sin(t*.8)*.6f,(float)Math.sin(t*.4)*.35f,.2f,.2f,(float)((Math.sin(t*3)+1)*.2),.1f,0,(float)Math.sin(t)*35,45,-(float)Math.sin(t)*35,-45,.3f,.3f});main.postDelayed(this,50);}};

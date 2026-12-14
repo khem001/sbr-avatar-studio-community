@@ -2,57 +2,118 @@ package com.sbr.avatar;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.Arrays;
+import java.util.*;
 
-/** Private, bounded daily JSONL files. Only DiagnosticLog constructs records. */
+/** Local segmented JSONL, total retention budget (not a daily quota).
+ * Legacy daily files are segment zero; no destructive migration. */
 final class DiagnosticStore {
- static final long DAY=86400000L,MAX_DAY=1024L*1024,MAX_CRITICAL=256L*1024;
+ static final long DAY=86400000L,MIB=1048576L,MAX_DAY=MIB,MAX_CRITICAL=256L*1024;
  static final int DAYS=7,MAX_LINE=4096;
+ static final long SEGMENT=8*MIB,MAX_TOTAL=5120*MIB,REMOTE_SCAN=7*(MAX_DAY+MAX_CRITICAL);
  final File root;
+ static final class Policy {
+  final long bytes;final int days,seconds,groups;
+  static final int PERFORMANCE=1,CREATOR=2,VOICE=4,CONNECT=8,OTHER=16,ALL=31;
+  Policy(long bytes,int days,int seconds,int groups){
+   if(bytes<MAX_LINE*2||bytes>MAX_TOTAL||days<1||days>180||seconds<1||seconds>120||groups<0||groups>ALL)throw new IllegalArgumentException("Diagnostic policy");
+   this.bytes=bytes;this.days=days;this.seconds=seconds;this.groups=groups;
+  }
+  static Policy normal(){return new Policy(250*MIB,30,15,ALL);}
+ }
+ private Policy policy=Policy.normal();
+ private long evicted;
  DiagnosticStore(File root){this.root=root;}
- private File[] files(){File[] f=root.listFiles((d,n)->n.matches("d-[0-9]{1,9}(?:-critical)?\\.jsonl"));return f==null?new File[0]:f;}
- private long day(File f){return Long.parseLong(f.getName().substring(2,f.getName().length()-6).replace("-critical",""));}
+ synchronized Policy policy(){return policy;}
+ synchronized void setPolicy(Policy p){policy=p;}
+ synchronized void configure(Policy p,long now)throws IOException{policy=p;prune(now);trim(0,null);}
+ synchronized long evicted(){return evicted;}
+ private static final java.util.regex.Pattern NAME=java.util.regex.Pattern.compile("d-([0-9]{1,9})(-critical)?(?:-s([0-9]{1,9}))?\\.jsonl");
+ private static final class Part {
+  final File file;final long day,seq,length;final boolean critical;
+  Part(File f,java.util.regex.Matcher m){file=f;day=Long.parseLong(m.group(1));critical=m.group(2)!=null;seq=m.group(3)==null?0:Long.parseLong(m.group(3));length=f.length();}
+ }
+ private List<Part> parts(){
+  List<Part> out=new ArrayList<>();File[] fs=root.listFiles();
+  if(fs!=null)for(File file:fs){java.util.regex.Matcher m=NAME.matcher(file.getName());if(file.isFile()&&m.matches())out.add(new Part(file,m));}
+  out.sort(Comparator.comparingLong((Part p)->p.day).thenComparing(p->p.critical).thenComparingLong(p->p.seq));
+  return out;
+ }
+ private long total(List<Part> parts){long n=0;for(Part p:parts)n+=p.length;return n;}
+ private void delete(Part p)throws IOException{if(Files.deleteIfExists(p.file.toPath()))evicted+=p.length;}
  synchronized void prune(long now)throws IOException{
-  long today=now/DAY;for(File f:files())if(day(f)<today-DAYS+1||day(f)>today)Files.deleteIfExists(f.toPath());
+  long today=now/DAY;for(Part p:parts())if(p.day<today-policy.days+1||p.day>today)delete(p);
+ }
+ /** Evict ordinary segments before critical ones. Ordinary writes cannot
+  * displace critical evidence; a critical-only full store rejects them. */
+ private boolean trim(long incoming,Boolean critical)throws IOException{
+  List<Part> all=parts();long used=total(all);
+  if(incoming>policy.bytes)return false;
+  for(boolean important:new boolean[]{false,true}){
+   if(important&&Boolean.FALSE.equals(critical))break;
+   for(Part p:all)if(used+incoming>policy.bytes&&p.critical==important){delete(p);used-=p.length;}
+  }
+  return used+incoming<=policy.bytes;
  }
  synchronized boolean append(long now,String line)throws IOException{return append(now,line,false);}
  synchronized boolean append(long now,String line,boolean critical)throws IOException{
   if(now<0||line==null||line.indexOf('\n')>=0||line.indexOf('\r')>=0)throw new IOException("Invalid record");
   byte[] b=(line+"\n").getBytes(StandardCharsets.UTF_8);if(b.length>MAX_LINE)throw new IOException("Record too large");
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Cannot open diagnostics directory");
-  prune(now);File f=new File(root,"d-"+now/DAY+(critical?"-critical":"")+".jsonl");long limit=critical?MAX_CRITICAL:MAX_DAY;
-  // Recover only the incomplete final record; never join new JSON to a crash fragment.
-  try(RandomAccessFile out=new RandomAccessFile(f,"rw")){
-   long end=out.length();if(end>limit)throw new IOException("Diagnostic file exceeds budget");
+  prune(now);
+  // Retain space for the app, not a preallocated log file. Never remove unrelated data.
+  if(root.getUsableSpace()<128*MIB+b.length)return false;
+  if(!trim(b.length,critical))return false;
+  long day=now/DAY;Part last=null;for(Part p:parts())if(p.day==day&&p.critical==critical)last=p;
+  long segment=Math.min(SEGMENT,Math.max(MAX_LINE,policy.bytes/8));
+  File file=last==null?new File(root,"d-"+day+(critical?"-critical":"")+".jsonl"):last.file;
+  if(last!=null&&last.length+b.length>segment){
+   if(last.seq>=999999999L)throw new IOException("Diagnostic segment sequence");
+   file=new File(root,"d-"+day+(critical?"-critical":"")+"-s"+(last.seq+1)+".jsonl");
+  }
+  try(RandomAccessFile out=new RandomAccessFile(file,"rw")){
+   long end=out.length();
+   if(end>SEGMENT)throw new IOException("Diagnostic segment exceeds budget");
    if(end>0){out.seek(end-1);if(out.read()!='\n'){
-    long floor=Math.max(0,end-MAX_LINE);long pos=end-1;
+    long floor=Math.max(0,end-MAX_LINE),pos=end-1;
     while(pos>=floor){out.seek(pos);if(out.read()=='\n')break;pos--;}
-    if(pos<floor&&floor>0)return false; // Unrecognizable tail: preserve the file.
+    if(pos<floor&&floor>0)return false;
     end=pos>=floor?pos+1:0;out.setLength(end);
    }}
-   if(end+b.length<=limit){out.seek(end);out.write(b);return true;}
+   out.seek(end);out.write(b);return true;
   }
-  // Rotate atomically at a complete-line boundary. If malformed, preserve evidence.
-  File temp=new File(root,f.getName()+".rotate");long length=f.length();
-  try(RandomAccessFile in=new RandomAccessFile(f,"r")){
-   long cut=Math.max(1,length-limit*3/4),stop=Math.min(length,cut+MAX_LINE);in.seek(cut-1);
-   if(in.read()!='\n'){boolean boundary=false;while(in.getFilePointer()<stop){if(in.read()=='\n'){boundary=true;break;}}if(!boundary||in.getFilePointer()==length)return false;}
-   long remain=length-in.getFilePointer();if(remain+b.length>limit)return false;
-   try(FileOutputStream out=new FileOutputStream(temp)){byte[] buffer=new byte[8192];while(remain>0){int n=in.read(buffer,0,(int)Math.min(remain,buffer.length));if(n<=0)throw new EOFException("Diagnostic rotate");out.write(buffer,0,n);remain-=n;}out.write(b);out.getFD().sync();}
-  }catch(IOException e){Files.deleteIfExists(temp.toPath());throw e;}
-  try{Files.move(temp.toPath(),f.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}finally{Files.deleteIfExists(temp.toPath());}
-  return true;
  }
- synchronized long size(long now)throws IOException{prune(now);long n=0;for(File f:files())n+=f.length();return n;}
- synchronized int write(long now,OutputStream out)throws IOException{
-  prune(now);File[] fs=files();Arrays.sort(fs,(a,b)->{int order=Long.compare(day(a),day(b));return order!=0?order:a.getName().compareTo(b.getName());});int count=0;
-  for(File f:fs){
-   if(f.length()>(f.getName().contains("-critical")?MAX_CRITICAL:MAX_DAY))throw new IOException("Diagnostic file exceeds budget");
-   // Ignore an incomplete final line after a crash; don't emit a partial JSON record.
-   try(InputStream in=new BufferedInputStream(new FileInputStream(f))){ByteArrayOutputStream line=new ByteArrayOutputStream();int c;
-    while((c=in.read())!=-1){if(c=='\n'){if(line.size()>0&&line.size()<MAX_LINE){line.writeTo(out);out.write('\n');count++;}line.reset();}else{if(line.size()>=MAX_LINE)throw new IOException("Invalid diagnostic record");line.write(c);}}
+ synchronized long size(long now)throws IOException{prune(now);trim(0,null);return total(parts());}
+ private synchronized List<Part> snapshot(long now)throws IOException{prune(now);trim(0,null);return parts();}
+ // Read a bounded snapshot without blocking the writer on a slow export
+ // destination. Concurrent deletion is an explicit export failure, not success.
+ private int copy(Part part,OutputStream out)throws IOException{
+  if(part.length>SEGMENT)throw new IOException("Diagnostic segment exceeds budget");
+  int count=0;
+  try(InputStream in=new BufferedInputStream(new FileInputStream(part.file))){
+   ByteArrayOutputStream line=new ByteArrayOutputStream();long remaining=part.length;
+   while(remaining-->0){int c=in.read();if(c<0)break; // crash-tail repair may shorten final bytes
+    if(c=='\n'){if(line.size()>0&&line.size()<MAX_LINE){line.writeTo(out);out.write('\n');count++;}line.reset();}
+    else{if(line.size()>=MAX_LINE)throw new IOException("Invalid diagnostic record");line.write(c);}
    }
-  }return count;
+  }
+  return count;
  }
- synchronized void clear()throws IOException{for(File f:files())Files.deleteIfExists(f.toPath());File[] temps=root.listFiles((d,n)->n.matches("d-[0-9]{1,9}(?:-critical)?\\.jsonl\\.rotate"));if(temps!=null)for(File f:temps)Files.deleteIfExists(f.toPath());}
+ int write(long now,OutputStream out)throws IOException{return write(now,0,now,out);}
+ int write(long now,long from,long to,OutputStream out)throws IOException{
+  int n=0;for(Part p:snapshot(now))if(p.day>=from/DAY&&p.day<=to/DAY)n+=copy(p,out);return n;
+ }
+ /** Existing remote protocol remains bounded even with large local storage.
+  * Select newest overlapping segments; report truncation if scan cap reached. */
+ boolean writeRecent(long now,long from,long to,OutputStream out)throws IOException{
+  List<Part> rows=snapshot(now);rows.removeIf(p->p.day<from/DAY||p.day>to/DAY);
+  rows.sort(Comparator.comparingLong((Part p)->p.day).thenComparingLong(p->p.file.lastModified()).thenComparingLong(p->p.seq).reversed());
+  long bytes=0;boolean truncated=false;
+  for(Part p:rows){if(p.length>REMOTE_SCAN-bytes){truncated=true;continue;}bytes+=p.length;copy(p,out);}
+  return truncated;
+ }
+ synchronized void clear()throws IOException{
+  for(Part p:parts())Files.deleteIfExists(p.file.toPath());
+  File[] temps=root.listFiles((d,n)->n.matches("d-[0-9]{1,9}(?:-critical)?\\.jsonl\\.rotate"));
+  if(temps!=null)for(File p:temps)Files.deleteIfExists(p.toPath());evicted=0;
+ }
 }

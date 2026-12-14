@@ -62,15 +62,15 @@ final class HubRemoteDiagnostics {
    String filter=args.optString("filter","all"),hash=args.optString("request_sha256","");
    PriorityQueue<JSONObject> recent=new PriorityQueue<>(Comparator.comparingLong(x->x.optLong("time_ms")));
    int[] matched={0};
-   // Existing store emits only complete lines; cap scan by its fixed disk budget.
-   store.write(now,new OutputStream(){
+   // Expanded local storage does not expand the remote scan or page budget.
+   boolean scanTruncated=store.writeRecent(now,from,to,new OutputStream(){
     final ByteArrayOutputStream line=new ByteArrayOutputStream();
     @Override public void write(int value)throws IOException{
      if(value!='\n'){if(line.size()>=DiagnosticStore.MAX_LINE)throw new IOException("Diagnostics record size");line.write(value);return;}
      check(permit);try{JSONObject row=sanitize(new JSONObject(new String(line.toByteArray(),StandardCharsets.UTF_8)),from,to,filter,hash);if(row!=null){matched[0]++;recent.add(row);if(recent.size()>MAX_ROWS)recent.poll();}}catch(Exception invalid){/* malformed rows omitted */}finally{line.reset();}
     }
    });
-   check(permit);rows=new ArrayList<>(recent);rows.sort(Comparator.comparingLong((JSONObject x)->x.optLong("time_ms")).reversed().thenComparing(x->x.toString()));truncated=matched[0]>rows.size();binding=grantBinding;expires=now+TTL;offset=0;
+   check(permit);rows=new ArrayList<>(recent);rows.sort(Comparator.comparingLong((JSONObject x)->x.optLong("time_ms")).reversed().thenComparing(x->x.toString()));truncated=scanTruncated||matched[0]>rows.size();binding=grantBinding;expires=now+TTL;offset=0;
   }
   JSONArray page=new JSONArray();int bytes=512;
   while(offset<rows.size()&&page.length()<limit){check(permit);JSONObject row=rows.get(offset);int n=row.toString().getBytes(StandardCharsets.UTF_8).length+1;if(bytes+n>MAX_BYTES)break;page.put(row);offset++;bytes+=n;}
