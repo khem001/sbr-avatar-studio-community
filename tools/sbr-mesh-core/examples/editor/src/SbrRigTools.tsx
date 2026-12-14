@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotionBatch, CreatePartKeyform, CreateCustomParameter, CreatePoseLattice, EditPoseBatch, type PoseEditJob, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush, reviewSeamMotion } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotionBatch, CreatePartKeyform, CreateCustomParameter, CreatePoseLattice, EditPoseBatch, type PoseEditJob, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush, reviewSeamMotion, previewSeamRepair } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint, SetKeyPoints } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment, TunePhysicsBatch, reviewPhysicsRig, suggestPhysicsTuning, type PhysicsSuggestion, type PhysicsTuneJob, type PhysicsTuneReport } from "./chain-edit";
@@ -175,6 +175,15 @@ export function SbrRigTools(){
      <label>Links<input aria-label="SBR transfer links" placeholder="0:0:100, 1:1:50" value={transferLinks} onChange={e=>setTransferLinks(e.target.value)}/></label>
      <button type="button" disabled={!transferPart||!transferTarget} onClick={()=>{try{const target=model.parts.find(p=>p.id===transferTarget);if(!transferPart||!target)return;const links=suggestSeamLinks(transferPart,target);setTransferLinks(links.map(l=>l.source+":"+l.target+":100").join(", "));setMessage(links.length+" matching boundary candidates · inspect before baking");}catch(e){setTransferLinks("");setMessage(String(e));}}}>Suggest matching seam points</button>
      <button type="button" disabled={!transferPart||!transferTarget||!transferParameter||!transferLinks.trim()} onClick={()=>{try{const links=transferLinks.trim().split(/[,\s]+/).map(s=>{const a=s.split(":");if(a.length!==3||a.some(v=>!v.trim()))throw Error("Invalid seam links");const [source,target,weight]=a.map(Number);return {source,target,weight:weight/100};});const parameters=transferParameter==="__all__"?(transferPart?.warps??[]).map(w=>w.parameter):[transferParameter];const r=reviewSeamMotion(model,transferSource,transferTarget,parameters,links);setMessage("Seam "+r.links+" links / "+r.poses+" poses · rest gap "+r.rest.toFixed(3)+" px · worst gap "+r.worst.toFixed(3)+" px · "+JSON.stringify(r.worstPose));}catch(e){setMessage(String(e));}}}>Measure seam motion</button>
+     <button type="button" disabled={!transferPart||!transferTarget||!transferParameter} onClick={()=>{try{
+      const parameters=transferParameter==="__all__"?(transferPart?.warps??[]).map(w=>w.parameter):[transferParameter];
+      const repair=previewSeamRepair(model,transferSource,transferTarget,parameters);
+      const summary="Matching seam: "+repair.before.worst.toFixed(3)+" → "+repair.after.worst.toFixed(3)+" px · "+repair.after.poses+" poses · "+repair.jobs.length+" channels";
+      setMessage(summary);
+      if(window.confirm(summary+"\nApply verified candidate? Undo restores previous keyforms.")){
+       apply(new TransferPartMotionBatch(repair.jobs)); 
+      }
+     }catch(e){setMessage(String(e));}}}>Repair matching seam</button>
     </>}
     <label>Strength (%)<input type="number" min="1" max="100" value={transferStrength} onChange={e=>setTransferStrength(e.target.value)}/></label>
     <button type="button" disabled={!transferSource||!transferTarget||!transferParameter} onClick={()=>{try{const links=transferMode==="surface"?[]:transferLinks.trim().split(/[,\s]+/).map(s=>{const a=s.split(":");if(a.length!==3||a.some(v=>!v.trim()))throw Error("Invalid seam links");const [source,target,weight]=a.map(Number);return {source,target,weight:weight/100};});const parameters=transferParameter==="__all__"?(transferPart?.warps??[]).map(w=>w.parameter):[transferParameter];if(window.confirm("Bake selected motion channels? Undo restores previous keyforms."))apply(new TransferPartMotionBatch(parameters.map(parameter=>({source:transferSource,target:transferTarget,parameter,mode:transferMode,links,strength:number(transferStrength)/100,replace:true}))));}catch(e){setMessage(String(e));}}}>Bake motion transfer</button>
