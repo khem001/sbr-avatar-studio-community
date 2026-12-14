@@ -968,7 +968,8 @@ try{
   await page.getByLabel("SBR batch physics rig",{exact:true}).selectOption(proofSpring.id);
   await page.getByRole("button",{name:"Suggest physics tuning",exact:true}).click();
   const proposal=page.getByLabel("SBR physics suggestion",{exact:true});
-  await proposal.waitFor({state:"visible",timeout:60000});
+  try{await proposal.waitFor({state:"visible",timeout:60000});}
+  catch(e){throw Error("Physics suggestion missing. Editor status: "+(await advanced.innerText()).slice(-6000),{cause:e});}
   assert.deepEqual(await snapshot(),weakModel);
   page.once("dialog",d=>d.accept());
   await page.getByRole("button",{name:"Apply suggested physics",exact:true}).click();

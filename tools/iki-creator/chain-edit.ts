@@ -113,7 +113,11 @@ export function suggestPhysicsTuning(model:IkiModel,kind:"spring"|"chain",id:str
  const clipped=before.outputs.some(o=>o.clippedFrames>0);
  // Critical damping is only a starting point; actual nonlinear chain
  // and spring traces determine eligibility. Do not change mass/stiffness.
- for(const [ratio,scale] of [[.65,1],[.85,1],[1.05,1],...(clipped?[[.85,.85],[1.05,.75]]:[])]){
+ // Lag output is x minus the moving input: higher damping may increase
+ // slow reversal amplitude even while improving settling. Include gentle
+ // increments instead of jumping straight to near-critical damping.
+ const candidates=clipped?[[.2,1],[.35,1],[.65,1],[.35,.85],[.85,.75]]:[[.2,1],[.35,1],[.65,1],[.85,1],[1.05,1]];
+ for(const [ratio,scale] of candidates){
   const candidate:IkiModel={...model,physics:structuredClone(model.physics),physicsChains:structuredClone(model.physicsChains)};
   const jobs:PhysicsTuneJob[]=[];
   const update=(s:{mass:number;stiffness:number;damping:number;output:{scale:number}},gravity:number,segment:number)=>{
