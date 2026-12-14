@@ -15,7 +15,7 @@ final class LiveVoiceEngine {
  private final Consumer<String> status;
  private final Runnable finished;
  private final Consumer<Float> mouth;
- LiveVoiceEngine(Context context,BooleanSupplier allowed,Consumer<String> status,Runnable finished){this(context,allowed,status,finished,value->{});}
+ LiveVoiceEngine(Context context,BooleanSupplier allowed,Consumer<String> status,Runnable finished){this(context,allowed,status,finished,null);}
  LiveVoiceEngine(Context context,BooleanSupplier allowed,Consumer<String> status,Runnable finished,Consumer<Float> mouth){this.context=context.getApplicationContext();this.allowed=allowed;this.status=status;this.finished=finished;this.mouth=mouth;}
  private void msg(String value){status.accept(value);}
  static boolean headset(AudioDeviceInfo d){
@@ -70,9 +70,9 @@ final class LiveVoiceEngine {
    return frames;
   }
   final java.util.concurrent.atomic.AtomicInteger invalidAudio=new java.util.concurrent.atomic.AtomicInteger();
-  final LiveVoiceMeter meter=new LiveVoiceMeter();
+  final LiveVoiceMeter meter=new LiveVoiceMeter(mouth!=null);
   long lastMeterAt=0;
-  void sampleMouth(AudioTrack track){long now=SystemClock.elapsedRealtime();if(!VoiceMath.liveMeterDue(lastMeterAt,now))return;lastMeterAt=now;mouth.accept(meter.level(Integer.toUnsignedLong(track.getPlaybackHeadPosition()),now));}
+  void sampleMouth(AudioTrack track){if(mouth==null)return;long now=SystemClock.elapsedRealtime();if(!VoiceMath.liveMeterDue(lastMeterAt,now))return;lastMeterAt=now;mouth.accept(meter.level(Integer.toUnsignedLong(track.getPlaybackHeadPosition()),now));}
   LiveSession(File p,int s,int profile,AudioDeviceInfo d,boolean share){
    pack=p;semitones=s;this.profile=profile;device=d;shareCapture=share;
    android.content.SharedPreferences prefs=context.getSharedPreferences("avatar",Context.MODE_PRIVATE);
@@ -173,7 +173,7 @@ final class LiveVoiceEngine {
    }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
    catch(Exception|LinkageError e){playbackError="เสียงออก: "+e.getMessage();}
    finally{
-    cancelled=true;mouth.accept(0f);playbackReady.countDown();
+    cancelled=true;if(mouth!=null)mouth.accept(0f);playbackReady.countDown();
     if(track!=null){try{track.pause();track.flush();track.stop();}catch(Exception ignored){}track.release();}
    }
   }
@@ -182,7 +182,7 @@ final class LiveVoiceEngine {
    DiagnosticLog diagnostics=DiagnosticLog.get(context);long ticket=diagnostics.ticket(),sessionStart=SystemClock.elapsedRealtime();
    long inferCount=0,inferSum=0,inferMax=0;boolean failed=false;
    diagnostics.voice(ticket,DiagnosticLog.Outcome.START,0,coreMs,0,0,0,0,0,0,0,0,0);
-   try(RvcPreview.Engine engine=new RvcPreview.Engine(context,new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,this::active,true)){
+   try(RvcPreview.Engine engine=new RvcPreview.Engine(context,new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,this::active,true,stopOnHeat)){
     if(!active())return;
     outputThread=new Thread(this::playback,"SBR-LiveOutput");outputThread.start();
     if(!playbackReady.await(3,TimeUnit.SECONDS))throw new IOException("เปิดเสียงออกไม่ทันเวลา");

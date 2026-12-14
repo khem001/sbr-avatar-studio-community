@@ -16,16 +16,19 @@ final class RvcPreview {
  static final int RATE=16000, MAX_SAMPLES=RATE*5;
  interface Progress { void update(String status); }
  // Advisory system-level guard, not a hard native-memory limit.
- static void guard(Context context,long upcomingBytes)throws IOException{
+ static void guard(Context context,long upcomingBytes)throws IOException{guard(context,upcomingBytes,true);}
+ private static void guard(Context context,long upcomingBytes,boolean checkCriticalHeat)throws IOException{
   ActivityManager manager=context.getSystemService(ActivityManager.class);
   if(manager!=null){
    ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();manager.getMemoryInfo(info);
    if(!VoiceMath.memoryAllowed(info.availMem,info.threshold,info.lowMemory,upcomingBytes))
     throw new IOException("RAM ว่างไม่พอสำหรับ AI · ปิดแอปอื่นแล้วลองใหม่");
   }
-  PowerManager power=context.getSystemService(PowerManager.class);
-  if(power!=null&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_CRITICAL)
-   throw new IOException("เครื่องร้อนมาก · หยุดประมวลผล AI");
+  if(checkCriticalHeat){
+   PowerManager power=context.getSystemService(PowerManager.class);
+   if(power!=null&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_CRITICAL)
+    throw new IOException("เครื่องร้อนมาก · หยุดประมวลผล AI");
+  }
  }
  static long modelBytes(File... files)throws IOException{
   long total=0;for(File file:files){long n=file.length();if(!file.isFile()||n<64||n>VoicePack.LIMIT)throw new IOException("ไฟล์โมเดลไม่สมบูรณ์");total+=n;}return total;
@@ -89,14 +92,18 @@ final class RvcPreview {
   private OrtSession h,p,voice;
   private final Context context;
   private final BooleanSupplier allowed;
-  private final boolean live;
+  private final boolean live,stopOnHeat;
+  private float[] waveformBuffer;
   private Spec spec;
   private String pitchOutput;
   Engine(Context context,File hubert,File pitch,File synth,int profile)throws Exception{
    this(context,hubert,pitch,synth,profile,()->true,false);
   }
   Engine(Context context,File hubert,File pitch,File synth,int profile,BooleanSupplier allowed,boolean live)throws Exception{
-   this.context=context.getApplicationContext();this.allowed=allowed;this.live=live;
+   this(context,hubert,pitch,synth,profile,allowed,live,true);
+  }
+  Engine(Context context,File hubert,File pitch,File synth,int profile,BooleanSupplier allowed,boolean live,boolean stopOnHeat)throws Exception{
+   this.context=context.getApplicationContext();this.allowed=allowed;this.live=live;this.stopOnHeat=stopOnHeat;
    stage(modelBytes(hubert,pitch,synth));
    try{
     voice=open(env,synth,profile,live);spec=new Spec(voice);
@@ -107,19 +114,22 @@ final class RvcPreview {
   }
   private void stage(long upcoming)throws IOException{
    if(!allowed.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("หยุด AI");
-   if(live){
+   if(live&&stopOnHeat){
     PowerManager power=context.getSystemService(PowerManager.class);
-    if(power!=null&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("เครื่องร้อน · หยุด Live Voice");
+    if(VoiceMath.stopForHeat(power!=null&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE,stopOnHeat))throw new IOException("เครื่องร้อน · หยุด Live Voice ตามที่ตั้งไว้");
    }
-   guard(context,upcoming);
+   // The live session owns the explicit heat policy; memory admission remains
+   // independent. Offline/benchmark safety behavior is unchanged.
+   guard(context,upcoming,!live);
   }
-  @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;}
+  @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;waveformBuffer=null;}
   Audio run(float[] speech,int semitones,Progress progress)throws Exception{
   stage(0);
   if(spec==null)throw new IOException("AI session closed");
   if(speech.length<RATE/2||speech.length>MAX_SAMPLES)throw new IOException("เสียงต้องยาว 0.5–5 วินาที");
   // Add quiet boundary context; crop the matching time span from synth output.
-  int pad=RATE/4;float[] waveform=new float[speech.length+pad*2];System.arraycopy(speech,0,waveform,pad,speech.length);
+  int pad=RATE/4;float[] waveform=VoiceMath.paddedWaveform(live?waveformBuffer:null,speech,pad);
+  if(live)waveformBuffer=waveform;
   {
    int sampleRate=spec.rate,channels=spec.channels;String unit=spec.unit;
    progress.update("HuBERT · แยกเนื้อหาคำพูด");

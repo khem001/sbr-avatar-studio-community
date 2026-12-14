@@ -39,6 +39,12 @@ public class VoiceMathTest {
   check(!pressure.observe(500,500,false,1000)&&pressure.warning);
   check(pressure.observe(500,500,false,1000)&&!pressure.warning&&!pressure.stop(true));
   check(VoiceMath.stopForHeat(true,true)&&!VoiceMath.stopForHeat(true,false)&&!VoiceMath.stopForHeat(false,true));
+  float[] padded=VoiceMath.paddedWaveform(null,new float[]{1,2,3},2);
+  check(java.util.Arrays.equals(padded,new float[]{0,0,1,2,3,0,0}));
+  java.util.Arrays.fill(padded,99);
+  check(VoiceMath.paddedWaveform(padded,new float[]{4,5,6},2)==padded);
+  check(java.util.Arrays.equals(padded,new float[]{0,0,4,5,6,0,0}));
+  check(VoiceMath.paddedWaveform(padded,new float[]{1},2).length==5);
   System.out.println("Voice math tests passed");
  }
 }

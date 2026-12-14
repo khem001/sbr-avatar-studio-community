@@ -65,6 +65,17 @@ final class VoiceMath {
   if(n>Integer.MAX_VALUE)throw new IllegalArgumentException("Audio frame count exceeds limit");
   return (int)n;
  }
+ // The session worker is the sole owner; no tensor is alive when a later
+ // invocation overwrites its reusable input. Always restore quiet padding.
+ static float[] paddedWaveform(float[] reuse,float[] speech,int pad){
+  if(pad<0||pad>(Integer.MAX_VALUE-speech.length)/2||reuse==speech)throw new IllegalArgumentException("Waveform padding");
+  int size=speech.length+2*pad;
+  float[] out=reuse!=null&&reuse.length==size?reuse:new float[size];
+  java.util.Arrays.fill(out,0,pad,0f);
+  System.arraycopy(speech,0,out,pad,speech.length);
+  java.util.Arrays.fill(out,pad+speech.length,size,0f);
+  return out;
+ }
  static int frames(int audio,int units,int pitches){return Math.min(audio/160,Math.min(units*2,pitches));}
  static float[] upsample(float[] features,int units,int channels,int frames){
   if(units<=0||channels<=0||frames<=0||frames>units*2||features.length!=units*channels)throw new IllegalArgumentException("Feature shape");
