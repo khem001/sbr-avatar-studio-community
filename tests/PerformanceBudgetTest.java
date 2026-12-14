@@ -20,5 +20,8 @@ public class PerformanceBudgetTest{
  check(PerformanceBudget.meshPressure(true,0,true)==1);
  check(PerformanceBudget.meshPressure(true,3,false)==2);
  check(PerformanceBudget.meshPressure(true,0,false)==0);
+ check(PerformanceBudget.streamRender(true,60)==60);
+ check(PerformanceBudget.streamRender(true,144)==144);
+ check(PerformanceBudget.streamRender(false,144)==30);
  System.out.println("Performance budget tests passed");}
 }

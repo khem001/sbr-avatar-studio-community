@@ -1,4 +1,4 @@
-import test from "node:test";import assert from "node:assert/strict";import {LIMITS,inputBudget,checkSelection,pngSize,checkPixels,utf8Length,readBoundedUtf8,validateModelEnvelope,splitTextureBudget,parseSplitDescriptor} from "./limits.mjs";
+import test from "node:test";import assert from "node:assert/strict";import {LIMITS,inputBudget,checkSelection,pngSize,checkPixels,utf8Length,readBoundedUtf8,validateModelEnvelope,splitTextureBudget,parseSplitDescriptor,requireGpuTextureSize,readSplitTexture} from "./limits.mjs";
 test("file size and extension limits",()=>{assert.doesNotThrow(()=>checkSelection([{name:"face.png",size:100}]));assert.throws(()=>checkSelection([]));assert.throws(()=>checkSelection([{name:"flat.jpg",size:100}]));assert.throws(()=>checkSelection([{name:"face.png",size:LIMITS.file+1}]));assert.throws(()=>checkSelection(Array(4).fill({name:"x.png",size:LIMITS.file})));});
 test("reject huge PNG before decode",()=>{const a=new Uint8Array(33);a.set([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);const d=new DataView(a.buffer);d.setUint32(16,1024);d.setUint32(20,1024);assert.deepEqual(pngSize(a),[1024,1024]);d.setUint32(16,99999);assert.throws(()=>pngSize(a));assert.throws(()=>pngSize(new Uint8Array(2)));});
 test("decoded aggregate cap",()=>{assert.equal(checkPixels(0,1024,1024),1048576);assert.throws(()=>checkPixels(LIMITS.pixels,1,1));assert.throws(()=>checkPixels(0,0,1));});
@@ -31,7 +31,7 @@ test("one editor/runtime envelope preserves texture and part caps",()=>{
  const d=new DataView(header.buffer);d.setUint32(16,4096);d.setUint32(20,4096);
  const texture={source:"data:image/png;base64,"+btoa(String.fromCharCode(...header))};
  const model={canvas:{width:4096,height:4096},parts:Array(320).fill({}),parameters:[],textures:[texture]};
- assert.doesNotThrow(()=>validateModelEnvelope(model,true));
+ assert.deepEqual(validateModelEnvelope(model,true),[{width:4096,height:4096}]);
  assert.throws(()=>validateModelEnvelope({...model,parts:Array(321).fill({})},true));
  assert.throws(()=>validateModelEnvelope({...model,textures:[texture,texture]},true));
  assert.throws(()=>validateModelEnvelope({...model,textures:[]},true));
@@ -49,4 +49,20 @@ test("split high resource profile admits more pages and pixels without weakening
  assert.doesNotThrow(()=>parseSplitDescriptor(make(3,4096,4096),parse,true));
  assert.throws(()=>parseSplitDescriptor(make(4,4096,4096),parse,true));
  assert.equal(LIMITS.pixels,32_000_000);assert.equal(LIMITS.texturePages,8);
+});
+
+
+test("GPU preflight honors device capability without changing archive limits",()=>{
+ const dims=[{width:4096,height:2048},{width:2048,height:1024}];
+ assert.doesNotThrow(()=>requireGpuTextureSize(dims,4096));
+ assert.doesNotThrow(()=>requireGpuTextureSize(dims,8192));
+ assert.throws(()=>requireGpuTextureSize(dims,2048),/GPU limit/);
+ assert.throws(()=>requireGpuTextureSize(dims,null),/capability/);
+ assert.throws(()=>requireGpuTextureSize([{width:0,height:1}],4096));
+ assert.equal(LIMITS.atlas,4096);
+});
+test("cancelled split texture session stops before fetch",async()=>{
+ const controller=new AbortController();controller.abort();
+ await assert.rejects(readSplitTexture({},()=>false,controller.signal),/session unavailable/);
+ await assert.rejects(readSplitTexture({},()=>true),/session unavailable/);
 });

@@ -6,8 +6,9 @@ import {measurePosedFraming} from "./posed-framing.mjs";
 import {RenderClock,frameCap,bindDraw} from "./render-clock.mjs";
 const canvas=document.querySelector<HTMLCanvasElement>("#avatar")!;
 const w=window as any,q=new URLSearchParams(location.search);
-import {readBoundedUtf8,validateModelEnvelope,parseSplitDescriptor,readSplitTexture} from "./limits.mjs";
+import {readBoundedUtf8,validateModelEnvelope,parseSplitDescriptor,readSplitTexture,requireGpuTextureSize} from "./limits.mjs";
 let player:IkiPlayer|undefined,physics:PhysicsMotion|undefined,chains:HairChainMotion|undefined,model:IkiModel|undefined,raf=0,paused=false,dead=false;
+const lifetime=new AbortController();
 w.sbrState="loading";w.sbrFrames=0;
 const renderClock=new RenderClock(frameCap(q.get("fps")??60));
 w.sbrRenderCap=renderClock.cap;let draw:(()=>void)|undefined;
@@ -97,27 +98,40 @@ w.sbrSetPaused=(value:boolean)=>{
 };
 // Reports actual pose state, not claimed render FPS. Used by local diagnostics/tests.
 w.sbrIkiMotionState=()=>({current:pose.current.slice(0,11),fingers:Object.fromEntries(fingerBindings.map(b=>[b.id,player?.getParameter(b.id)])),upperBody:Object.fromEntries(upperBindings.map(b=>[b.id,player?.getParameter(b.id)])),held:pose.held,activeMs:pose.time,framing:framing?.source,samples:framing?.samples??0,framingReason:framing?.reason,view:currentView,renderCap:renderClock.cap,draws:w.sbrFrames});
-function shutdown(){dead=true;cancelAnimationFrame(raf);draw=undefined;player?.destroy();player=undefined;}
+function shutdown(){
+ if(dead)return;dead=true;lifetime.abort();cancelAnimationFrame(raf);draw=undefined;
+ const old=player;player=undefined;
+ try{old?.destroy();}finally{
+  model=undefined;physics=undefined;chains=undefined;idle=undefined;framing=undefined;currentView=undefined;
+  fingerBindings=[];upperBindings=[];expressionMix=[];expressionApplied.clear();expressionEffects.clear();expressionFrom.clear();
+  expressionPhysics.clear();expressionDefaults.clear();expressionParameters.clear();
+ }
+}
 canvas.addEventListener("webglcontextlost",e=>{e.preventDefault();w.sbrState="contextlost";shutdown();});
 window.addEventListener("pagehide",shutdown);
 type LocalResolver=(source:string,index:number)=>Promise<Blob>;
-async function readRuntimeModel(response:Response):Promise<{model:IkiModel;resolve?:LocalResolver}>{
+async function readRuntimeModel(response:Response):Promise<{model:IkiModel;dimensions:{width:number;height:number}[];resolve?:LocalResolver}>{
  const raw=await readBoundedUtf8(response),parsed=JSON.parse(raw);
- if(parsed?.format!=="sbr-texture-model/1"){const model=loadIkiModel(raw);validateModelEnvelope(model,true);return {model};}
+ if(parsed?.format!=="sbr-texture-model/1"){const model=loadIkiModel(raw);return {model,dimensions:validateModelEnvelope(model,true)};}
  const {model,entries}=parseSplitDescriptor(parsed,parseIkiModelWithLocalTextures,q.get("ramTier")==="high");
- return {model,resolve:(source,index)=>{
+ return {model,dimensions:entries,resolve:(source,index)=>{
   const e=entries[index];if(!e||source!=="sbr-texture:"+e.sha256||dead)throw Error("Texture session unavailable");
-  return readSplitTexture(e,()=>dead);
+  return readSplitTexture(e,()=>dead,lifetime.signal);
  }};
 }
 (async()=>{try{
- const response=await fetch("./local-model",{cache:"no-store"});if(!response.ok)throw Error("Local model unavailable");
- const loaded=await readRuntimeModel(response);model=loaded.model;framing=measurePosedFraming(model);
+ const response=await fetch("./local-model",{cache:"no-store",signal:lifetime.signal});if(!response.ok)throw Error("Local model unavailable");
+ const loaded=await readRuntimeModel(response);if(dead)return;
+ player=new IkiPlayer(canvas);
+ // Iki creates WebGL2 on this canvas. Query that same context, never allocate a probe context.
+ const gl=canvas.getContext("webgl2");
+ requireGpuTextureSize(loaded.dimensions,gl?.getParameter(gl.MAX_TEXTURE_SIZE));
+ model=loaded.model;framing=measurePosedFraming(model);
  expressionParameters=new Map(model.parameters.map(p=>[p.id,p]));
  expressionDefaults=new Map(model.parameters.map(p=>[p.id,p.default]));expressionPhysics=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
  fingerBindings=fingerBindingPlan(model.parameters,expressionPhysics);
  upperBindings=upperBodyBindingPlan(model.parameters,expressionPhysics);
- if(dead)return;player=new IkiPlayer(canvas);const result=await player.load(model,loaded.resolve);if(dead)return;if(result.superseded||result.failedTextures.length)throw Error("Texture failure");
+ if(dead)return;const result=await player.load(model,loaded.resolve);if(dead)return;if(result.superseded||result.failedTextures.length)throw Error("Texture failure");
  if(q.get("physics")!=="0"){
   // Only breath and subtle ambient drift: never override tracked head, eyes or mouth.
   idle=new IdleMotion((id,value)=>{if(id===P.Breath||id===P.AmbientSway)player?.setParameter(id,value*.35);},{parameters:model.parameters});
@@ -125,4 +139,4 @@ async function readRuntimeModel(response:Response):Promise<{model:IkiModel;resol
  view(requestedView.z,requestedView.x,requestedView.y,requestedView.frame);
  draw=bindDraw(player);
  if(!paused)raf=requestAnimationFrame(tick);
- }catch(e){console.error("Iki runtime",e);shutdown();w.sbrState="error";}})();
+ }catch(e){if(dead)return;console.error("Iki runtime",e);shutdown();w.sbrState="error";}})();

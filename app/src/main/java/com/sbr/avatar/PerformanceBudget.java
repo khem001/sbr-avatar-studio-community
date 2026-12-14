@@ -25,6 +25,8 @@ final class PerformanceBudget {
  static int render(int requested,int level){return Math.max(15,Math.min(requested,level>=3?20:level==2?30:level==1?45:144));}
  // Runtime coexistence limits: do not overwrite the user's stored settings.
  static int sharedRender(int requested,int level,boolean adaptive,boolean voice){return render(adaptive&&voice?Math.min(requested,30):requested,adaptive?level:0);}
+ // Recording encoder remains 30 FPS; layout preview follows the explicit preview setting.
+ static int streamRender(boolean preview,int selected){return preview?render(selected,0):30;}
  static int meshPressure(boolean enabled,int level,boolean voice){return enabled?Math.min(2,Math.max(level,voice?1:0)):0;}
  static int sharedInterval(int requested,int level,float cost,boolean adaptive,boolean voice){return interval(adaptive&&voice?Math.max(requested,67):requested,adaptive?level:0,cost,adaptive);}
  static boolean allowUpper(boolean adaptive,boolean hot,boolean voice){return !adaptive||(!voice&&!hot);}

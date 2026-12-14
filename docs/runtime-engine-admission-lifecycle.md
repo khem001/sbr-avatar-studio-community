@@ -1,0 +1,7 @@
+# Runtime engine admission and lifecycle
+
+Active local live/stream rendering uses Iki only (ModelLibrary.loadOptions). Remove the unreachable .sbrv2-only 15 FPS clamp from AvatarService. Scene layout preview now respects its model preview FPS setting; the actual H.264 recording path remains 30 FPS. No automatic quality/FPS changes added. Opt-in adaptive behavior remains as before.
+
+Validate embedded or split PNG dimensions against the existing Iki WebGL2 context MAX_TEXTURE_SIZE before decoding/upload. Keep existing per-format archive, texture count and pixel budgets and RAM admission. A device ceiling is not a promise of enough memory. Existing upstream upload-time checks remain authoritative. Model and local texture requests share a runtime lifetime AbortController; pagehide/context loss cancels requests, cancels animation, destroys player and clears wrapper-held references. A cancelled asynchronous load must not replace contextlost/disposed state with an unrelated load failure.
+
+Legacy mesh vertex/offset/index limits are versioned and coupled to native validators, JS geometry, buffer and telemetry assumptions; no blanket increase or legacy file deletion in this change. Active Iki already uses sequential texture upload/bitmap close and GPU resource disposal. Keep those paths and diagnostics/watchdogs unchanged pending real-device benchmarking. No changes to Site, plugin, APK signing or remote protocol. Added unit coverage for recording/preview policy, GPU dimensions and cancelled split fetch. CI and physical device QA required.

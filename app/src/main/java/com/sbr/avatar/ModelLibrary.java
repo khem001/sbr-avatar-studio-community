@@ -241,7 +241,7 @@ final class ModelLibrary {
         loadOptions(c,view,id,ModelDisplay.query(c,id,overlay,physics));
     }
     static void loadStream(Context c,WebView view,String id,int frame,boolean preview)throws Exception{
-        loadOptions(c,view,id,"&stream=1&frame="+ModelDisplay.FRAMES[StreamGeometry.clamp(frame,0,3)]+"&zoom=100&x=0&y=0&fps="+(preview?15:30)+"&dpr="+(preview?1:1.5f)+"&arms=0&physics="+(c.getSharedPreferences("avatar",0).getBoolean("physics",true)?"1":"0"));
+        loadOptions(c,view,id,"&stream=1&frame="+ModelDisplay.FRAMES[StreamGeometry.clamp(frame,0,3)]+"&zoom=100&x=0&y=0&fps="+PerformanceBudget.streamRender(preview,ModelDisplay.fps(c,id,false))+"&dpr="+(preview?1:1.5f)+"&arms=0&physics="+(c.getSharedPreferences("avatar",0).getBoolean("physics",true)?"1":"0"));
     }
     private static void loadOptions(Context c,WebView view,String id,String options)throws Exception{
         if(!iki(id)||!ids(c).contains(id))throw new IOException("เลือกโมเดล SBR Mesh V3 ก่อน");

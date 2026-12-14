@@ -46,7 +46,7 @@ export function validateGeometryEnvelope(model,native=false,budget=LIMITS){
 export function validateModelEnvelope(model,native=false){
  validateGeometryEnvelope(model,native);
  const textures=model.textures??[];
- let pixels=0;
+ let pixels=0;const dimensions=[];
  const prefix="data:image/png;base64,";
  for(const texture of textures){
   const src=texture.source;
@@ -56,6 +56,16 @@ export function validateModelEnvelope(model,native=false){
   if(a.length<24||d.getUint32(0)!==0x89504e47||d.getUint32(4)!==0x0d0a1a0a||d.getUint32(8)!==13||d.getUint32(12)!==0x49484452)throw Error("Invalid PNG header");
   const width=d.getUint32(16),height=d.getUint32(20);
   if(!width||!height||width>LIMITS.atlas||height>LIMITS.atlas||(pixels+=width*height)>LIMITS.pixels)throw Error("Embedded PNG pixel budget exceeded");
+  dimensions.push({width,height});
+ }
+ return dimensions;
+}
+
+/** Actual runtime GL ceiling, checked before decoding any texture. Archive caps stay independent. */
+export function requireGpuTextureSize(dimensions,maxTextureSize){
+ if(!Number.isSafeInteger(maxTextureSize)||maxTextureSize<1)throw Error("GPU texture capability unavailable");
+ for(const {width,height} of dimensions){
+  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>maxTextureSize||height>maxTextureSize)throw Error("Texture exceeds device GPU limit");
  }
 }
 
@@ -77,14 +87,14 @@ export function parseSplitDescriptor(parsed,parseModel,high=false){
  }
  return {model,entries};
 }
-export async function readSplitTexture(e,stopped=()=>false){
- if(stopped())throw Error("Texture session unavailable");
- const r=await fetch("./local-texture/"+e.sha256+".png",{cache:"no-store",redirect:"error"});
+export async function readSplitTexture(e,stopped=()=>false,signal){
+ if(stopped()||signal?.aborted)throw Error("Texture session unavailable");
+ const r=await fetch("./local-texture/"+e.sha256+".png",{cache:"no-store",redirect:"error",signal});
  if(!r.ok||!r.body||r.headers.get("Content-Type")?.split(";")[0]!=="image/png")throw Error("Local texture unavailable");
  const reader=r.body.getReader();let count=0;const chunks=[];
  try{
   while(true){const {done,value}=await reader.read();if(done)break;
-   if(stopped()||(count+=value.byteLength)>e.bytes)throw Error("Texture size/session");
+   if(stopped()||signal?.aborted||(count+=value.byteLength)>e.bytes)throw Error("Texture size/session");
    chunks.push(value);
   }
  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
@@ -94,6 +104,6 @@ export async function readSplitTexture(e,stopped=()=>false){
  if(width!==e.width||height!==e.height)throw Error("Texture dimensions mismatch");
  const digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
  const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
- if(hex!==e.sha256||stopped())throw Error("Texture hash/session");
+ if(hex!==e.sha256||stopped()||signal?.aborted)throw Error("Texture hash/session");
  return blob;
 }
