@@ -770,3 +770,59 @@ export function transferPartMotion(source,target,parameter,neutral,mode,links,st
  if(!attachmentGradientSafe(target.mesh,warps))throw Error("Transfer exceeds combined deformation budget");
  return warps;
 }
+
+/** Exact, mutually unique boundary vertex candidates in shared parent space.
+ * Does not weld geometry or guess a correspondence across visible gaps. */
+export function suggestSeamLinks(source,target){
+ const boundary=p=>{
+  const m=p.mesh,t=p.transform,n=(m?.vertices.length??0)/2;
+  if(!m||!Number.isInteger(n)||n<3||n>625||m.indices.length<3||m.indices.length>3456||m.indices.length%3||!m.vertices.every(Number.isFinite)||![p.width,p.height,t?.x,t?.y].every(Number.isFinite)||p.width<=0||p.height<=0||p.warp2d||p.bindings?.length||(t.rotation??0)!==0||(t.scaleX??1)!==1||(t.scaleY??1)!==1)throw Error("Incompatible seam geometry");
+  const edges=new Map();
+  for(let k=0;k<m.indices.length;k+=3){
+   const tri=m.indices.slice(k,k+3);
+   if(new Set(tri).size!==3||tri.some(i=>!Number.isSafeInteger(i)||i<0||i>=n))throw Error("Invalid seam triangle");
+   for(let j=0;j<3;j++){const a=tri[j],b=tri[(j+1)%3],key=Math.min(a,b)+":"+Math.max(a,b);const old=edges.get(key);
+    if(!old)edges.set(key,{a,b,count:1});else{if(old.count!==1||old.a!==b||old.b!==a)throw Error("Ambiguous seam topology");old.count++;}
+   }
+  }
+  const ids=new Set();for(const e of edges.values())if(e.count===1){ids.add(e.a);ids.add(e.b);}
+  return [...ids].sort((a,b)=>a-b).map(i=>({i,x:t.x+m.vertices[2*i]*p.width,y:t.y+m.vertices[2*i+1]*p.height}));
+ };
+ if(source.id===target.id||source.deformer!==target.deformer)throw Error("Select distinct mesh siblings");
+ const a=boundary(source),b=boundary(target),near=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y)<=.025,links=[];
+ for(const q of b){
+  const hits=a.filter(p=>near(p,q));if(hits.length!==1)continue;
+  const p=hits[0];if(b.filter(v=>near(p,v)).length!==1)continue;
+  links.push({source:p.i,target:q.i,weight:1});
+ }
+ if(!links.length||links.length>64)throw Error("No unique matching boundary or seam link budget");
+ return links;
+}
+/** Graph-distance brush on actual triangle edges. Disconnected or distant
+ * islands remain unchanged even when they overlap the brush in screen space. */
+export function connectedMotionBrushWeights(mesh,point,radius,lockRoot=false){
+ const p=mesh.vertices,idx=mesh.indices;
+ // Reuse existing input/point/radius validation, including root lock semantics.
+ motionBrushWeights(p,point,radius,false);
+ const n=p.length/2;
+ if(typeof lockRoot!=="boolean"||!Array.isArray(idx)||idx.length<3||idx.length>24576||idx.length%3)throw Error("Invalid brush topology");
+ const graph=Array.from({length:n},()=>new Map());
+ for(let k=0;k<idx.length;k+=3){
+  const tri=idx.slice(k,k+3);
+  if(new Set(tri).size!==3||tri.some(i=>!Number.isSafeInteger(i)||i<0||i>=n))throw Error("Invalid brush triangle");
+  for(let j=0;j<3;j++){const a=tri[j],b=tri[(j+1)%3],d=Math.hypot(p[2*a]-p[2*b],p[2*a+1]-p[2*b+1]);if(!Number.isFinite(d)||d<=1e-12)throw Error("Degenerate brush edge");graph[a].set(b,d);graph[b].set(a,d);}
+ }
+ if(!graph[point].size)throw Error("Brush point has no connected triangles");
+ const dist=new Float64Array(n);dist.fill(Infinity);dist[point]=0;
+ const visited=new Uint8Array(n);
+ // Bounded 4096 vertices, early stop at brush radius, no heap allocation per edge.
+ for(let step=0;step<n;step++){
+  let u=-1,best=radius;
+  for(let i=0;i<n;i++)if(!visited[i]&&dist[i]<best){best=dist[i];u=i;}
+  if(u<0)break;visited[u]=1;
+  for(const [v,d] of graph[u])if(!visited[v]&&best+d<dist[v]&&best+d<radius)dist[v]=best+d;
+ }
+ const weights=Array.from(dist,(d,i)=>{const u=Math.max(0,1-d/radius);return lockRoot&&Math.abs(p[i*2+1]-.5)<1e-8?0:u*u*(3-2*u);});
+ if(!weights.some(w=>w>0))throw Error("No editable vertices in connected brush");
+ return weights;
+}

@@ -1,11 +1,11 @@
 import { useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
-import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotionBatch, CreatePartKeyform, CreateCustomParameter, CreatePoseLattice, EditPoseBatch, type PoseEditJob, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush } from "./local-editor-commands";
+import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotionBatch, CreatePartKeyform, CreateCustomParameter, CreatePoseLattice, EditPoseBatch, type PoseEditJob, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush, reviewSeamMotion } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint, SetKeyPoints } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment, TunePhysicsBatch, reviewPhysicsRig, type PhysicsTuneJob, type PhysicsTuneReport } from "./chain-edit";
 import { useEditorStore } from "./store";
-import { sharedMaskGroup,customExpressionChannels,customExpressionFromPose } from "./rig-quality.mjs";
+import { sharedMaskGroup,customExpressionChannels,customExpressionFromPose,suggestSeamLinks } from "./rig-quality.mjs";
 
 export function SbrRigTools(){
  const doc=useEditorStore(s=>s.doc);
@@ -26,6 +26,7 @@ export function SbrRigTools(){
  const [poseQueue,setPoseQueue]=useState<{revision:number;jobs:PoseEditJob[]}>({revision:-1,jobs:[]});
  const [partialStrength,setPartialStrength]=useState("100");
  const [brushRadius,setBrushRadius]=useState("20"),[brushStrength,setBrushStrength]=useState("50"),[brushPaired,setBrushPaired]=useState(false);
+ const [brushConnected,setBrushConnected]=useState(false);
  const target=targets.find(t=>JSON.stringify(t)===targetKey);
  const info=target?keyInfo(model,target):undefined;
  const fi=Math.min(frame,Math.max(0,(info?.frames.length??1)-1)), pi=Math.min(point,Math.max(0,(info?.points.length??2)/2-1));
@@ -164,10 +165,14 @@ export function SbrRigTools(){
    <small>Transfer selected authored 1D channels between compatible mesh siblings. Surface uses normalized triangle interpolation. Seam requires matching rest vertices; enter source:target:weightPercent pairs. Bake only, not live glue.</small>
    <fieldset disabled={busy}>
     <label>Source<select aria-label="SBR transfer source" value={transferSource} onChange={e=>{setTransferSource(e.target.value);setTransferParameter("");setTransferTarget("");setTransferLinks("");}}><option value="">Select</option>{model.parts.filter(p=>p.mesh&&p.warps?.length).map(p=><option key={p.id}>{p.id}</option>)}</select></label>
-    <label>Target<select aria-label="SBR transfer target" value={transferTarget} onChange={e=>setTransferTarget(e.target.value)}><option value="">Select</option>{model.parts.filter(p=>p.mesh&&p.id!==transferSource&&p.deformer===transferPart?.deformer).map(p=><option key={p.id}>{p.id}</option>)}</select></label>
+    <label>Target<select aria-label="SBR transfer target" value={transferTarget} onChange={e=>{setTransferTarget(e.target.value);setTransferLinks("");}}><option value="">Select</option>{model.parts.filter(p=>p.mesh&&p.id!==transferSource&&p.deformer===transferPart?.deformer).map(p=><option key={p.id}>{p.id}</option>)}</select></label>
     <label>Channel<select aria-label="SBR transfer parameter" value={transferParameter} onChange={e=>setTransferParameter(e.target.value)}><option value="">Select</option>{(transferPart?.warps?.length??0)>1&&<option value="__all__">All authored channels</option>}{transferPart?.warps?.map(w=><option key={w.parameter}>{w.parameter}</option>)}</select></label>
     <label>Mode<select value={transferMode} onChange={e=>setTransferMode(e.target.value as "seam"|"surface")}><option value="surface">Surface</option><option value="seam">Seam links</option></select></label>
-    {transferMode==="seam"&&<label>Links<input aria-label="SBR transfer links" placeholder="0:0:100, 1:1:50" value={transferLinks} onChange={e=>setTransferLinks(e.target.value)}/></label>}
+    {transferMode==="seam"&&<>
+     <label>Links<input aria-label="SBR transfer links" placeholder="0:0:100, 1:1:50" value={transferLinks} onChange={e=>setTransferLinks(e.target.value)}/></label>
+     <button type="button" disabled={!transferPart||!transferTarget} onClick={()=>{try{const target=model.parts.find(p=>p.id===transferTarget);if(!transferPart||!target)return;const links=suggestSeamLinks(transferPart,target);setTransferLinks(links.map(l=>l.source+":"+l.target+":100").join(", "));setMessage(links.length+" matching boundary candidates · inspect before baking");}catch(e){setTransferLinks("");setMessage(String(e));}}}>Suggest matching seam points</button>
+     <button type="button" disabled={!transferPart||!transferTarget||!transferParameter||!transferLinks.trim()} onClick={()=>{try{const links=transferLinks.trim().split(/[,\s]+/).map(s=>{const a=s.split(":");if(a.length!==3||a.some(v=>!v.trim()))throw Error("Invalid seam links");const [source,target,weight]=a.map(Number);return {source,target,weight:weight/100};});const parameters=transferParameter==="__all__"?(transferPart?.warps??[]).map(w=>w.parameter):[transferParameter];const r=reviewSeamMotion(model,transferSource,transferTarget,parameters,links);setMessage("Seam "+r.links+" links / "+r.poses+" poses · rest gap "+r.rest.toFixed(3)+" px · worst gap "+r.worst.toFixed(3)+" px · "+JSON.stringify(r.worstPose));}catch(e){setMessage(String(e));}}}>Measure seam motion</button>
+    </>}
     <label>Strength (%)<input type="number" min="1" max="100" value={transferStrength} onChange={e=>setTransferStrength(e.target.value)}/></label>
     <button type="button" disabled={!transferSource||!transferTarget||!transferParameter} onClick={()=>{try{const links=transferMode==="surface"?[]:transferLinks.trim().split(/[,\s]+/).map(s=>{const a=s.split(":");if(a.length!==3||a.some(v=>!v.trim()))throw Error("Invalid seam links");const [source,target,weight]=a.map(Number);return {source,target,weight:weight/100};});const parameters=transferParameter==="__all__"?(transferPart?.warps??[]).map(w=>w.parameter):[transferParameter];if(window.confirm("Bake selected motion channels? Undo restores previous keyforms."))apply(new TransferPartMotionBatch(parameters.map(parameter=>({source:transferSource,target:transferTarget,parameter,mode:transferMode,links,strength:number(transferStrength)/100,replace:true}))));}catch(e){setMessage(String(e));}}}>Bake motion transfer</button>
    </fieldset>
@@ -264,7 +269,8 @@ export function SbrRigTools(){
      <label>Radius (%)<input aria-label="SBR brush radius" type="number" min={2} max={100} value={brushRadius} onChange={e=>setBrushRadius(e.target.value)}/></label>
      <label>Motion strength (%)<input aria-label="SBR brush strength" type="number" min={0} max={125} value={brushStrength} onChange={e=>setBrushStrength(e.target.value)}/></label>
      <label><input aria-label="SBR mirrored brush" type="checkbox" checked={brushPaired} disabled={!brushPair&&!brushPaired} onChange={e=>setBrushPaired(e.target.checked)}/> Mirror paired layer{brushPair?" · "+brushPair.target.id:" · no matching channel/point"}</label>
-     <button type="button" disabled={!validBrush} onClick={()=>{if(validBrush&&window.confirm("Adjust selected motion around this point? Undo restores all affected keyframes."))apply(new BrushPartMotion(target,pi,number(brushRadius)/100,number(brushStrength)/100,brushPaired));}}>Apply motion brush</button>
+     <label><input type="checkbox" checked={brushConnected} onChange={e=>setBrushConnected(e.target.checked)}/> Follow connected mesh edges only</label>
+     <button type="button" disabled={!validBrush} onClick={()=>{if(validBrush&&window.confirm("Adjust selected motion around this point? Undo restores all affected keyframes."))apply(new BrushPartMotion(target,pi,number(brushRadius)/100,number(brushStrength)/100,brushPaired,brushConnected));}}>Apply motion brush</button>
     </details>
     <button type="button" onClick={()=>apply(new RebuildPartKeyforms(target,"insertX"))}>Insert intermediate X / 1D stops</button>
     {target.axis===-1&&<button type="button" onClick={()=>apply(new RebuildPartKeyforms(target,"insertY"))}>Insert intermediate Y stops</button>}

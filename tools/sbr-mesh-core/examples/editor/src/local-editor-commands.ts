@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
@@ -379,6 +379,27 @@ function planPartMotion(m:IkiModel,job:MotionTransferJob){
   const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
   if(report.offenders.length)throw Error("Transfer fold gate");
   return next;
+}
+/** Read-only measured seam gap across authored stops and midpoints. */
+export function reviewSeamMotion(m:IkiModel,sourceId:string,targetId:string,parameters:string[],links:MotionTransferJob["links"]){
+ const a=m.parts.find(p=>p.id===sourceId),b=m.parts.find(p=>p.id===targetId);
+ if(!a?.mesh||!b?.mesh||a===b||!links.length||links.length>64||!parameters.length||parameters.length>8)throw Error("Seam review budget");
+ const used=new Set<number>();
+ for(const l of links){if(!Number.isSafeInteger(l.source)||!Number.isSafeInteger(l.target)||l.source<0||l.target<0||l.source*2+1>=a.mesh.vertices.length||l.target*2+1>=b.mesh.vertices.length||used.has(l.target))throw Error("Invalid seam link");used.add(l.target);}
+ const poses:Record<string,number>[]=[{}];
+ for(const id of new Set(parameters)){
+  const d=m.parameters.find(p=>p.id===id),w=a.warps?.find(w=>w.parameter===id);
+  if(!d||!w)throw Error("Seam channel unavailable");
+  for(let i=0;i<w.keyforms.length;i++){const v=w.keyforms[i].value;if(i)poses.push({[id]:(v+w.keyforms[i-1].value)/2});poses.push({[id]:v});}
+  if(poses.length>256)throw Error("Seam sample budget");
+ }
+ let worst=0,rest=0,worstPose:Record<string,number>={};
+ for(const [i,pose] of poses.entries()){
+  const land=landParts(m,pose,[sourceId,targetId]),s=land.get(sourceId),t=land.get(targetId);
+  if(!s||!t)throw Error("Seam landing unavailable");
+  for(const l of links){const gap=Math.hypot(s[l.source*2]-t[l.target*2],s[l.source*2+1]-t[l.target*2+1]);if(!Number.isFinite(gap))throw Error("Nonfinite seam gap");if(i===0)rest=Math.max(rest,gap);if(gap>worst){worst=gap;worstPose=pose;}}
+ }
+ return {links:links.length,poses:poses.length,rest,worst,worstPose};
 }
 export class TransferPartMotionBatch implements EditCommand{
  readonly label:string="Transfer motion channels";
@@ -927,7 +948,7 @@ export function pairedMotionBrush(model:IkiModel,target:KeyTarget,point:number):
 export class BrushPartMotion implements EditCommand{
  readonly label="Brush authored motion";
  private before?:{id:string;state:MeshState}[];
- constructor(private target:KeyTarget,private point:number,private radius:number,private strength:number,private paired:boolean){}
+ constructor(private target:KeyTarget,private point:number,private radius:number,private strength:number,private paired:boolean,private connected=false){}
  apply(doc:EditorDocument){
   const model=doc.getModel();
   if(this.target.kind!=="part")throw Error("Choose a part-local keyform");
@@ -949,7 +970,7 @@ export class BrushPartMotion implements EditCommand{
    const warp=job.target.axis===-1?next.warp2d:next.warps?.[job.target.axis];
    if(!warp)throw Error("Brush channel unavailable");
    const lockRoot=/^Sbr(?:Knee|Ankle|Wrist)_[LR]$/.test(warp.parameter);
-   const weights=motionBrushWeights(p.mesh.vertices,job.point,this.radius,lockRoot);
+   const weights=this.connected?connectedMotionBrushWeights(p.mesh,job.point,this.radius,lockRoot):motionBrushWeights(p.mesh.vertices,job.point,this.radius,lockRoot);
    if(job.target.axis===-1)next.warp2d=partialKeyforms(next.warp2d!,neutral,"strength",this.strength,weights);
    else next.warps![job.target.axis]=partialKeyforms(next.warps![job.target.axis],neutral,"strength",this.strength,weights);
    changes.push({id:p.id,before,next});

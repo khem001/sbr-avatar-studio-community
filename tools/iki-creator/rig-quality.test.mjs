@@ -392,3 +392,23 @@ test("bounded surface transfer interpolates authored motion and seam weights pre
  assert.throws(()=>transferPartMotion(source,{...target,warps:seam},"p",0,"surface",[],1,false));
  assert.throws(()=>transferPartMotion(source,{...target,mesh:{...target.mesh,vertices:[...mesh.vertices,2,2]}},"p",0,"surface",[],1,false));
 });
+
+test("seam suggestion selects unique matching boundaries, not interior or separated vertices",async()=>{
+ const {suggestSeamLinks}=await import("./rig-quality.mjs");
+ const a={id:"a",width:20,height:20,transform:{x:0,y:0},mesh:{vertices:[-.5,-.5,.5,-.5,0,.5],indices:[0,1,2]}};
+ const b={...structuredClone(a),id:"b",mesh:{vertices:[...a.mesh.vertices,0,0],indices:[0,1,3,1,2,3,2,0,3]}};
+ assert.deepEqual(suggestSeamLinks(a,b),[0,1,2].map(i=>({source:i,target:i,weight:1})));
+ assert.throws(()=>suggestSeamLinks(a,{...b,transform:{x:100,y:0}}));
+ assert.throws(()=>suggestSeamLinks(a,{...b,deformer:"other"}));
+ assert.throws(()=>suggestSeamLinks(a,{...b,mesh:{...b.mesh,indices:[0,1,3,0,1,2]}}));
+});
+test("connected weight brush preserves disconnected islands and root lock",async()=>{
+ const {connectedMotionBrushWeights,motionBrushWeights}=await import("./rig-quality.mjs");
+ const mesh={vertices:[0,0,.1,0,0,.1,.01,.01,.11,.01,.01,.11],indices:[0,1,2,3,4,5]};
+ const w=connectedMotionBrushWeights(mesh,0,.3);
+ assert.equal(w[0],1);assert.ok(w[1]>0&&w[2]>0);assert.deepEqual(w.slice(3),[0,0,0]);
+ assert.ok(motionBrushWeights(mesh.vertices,0,.3)[3]>0);
+ const root={vertices:[0,.4,.1,.5,0,.5],indices:[0,1,2]};
+ assert.deepEqual(connectedMotionBrushWeights(root,0,.3,true),[1,0,0]);
+ assert.throws(()=>connectedMotionBrushWeights({...mesh,indices:[0,1,8]},0,.3));
+});
