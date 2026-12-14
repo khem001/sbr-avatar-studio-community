@@ -56,8 +56,18 @@ final class DiagnosticStore {
  }
  synchronized boolean append(long now,String line)throws IOException{return append(now,line,false);}
  synchronized boolean append(long now,String line,boolean critical)throws IOException{
-  if(now<0||line==null||line.indexOf('\n')>=0||line.indexOf('\r')>=0)throw new IOException("Invalid record");
-  byte[] b=(line+"\n").getBytes(StandardCharsets.UTF_8);if(b.length>MAX_LINE)throw new IOException("Record too large");
+  return appendBatch(now,Collections.singletonList(line),critical);
+ }
+ // Adjacent events in one stream/day share one append and one budget scan.
+ synchronized boolean appendBatch(long now,List<String> lines,boolean critical)throws IOException{
+  if(now<0||lines.isEmpty()||lines.size()>32)throw new IOException("Invalid batch");
+  ByteArrayOutputStream batch=new ByteArrayOutputStream();
+  for(String line:lines){
+   if(line==null||line.indexOf('\n')>=0||line.indexOf('\r')>=0)throw new IOException("Invalid record");
+   byte[] one=(line+"\n").getBytes(StandardCharsets.UTF_8);if(one.length>MAX_LINE)throw new IOException("Record too large");
+   batch.write(one);
+  }
+  byte[] b=batch.toByteArray();
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Cannot open diagnostics directory");
   prune(now);
   // Retain space for the app, not a preallocated log file. Never remove unrelated data.

@@ -33,7 +33,7 @@ public final class DiagnosticsActivity extends Activity {
  }
  private String usage()throws IOException{
   DiagnosticStore.Policy p=log.policy();
-  return String.format(Locale.US,"พื้นที่ %.2f / %d MiB · %d วัน · ทุก %d วินาที\\nทิ้งจากคิว/เขียนไม่สำเร็จ %d รายการ · หมุนเวียน %.2f MiB (โปรเซสนี้)",log.size()/1048576.0,p.bytes/1048576,p.days,p.seconds,log.dropped(),log.evicted()/1048576.0);
+  return String.format(Locale.US,"พื้นที่ %.2f / %d MiB · %d วัน · ทุก %d วินาที\nทิ้งจากคิว/เขียนไม่สำเร็จ %d รายการ · หมุนเวียน %.2f MiB (โปรเซสนี้)",log.size()/1048576.0,p.bytes/1048576,p.days,p.seconds,log.dropped(),log.evicted()/1048576.0);
  }
  private void policyDialog(){
   DiagnosticStore.Policy current=log.policy();LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(18),dp(8),dp(18),dp(12));
@@ -68,6 +68,6 @@ public final class DiagnosticsActivity extends Activity {
   if(busy)return;metrics.setText(AvatarService.running?String.format(Locale.US,"Render %.1f updates/s · cap %d\nTracking %.1f FPS · %.1f ms\nPSS %d MiB · Thermal %d",AvatarService.renderFps,AvatarService.renderCap,AvatarService.actualFps,AvatarService.inferenceMs,AvatarService.appPssMb,AvatarService.thermalState):"ไม่มี Studio session ที่กำลังทำงาน");
   run("กำลังตรวจ Log",()->usage());
  }
- @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req!=101||res!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();run("กำลังส่งออกรายงาน",()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Open failed");log.export(out,exportDays,exportFilter);}return "ส่งออกแล้ว · นำไฟล์ JSONL มาให้ ChatGPT วิเคราะห์ได้";});}
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req!=101||res!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();run("กำลังส่งออกรายงาน",()->{try(OutputStream raw=getContentResolver().openOutputStream(uri,"wt")){if(raw==null)throw new IOException("Open failed");BufferedOutputStream out=new BufferedOutputStream(raw,65536);log.export(out,exportDays,exportFilter);}return "ส่งออกแล้ว · นำไฟล์ JSONL มาให้ ChatGPT วิเคราะห์ได้";});}
  @Override protected void onDestroy(){closed=true;worker.shutdown();super.onDestroy();}
 }

@@ -58,6 +58,18 @@ public final class DiagnosticStoreTest{
    store.configure(new DiagnosticStore.Policy(50*DiagnosticStore.MIB,7,15,31),d+8*DiagnosticStore.DAY);
    out.reset();ok(store.write(d+8*DiagnosticStore.DAY,out)==1);
    ok(store.evicted()>0);
+   store.clear();store.configure(new DiagnosticStore.Policy(50*DiagnosticStore.MIB,30,15,31),d);
+   ok(store.appendBatch(d,java.util.Arrays.asList("{\"batch\":1}","{\"batch\":2}"),false));
+   out.reset();ok(store.write(d,out)==2);
+   ok(out.toString("UTF-8").equals("{\"batch\":1}\n{\"batch\":2}\n"));
+   try{store.appendBatch(d,java.util.Arrays.asList("{}","bad\nline"),false);throw new AssertionError();}catch(IOException expected){}
+   out.reset();ok(store.write(d,out)==2);
+   // Remote scan must not consume the expanded local budget.
+   byte[] block=("{\"padding\":\""+filler+"\"}\n").getBytes(StandardCharsets.UTF_8);
+   try(FileOutputStream fill=new FileOutputStream(new File(dir,"d-100-s1.jsonl"))){for(int j=0;j<4000;j++)fill.write(block);}
+   try(FileOutputStream fill=new FileOutputStream(new File(dir,"d-100-s2.jsonl"))){for(int j=0;j<4000;j++)fill.write(block);}
+   ok(store.size(d)>DiagnosticStore.REMOTE_SCAN);
+   out.reset();ok(store.writeRecent(d,d,d,out));ok(out.size()<=DiagnosticStore.REMOTE_SCAN);
   }finally{store.clear();dir.delete();}
   System.out.println("Diagnostic retention, export, daily budget and partial-line tests passed");
  }

@@ -15,7 +15,38 @@ final class DiagnosticLog {
  enum Outcome {OK,ERROR,CANCELLED,OOM,NATIVE_ERROR,START,SAMPLE}
  private static volatile DiagnosticLog instance;
  private final Context context;private final SharedPreferences prefs;private final DiagnosticStore store;
- private final ThreadPoolExecutor writer=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(128),new ThreadPoolExecutor.AbortPolicy());
+ private final ExecutorService writer=Executors.newSingleThreadExecutor();
+ private final ArrayBlockingQueue<Pending> pending=new ArrayBlockingQueue<>(128);
+ private final java.util.concurrent.atomic.AtomicBoolean draining=new java.util.concurrent.atomic.AtomicBoolean();
+ private static final class Pending{
+  final long ticket,now;final String line;final boolean critical;
+  Pending(long ticket,long now,String line,boolean critical){this.ticket=ticket;this.now=now;this.line=line;this.critical=critical;}
+ }
+ private void schedule(){
+  if(!draining.compareAndSet(false,true))return;
+  writer.execute(()->{
+   try{
+    java.util.ArrayList<Pending> records=new java.util.ArrayList<>(32);
+    for(;;){
+     records.clear();pending.drainTo(records,32);if(records.isEmpty())return;
+     synchronized(gate){
+      int i=0;
+      while(i<records.size()){
+       Pending first=records.get(i++);if(!enabled||first.ticket!=epoch)continue;
+       java.util.ArrayList<String> lines=new java.util.ArrayList<>(32);lines.add(first.line);
+       while(i<records.size()){
+        Pending next=records.get(i);
+        if(next.ticket!=first.ticket||next.critical!=first.critical||next.now/DiagnosticStore.DAY!=first.now/DiagnosticStore.DAY)break;
+        lines.add(next.line);i++;
+       }
+       try{if(!store.appendBatch(first.now,lines,first.critical))dropped.addAndGet(lines.size());}
+       catch(Exception e){dropped.addAndGet(lines.size());}
+      }
+     }
+    }
+   }finally{draining.set(false);if(!pending.isEmpty())schedule();}
+  });
+ }
  private volatile boolean enabled;private volatile long epoch;private volatile long since;
  private volatile DiagnosticStore.Policy policy;
  private final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();private final Object gate=new Object();
@@ -28,7 +59,7 @@ final class DiagnosticLog {
  static DiagnosticLog get(Context c){DiagnosticLog d=instance;if(d==null)synchronized(DiagnosticLog.class){if(instance==null)instance=new DiagnosticLog(c);d=instance;}return d;}
  boolean enabled(){return enabled;}
  long ticket(){return enabled?epoch:-1;}
- void setEnabled(boolean value){synchronized(gate){if(enabled==value)return;epoch++;enabled=value;if(value)since=System.currentTimeMillis();prefs.edit().putBoolean("enabled",value).putLong("since",since).apply();}}
+ void setEnabled(boolean value){synchronized(gate){if(enabled==value)return;epoch++;pending.clear();enabled=value;if(value)since=System.currentTimeMillis();prefs.edit().putBoolean("enabled",value).putLong("since",since).apply();}}
  long recordingEpoch(){return epoch;}
  DiagnosticStore.Policy policy(){return policy;}
  long dropped(){return dropped.get();}
@@ -47,7 +78,7 @@ final class DiagnosticLog {
  boolean performance(){return enabled&&(policy.groups&DiagnosticStore.Policy.PERFORMANCE)!=0;}
  DiagnosticStore remoteStore(){return store;}
  long size()throws IOException{return store.size(System.currentTimeMillis());}
- void clear()throws IOException{synchronized(gate){epoch++;store.clear();dropped.set(0);since=enabled?System.currentTimeMillis():0;prefs.edit().putLong("since",since).apply();}}
+ void clear()throws IOException{synchronized(gate){epoch++;pending.clear();store.clear();dropped.set(0);since=enabled?System.currentTimeMillis():0;prefs.edit().putLong("since",since).apply();}}
  private static void put(JSONObject j,String k,double v)throws Exception{if(Double.isFinite(v))j.put(k,v);}
  private static long javaHeap(){Runtime r=Runtime.getRuntime();return (r.totalMemory()-r.freeMemory())/1024;}
  private static void memory(JSONObject j)throws Exception{j.put("java_heap_kib",javaHeap());j.put("native_heap_kib",Debug.getNativeHeapAllocatedSize()/1024);}
@@ -56,8 +87,8 @@ final class DiagnosticLog {
   final long now=System.currentTimeMillis();final String line=j.toString();
   final boolean critical="ERROR".equals(j.optString("outcome"))||"OOM".equals(j.optString("outcome"))||"NATIVE_ERROR".equals(j.optString("outcome"))||"HUB_RECOVERY".equals(j.optString("event"))||"HUB_RESOURCE_SNAPSHOT".equals(j.optString("event"));
   if((policy.groups&group(j.optString("event")))==0)return;
-  if(writer.getQueue().remainingCapacity()<=(critical?0:16)){dropped.incrementAndGet();return;}
-  try{writer.execute(()->{synchronized(gate){if(!enabled||ticket!=epoch)return;try{if(!store.append(now,line,critical))dropped.incrementAndGet();}catch(Exception e){dropped.incrementAndGet();}}});}catch(RuntimeException ignored){dropped.incrementAndGet();}
+  if(pending.remainingCapacity()<=(critical?0:16)||!pending.offer(new Pending(ticket,now,line,critical))){dropped.incrementAndGet();return;}
+  schedule();
  }
  private JSONObject base(Event event,Outcome outcome)throws Exception{JSONObject j=new JSONObject().put("schema",1).put("time_ms",System.currentTimeMillis()).put("elapsed_ms",SystemClock.elapsedRealtime()).put("app_version",BuildConfig.VERSION_NAME).put("event",event.name()).put("outcome",outcome.name());String correlation=HubDiagnosticTrace.correlation();if(!correlation.isEmpty())j.put("request_sha256",correlation);return j;}
  void bindRequest(String request){long t=ticket();if(t<0){HubDiagnosticTrace.clear();return;}HubDiagnosticTrace.bind(request,r->{try{JSONObject j=base(Event.HUB_TRACE_STAGE,r.start?Outcome.START:r.ok?Outcome.OK:Outcome.ERROR).put("request_sha256",r.correlation).put("phase",r.phase.name());if(!r.start)j.put("duration_ms",r.millis);if(r.bytes>=0)j.put("bytes",r.bytes);if(r.http>=0)j.put("http_status",r.http);enqueue(t,j);}catch(Exception ignored){}});}
