@@ -273,6 +273,7 @@ public class MainActivity extends Activity {
     }
     private void launchGamingVoice(boolean withAvatar,boolean share){
         if(!gamingVoiceReady(withAvatar))return;
+        if(share&&!LiveVoiceEngine.shareCaptureAllowed(this)){toast("นโยบายเสียง Android ของแอปไม่อนุญาตให้แอปอื่นจับเสียง");return;}
         boolean newAvatar=withAvatar&&!AvatarService.running;
         String token=withAvatar?(newAvatar?java.util.UUID.randomUUID().toString():AvatarService.overlayVoiceToken):"";
         if(newAvatar&&!startAvatar(false,token))return;

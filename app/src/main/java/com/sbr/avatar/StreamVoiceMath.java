@@ -86,11 +86,17 @@ final class StreamVoiceMath {
   private long last=-1;
   boolean contiguous(long sequence){return last>=0&&sequence==last+1;}
   int render(long sequence,float[] samples,int rate,short[] pcm)throws IOException{
+   return render(sequence,samples,rate,pcm,false);
+  }
+  // A platform underrun interrupts even contiguous source sequences.
+  // Preserve fresh context duration without blending a stale tail.
+  int render(long sequence,float[] samples,int rate,short[] pcm,boolean resumed)throws IOException{
    if(sequence<0||sequence<=last||pcm.length<RATE)throw new IOException("Invalid live audio timeline");
    int available=liveAvailable(samples,rate),n=0;
    boolean consecutive=contiguous(sequence);
    if(consecutive)for(int k=0;k<LIVE_OVERLAP;k++){
     float incoming=interpolate(samples,samplePosition(k,rate,RATE));
+    if(resumed){pcm[n++]=VoiceMath.pcm(incoming*Math.min(1,k/240f));continue;}
     float f=k<tailLength?Math.min(1,k/(float)Math.max(1,tailLength-1)):1;
     pcm[n++]=VoiceMath.pcm(f==1?incoming:tail[k]*(1-f)+incoming*f);
    }

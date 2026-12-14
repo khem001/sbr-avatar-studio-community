@@ -61,6 +61,7 @@ public final class BackgroundVoiceService extends Service{
    if(!link.isEmpty()&&!link.matches("[0-9a-f-]{36}"))throw new IllegalArgumentException("เซสชันตัวละครไม่ถูกต้อง");
    clearLink();linkedToken=link;
    boolean share=intent.getBooleanExtra("share_capture",false);
+   if(share)LiveVoiceEngine.requireShareCapture(this);
    LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(link.isEmpty()||StudioVoiceLink.matches(link,AvatarService.overlayVoiceToken,AvatarService.running,AvatarService.faceSession)),this::report,()->main.post(this::complete),link.isEmpty()?value->{}:BackgroundVoiceService::meter);
    session=engine.new LiveSession(pack,Math.max(-12,Math.min(12,intent.getIntExtra("pitch",0))),VoiceMath.profile(intent.getIntExtra("profile",0)),route,share);
    LiveVoiceEngine.LiveSession local=session;

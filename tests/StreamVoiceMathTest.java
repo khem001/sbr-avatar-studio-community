@@ -80,6 +80,13 @@ public class StreamVoiceMathTest{
    float[] bad=full.clone();bad[rate/2]=Float.NaN;
    try{live.render(6,bad,rate,pcm);throw new AssertionError("nonfinite live audio");}catch(java.io.IOException expected){}
    check(live.render(6,full,rate,pcm)==48000);
+   // Consecutive source sequence after platform underrun: use only
+   // fresh context, preserve duration and fade-in.
+   check(live.render(7,next,rate,pcm,true)==48000);
+   check(pcm[0]==0&&pcm[240]==VoiceMath.pcm(.5f)&&pcm[1919]==VoiceMath.pcm(.5f));
+   check(live.render(8,full,rate,pcm,false)==48000);
+   check(pcm[0]==VoiceMath.pcm(.5f)&&pcm[1919]==VoiceMath.pcm(.25f));
+   check(live.render(10,next,rate,pcm,true)==46080&&pcm[0]==0);
   }
   System.out.println("AI stream overlap, resampling, duration, output coverage, live continuity and storage tests passed");
  }

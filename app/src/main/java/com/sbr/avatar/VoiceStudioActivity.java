@@ -29,7 +29,7 @@ public final class VoiceStudioActivity extends Activity{
  private boolean idle(){if(busy||BackgroundVoiceService.busy||AvatarService.running||AvatarService.streamFinalizing){msg("หยุดเซสชันอื่นและงานที่กำลังทำก่อน");return false;}return true;}
  @Override public void onCreate(Bundle state){super.onCreate(state);if(AvatarService.running||AvatarService.streamFinalizing){finish();return;}bank=new File(getFilesDir(),"voicePacks");work=new File(getFilesDir(),"voiceWork");bank.mkdirs();work.mkdirs();if(state!=null)pending=state.getString("pending","");
   ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(12),dp(18),dp(18));root.setBackgroundColor(0xfff6f5f9);scroll.addView(root);setContentView(scroll);
-  TextView title=text("Voice Studio");title.setTextSize(24);root.addView(title);root.addView(text("เปลี่ยนเนื้อเสียงในเครื่อง · ทดสอบเสียง 4 วินาที · ใช้กับ Stream แบบแปลงหลังบันทึกได้ · ยังไม่ส่งเสียงสดไป Discord"));
+  TextView title=text("Voice Studio");title.setTextSize(24);root.addView(title);root.addView(text("เปลี่ยนเนื้อเสียงในเครื่อง · ทดสอบเสียง 4 วินาที · ใช้กับ Stream แบบแปลงหลังบันทึกได้ · ทดลองแชร์เสียงสดผ่าน Screen Share ได้ (ผู้รับต้องยืนยัน)"));
   status=text("เลือกแพ็กเสียง");root.addView(status);
   storage=text("");root.addView(storage);list=new Spinner(this);root.addView(list);
   button(root,"ติดตั้ง Cool Style จากไฟล์ Export",this::pickCool);
@@ -150,6 +150,7 @@ public final class VoiceStudioActivity extends Activity{
  }
  private void confirmCapture(Runnable action){
   if(!idle()||!visible)return;
+  if(!LiveVoiceEngine.shareCaptureAllowed(this)){msg("นโยบายเสียง Android ของแอปไม่อนุญาตให้แอปอื่นจับเสียง");return;}
   new AlertDialog.Builder(this).setTitle("อนุญาตให้แอปอื่นจับเสียงนี้?")
    .setMessage("เสียงที่เล่นในโหมดทดสอบอาจถูกส่งไปยังผู้ชมที่กำลังแชร์หน้าจอ หรือถูกแอปอื่นที่ได้รับสิทธิ์จับเสียงบันทึกได้ · ใช้เฉพาะเสียงที่ยินยอมแชร์ · ไม่เปิดการแชร์หน้าจอให้โดยอัตโนมัติ")
    .setNegativeButton("ยกเลิก",null).setPositiveButton("เริ่มทดสอบ",(d,v)->{if(idle()&&visible)action.run();}).show();
@@ -202,13 +203,14 @@ public final class VoiceStudioActivity extends Activity{
   if(!visible||closed||!f.isFile()){msg("ยังไม่มีไฟล์เสียงหรือหน้าไม่พร้อม");return;}
   stopPlayer();
   try{
+   if(shareCapture)LiveVoiceEngine.requireShareCapture(this);
    player=new MediaPlayer();
    player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).setAllowedCapturePolicy(shareCapture?AudioAttributes.ALLOW_CAPTURE_BY_ALL:AudioAttributes.ALLOW_CAPTURE_BY_NONE).build());
    player.setDataSource(f.getAbsolutePath());player.prepare();
    player.setOnCompletionListener(p->{if(player==p){stopPlayer();if(shareCapture)msg("จบเสียงทดสอบ · ให้ผู้รับยืนยันผล");}});
    if(shareCapture)player.setVolume(.35f,.35f);
    player.start();if(shareCapture)msg("กำลังเล่นเสียงที่อนุญาตให้จับ · ให้ผู้รับยืนยันว่าได้ยิน");
-  }catch(Exception e){stopPlayer();msg("เล่นเสียงไม่ได้");}
+  }catch(Exception e){stopPlayer();msg("เล่นเสียงไม่ได้: "+e.getMessage());}
  }
  private void stopPlayer(){if(player!=null){player.release();player=null;}}
  @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null)return;Uri u=data.getData();if(req==81){String note=pending;pending="";install(u,note);}if(req==84){boolean accepted="cool-style-v1".equals(pending);pending="";if(accepted)installCool(u);}if(req==82&&idle()){busy=true;worker.execute(()->{try(InputStream in=new FileInputStream(new File(work,"converted.wav"));OutputStream out=getContentResolver().openOutputStream(u,"w")){if(out==null)throw new IOException();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);msg("ส่งออก WAV แล้ว");}catch(Exception e){msg("ส่งออกไม่ได้");}finally{busy=false;}});}}
