@@ -33,7 +33,7 @@ export { occlusionAmount } from "./occlusion";
 
 export { mixExpressionFrame, type ExpressionWeight } from "./expression-player";
 
-export { pulseRun, stepRun, anchorInputs, farEnd } from "./physics-runs";
+export { pulseRun, stepRun, reversalRun, anchorInputs, farEnd } from "./physics-runs";
 
 // Timeline authoring uses the exact runtime interpolation, not a second curve engine.
 export { curveSlopes, sampleCurve } from "./clip-player";

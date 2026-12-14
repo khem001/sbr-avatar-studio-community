@@ -762,7 +762,7 @@ try{
  const secondDriver={id:"SbrTransferProof2",name:"Transfer proof 2",min:-1,max:1,default:0};
  const physicsDriver={id:"SbrPhysicsProofOut",name:"Physics proof output",min:-1,max:1,default:0};
  fixture.model.parameters.push(transferDriver,secondDriver,physicsDriver);
- const proofSpring={id:"refine_physics_proof",input:{parameter:transferDriver.id,weight:1,mode:"lag"},output:{parameter:physicsDriver.id,scale:.3},mass:1,stiffness:40,damping:8};
+ const proofSpring={id:"refine_physics_proof",inputs:[{parameter:transferDriver.id,weight:1,mode:"lag"},{parameter:secondDriver.id,weight:.5,mode:"lag"}],output:{parameter:physicsDriver.id,scale:.3},mass:1,stiffness:40,damping:8};
  (fixture.model.physics??=[]).push(proofSpring);
  const transferSource={...structuredClone(testPart),id:"refine_transfer_source",order:104,warps:[{parameter:transferDriver.id,keyforms:[{value:-1,offsets:[-.01,0,-.02,0,-.03,0]},{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[.01,0,.02,0,.03,0]}]}]};
  const transferTarget={...structuredClone(testPart),id:"refine_transfer_target",order:105};

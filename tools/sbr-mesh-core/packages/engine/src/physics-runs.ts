@@ -46,6 +46,12 @@ export interface Reading {
   pinned: { frames: number; end: "min" | "max" };
   /** The driver's finiteness-guard activations for the output. */
   resets: number;
+  /** Total out-of-range samples, not just the longest consecutive run. */
+  clippedFrames: number;
+  /** Largest change between consecutive clamped samples. */
+  maxFrameDelta: number;
+  /** Range over the last 60 samples (one second at the proof clock). */
+  tailSpread: number;
 }
 
 /**
@@ -106,10 +112,14 @@ function readTrace(
     hi: rest,
     pinned: { frames: 0, end: "max" },
     resets,
+    clippedFrames: 0,
+    maxFrameDelta: 0,
+    tailSpread: 0,
   };
   const seen = new Set([rest]);
   let outside = 0;
   let end: Reading["pinned"]["end"] = "max";
+  let previous=rest, tailLo=Infinity, tailHi=-Infinity;
   raw.forEach((value, frame) => {
     const held = clamp(value, param.min, param.max);
     if (Math.abs(held - rest) > Math.abs(reading.peak)) {
@@ -123,6 +133,9 @@ function readTrace(
     reading.lo = Math.min(reading.lo, held);
     reading.hi = Math.max(reading.hi, held);
     reading.final = held;
+    if(frame>0)reading.maxFrameDelta=Math.max(reading.maxFrameDelta,Math.abs(held-previous));
+    previous=held;
+    if(frame>=Math.max(0,raw.length-60)){tailLo=Math.min(tailLo,held);tailHi=Math.max(tailHi,held);}
     if (value >= param.min && value <= param.max) {
       outside = 0;
       return;
@@ -135,10 +148,12 @@ function readTrace(
       end = side;
     }
     outside++;
+    reading.clippedFrames++;
     if (outside > reading.pinned.frames) {
       reading.pinned = { frames: outside, end };
     }
   });
+  reading.tailSpread=Number.isFinite(tailLo)&&Number.isFinite(tailHi)?tailHi-tailLo:0;
   return reading;
 }
 
@@ -275,5 +290,30 @@ export function pulseRun(model:IkiModel,rigs:IkiPhysics[],chains:IkiPhysicsChain
  return run(model,store,rigs,chains,STEP_FRAMES,frame=>{
   if(frame===1)for(const [id,v] of Object.entries(values))store.set(id,v);
   if(frame===61)for(const id of Object.keys(values))store.set(id,model.parameters.find(p=>p.id===id)!.default);
+ });
+}
+
+/** Five-second deterministic combined-axis reversal and release on real drivers.
+ * Smooth transitions reduce the artificial kick of a single-frame step.
+ * The final two seconds hold neutral; no live tracking or FPS assumption.
+ */
+export function reversalRun(model:IkiModel,rigs:IkiPhysics[],chains:IkiPhysicsChain[],values:Record<string,number>):Map<string,Reading>{
+ const store=new ParameterStore(model.parameters);
+ const inputs=Object.entries(values).map(([id,value])=>{
+  const p=model.parameters.find(v=>v.id===id);
+  if(!p||!Number.isFinite(value))throw Error("Invalid reversal input");
+  const rest=clamp(p.default,p.min,p.max),high=clamp(value,p.min,p.max),low=clamp(2*rest-high,p.min,p.max);
+  return {id,rest,high,low};
+ });
+ const ease=(t:number)=>t*t*(3-2*t);
+ return run(model,store,rigs,chains,STEP_FRAMES,frame=>{
+  for(const {id,rest,high,low} of inputs){
+   let v:number;
+   if(frame<=60)v=rest+(high-rest)*ease(frame/60);
+   else if(frame<=120)v=high+(low-high)*ease((frame-60)/60);
+   else if(frame<=180)v=low+(rest-low)*ease((frame-120)/60);
+   else v=rest;
+   store.set(id,v);
+  }
  });
 }

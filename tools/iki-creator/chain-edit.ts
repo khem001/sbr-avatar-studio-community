@@ -1,6 +1,6 @@
 import type {EditCommand,EditorDocument} from "@ikijs/editor";
 import {physicsInputs,type IkiPhysicsChain,type IkiPhysics,type IkiModel} from "@ikijs/format";
-import {pulseRun,stepRun,anchorInputs,farEnd} from "@ikijs/engine";
+import {pulseRun,stepRun,reversalRun,anchorInputs,farEnd} from "@ikijs/engine";
 // The pinned editor exposes spring commands but no chain command. Preserve the
 // entire authored chain and change only a single existing segment's coefficient.
 export class SetChainSegment implements EditCommand{
@@ -31,7 +31,7 @@ export class SetChainSegment implements EditCommand{
 }
 
 export type PhysicsTuneJob={kind:"spring"|"chain";id:string;segment:number;field:string;value:number};
-export type PhysicsTuneReport={id:string;inputs:number;outputs:{parameter:string;peak:number;releaseError:number;pinnedFrames:number;resets:number}[];status:"sampled"|"unexcited"};
+export type PhysicsTuneReport={id:string;inputs:number;reversalTests:number;outputs:{parameter:string;peak:number;releaseError:number;pinnedFrames:number;clippedFrames:number;resets:number;maxFrameDelta:number;tailSpread:number;neutralFinal:number}[];status:"sampled"|"unexcited"};
 export function reviewPhysicsRig(model:IkiModel,kind:"spring"|"chain",id:string):PhysicsTuneReport{
  const spring=kind==="spring"?model.physics?.find(r=>r.id===id):undefined;
  const chain=kind==="chain"?model.physicsChains?.find(r=>r.id===id):undefined;
@@ -44,21 +44,43 @@ export function reviewPhysicsRig(model:IkiModel,kind:"spring"|"chain",id:string)
  }
  if(chain)for(const input of anchorInputs(model,chain))settings.push({[input.parameter]:input.value});
  if(settings.length>8)throw Error("Physics excitation budget");
- const rows=outputs.map(parameter=>({parameter,peak:0,releaseError:0,pinnedFrames:0,resets:0}));
- for(const values of settings.length?settings:[{}]){
-  const step=stepRun(model,spring?[spring]:[],chain?[chain]:[],values),pulse=pulseRun(model,spring?[spring]:[],chain?[chain]:[],values);
+ const rigs=spring?[spring]:[],chains=chain?[chain]:[];
+ const baseline=stepRun(model,rigs,chains,{});
+ const rows=outputs.map(parameter=>{
+  const neutral=baseline.get(parameter);if(!neutral||!Number.isFinite(neutral.final))throw Error("Missing neutral physics trace");
+  return {parameter,peak:0,releaseError:0,pinnedFrames:neutral.pinned.frames,clippedFrames:neutral.clippedFrames,resets:neutral.resets,maxFrameDelta:neutral.maxFrameDelta,tailSpread:neutral.tailSpread,neutralFinal:neutral.final};
+ });
+ const record=(trace:ReturnType<typeof stepRun>,released:boolean)=>{
   for(const row of rows){
-   const a=step.get(row.parameter),b=pulse.get(row.parameter),p=model.parameters.find(p=>p.id===row.parameter);
-   if(!a||!b||!p||![a.peak,a.final,b.peak,b.final].every(Number.isFinite))throw Error("Nonfinite physics trace");
-   for(const v of [a.peak,b.peak])if(Math.abs(v)>Math.abs(row.peak))row.peak=v;
-   row.releaseError=Math.max(row.releaseError,Math.abs(b.final-Math.max(p.min,Math.min(p.max,p.default))));
-   row.pinnedFrames=Math.max(row.pinnedFrames,a.pinned.frames,b.pinned.frames);row.resets+=a.resets+b.resets;
+   const a=trace.get(row.parameter);
+   if(!a||![a.peak,a.final,a.maxFrameDelta,a.tailSpread].every(Number.isFinite))throw Error("Nonfinite physics trace");
+   if(Math.abs(a.peak)>Math.abs(row.peak))row.peak=a.peak;
+   if(released){row.releaseError=Math.max(row.releaseError,Math.abs(a.final-row.neutralFinal));row.tailSpread=Math.max(row.tailSpread,a.tailSpread);}
+   row.maxFrameDelta=Math.max(row.maxFrameDelta,a.maxFrameDelta);
+   row.pinnedFrames=Math.max(row.pinnedFrames,a.pinned.frames);
+   row.clippedFrames=Math.max(row.clippedFrames,a.clippedFrames);
+   row.resets+=a.resets;
   }
- }
- return {id,inputs:settings.length,outputs:rows,status:settings.length?"sampled":"unexcited"};
+ };
+ for(const values of settings){record(stepRun(model,rigs,chains,values),false);record(pulseRun(model,rigs,chains,values),true);}
+ const combined=Object.assign({},...settings) as Record<string,number>;
+ const reverse:Record<string,number>={};
+ Object.entries(combined).forEach(([id,v],i)=>{
+  const p=model.parameters.find(p=>p.id===id)!;const rest=Math.max(p.min,Math.min(p.max,p.default));
+  reverse[id]=i%2===0?v:Math.max(p.min,Math.min(p.max,2*rest-v));
+ });
+ const reversalTests=settings.length?(Object.keys(combined).length>1&&JSON.stringify(combined)!==JSON.stringify(reverse)?[combined,reverse]:[combined]):[];
+ for(const values of reversalTests)record(reversalRun(model,rigs,chains,values),true);
+ return {id,inputs:settings.length,reversalTests:reversalTests.length,outputs:rows,status:settings.length?"sampled":"unexcited"};
 }
-function guardSpring(s:IkiPhysics){
- if(s.mass<.1||s.mass>10||s.stiffness<=0||s.stiffness>200||s.damping<0||s.damping>40||Math.abs(s.output.scale)>4||s.stiffness/s.mass>1800||s.damping/s.mass>90)throw Error("Spring coefficient outside safe edit range");
+
+function guardSpring(s:IkiPhysics,model:IkiModel){
+ const p=model.parameters.find(p=>p.id===s.output.parameter);
+ if(!p)throw Error("Spring output missing");
+ // Native Iki hair presets use scale 7, 9 and 14 on [-20,20].
+ // A fixed cap of 4 prevented even damping-only edits of those rigs.
+ const scaleLimit=Math.max(4,Math.min(40,p.max-p.min));
+ if(s.mass<.1||s.mass>10||s.stiffness<=0||s.stiffness>200||s.damping<0||s.damping>40||Math.abs(s.output.scale)>scaleLimit||s.stiffness/s.mass>1800||s.damping/s.mass>90)throw Error("Spring coefficient outside safe edit range");
 }
 function guardChain(chain:IkiPhysicsChain){
  if(!Number.isFinite(chain.gravity.angle)||Math.abs(chain.gravity.angle)>360||!Number.isFinite(chain.gravity.strength)||chain.gravity.strength<0||chain.gravity.strength>30)throw Error("Gravity outside safe edit range");
@@ -98,7 +120,7 @@ export class TunePhysicsBatch implements EditCommand{
   if(JSON.stringify([m.physics,m.physicsChains])===JSON.stringify([candidate.physics,candidate.physicsChains]))throw Error("Physics unchanged");
   let outputs=0;
   for(const {kind,id} of touched.values()){
-   if(kind==="spring"){guardSpring(candidate.physics!.find(r=>r.id===id)!);outputs++;}
+   if(kind==="spring"){guardSpring(candidate.physics!.find(r=>r.id===id)!,candidate);outputs++;}
    else{const chain=candidate.physicsChains!.find(r=>r.id===id)!;guardChain(chain);outputs+=chain.segments.length;}
    if(outputs>8)throw Error("Physics output budget");
    const report=reviewPhysicsRig(candidate,kind,id);
