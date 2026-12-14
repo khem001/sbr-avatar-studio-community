@@ -79,3 +79,9 @@ test("moving silhouette holes do not establish a leg split",async()=>{
  const runs=Array.from({length:100},(_,i)=>i>=50?i%2?[20,33,38,80]:[20,60,65,80]:[20,80]);
  assert.deepEqual(bodyRigTemplate(runs,{x:20,y:10,w:60,h:100},130,50),{kind:"default",row:50});
 });
+
+test("wrist detection refuses disconnected palm evidence",async()=>{
+ const {wristEvidence}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const runs=Array.from({length:100},(_,i)=>i>=69&&i<=73?[25,35]:i>=74?[60,80]:[20,40]);
+ assert.equal(wristEvidence(runs,30,99),undefined);
+});

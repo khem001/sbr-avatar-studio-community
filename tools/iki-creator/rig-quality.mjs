@@ -206,7 +206,20 @@ export function attachmentWarps(source,part,axes,multiAnchor=false){
  })}));
  // The existing spring and all new channels must jointly stay within
  // a conservative local gradient bound. A rigid follow remains the fallback.
- return attachmentGradientSafe(part.mesh,[...(part.warps??[]),...candidate])?candidate:result;
+ const existing=part.warps??[];
+ if(attachmentGradientSafe(part.mesh,[...existing,...candidate]))return candidate;
+ // Repair only the new differential attachment field. Keep the rigid
+ // parent carry, existing sway, exact rest, topology and UVs unchanged.
+ // Never accept a repaired field unless the same combined bound passes.
+ // Two attempts are sufficient; extreme distortion uses legacy fallback.
+ for(const strength of [.75,.5]){
+  const repaired=candidate.map((w,i)=>({parameter:w.parameter,keyforms:w.keyforms.map((f,j)=>{
+   const rigid=result[i].keyforms[j].offsets;
+   return {value:f.value,offsets:f.offsets.map((v,k)=>rigid[k]+strength*(v-rigid[k]))};
+  })}));
+  if(attachmentGradientSafe(part.mesh,[...existing,...repaired]))return repaired;
+ }
+ return result;
 }
 
 // Explicit local authoring: replace only the selected follow channels.

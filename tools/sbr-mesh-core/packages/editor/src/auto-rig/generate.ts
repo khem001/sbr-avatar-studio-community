@@ -235,7 +235,10 @@ export function generateIkiFromLayerSet(
   for (const spec of ROLE_TABLE) {
     const layer = byRole.get(spec.role);
     if (layer === undefined || !isArm(spec)) continue;
-    arms.set(spec.role, armGeometry(layer, cx(box("body"))));
+    const geometry=armGeometry(layer, cx(box("body")));
+    // An authored swapped pose or separately rigged hand owns wrist motion.
+    if(layer.suppressWristMotion || has(POSE_OF_ARM[spec.role])) delete geometry.wrist;
+    arms.set(spec.role, geometry);
   }
   const parameters = declareParameters(new Set(byRole.keys()));
   for(const [role,g] of arms) if(g.wrist) parameters.push({id:wristParameter(role),name:role==="arm_L"?"Wrist L":"Wrist R",min:-1,max:1,default:0});

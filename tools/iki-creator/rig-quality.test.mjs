@@ -412,3 +412,16 @@ test("connected weight brush preserves disconnected islands and root lock",async
  assert.deepEqual(connectedMotionBrushWeights(root,0,.3,true),[1,0,0]);
  assert.throws(()=>connectedMotionBrushWeights({...mesh,indices:[0,1,8]},0,.3));
 });
+
+test("attachment repairs a moderately excessive differential without modifying rest or source",()=>{
+ const mesh={vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],indices:[2,3,0,0,3,1]};
+ const source={id:"face",deformer:"headDeformer",width:100,height:100,transform:{x:0,y:0},mesh,warps:[{parameter:"x",keyforms:[{value:0,offsets:Array(8).fill(0)},{value:30,offsets:[-.6,0,.6,0,-.6,0,.6,0]}]}]};
+ const part={id:"extra_head_ribbon",deformer:"headDeformer",width:20,height:40,transform:{x:0,y:0},mesh};
+ const before=structuredClone({source,part});
+ const o=attachmentWarps(source,part,["x"],true)[0].keyforms;
+ assert.ok(o[0].offsets.every(v=>v===0));
+ assert.ok(Math.abs(o[1].offsets[0]+.3)<1e-9);
+ assert.ok(Math.abs(o[1].offsets[2]-.3)<1e-9);
+ assert.ok(o[1].offsets.slice(4).every(v=>Math.abs(v)<1e-9));
+ assert.deepEqual({source,part},before);
+});

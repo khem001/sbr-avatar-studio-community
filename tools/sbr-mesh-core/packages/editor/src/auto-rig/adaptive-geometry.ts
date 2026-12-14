@@ -135,6 +135,14 @@ export function wristEvidence(runs:number[][]|undefined,elbow:number,last:number
   if(k+window+1>last)continue;
   const a=mean(k-window),b=mean(k),c=mean(k+window);
   if(!a||!b||!c||b>Math.min(a,c)*.82)continue;
+  // A narrower row and a wider palm must be connected in the source art,
+  // not merely present at unrelated horizontal positions.
+  let connected=true;
+  for(let j=k-window-1;j<k+window+1;j++){
+   const u=runs[j],v=runs[j+1],uw=singleWidth(u),vw=singleWidth(v);
+   if(uw<4||vw<4||Math.min(u[1],v[1])-Math.max(u[0],v[0])<Math.min(uw,vw)*.4){connected=false;break;}
+  }
+  if(!connected)continue;
   const span=last-k;
   if(span<12||span>length*.5)continue;
   const q=1-b/Math.min(a,c);

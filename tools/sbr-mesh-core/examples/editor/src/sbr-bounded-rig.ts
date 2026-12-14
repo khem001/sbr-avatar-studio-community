@@ -65,13 +65,21 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   const groups:string[][]=[];
   for(const side of ["L","R"]){
     if(model.parameters.some(p=>p.id==="SbrKnee_"+side))groups.push(["SbrHip_"+side,"SbrKnee_"+side,"SbrAnkle_"+side]);
-    if(model.parameters.some(p=>p.id==="SbrWrist_"+side))groups.push([side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight,"SbrWrist_"+side]);
+    for(const wrist of ["SbrWrist_"+side,"ParamWrist"+side]){
+      if(model.parameters.some(p=>p.id===wrist))groups.push([side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight,wrist]);
+    }
   }
   const limbPoses=limbMotionPoses(model,groups,P.BodyAngleZ);
   const balance=model.parameters.find(p=>p.id==="SbrBodyBalance");
   for(const values of limbPoses){
     add(values);
     if(balance)for(const v of [balance.min,balance.max])add({...values,[balance.id]:v});
+    // Sample the new wrist shear between authored stops with the same
+    // shoulder, elbow and body-roll context.
+    for(const id of ["ParamWristL","ParamWristR"]){
+      const wrist=model.parameters.find(p=>p.id===id);
+      if(wrist&&id in values&&values[id]!==wrist.default)add({...values,[id]:(values[id]+wrist.default)/2});
+    }
   }
   for(const values of headIntermediatePoses(model,[P.AngleX,P.AngleY]))add(values);
   const poses=[...all.values()];
@@ -185,10 +193,12 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   if(measured.alphaAlignmentError)throw Error(measured.alphaAlignmentError);
   // Optional private guided evidence is checked against measured layer alpha.
   const evidence=hints as {format?:unknown;bundle_sha256?:unknown;width?:unknown;height?:unknown;arms?:Record<string,unknown>;hips?:{left_image?:unknown;right_image?:unknown}}|undefined;
-  let hinted=measured.layers;
+  const separateHands=new Set(measured.extras.map(l=>l.role));
+  const measuredLayers=measured.layers.map(l=>/^arm_[LR]$/.test(l.role)&&separateHands.has("extra_body_hand_"+l.role.slice(-1))?{...l,suppressWristMotion:true}:l);
+  let hinted=measuredLayers;
   if(evidence?.format==="sbr-arm-hints/1"&&typeof evidence.bundle_sha256==="string"&&/^[a-f0-9]{64}$/.test(evidence.bundle_sha256)&&evidence.width===w&&evidence.height===h){
     const point=(v:unknown):[number,number]|undefined=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite)&&v[0]>=0&&v[0]<w&&v[1]>=0&&v[1]<h?[v[0],v[1]]:undefined;
-    hinted=measured.layers.map(l=>{
+    hinted=measuredLayers.map(l=>{
       if(l.role==="body"){
         const left=point(evidence.hips?.left_image),right=point(evidence.hips?.right_image);
         return left&&right?{...l,bodyHipHint:{left,right}}:l;
@@ -201,7 +211,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   }
   let model:ReturnType<typeof generateIkiFromLayerSet>;
   try{model=generateIkiFromLayerSet(hinted,{width:w,height:h},measured.turnOptions);}
-  catch(error){if(hinted===measured.layers)throw error;status("Landmark geometry rejected · using measured silhouette");model=generateIkiFromLayerSet(measured.layers,{width:w,height:h},measured.turnOptions);}
+  catch(error){if(hinted===measuredLayers)throw error;status("Landmark geometry rejected · using measured silhouette");model=generateIkiFromLayerSet(measuredLayers,{width:w,height:h},measured.turnOptions);}
   // Keep supplemental art as independent mesh/texture parts. Explicitly
   // named dangling pieces may receive bounded secondary motion.
   const original=model.parts.slice().sort((a,b)=>a.order-b.order);
