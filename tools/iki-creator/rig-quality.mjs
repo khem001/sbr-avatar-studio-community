@@ -352,9 +352,17 @@ export function fingerRigGroups(roles){
  * A missing or ambiguous contact is not a usable template. */
 export function fingerJointPivots(boxes,profiles,canvasWidth){
  if(!Array.isArray(boxes)||boxes.length<2||boxes.length>4||profiles.length!==boxes.length||!Number.isFinite(canvasWidth)||canvasWidth<1||canvasWidth>4096)throw Error("Invalid finger geometry");
+ // detectAlphaBbox includes a transparent guard. For tiny digits a
+ // two-pixel expansion can make valid painted joints look over-overlapped.
+ // Measure the actual solid vertical edges, retaining the original mesh crop.
+ const painted=boxes.map((b,i)=>{
+  const s=profiles[i];
+  if(!s||!Number.isSafeInteger(s.topInset)||!Number.isSafeInteger(s.bottomInset)||s.topInset<0||s.bottomInset<0||s.topInset>=s.band||s.bottomInset>=s.band||s.topInset+s.bottomInset>=b.height)throw Error("Finger seam has no unique painted contact");
+  return {...b,y:b.y+(s.bottomInset-s.topInset)/2,height:b.height-s.topInset-s.bottomInset};
+ });
  const pivots=[];
  for(let i=1;i<boxes.length;i++){
-  const p=limbJointPivots([boxes[i-1],boxes[i]])[1];
+  const p=limbJointPivots([painted[i-1],painted[i]])[1];
   const center=sourceSeamCenter(profiles[i-1],profiles[i]);
   if(center===null)throw Error("Finger seam has no unique painted contact");
   pivots.push({...p,x:center-canvasWidth/2});
@@ -380,11 +388,12 @@ export function sourceSeamProfile(rgba,width,height,bbox){
  if(![width,height,x,y,w,h].every(Number.isSafeInteger)||width<1||height<1||width>4096||height>4096||x<0||y<0||w<1||h<1||x+w>width||y+h>height||rgba.length!==width*height*4)throw Error("Invalid seam source");
  const band=Math.max(1,Math.min(32,Math.ceil(h*.25)));
  const top=new Uint8Array(w),bottom=new Uint8Array(w);
+ let topInset=band,bottomInset=band;
  for(let j=0;j<band;j++)for(let i=0;i<w;i++){
-  if(rgba[((y+j)*width+x+i)*4+3]>=128)top[i]++;
-  if(rgba[((y+h-1-j)*width+x+i)*4+3]>=128)bottom[i]++;
+  if(rgba[((y+j)*width+x+i)*4+3]>=128){top[i]++;topInset=Math.min(topInset,j);}
+  if(rgba[((y+h-1-j)*width+x+i)*4+3]>=128){bottom[i]++;bottomInset=Math.min(bottomInset,j);}
  }
- return {x,w,band,top,bottom};
+ return {x,w,band,top,bottom,topInset,bottomInset};
 }
 export function sourceSeamCenter(parent,child){
  if(!parent||!child)return null;

@@ -85,6 +85,11 @@ try{
  const sourceToken="a1234567-1234-4234-8234-123456789abc";
  await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(bundle)}));
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+ // Surface a rejected native import immediately instead of timing out
+ // waiting for an export of a model that was never committed.
+ await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state!=="pending",{},{timeout:60000});
+ const initialImport=await page.evaluate(()=>window.sbrIkiNativeImportStatus());
+ assert.equal(initialImport.state,"committed",JSON.stringify(initialImport));
  await page.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:60000});
  const readExport=async()=>{
   await page.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:60000});

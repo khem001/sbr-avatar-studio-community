@@ -466,3 +466,20 @@ test("agent review includes actual digit controls in bounded limb capture",async
  assert.deepEqual(plan.cases.find(c=>c.name==="limb_l").pose,Object.fromEntries(ids.map(id=>[id,12])));
  assert.ok(plan.cases.length<=12&&plan.channels.find(c=>c.name==="limb_l").declared.includes(ids[2]));
 });
+
+test("finger seam checks exclude transparent mesh crop guards",async()=>{
+ const {fingerJointPivots,sourceSeamProfile,limbJointPivots}=await import("./rig-quality.mjs");
+ const w=32,h=32;
+ // Painted overlap = 3 px; crop overlap = 5 px. The padded boxes alone
+ // wrongly reject the valid join at the original 35% tolerance.
+ const palm=image(w,h,(x,y)=>x>=10&&x<22&&y>=4&&y<20?255:0);
+ const digit=image(w,h,(x,y)=>x>=13&&x<17&&y>=17&&y<27?255:0);
+ const a={x:9,y:3,w:14,h:18},b={x:12,y:16,w:6,h:12};
+ const box=r=>({x:r.x+r.w/2-w/2,y:h/2-r.y-r.h/2,width:r.w,height:r.h});
+ const boxes=[box(a),box(b)],profiles=[sourceSeamProfile(palm,w,h,a),sourceSeamProfile(digit,w,h,b)];
+ assert.throws(()=>limbJointPivots(boxes),/adjacent/);
+ assert.equal(profiles[0].bottomInset,1);assert.equal(profiles[1].topInset,1);
+ assert.deepEqual(fingerJointPivots(boxes,profiles,w),[{x:-1,y:-2.5}]);
+ const distant={...boxes[1],y:boxes[1].y-15};
+ assert.throws(()=>fingerJointPivots([boxes[0],distant],profiles,w),/adjacent/);
+});

@@ -34,7 +34,7 @@ export interface SourceAlphaFootprint {width:number;height:number;bits:Uint8Arra
 export function sourceAlphaFootprint(rgba:ArrayLike<number>,width:number,height:number):SourceAlphaFootprint;
 export function sourceAlphaOverlap(part:SourceAlphaFootprint,mask:SourceAlphaFootprint):{pixels:number;coverage:number};
 
-export interface SourceSeamProfile {x:number;w:number;band:number;top:Uint8Array;bottom:Uint8Array}
+export interface SourceSeamProfile {x:number;w:number;band:number;top:Uint8Array;bottom:Uint8Array;topInset:number;bottomInset:number}
 export function sourceSeamProfile(rgba:ArrayLike<number>,width:number,height:number,bbox:{x:number;y:number;w:number;h:number}):SourceSeamProfile;
 export function sourceSeamCenter(parent:SourceSeamProfile|undefined,child:SourceSeamProfile|undefined):number|null;
 
