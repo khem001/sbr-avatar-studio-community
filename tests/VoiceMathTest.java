@@ -18,6 +18,11 @@ public class VoiceMathTest {
   check(VoiceMath.pcm(Float.NaN)==0&&VoiceMath.pcm(2)==32767);
   check(VoiceMath.liveInputFresh(1500)&&!VoiceMath.liveInputFresh(1501)&&!VoiceMath.liveInputFresh(-1));
   check(VoiceMath.liveOutputFresh(2500)&&!VoiceMath.liveOutputFresh(2501));
+   check(VoiceMath.livePendingMillis(0)==0&&VoiceMath.livePendingMillis(1)==1&&VoiceMath.livePendingMillis(4800)==100&&VoiceMath.livePendingMillis(-1)==-1);
+   check(VoiceMath.liveOutputFresh(2400,4800)&&!VoiceMath.liveOutputFresh(2400,4801)&&VoiceMath.liveOutputFresh(2400,-1));
+   check(VoiceMath.liveWriteAllowance(0,960)==960&&VoiceMath.liveWriteAllowance(9300,960)==300&&VoiceMath.liveWriteAllowance(9600,960)==0&&VoiceMath.liveWriteAllowance(-1,960)==960);
+   check(VoiceMath.livePendingFrames(10000,5000,6000)==4000&&VoiceMath.livePendingFrames(10000,5000,4999)==-1&&VoiceMath.livePendingFrames(10000,5000,10001)==-1);
+   check(VoiceMath.livePendingFrames(0x100000100L,0xfffffff0L,0x20L)==224);
   check(VoiceMath.livePressure(0,1001,1001,false)==1&&VoiceMath.livePressure(4,500,1600,false)==5);
   check(VoiceMath.livePressure(4,900,900,true)==5&&VoiceMath.livePressure(4,900,900,false)==0);
   check(VoiceMath.liveChunkMillis(500)==500&&VoiceMath.liveChunkMillis(1000)==1000&&VoiceMath.liveChunkMillis(250)==1000);

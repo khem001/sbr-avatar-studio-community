@@ -56,6 +56,17 @@ final class LiveVoiceEngine {
   volatile boolean cancelled=false,routeReady=false;
   volatile String captureError="",playbackError="";
   volatile int played=0,discontinuities=0,underruns=0,underrunRecoveries=0;
+  volatile long maxPendingMs=0;
+  volatile int leadWaits=0,lateBeforePlayback=0;
+  long lastShareCheck=0;
+  void checkSharePolicy(long now)throws IOException{
+   if(shareCapture&&(lastShareCheck==0||now-lastShareCheck>=100)){requireShareCapture(context);lastShareCheck=now;}
+  }
+  long pendingFrames(AudioTrack track){
+   long frames=meter.pendingFrames(Integer.toUnsignedLong(track.getPlaybackHeadPosition()));
+   if(frames>=0)maxPendingMs=Math.max(maxPendingMs,VoiceMath.livePendingMillis(frames));
+   return frames;
+  }
   final java.util.concurrent.atomic.AtomicInteger invalidAudio=new java.util.concurrent.atomic.AtomicInteger();
   final LiveVoiceMeter meter=new LiveVoiceMeter();
   long lastMeterAt=0;
@@ -98,7 +109,8 @@ final class LiveVoiceEngine {
      LiveChunk chunk=new LiveChunk(sequence++,SystemClock.elapsedRealtime(),input);
      if(!queue.offer(chunk)){if(queue.poll()!=null)dropped.incrementAndGet();queue.offer(chunk);}
     }
-   }catch(Exception e){captureError="ไมค์: "+e.getMessage();}
+   }catch(OutOfMemoryError e){captureError="ไมค์: RAM ไม่พอ";}
+   catch(Exception|LinkageError e){captureError="ไมค์: "+e.getMessage();}
    finally{cancelled=true;if(ar!=null){try{ar.stop();}catch(Exception ignored){}ar.release();}}
   }
   boolean routed(AudioTrack track){AudioDeviceInfo route=track.getRoutedDevice();return headset(route)&&route.getId()==device.getId();}
@@ -106,8 +118,12 @@ final class LiveVoiceEngine {
   boolean write(AudioTrack track,short[] pcm,int length,long deadline)throws Exception{
    int n=0;while(n<length&&active()){
     checkRoute(track);
-    if(SystemClock.elapsedRealtime()>deadline)throw new IOException("เสียงออกติดขัด · หยุดเพื่อไม่ให้เสียงค้าง");
-    int k=track.write(pcm,n,Math.min(960,length-n),AudioTrack.WRITE_NON_BLOCKING);
+    long now=SystemClock.elapsedRealtime();checkSharePolicy(now);
+    if(now>deadline)throw new IOException("เสียงออกติดขัด · หยุดเพื่อไม่ให้เสียงค้าง");
+    long pending=pendingFrames(track);
+    int allowance=VoiceMath.liveWriteAllowance(meter.started()?pending:-1,Math.min(960,length-n));
+    if(allowance==0){leadWaits++;sampleMouth(track);Thread.sleep(5);continue;}
+    int k=track.write(pcm,n,allowance,AudioTrack.WRITE_NON_BLOCKING);
     if(k<0)throw new IOException("ส่งเสียงไม่ได้: "+k);
     if(k==0){sampleMouth(track);Thread.sleep(5);continue;}meter.append(pcm,n,k);n+=k;sampleMouth(track);
    }return n==length;
@@ -130,11 +146,13 @@ final class LiveVoiceEngine {
     int lastRenderUnderruns=track.getUnderrunCount();
     while(active()){
      checkRoute(track);
-     if(shareCapture)requireShareCapture(context);
+     checkSharePolicy(SystemClock.elapsedRealtime());
      RenderedChunk chunk=rendered.poll(50,TimeUnit.MILLISECONDS);
      if(chunk==null){sampleMouth(track);continue;}
-     long age=SystemClock.elapsedRealtime()-chunk.at;
-     if(!VoiceMath.liveOutputFresh(age)){outputDropped.incrementAndGet();continue;}
+     long now=SystemClock.elapsedRealtime();checkSharePolicy(now);
+     long age=now-chunk.at,pending=pendingFrames(track);
+     long pendingMs=VoiceMath.livePendingMillis(pending);
+     if(!VoiceMath.liveOutputFresh(age,pending)){lateBeforePlayback++;outputDropped.incrementAndGet();continue;}
      RvcPreview.Audio output=chunk.audio;
      boolean gap=played>0&&!mixer.contiguous(chunk.sequence);
      int currentUnderruns=track.getUnderrunCount();
@@ -145,7 +163,7 @@ final class LiveVoiceEngine {
      int n=mixer.render(chunk.sequence,output.samples,output.rate,pcm,resume);
      if(!write(track,pcm,n,SystemClock.elapsedRealtime()+1600))break;
      played++;underruns=track.getUnderrunCount();
-     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+"\nรอหลังรับเสียงครบ "+age+" ms (ก่อนส่งเข้า AudioTrack)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries);
+     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+"\nหลังรับเสียงครบ "+age+" ms · คิว AudioTrack "+(pendingMs<0?"ไม่ทราบ":pendingMs+" ms")+" (ไม่ใช่ความหน่วงถึง Discord)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
     }
    }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
    catch(Exception|LinkageError e){playbackError="เสียงออก: "+e.getMessage();}
@@ -201,7 +219,7 @@ final class LiveVoiceEngine {
     queue.clear();rendered.clear();
     if(!captureError.isEmpty())result=captureError;
     else if(!playbackError.isEmpty())result=playbackError;
-    msg(result+" · ส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+" · ข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries);
+    msg(result+" · ส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+" · ข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
     finished.run();
    }
   }

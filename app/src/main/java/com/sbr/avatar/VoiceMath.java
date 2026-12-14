@@ -9,6 +9,22 @@ final class VoiceMath {
  // Queue age is measured from completion of microphone capture, not end-to-end latency.
  static boolean liveInputFresh(long age){return age>=0&&age<=1500;}
  static boolean liveOutputFresh(long age){return age>=0&&age<=2500;}
+ static final int LIVE_MAX_LEAD_FRAMES=9600;
+ static long livePendingMillis(long frames){return frames<0?-1:(frames/48)+(frames%48==0?0:1);}
+ static boolean liveOutputFresh(long age,long pendingFrames){
+  long pending=livePendingMillis(pendingFrames);
+  return liveOutputFresh(age)&&(pending<0||pending<=2500-age);
+ }
+ static int liveWriteAllowance(long pendingFrames,int requested){
+  if(requested<0)throw new IllegalArgumentException("PCM request");
+  return pendingFrames<0?requested:(int)Math.min(requested,Math.max(0,LIVE_MAX_LEAD_FRAMES-pendingFrames));
+ }
+ static long unwrapPlaybackHead(long previous,long raw){long base=previous&~0xffffffffL,old=previous&0xffffffffL;return base+raw+(old>0xf0000000L&&raw<0x10000000L?0x100000000L:0);}
+ static long livePendingFrames(long written,long previousHead,long raw){
+  if(written<0||previousHead<0||raw<0||raw>0xffffffffL)return -1;
+  long head=unwrapPlaybackHead(previousHead,raw);
+  return head>=previousHead&&head<=written?written-head:-1;
+ }
  static int liveChunkMillis(int ms){return ms==500?500:1000;}
  static int livePressure(int consecutive,long inferenceMs,long age,boolean dropped){
   return livePressure(consecutive,inferenceMs,age,dropped,1000);

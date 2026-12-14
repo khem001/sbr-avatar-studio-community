@@ -7,7 +7,9 @@ final class LiveVoiceMeter {
  private long written=0,lastHead=0,lastProgress=Long.MIN_VALUE;
  // AudioTrack playback head is an unsigned 32-bit frame counter.
  private long headEpoch=0,lastRaw=0;
- static long unwrap(long previous,long raw){long base=previous&~0xffffffffL,old=previous&0xffffffffL;return base+raw+(old>0xf0000000L&&raw<0x10000000L?0x100000000L:0);}
+ static long unwrap(long previous,long raw){return VoiceMath.unwrapPlaybackHead(previous,raw);}
+ boolean started(){return lastHead>0;}
+ long pendingFrames(long raw){return VoiceMath.livePendingFrames(written,headEpoch+lastRaw,raw);}
  void append(short[] data,int from,int n){
   if(n<0||from<0||from>data.length-n)throw new IllegalArgumentException("PCM range");
   for(int i=0;i<n;i++)ring[(int)((written+i)%ring.length)]=data[from+i];
