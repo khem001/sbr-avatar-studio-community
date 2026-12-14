@@ -22,7 +22,8 @@ final class SemanticInference {
   synchronized(PinnedSamModels.LOCK){
    ImageMaskEngine.count(source.getWidth(),source.getHeight());
    guard(context,0);ImageMaskEngine.check(cancel);progress.update("AnimeSeg ONNX · ตรวจ SHA-256");
-   File file=new PinnedSamModels(new File(context.getFilesDir(),"pinned-sam-v1")).verify(PinnedSamModels.Kind.SEMANTIC,cancel);
+   PinnedSamModels models=new PinnedSamModels(new File(context.getFilesDir(),"pinned-sam-v1"));
+   File file=models.verify(PinnedSamModels.Kind.SEMANTIC,cancel);
    if(file.length()!=468065838L)throw new IOException("Semantic model size");
    guard(context,file.length());
    int side=SemanticLayerPlan.SIDE;

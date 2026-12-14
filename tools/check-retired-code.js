@@ -13,9 +13,9 @@ for(const p of java){
 // MobileSAM was deliberately restored as a narrow, pinned local adapter.
 // The retired general model manager and other old inference paths remain banned.
 const retired=/\b(?:AiModelBank|AiModelCenterActivity|AiModelFiles|ImageAiRuntime|LEGACY_IMAGE_AI|InochiAssets)\b/;
-const sam=/\b(?:SamMaskInference|SamMaskMath|SamEmbeddingCache|PinnedSamModels|AnimeMaskInference|AnimeMaskMath|InpaintInference|InpaintMath|LayerPromptPlan|SamLayerBatch|LayerAlphaReview|LayerSourceIdentity|LayerBatchCheckpoint|DepthMath|DepthInference|FaceHintInference|FaceHintMath|BodyHintMath|BodyHintInference|GuidedLayerPlan|SemanticLayerPlan|HiddenLayerMath|HiddenLayerRepair)\b/;
+const sam=/\b(?:SamMaskInference|SamMaskMath|SamEmbeddingCache|PinnedSamModels|AnimeMaskInference|AnimeMaskMath|InpaintInference|InpaintMath|LayerPromptPlan|SamLayerBatch|LayerAlphaReview|LayerSourceIdentity|LayerBatchCheckpoint|DepthMath|DepthInference|FaceHintInference|FaceHintMath|BodyHintMath|BodyHintInference|GuidedLayerPlan|SemanticLayerPlan|SemanticInference|HiddenLayerMath|HiddenLayerRepair)\b/;
 const samDir=path.join(root,'java/com/sbr/avatar');
-const samAllowed=new Set(['SamMaskInference.java','SamMaskMath.java','SamEmbeddingCache.java','PinnedSamModels.java','AnimeMaskInference.java','AnimeMaskMath.java','InpaintInference.java','InpaintMath.java','LayerPromptPlan.java','SamLayerBatch.java','LayerAlphaReview.java','LayerSourceIdentity.java','LayerBatchCheckpoint.java','LayerStructureReview.java','DepthMath.java','DepthInference.java','FaceHintMath.java','FaceHintInference.java','BodyHintMath.java','BodyHintInference.java','GuidedLayerPlan.java','SemanticLayerPlan.java','HiddenLayerMath.java','HiddenLayerRepair.java','ImageCutoutActivity.java'].map(n=>path.join(samDir,n)));
+const samAllowed=new Set(['SamMaskInference.java','SamMaskMath.java','SamEmbeddingCache.java','PinnedSamModels.java','AnimeMaskInference.java','AnimeMaskMath.java','InpaintInference.java','InpaintMath.java','LayerPromptPlan.java','SamLayerBatch.java','LayerAlphaReview.java','LayerSourceIdentity.java','LayerBatchCheckpoint.java','LayerStructureReview.java','DepthMath.java','DepthInference.java','FaceHintMath.java','FaceHintInference.java','BodyHintMath.java','BodyHintInference.java','GuidedLayerPlan.java','SemanticLayerPlan.java','SemanticInference.java','HiddenLayerMath.java','HiddenLayerRepair.java','ImageCutoutActivity.java'].map(n=>path.join(samDir,n)));
 for(const p of java){
  const source=fs.readFileSync(p,'utf8');
  assert(!retired.test(source),'retired image runtime reference in '+path.relative(root,p));
@@ -29,7 +29,7 @@ assert(samAdapter.includes('models.verify(true,cancel)')&&samAdapter.includes('m
 assert(samAdapter.includes('synchronized(PinnedSamModels.LOCK)'),'MobileSAM must serialize inference');
 const samStore=fs.readFileSync(path.join(samDir,'PinnedSamModels.java'),'utf8');
 assert(samStore.includes('SamMaskMath.ENC_SHA')&&samStore.includes('SamMaskMath.DEC_SHA')&&samStore.includes('k.sha.equals(digest(')&&samStore.includes('AnimeMaskMath.SHA')&&samStore.includes('InpaintMath.SHA'),'MobileSAM digest gate missing');
-for(const [file,kind] of [['AnimeMaskInference.java','BACKGROUND'],['InpaintInference.java','INPAINT'],['DepthInference.java','DEPTH']]){
+for(const [file,kind] of [['AnimeMaskInference.java','BACKGROUND'],['InpaintInference.java','INPAINT'],['DepthInference.java','DEPTH'],['SemanticInference.java','SEMANTIC']]){
  const s=fs.readFileSync(path.join(samDir,file),'utf8');
  assert(s.includes('models.verify(PinnedSamModels.Kind.'+kind+',cancel)')&&s.includes('synchronized(PinnedSamModels.LOCK)'),'unpinned or concurrent image inference '+file);
 }
