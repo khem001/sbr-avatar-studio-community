@@ -432,7 +432,7 @@ export function armParts(
       const ii=rows.slice(1).flatMap((_,i)=>quad.map(v=>v+2*i));
       forearm.mesh=meshOf(vv,ii);
       forearm.warps=[{parameter:wristParameter(role),keyforms:[-1,0,1].map(value=>({
-        value,offsets:vv.map((v,i)=>i%2===0?roundTo(wristShift((.5-vv[i+1])*bh(b)-.5,wrist,value)/bw(b),1e-5):0),
+        value,offsets:vv.map((_,i)=>i%2===0?roundTo(wristShift((.5-vv[i+1])*bh(b)-.5,wrist,value)/bw(b),1e-5):0),
       }))}];
     }
   }
