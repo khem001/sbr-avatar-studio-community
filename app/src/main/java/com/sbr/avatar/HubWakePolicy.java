@@ -39,5 +39,8 @@ final class HubWakePolicy {
  }
  static String idleStatus(boolean pushReady){return pushReady?"Connect รอสัญญาณ FCM":"Connect พร้อม · กดรับคำสั่งเอง";}
  static long empty(){return WAIT;}
+ // An explicit receipt lookup is never a general queue drain. Stop
+ // after its first direct result, even when the ACK was successful.
+ static long afterDirect(boolean recoveryOnly,boolean permitted){return recoveryOnly||!permitted?WAIT:2;}
  static long retry(int failures){return failures<=3?Math.min(60,10L*Math.max(1,failures)):WAIT;}
 }

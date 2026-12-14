@@ -11,6 +11,10 @@ public final class HubWakePolicyTest{
   check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.REGISTERED,true).contains("ได้รับสัญญาณ"));
   check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.ERROR,false).contains("ไม่สำเร็จ"));
   check(HubWakePolicy.empty()==HubWakePolicy.WAIT);
+  check(HubWakePolicy.afterDirect(true,true)==HubWakePolicy.WAIT);
+  check(HubWakePolicy.afterDirect(true,false)==HubWakePolicy.WAIT);
+  check(HubWakePolicy.afterDirect(false,false)==HubWakePolicy.WAIT);
+  check(HubWakePolicy.afterDirect(false,true)==2);
   check(HubWakePolicy.idleStatus(false).contains("กดรับคำสั่งเอง"));
   check(HubWakePolicy.idleStatus(true).contains("FCM"));
   check(HubWakePolicy.retry(1)==10);check(HubWakePolicy.retry(3)==30);check(HubWakePolicy.retry(4)==-1);check(HubWakePolicy.retry(100)==-1);

@@ -1,0 +1,7 @@
+# GPT / Connect: receipt-only wake isolation
+
+The recovery-only flag previously used getAndSet(0) before the HTTP poll. A retry after an exception could therefore become an ordinary poll. Bind the flag to the original generation-bound JobWorkItem for its entire drain, including finite network retries. After a direct recovery result (success or failure) stop that work item; an empty recovery response or server recovery hold also stops it. Ordinary command and FCM drains retain the existing follow-up policy. No new scheduled wake, idle poll, command or permission.
+
+Ordinary native completion uses the existing permission-aware HTTPS writer. At start and each bounded write segment check local session generation, request expiry, Creator grant when required, and Publish grant for successful publication receipts. Diagnostic failure acknowledgements also require an active authorized lease. Existing durable mutation receipt and Direct GET/PUT intent journals remain unchanged. An already transmitted body cannot be recalled; no claim of server rollback or revocation after delivery. Existing server lease and capability checks remain mandatory.
+
+Regression checks exercise explicit wake classification and follow-up policy; the Android compile and existing queue/direct/replay suites remain gates. Real Site/Plugin/Android end-to-end FCM, negotiated capability, transfer, lost receipt and revocation tests are still required. No Site, Plugin, APK, model storage format or API schema changed.

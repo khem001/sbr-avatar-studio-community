@@ -47,9 +47,10 @@ final class HubTransport {
   HubCredentials.validate(credential);HubRemoteDiagnostics.check(permit);
   return post("/api/connect/avatar/complete",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.completion(credential.getString("installation_id"),lease,result),permit);
  }
- static JSONObject complete(JSONObject credential,HubQueueContract.Lease lease,JSONObject result)throws Exception{
+ static JSONObject complete(JSONObject credential,HubQueueContract.Lease lease,JSONObject result)throws Exception{return complete(credential,lease,result,()->true);}
+ static JSONObject complete(JSONObject credential,HubQueueContract.Lease lease,JSONObject result,java.util.function.BooleanSupplier permit)throws Exception{
   HubCredentials.validate(credential);
-  return post("/api/connect/avatar/complete",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.completion(credential.getString("installation_id"),lease,result));
+  return post("/api/connect/avatar/complete",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.completion(credential.getString("installation_id"),lease,result),permit);
  }
  static JSONObject registerPush(JSONObject credential,String token,String scope)throws Exception{
   HubCredentials.validate(credential);
