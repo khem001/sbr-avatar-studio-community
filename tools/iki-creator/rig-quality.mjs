@@ -527,6 +527,27 @@ export function limbMotionPoses(model,groups,bodyRoll){
  return [...out.values()];
 }
 
+// Whole-hand authoring checks: per-digit sweeps cannot reveal every
+// overlap or fold when several fingers and their ancestors move together.
+export function handGripReviewPoses(model){
+ const byId=new Map(model.parameters.map(p=>[p.id,p])),out=[];
+ for(const side of ["L","R"]){
+  const digits=model.parameters.filter(p=>new RegExp("^SbrFinger_(thumb|index|middle|ring|little)(?:_[123])?_"+side+"$").test(p.id)&&p.min<p.max);
+  if(!digits.length)continue;
+  const wrist=byId.get("SbrWrist_"+side)??byId.get("ParamWrist"+side);
+  const arm=byId.get("ParamArm"+side),elbow=byId.get("ParamElbow"+side),roll=byId.get("ParamBodyAngleZ");
+  for(const curl of ["min","max"])for(const bend of ["min","default","max"])for(const phase of ["min","max"]){
+   const values=Object.fromEntries(digits.map(p=>[p.id,p[curl]]));
+   if(wrist)values[wrist.id]=wrist[bend];
+   if(arm)values[arm.id]=arm[phase];
+   if(elbow)values[elbow.id]=elbow[phase];
+   if(roll)values[roll.id]=roll[phase];
+   out.push(values);
+  }
+ }
+ return out;
+}
+
 // Bounded visual stance correction, not a physical balance or IK solver.
 export function bodyBalancePlan(width,legs){
  if(!Number.isFinite(width)||width<=0||legs.length!==2||legs.some(l=>![l.hip.x,l.hip.y,l.ankle.x,l.ankle.y].every(Number.isFinite)||l.hip.y<=l.ankle.y))throw Error("Invalid balance geometry");

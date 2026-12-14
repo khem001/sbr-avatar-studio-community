@@ -535,3 +535,14 @@ test("explicit garment panels have a bounded root band and slanted stance compen
   assert.ok(Math.abs(drift)<=plan.shift*.05+1e-9);
  }
 });
+
+test("whole hand fold review samples combined explicit digits with wrist and ancestors without Cartesian explosion",async()=>{
+ const {handGripReviewPoses}=await import("./rig-quality.mjs");
+ const ids=["SbrFinger_index_1_L","SbrFinger_index_2_L","SbrFinger_middle_L","SbrWrist_L","ParamWristL","ParamArmL","ParamElbowL","ParamBodyAngleZ","SbrFinger_thumb_R"];
+ const model={parameters:ids.map(id=>({id,min:-1,default:0,max:1}))};
+ const poses=handGripReviewPoses(model);
+ assert.equal(poses.length,24);
+ assert.ok(poses.some(p=>p.SbrFinger_index_1_L===1&&p.SbrFinger_index_2_L===1&&p.SbrFinger_middle_L===1&&p.SbrWrist_L===-1&&p.ParamArmL===1&&p.ParamElbowL===1&&p.ParamBodyAngleZ===1));
+ assert.ok(poses.every(p=>!("ParamWristL" in p)&&!(("SbrFinger_thumb_R" in p)&&("SbrFinger_middle_L" in p))));
+ assert.deepEqual(handGripReviewPoses({parameters:[]}),[]);
+});

@@ -13,8 +13,9 @@ import java.util.ArrayList;
 final class UpperTracking implements AutoCloseable {
  private PoseLandmarker pose;private HandLandmarker hands;
  private long lastPose=-1000,lastHands=-1000;
- private final TrackingFreshness body=new TrackingFreshness(5),grip=new TrackingFreshness(2),wrists=new TrackingFreshness(4),digits=new TrackingFreshness(2*UpperTrackingMath.DIGITS_PER_HAND),forearms=new TrackingFreshness(6),wristBends=new TrackingFreshness(2);
+ private final TrackingFreshness body=new TrackingFreshness(5),grip=new TrackingFreshness(2),wrists=new TrackingFreshness(4),handWristHistory=new TrackingFreshness(4),digits=new TrackingFreshness(2*UpperTrackingMath.DIGITS_PER_HAND),forearms=new TrackingFreshness(6),wristBends=new TrackingFreshness(2);
  private boolean bodyFailed=false,handFailed=false;
+ private int screenLeftShoulder=-1;private long shoulderOrderAt=-1;
  UpperTracking(Context c,boolean bodyOn,boolean handOn){
   try{if(bodyOn)pose=PoseLandmarker.createFromOptions(c,PoseLandmarker.PoseLandmarkerOptions.builder().setBaseOptions(BaseOptions.builder().setModelAssetPath("pose_landmarker_lite.task").build()).setRunningMode(RunningMode.VIDEO).setNumPoses(1).build());}catch(Exception e){bodyFailed=true;}
   try{if(handOn)hands=HandLandmarker.createFromOptions(c,HandLandmarker.HandLandmarkerOptions.builder().setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build()).setRunningMode(RunningMode.VIDEO).setNumHands(2).build());}catch(Exception e){handFailed=true;}
@@ -49,9 +50,14 @@ final class UpperTracking implements AutoCloseable {
         var a=p.get(left);var b=p.get(right);
         float span=UpperTrackingMath.distance(a.x(),a.y(),b.x(),b.y(),aspect);
         if(Float.isFinite(span)&&span>=.035f){
+         // A sudden shoulder order reversal while the previous pose is
+         // fresh is ambiguous in 2D. Hold rather than swap arm channels.
+         if(screenLeftShoulder<0||now-shoulderOrderAt>TrackingFreshness.HOLD_MS||screenLeftShoulder==left){
+         screenLeftShoulder=left;shoulderOrderAt=now;
          float roll=(float)Math.toDegrees(Math.atan2(b.y()-a.y(),(b.x()-a.x())*aspect));
          body.observe(0,UpperTrackingMath.clamp(roll,-18,18),now);
          arm(p,0,left,left+2,left+4,aspect,roll,now);arm(p,1,right,right+2,right+4,aspect,roll,now);
+         }
         }
        }
       }
@@ -72,10 +78,12 @@ final class UpperTracking implements AutoCloseable {
       if(!valid)continue;
       positions.add(new float[]{x[0],y[0]});grips.add(g);bends.add(finger);handX.add(x);handY.add(y);
      }
-     float[][] current=new float[2][2];for(int s=0;s<2;s++){current[s][0]=wrists.value(s*2,now,Float.NaN);current[s][1]=wrists.value(s*2+1,now,Float.NaN);}
-     int[] assigned=UpperTrackingMath.assign(positions.toArray(new float[0][]),current,aspect);
+     TrackingFreshness anchors=pose!=null?wrists:handWristHistory;
+     float[][] current=new float[2][2];for(int s=0;s<2;s++){current[s][0]=anchors.value(s*2,now,Float.NaN);current[s][1]=anchors.value(s*2+1,now,Float.NaN);}
+     int[] assigned=UpperTrackingMath.assign(positions.toArray(new float[0][]),current,aspect,pose==null);
      for(int i=0;i<positions.size();i++)if(assigned[i]>=0){
       int slot=assigned[i];grip.observe(slot,grips.get(i),now);
+      handWristHistory.observe(slot*2,positions.get(i)[0],now);handWristHistory.observe(slot*2+1,positions.get(i)[1],now);
       float[] finger=bends.get(i);
       for(int j=0;j<finger.length;j++)digits.observe(slot*UpperTrackingMath.DIGITS_PER_HAND+j,finger[j],now);
       // Direction and matching wrist coordinates come from one valid
@@ -96,5 +104,5 @@ final class UpperTracking implements AutoCloseable {
   for(int i=0;i<2&&UpperTrackingMath.WRIST_OFFSET+i<out.length;i++)
    out[UpperTrackingMath.WRIST_OFFSET+i]=wristBends.value(i,now,0);
  }
- public void close(){if(pose!=null){try{pose.close();}catch(Exception ignored){}pose=null;}if(hands!=null){try{hands.close();}catch(Exception ignored){}hands=null;}body.clear();grip.clear();wrists.clear();digits.clear();forearms.clear();wristBends.clear();}
+ public void close(){if(pose!=null){try{pose.close();}catch(Exception ignored){}pose=null;}if(hands!=null){try{hands.close();}catch(Exception ignored){}hands=null;}body.clear();grip.clear();wrists.clear();handWristHistory.clear();screenLeftShoulder=-1;shoulderOrderAt=-1;digits.clear();forearms.clear();wristBends.clear();}
 }

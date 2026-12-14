@@ -4,7 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 
@@ -105,6 +105,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
       if(wrist&&id in values&&values[id]!==wrist.default)add({...values,[id]:(values[id]+wrist.default)/2});
     }
   }
+  for(const values of handGripReviewPoses(model))add(values);
   for(const values of headIntermediatePoses(model,[P.AngleX,P.AngleY]))add(values);
   const poses=[...all.values()];
   const failures=new Map<string,string>();

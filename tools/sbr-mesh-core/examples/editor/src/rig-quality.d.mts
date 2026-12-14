@@ -56,3 +56,5 @@ export interface RigResourceAudit {unreferencedParameters:{count:number;items:st
 export function rigResourceAudit(model:IkiModel):RigResourceAudit;
 
 export function garmentSwayRole(role:string):boolean;
+
+export function handGripReviewPoses(model:IkiModel):Record<string,number>[];

@@ -17,6 +17,13 @@ public final class UpperTrackingMathTest{
   ok(UpperTrackingMath.assign(new float[][]{{.5f,.5f}},missing,1)[0]==-1);
   ok(UpperTrackingMath.assign(new float[][]{{.2f,.5f}},missing,1)[0]==0);
   ok(UpperTrackingMath.assign(new float[][]{{.9f,.2f}},wrists,1)[0]==-1);
+  float[][] crossed={{.75f,.6f},{.25f,.6f}};
+  ok(Arrays.equals(UpperTrackingMath.assign(new float[][]{{.24f,.6f},{.76f,.6f}},crossed,1,false),new int[]{1,0}));
+  float[][] close={{.48f,.6f},{.52f,.6f}};
+  ok(Arrays.equals(UpperTrackingMath.assign(new float[][]{{.499f,.6f},{.501f,.6f}},close,1,false),new int[]{-1,-1}));
+  ok(UpperTrackingMath.assign(new float[][]{{.5f,.6f}},close,1,false)[0]==-1);
+  ok(UpperTrackingMath.assign(new float[][]{{.2f,.5f}},missing,1,false)[0]==-1);
+  ok(Arrays.equals(UpperTrackingMath.assign(new float[][]{{.47f,.6f},{.53f,.6f}},close,1,false),new int[]{0,1}));
   float[] x=new float[21],y=new float[21];Arrays.fill(x,.5f);Arrays.fill(y,.5f);ok(Float.isNaN(UpperTrackingMath.grip(x,y,1)));
   for(int t:new int[]{8,12,16,20}){y[t-2]=.6f;y[t]=.65f;}
   ok(UpperTrackingMath.grip(x,y,1)<.01f);
