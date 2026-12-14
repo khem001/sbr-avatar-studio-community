@@ -17,7 +17,7 @@ final class WorkspaceRestore {
  static void clear(File f){if(f.isDirectory()&&!Files.isSymbolicLink(f.toPath())){File[] children=f.listFiles();if(children!=null)for(File c:children)clear(c);}f.delete();}
  static String text(File f,long max)throws IOException{if(!f.isFile()||f.length()<1||f.length()>max)throw new IOException("Invalid file size");return new String(Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8);}
  static String hash(File f)throws Exception{return f.getName().endsWith(".sbrv2")?LargeRigTexturePack.runtimeHash(f):ModelLibrary.iki(f.getName())?MeshRevision.hashIkiFile(f):MeshRevision.hash(new FileInputStream(f));}
- static final class Result {int models,projects,skipped;}
+ static final class Result {int models,projects,drafts,skipped;}
  static final class Move {final File from,to;Move(File a,File b){from=a;to=b;}}
  static synchronized Result restore(Context c,InputStream raw,BooleanSupplier stop)throws Exception{
   File root=c.getFilesDir().getCanonicalFile();
@@ -53,6 +53,18 @@ final class WorkspaceRestore {
    File sourceRoot=new File(root,"iki-source-v1"),incomingSources=new File(stage,"iki-source-v1");
    Set<String> referenced=new HashSet<>();
    for(File model:incoming){if(!ModelLibrary.iki(model.getName()))continue;String revision=v.optString(model.getName(),"");String marker="\nSource bundle SHA-256: ";int at=revision.indexOf(marker);if(at>=0){String h=revision.substring(at+marker.length());if(!MeshRevision.validHash(h))throw new IOException("Source metadata");referenced.add(h);}}
+   File draftStage=new File(stage,"iki-rig-draft-v1"),draftDest=new File(root,"iki-rig-draft-v1");
+   IkiDraftStore.Draft draft=null;
+   if(draftStage.exists()){
+    if(!BuildConfig.IKI_CREATOR_ENABLED)throw new IOException("Iki Creator required for draft restore");
+    draft=new IkiDraftStore(draftStage).open();
+    File[] entries=files(draftStage);
+    if(entries.length!=2||!WorkspaceBackup.ikiDraft("iki-rig-draft-v1/"+draft.file.getName()))throw new IOException("Unexpected draft entries");
+    for(File entry:entries)if(!entry.equals(draft.file)&&!entry.getName().equals("current"))throw new IOException("Unexpected draft entry");
+    try(IkiSplitModel checked=IkiSplitModel.open(draft.file,stop)){}
+    if(draft.source!=null)referenced.add(draft.source);
+    if(draftDest.exists()){result.skipped++;draft=null;}
+   }
    long usedSources=0;for(File old:files(sourceRoot))if(old.getName().matches("[a-f0-9]{64}\\.json")&&old.isFile())usedSources+=old.length();
    for(File source:files(incomingSources)){
     check(stop);String name=source.getName();if(!WorkspaceBackup.ikiSource("iki-source-v1/"+name)||!referenced.contains(name.substring(0,64)))throw new IOException("Unreferenced source");
@@ -60,6 +72,24 @@ final class WorkspaceRestore {
     if(dest.exists()){IkiLayerBundle.verified(sourceRoot,h);continue;}
     if((usedSources+=source.length())>2L*1024*1024*1024)throw new IOException("Source storage budget");
     plan.add(new Move(source,dest));
+   }
+   if(draft!=null){
+    if(draft.source!=null){
+     File local=new File(sourceRoot,draft.source+".json");
+     if(local.exists())IkiLayerBundle.verified(sourceRoot,draft.source);
+     else IkiLayerBundle.verified(incomingSources,draft.source);
+    }
+    if(draft.parent!=null){
+     File local=new File(models,draft.parent);
+     if(local.exists()){
+      if(!draft.parentHash.equals(ModelLibrary.runtimeRightsHash(c,draft.parent))||!draft.parentHash.equals(MeshRevision.hashIkiFile(ModelLibrary.ikiFile(c,draft.parent))))throw new IOException("Draft parent conflict");
+     }else{
+      File incomingParent=new File(stage,"models/"+draft.parent);
+      boolean planned=false;for(Move move:plan)if(move.from.equals(incomingParent)&&move.to.equals(local)){planned=true;break;}
+      if(!planned||!draft.parentHash.equals(MeshRevision.hashIkiFile(incomingParent)))throw new IOException("Draft parent unavailable");
+     }
+    }
+    plan.add(new Move(draftStage,draftDest));result.drafts++;
    }
    for(String kind:PROJECTS){
     File parent=new File(root,kind),source=new File(stage,kind);

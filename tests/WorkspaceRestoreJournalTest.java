@@ -35,6 +35,10 @@ public final class WorkspaceRestoreJournalTest {
    WorkspaceRestoreJournal.recover(root,ids->ok(ids.isEmpty()));ok(!new File(root,v2).exists()&&!s.exists());
    String iki="models/new.iki";s=stage(root);m=put(s,iki,"iki fixture");WorkspaceRestoreJournal.prepare(root,s,Collections.singletonList(iki));WorkspaceRestoreJournal.move(m,new File(root,iki));
    removed.clear();WorkspaceRestoreJournal.recover(root,removed::addAll);ok(!new File(root,iki).exists()&&removed.equals(Collections.singletonList("new.iki")));
+   String draft="iki-rig-draft-v1";s=stage(root);put(s,draft+"/current","draft pointer");put(s,draft+"/draft-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.zip","archive");
+   WorkspaceRestoreJournal.prepare(root,s,Collections.singletonList(draft));WorkspaceRestoreJournal.move(new File(s,draft),new File(root,draft));
+   WorkspaceRestoreJournal.recover(root,ids->ok(ids.isEmpty()));ok(!new File(root,draft).exists()&&!s.exists());
+   ok(!WorkspaceRestoreJournal.allowed(draft+"/current"));
    System.out.println("Restore journal: process interruption, commit, collision, retry and project rollback passed");
   }finally{WorkspaceRestoreJournal.deleteTree(root);}
  }

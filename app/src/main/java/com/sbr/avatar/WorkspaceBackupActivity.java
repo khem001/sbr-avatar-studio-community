@@ -25,7 +25,7 @@ public final class WorkspaceBackupActivity extends Activity {
   text(root,"ข้อมูลหลักอยู่ในอุปกรณ์ · ขนาดที่เห็นเป็นไฟล์ในโฟลเดอร์ที่ระบุ ไม่ใช่โควต้า Hub หรือขนาดแอปทั้งหมด",14);
   storage=new TextView(this);storage.setText("ยังไม่ได้ตรวจพื้นที่");root.addView(storage);
   refreshStorage=button(root,"ตรวจพื้นที่ในเครื่อง",false,()->scanStorage());text(root,"สำรองโมเดลและโปรเจกต์ที่บันทึกแล้ว รวม Texture V2 พร้อมประวัติที่ยังอยู่ในเครื่อง และการตั้งค่าบางส่วน · ไม่รวมข้อมูลจับคู่ Token กุญแจ หรือเสียง",14);
-  if(BuildConfig.IKI_CREATOR_ENABLED)text(root,"Workspace ZIP รวมโมเดล Iki ที่บันทึกแล้ว · ตรวจ SHA-256 และโครงสร้างก่อนกู้คืน · ต้องตรวจการแสดงผลหลังเปิดโมเดลจริง · รวม Layer ต้นฉบับที่อ้างอิงในโมเดล · ไม่รวมแพ็กเสียงหรือ Layer ที่ยังไม่ได้บันทึก",14);
+  if(BuildConfig.IKI_CREATOR_ENABLED)text(root,"Workspace ZIP รวมโมเดล Iki ที่บันทึกแล้ว · ตรวจ SHA-256 และโครงสร้างก่อนกู้คืน · ต้องตรวจการแสดงผลหลังเปิดโมเดลจริง · รวม Layer ต้นฉบับที่อ้างอิงในโมเดลและ Iki Rig Draft · ไม่รวมแพ็กเสียงหรือ Checkpoint งานแยก Layer",14);
   text(root,"ไฟล์มีภาพและข้อมูลส่วนตัว เลือกที่จัดเก็บที่คุณควบคุมได้ · ZIP ไม่ได้เข้ารหัส · กู้คืนเฉพาะไฟล์สำรองของคุณเอง · ไม่เขียนทับข้อมูลเดิม",14);
   status=new TextView(this);status.setText("พร้อม");root.addView(status);
   export=button(root,"สร้างไฟล์สำรอง ZIP",true,()->choose(EXPORT));
@@ -41,7 +41,7 @@ public final class WorkspaceBackupActivity extends Activity {
   worker.execute(()->{String result;
    try{
     LocalStorageInventory.Snapshot s=LocalStorageInventory.scan(getFilesDir(),()->closed);
-    String[] labels={"โมเดล","โปรเจกต์ภาพ / Revision","Rig Draft / Revision","Inbox รับส่งไฟล์","Diagnostics","Texture V2 / Revision"};
+    String[] labels={"โมเดล","โปรเจกต์ภาพ / Revision","Rig Draft / Revision","Inbox รับส่งไฟล์","Diagnostics","Texture V2 / Revision","Layer ต้นฉบับ Iki","Iki Rig Draft","Checkpoint สร้าง Layer","Checkpoint เพิ่ม Layer"};
     StringBuilder summary=new StringBuilder("พื้นที่ว่างบนอุปกรณ์: ").append(size(s.free));
     for(int i=0;i<labels.length;i++)summary.append("\n").append(labels[i]).append(": ").append(s.complete[i]?"":"อย่างน้อย ").append(size(s.bytes[i])).append(s.complete[i]?"":" (ตรวจไม่ครบ)");
     result=summary.append("\nข้อมูล ณ เวลาตรวจ · ไม่รวมโฟลเดอร์อื่นและพื้นที่ Cloud").toString();
@@ -58,6 +58,15 @@ public final class WorkspaceBackupActivity extends Activity {
   for(WorkspaceBackup.Item i:result)if(i.name.startsWith("models/")){String id=i.name.substring(7);rights.put(id,ModelLibrary.rights(this,id));revisions.put(id,ModelLibrary.revisionInfo(this,id));}
   Set<String> sourceHashes=new TreeSet<>();
   for(String id:visible)if(ModelLibrary.iki(id)){String hash=ModelLibrary.ikiSourceHash(this,id);if(hash!=null)sourceHashes.add(hash);}
+  File draftRoot=new File(getFilesDir(),"iki-rig-draft-v1");IkiDraftStore draftStore=new IkiDraftStore(draftRoot);
+  if(draftStore.exists()){
+   IkiDraftStore.Draft draft=draftStore.open();
+   if(draft.parent!=null&&(!visible.contains(draft.parent)||!draft.parentHash.equals(ModelLibrary.runtimeRightsHash(this,draft.parent))||!draft.parentHash.equals(MeshRevision.hashIkiFile(ModelLibrary.ikiFile(this,draft.parent)))))throw new IOException("Draft parent unavailable");
+   try(IkiSplitModel checked=IkiSplitModel.open(draft.file,()->closed||cancelled)){}
+   result.add(new WorkspaceBackup.Item("iki-rig-draft-v1/current",new File(draftRoot,"current")));
+   result.add(new WorkspaceBackup.Item("iki-rig-draft-v1/"+draft.file.getName(),draft.file));
+   if(draft.source!=null)sourceHashes.add(draft.source);
+  }
   for(String hash:sourceHashes){File source=IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),hash);result.add(new WorkspaceBackup.Item("iki-source-v1/"+hash+".json",source));}
   JSONObject metadata=new JSONObject().put("rights",rights).put("revisions",revisions);
   JSONObject settings=new JSONObject(),panels=new JSONObject();SharedPreferences a=getSharedPreferences("avatar",MODE_PRIVATE),p=getSharedPreferences("workspace_panels_v1",MODE_PRIVATE);
@@ -71,7 +80,7 @@ public final class WorkspaceBackupActivity extends Activity {
   worker.execute(()->{String message;try{
    if(req==EXPORT){ArrayList<WorkspaceBackup.Item> list=items();long size=WorkspaceBackup.estimate(list);try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();WorkspaceBackup.write(out,list,()->closed||cancelled||!idle());}
     message="สำรองแล้ว "+list.size()+" รายการ · "+(size/1048576)+" MiB ก่อนบีบอัด · กดตรวจสอบไฟล์สำรองอีกครั้ง";
-   }else if(req==RESTORE){try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException();WorkspaceRestore.Result restored=WorkspaceRestore.restore(this,in,()->closed||cancelled||!idle());message="กู้คืนโมเดล "+restored.models+" · โปรเจกต์ "+restored.projects+" · ข้ามรายการซ้ำ "+restored.skipped+" · ไม่กู้คืนการตั้งค่าหรือการจับคู่";}}
+   }else if(req==RESTORE){try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException();WorkspaceRestore.Result restored=WorkspaceRestore.restore(this,in,()->closed||cancelled||!idle());message="กู้คืนโมเดล "+restored.models+" · โปรเจกต์ "+restored.projects+" · Iki Rig Draft "+restored.drafts+" · ข้ามรายการซ้ำ "+restored.skipped+" · ไม่กู้คืนการตั้งค่าหรือการจับคู่";}}
    else{try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException();int n=WorkspaceBackup.verify(in,()->closed||cancelled);message="ตรวจ SHA-256 ผ่าน "+n+" รายการ · ยังไม่ใช่การทดสอบกู้คืน";}}
   }catch(Exception e){message=cancelled?"ยกเลิกแล้ว · หากเป็นไฟล์ส่งออกอาจไม่สมบูรณ์":"ไม่สำเร็จ · ตรวจพื้นที่และไฟล์อีกครั้ง · อย่าใช้ไฟล์ที่ยังไม่ผ่านการตรวจ";}
   final String msg=message;runOnUiThread(()->{if(!closed){busy=false;export.setEnabled(true);verify.setEnabled(true);restore.setEnabled(true);cancel.setEnabled(false);status.setText(msg);refreshStorage.setEnabled(!scanning);scanStorage();}});});

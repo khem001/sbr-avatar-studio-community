@@ -50,6 +50,12 @@ public final class WorkspaceBackupTest {
   ByteArrayOutputStream sourceOut=new ByteArrayOutputStream();WorkspaceBackup.write(sourceOut,Arrays.asList(new WorkspaceBackup.Item(source,payload),new WorkspaceBackup.Item("models/avatar.sbrmesh3",payload)),()->false);
   ok(WorkspaceBackup.verify(new ByteArrayInputStream(sourceOut.toByteArray()),()->false)==2);
   ok(WorkspaceBackup.header(List.of(source)).equals(WorkspaceBackup.HEADER_V5));
+  String draft="iki-rig-draft-v1/draft-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.zip",pointer="iki-rig-draft-v1/current";
+  ok(WorkspaceBackup.ikiDraft(draft)&&WorkspaceBackup.ikiDraft(pointer)&&WorkspaceBackup.fileLimit(draft)==256*WorkspaceBackup.MIB&&WorkspaceBackup.fileLimit(pointer)==4096);
+  ok(!WorkspaceBackup.allowed("iki-rig-draft-v1/receive-x.tmp")&&!WorkspaceBackup.allowed("iki-rig-draft-v1/../current"));
+  ByteArrayOutputStream draftOut=new ByteArrayOutputStream();WorkspaceBackup.write(draftOut,Arrays.asList(new WorkspaceBackup.Item(draft,payload),new WorkspaceBackup.Item(pointer,payload),new WorkspaceBackup.Item(source,payload)),()->false);
+  ok(WorkspaceBackup.verify(new ByteArrayInputStream(draftOut.toByteArray()),()->false)==3);
+  ok(WorkspaceBackup.header(List.of(draft,pointer,source)).equals(WorkspaceBackup.HEADER_V6));
   List<WorkspaceBackup.Item> many=new ArrayList<>();for(int n=0;n<64;n++)many.add(new WorkspaceBackup.Item("models/model-"+n+".iki",payload));
   ByteArrayOutputStream manyOut=new ByteArrayOutputStream();WorkspaceBackup.write(manyOut,many,()->false);ok(WorkspaceBackup.verify(new ByteArrayInputStream(manyOut.toByteArray()),()->false)==64);
   reject(()->WorkspaceBackup.estimate(Collections.singletonList(new WorkspaceBackup.Item("model-metadata.json",new byte[WorkspaceBackup.MAX_MANIFEST+1]))));

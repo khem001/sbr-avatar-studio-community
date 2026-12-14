@@ -88,6 +88,8 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.CreatorBatchHandoffTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/IkiDraftStore.java tests/IkiDraftStoreTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.IkiDraftStoreTest
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/IkiStorageCleanup.java tests/IkiStorageCleanupTest.java
+          java -cp /tmp/sbr-tests com.sbr.avatar.IkiStorageCleanupTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/HubDirectUploadJob.java tests/HubDirectUploadJobTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.HubDirectUploadJobTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/TextureArchive.java tests/TextureArchiveTest.java
