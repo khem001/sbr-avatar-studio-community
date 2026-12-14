@@ -69,10 +69,15 @@ try{
    ["extra_body_shin_L",150,212,7,12,"#403a65"],
    ["extra_body_foot_L",153,227,10,5,"#403a65"],
    ["arm_L",191,185,7,24,"#7565a0"],
-   ["extra_body_hand_L",191,215,6,8,"#edc9ac"]
+   ["extra_body_hand_L",191,215,6,8,"#edc9ac"],
+   ["extra_body_finger_index_2_L",189,233,2,4,"#edc9ac"],
+   ["extra_body_finger_middle_L",193,225,2,5,"#edc9ac"],
+   ["extra_body_finger_index_1_L",189,225,2,5,"#edc9ac"]
   ]){
    const c=document.createElement("canvas");c.width=c.height=256;
-   const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
+   const ctx=c.getContext("2d");ctx.fillStyle=color;
+   if(name.startsWith("extra_body_finger_"))ctx.fillRect(x-rx,y-ry,rx*2,ry*2);
+   else{ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();}
    layers.push({name:name+".png",png:c.toDataURL("image/png").split(",")[1]});
   }
   return {format:"sbrlayers/1",layers,warnings:[]};
@@ -195,6 +200,20 @@ try{
  const hand=model.parts.find(p=>p.id==="extra_body_hand_L");
  assert.equal(model.deformers.find(d=>d.id===hand.deformer).parent,"forearmDeformer_L");
  assert.ok(model.parts.some(p=>p.id==="elbow_L"));
+ const fingerIds=["extra_body_finger_index_1_L","extra_body_finger_index_2_L","extra_body_finger_middle_L"];
+ const fingers=fingerIds.map(id=>model.parts.find(p=>p.id===id));
+ const fingerNodes=fingers.map(p=>model.deformers.find(d=>d.id===p.deformer));
+ assert.equal(fingerNodes[0].parent,hand.deformer);
+ assert.equal(fingerNodes[1].parent,fingerNodes[0].id);
+ assert.equal(fingerNodes[2].parent,hand.deformer);
+ assert.ok(fingers[1].order<fingers[0].order&&fingers[0].order<hand.order&&fingers[2].order<hand.order);
+ for(const part of fingers){
+  const id=part.id.replace("extra_body_finger_","SbrFinger_"),param=model.parameters.find(p=>p.id===id);
+  assert.ok(param&&param.default===0&&param.min===-12&&param.max===12);
+  const warp=part.warps.find(w=>w.parameter===id);
+  assert.ok(warp.keyforms.find(f=>f.value===0).offsets.every(v=>v===0));
+  assert.ok(warp.keyforms.at(-1).offsets.some(v=>Math.abs(v)>1e-5));
+ }
  // Actual generated seam keyforms retain neutral art and release the tip.
  for(const [part,id] of [[leg[1],"SbrKnee_R"],[leg[2],"SbrAnkle_R"],[hand,"SbrWrist_L"]]){
   const seam=part.warps.find(w=>w.parameter===id);

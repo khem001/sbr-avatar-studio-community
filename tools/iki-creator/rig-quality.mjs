@@ -323,7 +323,44 @@ export function namedChainRole(role){
  return /^(extra_head_hair_(?:chain|path)|extra_body_tail_(?:chain|path))_([a-z][a-z0-9]{0,15})_([1-3])$/.test(role);
 }
 
-export function articulatedLimbRole(role){return /^extra_body_(?:thigh|shin|foot|hand)_[LR]$/.test(role);}
+const FINGER_ROLE=/^extra_body_finger_(thumb|index|middle|ring|little)(?:_([123]))?_([LR])$/;
+export function articulatedLimbRole(role){return /^extra_body_(?:thigh|shin|foot|hand)_[LR]$/.test(role)||FINGER_ROLE.test(role);}
+
+/** Explicit hanging digits. Single-layer or consecutive 1–3 segments.
+ * No inference of digit identity or hidden anatomy from a palm texture. */
+export function fingerRigGroups(roles){
+ const seen=new Map();
+ for(const role of roles){
+  if(!role.startsWith("extra_body_finger_"))continue;
+  const m=FINGER_ROLE.exec(role);
+  if(!m)throw Error("Invalid explicit finger role: "+role);
+  const digit=m[1],side=m[3],segment=m[2]?Number(m[2]):0,key=side+":"+digit;
+  const group=seen.get(key)??{side,digit,members:new Map()};
+  if(group.members.has(segment))throw Error("Duplicate finger segment: "+role);
+  group.members.set(segment,role);seen.set(key,group);
+ }
+ const out=[];
+ for(const g of seen.values()){
+  const keys=[...g.members.keys()].sort((a,b)=>a-b);
+  if(keys[0]===0?keys.length!==1:keys.some((n,i)=>n!==i+1))throw Error("Finger needs either one unnumbered layer or consecutive segments: "+g.side+" "+g.digit);
+  out.push({side:g.side,digit:g.digit,roles:keys.map(n=>g.members.get(n))});
+ }
+ return out.sort((a,b)=>(a.side+":"+a.digit).localeCompare(b.side+":"+b.digit));
+}
+
+/** Each finger seam must be supported by adjacent boxes and real solid alpha.
+ * A missing or ambiguous contact is not a usable template. */
+export function fingerJointPivots(boxes,profiles,canvasWidth){
+ if(!Array.isArray(boxes)||boxes.length<2||boxes.length>4||profiles.length!==boxes.length||!Number.isFinite(canvasWidth)||canvasWidth<1||canvasWidth>4096)throw Error("Invalid finger geometry");
+ const pivots=[];
+ for(let i=1;i<boxes.length;i++){
+  const p=limbJointPivots([boxes[i-1],boxes[i]])[1];
+  const center=sourceSeamCenter(profiles[i-1],profiles[i]);
+  if(center===null)throw Error("Finger seam has no unique painted contact");
+  pivots.push({...p,x:center-canvasWidth/2});
+ }
+ return pivots;
+}
 
 export function limbJointPivots(boxes){
  if(boxes.length<2||boxes.length>3||boxes.some(b=>![b.x,b.y,b.width,b.height].every(Number.isFinite)||b.width<=0||b.height<=0))throw Error("Invalid limb geometry");
@@ -702,7 +739,8 @@ export function agentModelReviewPlan(model){
  add("neutral",{});
  add("yaw_left",{ParamAngleX:-1});add("yaw_right",{ParamAngleX:1});
  add("pitch_up",{ParamAngleY:1});add("pitch_down",{ParamAngleY:-1});
- const limbs=["L","R"].filter(side=>["ParamArm","ParamElbow","ParamWrist","SbrWrist_","SbrKnee_"].some(prefix=>byId.has(prefix+side)));
+ const digits=side=>model.parameters.filter(p=>new RegExp("^SbrFinger_(?:thumb|index|middle|ring|little)(?:_[123])?_"+side+"$").test(p.id)).map(p=>p.id);
+ const limbs=["L","R"].filter(side=>["ParamArm","ParamElbow","ParamWrist","SbrWrist_","SbrKnee_"].some(prefix=>byId.has(prefix+side))||digits(side).length);
  if(!limbs.length){add("left_up",{ParamAngleX:-1,ParamAngleY:1});add("right_down",{ParamAngleX:1,ParamAngleY:-1});}
  add("blink",{ParamEyeLOpen:-1,ParamEyeROpen:-1});
  add("mouth_open",{ParamMouthOpenY:1});add("smile",{ParamMouthForm:1});
@@ -710,12 +748,12 @@ export function agentModelReviewPlan(model){
  // Prioritize actual limb motion over redundant head combinations when
  // the model declares those controls. Never exceed native preview budget.
  for(const side of limbs){
-  add("limb_"+side.toLowerCase(),{["ParamArm"+side]:1,["ParamElbow"+side]:1,["ParamWrist"+side]:1,["SbrWrist_"+side]:1,["SbrHip_"+side]:.5,["SbrKnee_"+side]:1,["SbrAnkle_"+side]:.5});
+  add("limb_"+side.toLowerCase(),{["ParamArm"+side]:1,["ParamElbow"+side]:1,["ParamWrist"+side]:1,["SbrWrist_"+side]:1,["SbrHip_"+side]:.5,["SbrKnee_"+side]:1,["SbrAnkle_"+side]:.5,...Object.fromEntries(digits(side).map(id=>[id,1]))});
  }
  add("combined",{ParamAngleX:.5,ParamAngleY:-.5,ParamMouthOpenY:.7,ParamMouthForm:.5});
  const counts={parts:model.parts.length,meshes:model.parts.filter(p=>p.mesh).length,vertices:model.parts.reduce((n,p)=>n+(p.mesh?.vertices.length??0)/2,0),triangles:model.parts.reduce((n,p)=>n+(p.mesh?p.mesh.indices.length/3:2),0),parameters:model.parameters.length,deformers:model.deformers?.length??0,springs:model.physics?.length??0,chains:model.physicsChains?.length??0,expressions:model.expressions?.length??0,textures:model.textures?.length??0};
  const roles=[["head",["ParamAngleX","ParamAngleY"]],["blink",["ParamEyeLOpen","ParamEyeROpen"]],["mouth",["ParamMouthOpenY","ParamMouthForm"]],["body",["ParamBodyAngleX","ParamBodyAngleY","ParamBodyAngleZ"]]];
- for(const side of limbs)roles.push(["limb_"+side.toLowerCase(),["ParamArm","ParamElbow","ParamWrist","SbrWrist_","SbrHip_","SbrKnee_","SbrAnkle_"].map(prefix=>prefix+side)]);
+ for(const side of limbs)roles.push(["limb_"+side.toLowerCase(),[...["ParamArm","ParamElbow","ParamWrist","SbrWrist_","SbrHip_","SbrKnee_","SbrAnkle_"].map(prefix=>prefix+side),...digits(side)]]);
  return {counts,channels:roles.map(([name,ids])=>({name,declared:ids.filter(id=>byId.has(id))})),cases};
 }
 

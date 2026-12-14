@@ -4,7 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 
@@ -65,6 +65,17 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   const groups:string[][]=[];
   for(const side of ["L","R"]){
     if(model.parameters.some(p=>p.id==="SbrKnee_"+side))groups.push(["SbrHip_"+side,"SbrKnee_"+side,"SbrAnkle_"+side]);
+    // Per-digit local groups, not a Cartesian product of ten fingers.
+    for(const digit of ["thumb","index","middle","ring","little"]){
+      const base="SbrFinger_"+digit;
+      const ids=[base+"_"+side,...[1,2,3].map(n=>base+"_"+n+"_"+side)].filter(id=>model.parameters.some(p=>p.id===id));
+      if(ids.length){
+        groups.push(ids);
+        const wrist="SbrWrist_"+side;
+        if(ids.length<=2)groups.push([wrist,...ids]);
+        else{groups.push([wrist,...ids.slice(0,2)]);groups.push([wrist,...ids.slice(1)]);}
+      }
+    }
     for(const wrist of ["SbrWrist_"+side,"ParamWrist"+side]){
       if(model.parameters.some(p=>p.id===wrist))groups.push([side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight,wrist]);
     }
@@ -264,6 +275,24 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       joint(hand,"forearmDeformer_"+side,pivot,"SbrWrist_"+side,"Wrist "+side,[-25,25],"before:forearm_"+side);
     }
   }
+  // Finger layers use the already-created hand as their parent. A missing
+  // palm or unsupported seam is an input error, not an invented bone.
+  const fingerRoots=new Map<string,number[]>();
+  for(const group of fingerRigGroups(measured.extras.map(l=>l.role))){
+    const hand="extra_body_hand_"+group.side,handNode=limbNodes.get(hand);
+    if(!handNode)throw Error("Finger needs explicit hand layer: "+group.side);
+    const roles=[hand,...group.roles];
+    const pivots=fingerJointPivots(roles.map(r=>box(extraByRole.get(r)!)),roles.map(r=>measured.seams.get(r)),w);
+    const roots=fingerRoots.get(group.side)??[];
+    if(roots.some(x=>Math.abs(x-pivots[0].x)<2))throw Error("Finger roots are ambiguous: "+group.side);
+    roots.push(pivots[0].x);fingerRoots.set(group.side,roots);
+    let parent=handNode.deformer;
+    for(let i=0;i<group.roles.length;i++){
+      const role=group.roles[i],parameter=role.replace("extra_body_finger_","SbrFinger_");
+      // Conservative planar rotations for down-pointing explicit art.
+      parent=joint(role,parent,pivots[i],parameter,group.digit+" "+group.side+(group.roles.length>1?" "+(i+1):""),[-12,12],handNode.anchor,group.side==="L"?1:-1);
+    }
+  }
   // Explicit bilateral stance only. Single-leg and bust rigs retain their
   // original behavior. Use the existing body lattice and hip matrices.
   const balanceLegs=["L","R"].map(side=>{
@@ -349,6 +378,10 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   // Feet/shins draw behind their proximal segments regardless of input order.
   const rank=(p:IkiPart)=>p.id.includes("_foot_")?0:p.id.includes("_shin_")?1:p.id.includes("_thigh_")?2:3;
   const lower=groups.get("before:body");if(lower)lower.sort((a,b)=>rank(a)-rank(b));
+  // Distal digits draw beneath the proximal segment and palm. Preserve all
+  // other group order; do not depend on input filename ordering.
+  const fingerRank=(p:IkiPart)=>p.id.startsWith("extra_body_finger_")?-(Number(/_([123])_[LR]$/.exec(p.id)?.[1]??1)):0;
+  for(const side of ["L","R"]){const parts=groups.get("before:forearm_"+side);if(parts)parts.sort((a,b)=>fingerRank(a)-fingerRank(b));}
   model.parts=original.flatMap(p=>[...(groups.get("before:"+p.id)??[]),p,...(groups.get("after:"+p.id)??[])]);
   model.parts.push(...(groups.get("top")??[]));
   if(model.parts.length!==original.length+measured.extras.length)throw Error("Supplemental draw order anchor missing");
@@ -408,6 +441,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
         let parent=candidate.deformers?.find(d=>d.id===info.deformer)?.parent;
         while(parent&&parent!==node.deformer)parent=candidate.deformers?.find(d=>d.id===parent)?.parent;
         if(parent===node.deformer&&delta(rest.get(child)!,moved.get(child)!)<.1)throw Error("Limb child does not follow: "+child);
+        if(id.startsWith("extra_body_finger_")&&child!==id&&parent!==node.deformer&&delta(rest.get(child)!,moved.get(child)!)>.01)throw Error("Finger moved unrelated limb: "+id+" → "+child);
       }
     }
   }

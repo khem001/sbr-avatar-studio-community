@@ -436,3 +436,33 @@ test("agent preview allocates bounded cases to declared arm and hand channels",a
  assert.deepEqual(plan.cases.find(c=>c.name==="limb_r").pose,{ParamArmR:1,SbrWrist_R:1});
  assert.ok(plan.channels.find(c=>c.name==="limb_l").declared.includes("ParamWristL"));
 });
+
+test("explicit finger templates support independent digits and consecutive segments",async()=>{
+ const {fingerRigGroups,articulatedLimbRole}=await import("./rig-quality.mjs");
+ const a="extra_body_finger_index_",b="extra_body_finger_middle_";
+ assert.deepEqual(fingerRigGroups([a+"2_L",b+"R",a+"1_L","extra_body_hand_L"]),[
+  {side:"L",digit:"index",roles:[a+"1_L",a+"2_L"]},{side:"R",digit:"middle",roles:[b+"R"]}
+ ]);
+ assert.ok(articulatedLimbRole(a+"1_L"));
+ assert.throws(()=>fingerRigGroups([a+"2_L"]),/consecutive/);
+ assert.throws(()=>fingerRigGroups([a+"L",a+"1_L"]),/consecutive/);
+ assert.throws(()=>fingerRigGroups([a+"1_L",a+"1_L"]),/Duplicate/);
+ assert.throws(()=>fingerRigGroups(["extra_body_finger_unknown_L"]),/Invalid/);
+});
+test("finger pivots require painted contact, not only overlapping boxes",async()=>{
+ const {fingerJointPivots,sourceSeamProfile}=await import("./rig-quality.mjs");
+ const w=32,h=32,rgba=image(w,h,()=>255);
+ const boxes=[{x:0,y:8,width:12,height:8},{x:0,y:1,width:6,height:8},{x:0,y:-6,width:6,height:8}];
+ const profiles=[sourceSeamProfile(rgba,w,h,{x:10,y:4,w:12,h:8}),sourceSeamProfile(rgba,w,h,{x:13,y:11,w:6,h:8}),sourceSeamProfile(rgba,w,h,{x:13,y:18,w:6,h:8})];
+ assert.deepEqual(fingerJointPivots(boxes,profiles,w),[{x:0,y:4.5},{x:0,y:-2.5}]);
+ assert.throws(()=>fingerJointPivots(boxes,[profiles[0],undefined,profiles[2]],w),/contact/);
+ const empty={...profiles[1],top:new Uint8Array(6)};
+ assert.throws(()=>fingerJointPivots(boxes,[profiles[0],empty,profiles[2]],w),/contact/);
+});
+test("agent review includes actual digit controls in bounded limb capture",async()=>{
+ const {agentModelReviewPlan}=await import("./rig-quality.mjs");
+ const ids=["ParamArmL","SbrWrist_L","SbrFinger_index_1_L","SbrFinger_index_2_L","SbrFinger_middle_L"];
+ const plan=agentModelReviewPlan({parts:[],parameters:ids.map(id=>({id,min:-12,max:12,default:0}))});
+ assert.deepEqual(plan.cases.find(c=>c.name==="limb_l").pose,Object.fromEntries(ids.map(id=>[id,12])));
+ assert.ok(plan.cases.length<=12&&plan.channels.find(c=>c.name==="limb_l").declared.includes(ids[2]));
+});

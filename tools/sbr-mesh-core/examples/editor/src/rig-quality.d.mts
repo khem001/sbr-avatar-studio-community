@@ -46,3 +46,6 @@ export function transferPartMotion(source:import("@ikijs/format").IkiPart,target
 
 export function suggestSeamLinks(source:import("@ikijs/format").IkiPart,target:import("@ikijs/format").IkiPart):{source:number;target:number;weight:number}[];
 export function connectedMotionBrushWeights(mesh:import("@ikijs/format").IkiMesh,point:number,radius:number,lockRoot?:boolean):number[];
+
+export function fingerRigGroups(roles:string[]):{side:"L"|"R";digit:string;roles:string[]}[];
+export function fingerJointPivots(boxes:{x:number;y:number;width:number;height:number}[],profiles:(SourceSeamProfile|undefined)[],canvasWidth:number):{x:number;y:number}[];
