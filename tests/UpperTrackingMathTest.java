@@ -34,7 +34,17 @@ public final class UpperTrackingMathTest{
   ok(bent[3]<.001f&&bent[4]>.8f&&bent[5]<.001f&&bent[7]<.001f);
   x[7]=Float.NaN;float[] invalid=UpperTrackingMath.fingerBends(x,y,1);
   ok(Float.isNaN(invalid[4])&&Float.isNaN(invalid[5])&&invalid[7]<.001f);
-  ok(UpperTrackingMath.POSE_SIZE==50);
+  ok(UpperTrackingMath.WRIST_OFFSET==50&&UpperTrackingMath.POSE_SIZE==52);
+  ok(UpperTrackingMath.shoulderRelative(35,15)==20);
+  ok(UpperTrackingMath.shoulderRelative(-170,170)==20);
+  Arrays.fill(x,.5f);Arrays.fill(y,.5f);x[0]=.5f;y[0]=.5f;x[9]=.5f;y[9]=.6f;
+  ok(Math.abs(UpperTrackingMath.wristBend(0,.5f,.5f,x,y,1))<.001f);
+  x[9]=.45f;y[9]=.6f;
+  ok(UpperTrackingMath.wristBend(0,.5f,.5f,x,y,1)==25);
+  x[9]=.55f;ok(UpperTrackingMath.wristBend(0,.5f,.5f,x,y,1)==-25);
+  ok(Float.isNaN(UpperTrackingMath.wristBend(0,.2f,.5f,x,y,1)));
+  ok(Float.isNaN(UpperTrackingMath.wristBend(Float.NaN,.5f,.5f,x,y,1)));
+  y[9]=.4f;x[9]=.5f;ok(Float.isNaN(UpperTrackingMath.wristBend(0,.5f,.5f,x,y,1)));
   System.out.println("Tracking freshness, geometry, wrist assignment, grip and digit bends passed");
  }
 }

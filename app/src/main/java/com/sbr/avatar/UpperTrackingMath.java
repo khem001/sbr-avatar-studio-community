@@ -1,7 +1,22 @@
 package com.sbr.avatar;
 /** Conservative 2D geometry and bounded wrist association. No invented limb pose. */
 final class UpperTrackingMath {
- static final int DIGITS_PER_HAND=15,DIGIT_OFFSET=20,POSE_SIZE=DIGIT_OFFSET+2*DIGITS_PER_HAND;
+ static final int DIGITS_PER_HAND=15,DIGIT_OFFSET=20,WRIST_OFFSET=DIGIT_OFFSET+2*DIGITS_PER_HAND,POSE_SIZE=WRIST_OFFSET+2;
+ // Measured direction relative to the body, rather than adding the same
+ // shoulder-line roll a second time through the body lattice.
+ static float shoulderRelative(float arm,float roll){return delta(arm,roll);}
+ // Require fresh forearm direction and close, independently observed
+ // wrist positions. A grip value alone is not evidence of wrist bend.
+ static float wristBend(float forearm,float wx,float wy,float[] x,float[] y,float aspect){
+  if(x.length<21||y.length<21||!Float.isFinite(forearm))return Float.NaN;
+  float gap=distance(wx,wy,x[0],y[0],aspect);
+  if(!Float.isFinite(gap)||gap>.08f)return Float.NaN;
+  float palm=distance(x[0],y[0],x[9],y[9],aspect);
+  if(!Float.isFinite(palm)||palm<.025f)return Float.NaN;
+  float bend=delta(angle(x[0],y[0],x[9],y[9],aspect),forearm);
+  // A reversed palm is ambiguous in projected 2D; do not guess rotation.
+  return Float.isFinite(bend)&&Math.abs(bend)<=90?clamp(bend,-25,25):Float.NaN;
+ }
  // Projected 2D bend of consecutive landmark segments, not 3D curl.
  // Reject collapsed or implausibly small segments instead of guessing.
  static float jointBend(float[] x,float[] y,int a,int b,int c,float aspect,float minimum){

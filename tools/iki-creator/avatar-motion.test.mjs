@@ -25,3 +25,23 @@ test("native digits map independently to declared rig controls and decay with ol
  assert.ok(pose.current[14]>0);pose.hold(true);const before=pose.current.slice();pose.step(1000);assert.deepEqual(pose.current,before);
  pose.hold(false);pose.set(nativePoseValues([0,0,0]));pose.step(1050);pose.step(1100);assert.ok(pose.current[14]<before[14]);
 });
+
+test("upper body maps mirrored shoulders and elbows, exclusive wrist owner, neutral and declared bounds",async()=>{
+ const {nativePoseValues,upperBodyBindingPlan,upperBodyParameterValue}=await import("./avatar-motion.mjs");
+ const packet=Array(52).fill(0);
+ packet[13]=15;packet[14]=40;packet[15]=-45;packet[16]=-20;packet[17]=30;packet[50]=20;packet[51]=-25;
+ const params=[
+  {id:"ParamBodyAngleZ",min:-10,max:10,default:0},
+  ...["L","R"].flatMap(s=>[{id:"ParamArm"+s,min:-8,max:32,default:0},{id:"ParamElbow"+s,min:-10,max:90,default:0},{id:"ParamWrist"+s,min:-1,max:1,default:0}]),
+  {id:"SbrWrist_L",min:-25,max:25,default:0},
+  {id:"ParamBodyAngleX",min:-10,max:10,default:0}
+ ];
+ const plan=upperBodyBindingPlan(params),values=nativePoseValues(packet);
+ const result=Object.fromEntries(plan.map(b=>[b.id,upperBodyParameterValue(b,values)]));
+ assert.deepEqual(result,{ParamBodyAngleZ:10,ParamArmR:32,ParamElbowR:45,ParamWristR:-.8,ParamArmL:20,ParamElbowL:30,SbrWrist_L:25});
+ assert.ok(!upperBodyBindingPlan(params,new Set(["SbrWrist_L","ParamArmR"])).some(b=>["SbrWrist_L","ParamWristL","ParamArmR"].includes(b.id)));
+ const old=nativePoseValues(packet.slice(0,20));assert.ok(plan.every(b=>upperBodyParameterValue(b,old)===b.neutral));
+ const legacy=nativePoseValues(packet.slice(0,50));assert.equal(upperBodyParameterValue(plan.find(b=>b.id==="SbrWrist_L"),legacy),0);
+ const pose=new PoseMotion();pose.set(values);pose.step(0);pose.step(50);const previous=pose.current.slice();pose.hold(true);pose.set(old);pose.step(5000);assert.deepEqual(pose.current,previous);
+ pose.hold(false);pose.set(old);pose.step(5050);pose.step(5100);assert.ok(pose.current[42]<previous[42]);
+});

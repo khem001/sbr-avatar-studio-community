@@ -1,10 +1,11 @@
 // Host-side time-based interpolation. No inference, prediction, or fabricated FPS.
 // Head/gaze are smoothed gently after native tracking; blink and jaw stay fast.
-const FACE_COUNT=11,DIGIT_COUNT=30;
-const RATES=[28,28,28,60,60,85,55,40,40,38,38,...Array(DIGIT_COUNT).fill(22)];
-export const REST=Object.freeze(Array(FACE_COUNT+DIGIT_COUNT).fill(0));
+const FACE_COUNT=11,DIGIT_COUNT=30,UPPER_COUNT=7,UPPER_OFFSET=FACE_COUNT+DIGIT_COUNT;
+const RATES=[28,28,28,60,60,85,55,40,40,38,38,...Array(DIGIT_COUNT).fill(22),...Array(UPPER_COUNT).fill(18)];
+export const REST=Object.freeze(Array(UPPER_OFFSET+UPPER_COUNT).fill(0));
 export const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
-const BOUNDS=[[-30,30],[-25,25],[-25,25],[0,1],[0,1],[0,1],[0,1],[-1,1],[-1,1],[-1,1],[-1,1],...Array.from({length:DIGIT_COUNT},()=>[0,1])];
+const UPPER_BOUNDS=[[-18,18],[-155,155],[-130,130],[-155,155],[-130,130],[-25,25],[-25,25]];
+const BOUNDS=[[-30,30],[-25,25],[-25,25],[0,1],[0,1],[0,1],[0,1],[-1,1],[-1,1],[-1,1],[-1,1],...Array.from({length:DIGIT_COUNT},()=>[0,1]),...UPPER_BOUNDS];
 // Native camera uses unmirrored, rotated image coordinates: screen-left
 // slot 0 corresponds to character R, screen-right slot 1 to character L.
 const FINGERS=["thumb","index","middle","ring","little"];
@@ -12,6 +13,13 @@ export function nativePoseValues(values){
  const out=values.slice(0,FACE_COUNT);
  while(out.length<FACE_COUNT)out.push(0);
  for(let i=0;i<DIGIT_COUNT;i++)out.push(Number.isFinite(values[20+i])?clamp(values[20+i],0,1):0);
+ // Extended native packets contain the observed relative shoulder angles.
+ // Older face/demo packets retain the previous neutral upper-body behavior.
+ const native=[13,14,15,16,17,50,51];
+ for(let i=0;i<UPPER_COUNT;i++){
+  const v=values.length>=50?values[native[i]]:0;
+  out.push(Number.isFinite(v)?clamp(v,...UPPER_BOUNDS[i]):0);
+ }
  return out;
 }
 export function fingerBindingPlan(parameters,blocked=new Set()){
@@ -28,6 +36,30 @@ export function fingerBindingPlan(parameters,blocked=new Set()){
 export function fingerParameterValue(binding,pose){
  const bend=Math.max(0,...binding.indices.map(i=>Number.isFinite(pose[i])?clamp(pose[i],0,1):0));
  return binding.neutral+(binding.max-binding.neutral)*bend;
+}
+// Native direction is positive toward screen-left from a hanging arm.
+// Iki shoulder positive = outward, elbow positive = inward. Wrist matrix
+// uses side-specific rotation, whereas integrated wrist shear uses +x.
+// Use only declared channels; explicit wrist has priority over shear.
+export function upperBodyBindingPlan(parameters,blocked=new Set()){
+ const byId=new Map(parameters.map(p=>[p.id,p])),result=[];
+ const add=(id,slot,scale)=>{
+  const p=byId.get(id);
+  if(!p||blocked.has(id)||![p.min,p.max,p.default].every(Number.isFinite)||p.min>p.default||p.default>p.max||p.min===p.max)return;
+  result.push({id,index:UPPER_OFFSET+slot,scale,neutral:p.default,min:p.min,max:p.max});
+ };
+ add("ParamBodyAngleZ",0,1);
+ for(const [side,shoulder,elbow,wrist,sign] of [["R",1,2,5,1],["L",3,4,6,-1]]){
+  add("ParamArm"+side,shoulder,sign);add("ParamElbow"+side,elbow,-sign);
+  const explicit="SbrWrist_"+side;
+  if(byId.has(explicit))add(explicit,wrist,sign);
+  else add("ParamWrist"+side,wrist,-1/25);
+ }
+ return result;
+}
+export function upperBodyParameterValue(binding,pose){
+ const v=pose[binding.index];
+ return clamp(binding.neutral+(Number.isFinite(v)?v:0)*binding.scale,binding.min,binding.max);
 }
 export class PoseMotion {
  constructor(){this.current=REST.slice();this.target=REST.slice();this.held=false;this.last=null;this.time=0;}

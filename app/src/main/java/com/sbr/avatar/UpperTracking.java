@@ -13,7 +13,7 @@ import java.util.ArrayList;
 final class UpperTracking implements AutoCloseable {
  private PoseLandmarker pose;private HandLandmarker hands;
  private long lastPose=-1000,lastHands=-1000;
- private final TrackingFreshness body=new TrackingFreshness(5),grip=new TrackingFreshness(2),wrists=new TrackingFreshness(4),digits=new TrackingFreshness(2*UpperTrackingMath.DIGITS_PER_HAND);
+ private final TrackingFreshness body=new TrackingFreshness(5),grip=new TrackingFreshness(2),wrists=new TrackingFreshness(4),digits=new TrackingFreshness(2*UpperTrackingMath.DIGITS_PER_HAND),forearms=new TrackingFreshness(6),wristBends=new TrackingFreshness(2);
  private boolean bodyFailed=false,handFailed=false;
  UpperTracking(Context c,boolean bodyOn,boolean handOn){
   try{if(bodyOn)pose=PoseLandmarker.createFromOptions(c,PoseLandmarker.PoseLandmarkerOptions.builder().setBaseOptions(BaseOptions.builder().setModelAssetPath("pose_landmarker_lite.task").build()).setRunningMode(RunningMode.VIDEO).setNumPoses(1).build());}catch(Exception e){bodyFailed=true;}
@@ -22,13 +22,19 @@ final class UpperTracking implements AutoCloseable {
  String warning(){return (bodyFailed?" · ไหล่/แขนขัดข้อง":"")+(handFailed?" · มือขัดข้อง":"");}
  private static boolean visible(NormalizedLandmark p){return p.visibility().orElse(1f)>=.55f&&UpperTrackingMath.point(p.x(),p.y());}
  private static float angle(NormalizedLandmark a,NormalizedLandmark b,float aspect){return UpperTrackingMath.angle(a.x(),a.y(),b.x(),b.y(),aspect);}
- private void arm(List<NormalizedLandmark> p,int slot,int shoulder,int elbow,int wrist,float aspect,long now){
+ private void arm(List<NormalizedLandmark> p,int slot,int shoulder,int elbow,int wrist,float aspect,float roll,long now){
   NormalizedLandmark s=p.get(shoulder),e=p.get(elbow),w=p.get(wrist);
   if(visible(w)){wrists.observe(slot*2,w.x(),now);wrists.observe(slot*2+1,w.y(),now);}
   if(!visible(s)||!visible(e))return;
   float a=angle(s,e,aspect);if(!Float.isFinite(a))return;
-  body.observe(1+slot*2,UpperTrackingMath.clamp(a,-155,155),now);
-  if(visible(w)){float d=UpperTrackingMath.delta(angle(e,w,aspect),a);if(Float.isFinite(d))body.observe(2+slot*2,UpperTrackingMath.clamp(d,-130,130),now);}
+  body.observe(1+slot*2,UpperTrackingMath.clamp(UpperTrackingMath.shoulderRelative(a,roll),-155,155),now);
+  if(visible(w)){
+   float direction=angle(e,w,aspect),d=UpperTrackingMath.delta(direction,a);
+   if(Float.isFinite(d)){
+    body.observe(2+slot*2,UpperTrackingMath.clamp(d,-130,130),now);
+    forearms.observe(slot*3,direction,now);forearms.observe(slot*3+1,w.x(),now);forearms.observe(slot*3+2,w.y(),now);
+   }
+  }
  }
  void update(MPImage image,long now,float aspect,boolean infer,float[] out){
   if(infer&&UpperTrackingMath.aspect(aspect)){
@@ -43,8 +49,9 @@ final class UpperTracking implements AutoCloseable {
         var a=p.get(left);var b=p.get(right);
         float span=UpperTrackingMath.distance(a.x(),a.y(),b.x(),b.y(),aspect);
         if(Float.isFinite(span)&&span>=.035f){
-         body.observe(0,UpperTrackingMath.clamp((float)Math.toDegrees(Math.atan2(b.y()-a.y(),(b.x()-a.x())*aspect)),-18,18),now);
-         arm(p,0,left,left+2,left+4,aspect,now);arm(p,1,right,right+2,right+4,aspect,now);
+         float roll=(float)Math.toDegrees(Math.atan2(b.y()-a.y(),(b.x()-a.x())*aspect));
+         body.observe(0,UpperTrackingMath.clamp(roll,-18,18),now);
+         arm(p,0,left,left+2,left+4,aspect,roll,now);arm(p,1,right,right+2,right+4,aspect,roll,now);
         }
        }
       }
@@ -55,7 +62,7 @@ final class UpperTracking implements AutoCloseable {
     lastHands=now;
     try{
      var result=hands.detectForVideo(image,now);
-     ArrayList<float[]> positions=new ArrayList<>(),bends=new ArrayList<>();ArrayList<Float> grips=new ArrayList<>();
+     ArrayList<float[]> positions=new ArrayList<>(),bends=new ArrayList<>(),handX=new ArrayList<>(),handY=new ArrayList<>();ArrayList<Float> grips=new ArrayList<>();
      for(var p:result.landmarks()){
       if(p.size()<21||positions.size()>=2)continue;
       float[] x=new float[21],y=new float[21];for(int i=0;i<21;i++){x[i]=p.get(i).x();y[i]=p.get(i).y();}
@@ -63,7 +70,7 @@ final class UpperTracking implements AutoCloseable {
       float[] finger=UpperTrackingMath.fingerBends(x,y,aspect);
       boolean valid=Float.isFinite(g);for(float v:finger)if(Float.isFinite(v)){valid=true;break;}
       if(!valid)continue;
-      positions.add(new float[]{x[0],y[0]});grips.add(g);bends.add(finger);
+      positions.add(new float[]{x[0],y[0]});grips.add(g);bends.add(finger);handX.add(x);handY.add(y);
      }
      float[][] current=new float[2][2];for(int s=0;s<2;s++){current[s][0]=wrists.value(s*2,now,Float.NaN);current[s][1]=wrists.value(s*2+1,now,Float.NaN);}
      int[] assigned=UpperTrackingMath.assign(positions.toArray(new float[0][]),current,aspect);
@@ -71,6 +78,11 @@ final class UpperTracking implements AutoCloseable {
       int slot=assigned[i];grip.observe(slot,grips.get(i),now);
       float[] finger=bends.get(i);
       for(int j=0;j<finger.length;j++)digits.observe(slot*UpperTrackingMath.DIGITS_PER_HAND+j,finger[j],now);
+      // Direction and matching wrist coordinates come from one valid
+      // forearm observation; neither grip nor hand location invents it.
+      int k=slot*3;
+      float bend=UpperTrackingMath.wristBend(forearms.value(k,now,Float.NaN),forearms.value(k+1,now,Float.NaN),forearms.value(k+2,now,Float.NaN),handX.get(i),handY.get(i),aspect);
+      wristBends.observe(slot,bend,now);
      }
     }catch(Exception e){handFailed=true;try{hands.close();}catch(Exception ignored){}hands=null;}
    }
@@ -81,6 +93,8 @@ final class UpperTracking implements AutoCloseable {
   for(int i=0;i<2;i++)out[18+i]=grip.value(i,now,0);
   for(int i=0;i<2*UpperTrackingMath.DIGITS_PER_HAND&&UpperTrackingMath.DIGIT_OFFSET+i<out.length;i++)
    out[UpperTrackingMath.DIGIT_OFFSET+i]=digits.value(i,now,0);
+  for(int i=0;i<2&&UpperTrackingMath.WRIST_OFFSET+i<out.length;i++)
+   out[UpperTrackingMath.WRIST_OFFSET+i]=wristBends.value(i,now,0);
  }
- public void close(){if(pose!=null){try{pose.close();}catch(Exception ignored){}pose=null;}if(hands!=null){try{hands.close();}catch(Exception ignored){}hands=null;}body.clear();grip.clear();wrists.clear();digits.clear();}
+ public void close(){if(pose!=null){try{pose.close();}catch(Exception ignored){}pose=null;}if(hands!=null){try{hands.close();}catch(Exception ignored){}hands=null;}body.clear();grip.clear();wrists.clear();digits.clear();forearms.clear();wristBends.clear();}
 }

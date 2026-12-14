@@ -1455,6 +1455,15 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.sbrIkiMotionState().fingers),heldFinger);
  await page.evaluate(()=>{window.sbrSetTrackingHold(false);window.setPose(0,0,0);});
  await page.waitForFunction(()=>Math.abs(window.sbrIkiMotionState().fingers.SbrFinger_index_1_L)<.05,{},{timeout:10000});
+ // Actual runtime maps upper-body observations independently of finger
+ // and face values, preserving the separately authored wrist owner.
+ await page.evaluate(()=>{const packet=Array(52).fill(0);packet[13]=6;packet[16]=-20;packet[17]=45;packet[51]=-15;packet[38]=.75;window.setPose(...packet);});
+ await page.waitForFunction(()=>{const s=window.sbrIkiMotionState(),u=s.upperBody;return Math.abs(u.ParamBodyAngleZ-6)<.1&&Math.abs(u.ParamArmL-20)<.1&&Math.abs(u.ParamElbowL-45)<.1&&Math.abs(u.SbrWrist_L-15)<.1&&s.fingers.SbrFinger_index_1_L>8&&!Object.hasOwn(u,"ParamWristL");},{},{timeout:10000});
+ const heldUpper=await page.evaluate(()=>{window.sbrSetTrackingHold(true);return window.sbrIkiMotionState().upperBody;});
+ await page.evaluate(()=>window.setPose(0,0,0));await page.waitForTimeout(100);
+ assert.deepEqual(await page.evaluate(()=>window.sbrIkiMotionState().upperBody),heldUpper);
+ await page.evaluate(()=>{window.sbrSetTrackingHold(false);window.setPose(0,0,0);});
+ await page.waitForFunction(()=>Object.values(window.sbrIkiMotionState().upperBody).every(v=>Math.abs(v)<.05),{},{timeout:10000});
  // Real runtime applies two expressions to fresh tracked parameters.
  assert.ok((await page.evaluate(()=>window.sbrListExpressions())).includes("smile"));
  assert.equal(await page.evaluate(()=>window.sbrSetExpressionMix([{id:"smile",weight:.25},{id:"laugh",weight:.5}])),true);

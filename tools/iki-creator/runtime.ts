@@ -1,6 +1,6 @@
 import {IkiPlayer,PhysicsMotion,HairChainMotion,IdleMotion,mixExpressionFrame,type ExpressionWeight} from "@ikijs/engine";
 import {loadIkiModel,parseIkiModelWithLocalTextures,StandardParameter as P,DEFAULT_FADE_SECONDS,type IkiModel} from "@ikijs/format";
-import {PoseMotion,nativePoseValues,fingerBindingPlan,fingerParameterValue} from "./avatar-motion.mjs";
+import {PoseMotion,nativePoseValues,fingerBindingPlan,fingerParameterValue,upperBodyBindingPlan,upperBodyParameterValue} from "./avatar-motion.mjs";
 import {frameView,overlayBounds} from "./avatar-framing.mjs";
 import {measurePosedFraming} from "./posed-framing.mjs";
 import {RenderClock,frameCap,bindDraw} from "./render-clock.mjs";
@@ -12,7 +12,7 @@ w.sbrState="loading";w.sbrFrames=0;
 const renderClock=new RenderClock(frameCap(q.get("fps")??60));
 w.sbrRenderCap=renderClock.cap;let draw:(()=>void)|undefined;
 const pose=new PoseMotion();
-let fingerBindings:ReturnType<typeof fingerBindingPlan>=[];
+let fingerBindings:ReturnType<typeof fingerBindingPlan>=[],upperBindings:ReturnType<typeof upperBodyBindingPlan>=[];
 let idle:IdleMotion|undefined;
 let expressionMix:ExpressionWeight[]=[],expressionApplied=new Set<string>();
 // Snapshot bounded facial contributions, not a growing stack of poses.
@@ -82,6 +82,7 @@ function tick(now:number){
    if(t===1)expressionFrom.clear();
   }
   for(const binding of fingerBindings)player.setParameter(binding.id,fingerParameterValue(binding,v));
+  for(const binding of upperBindings)player.setParameter(binding.id,upperBodyParameterValue(binding,v));
   physics?.update(pose.time);chains?.update(pose.time);
  }
  if(draw&&renderClock.due(now,w.sbrRenderCap)){
@@ -94,7 +95,7 @@ w.sbrSetPaused=(value:boolean)=>{
  if(!player||!draw)return;if(!value)raf=requestAnimationFrame(tick);
 };
 // Reports actual pose state, not claimed render FPS. Used by local diagnostics/tests.
-w.sbrIkiMotionState=()=>({current:pose.current.slice(0,11),fingers:Object.fromEntries(fingerBindings.map(b=>[b.id,player?.getParameter(b.id)])),held:pose.held,activeMs:pose.time,framing:framing?.source,samples:framing?.samples??0,framingReason:framing?.reason,view:currentView,renderCap:renderClock.cap,draws:w.sbrFrames});
+w.sbrIkiMotionState=()=>({current:pose.current.slice(0,11),fingers:Object.fromEntries(fingerBindings.map(b=>[b.id,player?.getParameter(b.id)])),upperBody:Object.fromEntries(upperBindings.map(b=>[b.id,player?.getParameter(b.id)])),held:pose.held,activeMs:pose.time,framing:framing?.source,samples:framing?.samples??0,framingReason:framing?.reason,view:currentView,renderCap:renderClock.cap,draws:w.sbrFrames});
 function shutdown(){dead=true;cancelAnimationFrame(raf);draw=undefined;player?.destroy();player=undefined;}
 canvas.addEventListener("webglcontextlost",e=>{e.preventDefault();w.sbrState="contextlost";shutdown();});
 window.addEventListener("pagehide",shutdown);
@@ -113,6 +114,7 @@ async function readRuntimeModel(response:Response):Promise<{model:IkiModel;resol
  const loaded=await readRuntimeModel(response);model=loaded.model;framing=measurePosedFraming(model);
  expressionDefaults=new Map(model.parameters.map(p=>[p.id,p.default]));expressionPhysics=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
  fingerBindings=fingerBindingPlan(model.parameters,expressionPhysics);
+ upperBindings=upperBodyBindingPlan(model.parameters,expressionPhysics);
  if(dead)return;player=new IkiPlayer(canvas);const result=await player.load(model,loaded.resolve);if(dead)return;if(result.superseded||result.failedTextures.length)throw Error("Texture failure");
  if(q.get("physics")!=="0"){
   // Only breath and subtle ambient drift: never override tracked head, eyes or mouth.
