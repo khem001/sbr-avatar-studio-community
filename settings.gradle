@@ -1,4 +1,30 @@
-pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+pluginManagement {
+    repositories {
+        google()
+        // CI runners repeatedly hit Central HTTP 429. Prefer the Google Cloud
+        // hosted Central mirror there; keep local repository order unchanged.
+        if (System.getenv('GITHUB_ACTIONS') == 'true') {
+            maven {
+                name = 'GoogleCloudCentralMirror'
+                url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+            }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        if (System.getenv('GITHUB_ACTIONS') == 'true') {
+            maven {
+                name = 'GoogleCloudCentralMirror'
+                url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+            }
+        }
+        mavenCentral()
+    }
+}
 rootProject.name = 'SBR Avatar Studio'
 include ':app'
