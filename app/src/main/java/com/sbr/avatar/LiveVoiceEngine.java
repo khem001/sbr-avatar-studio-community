@@ -174,6 +174,9 @@ final class LiveVoiceEngine {
   }
   void run(){
    Thread input=null,outputThread=null;String result="หยุด Live Voice";
+   DiagnosticLog diagnostics=DiagnosticLog.get(context);long ticket=diagnostics.ticket(),sessionStart=SystemClock.elapsedRealtime();
+   long inferCount=0,inferSum=0,inferMax=0;boolean failed=false;
+   diagnostics.voice(ticket,DiagnosticLog.Outcome.START,0,coreMs,0,0,0,0,0,0,0,0,0);
    try(RvcPreview.Engine engine=new RvcPreview.Engine(context,new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,this::active,true)){
     if(!active())return;
     outputThread=new Thread(this::playback,"SBR-LiveOutput");outputThread.start();
@@ -192,6 +195,7 @@ final class LiveVoiceEngine {
      long started=SystemClock.elapsedRealtime();
      RvcPreview.Audio output=engine.run(chunk.samples,semitones,ignored->{});
      long elapsed=SystemClock.elapsedRealtime()-started;
+     inferCount++;inferSum+=elapsed;inferMax=Math.max(inferMax,elapsed);
      if(!active())break;
      try{StreamVoiceMath.liveAvailable(output.samples,output.rate,coreOut);}
      catch(IOException bad){
@@ -208,8 +212,8 @@ final class LiveVoiceEngine {
      RenderedChunk converted=new RenderedChunk(chunk,output,elapsed);
      if(!rendered.offer(converted)){if(rendered.poll()!=null)outputDropped.incrementAndGet();rendered.offer(converted);}
     }
-   }catch(OutOfMemoryError e){result="หยุด Live Voice · RAM ไม่พอ";}
-   catch(Exception|LinkageError e){if(active())result="หยุด Live Voice · "+e.getMessage();}
+   }catch(OutOfMemoryError e){failed=true;result="หยุด Live Voice · RAM ไม่พอ";}
+   catch(Exception|LinkageError e){if(active()){failed=true;result="หยุด Live Voice · "+e.getMessage();}}
    finally{
     cancelled=true;
     // Join both I/O workers before another session may start.
@@ -217,8 +221,9 @@ final class LiveVoiceEngine {
     for(Thread t:new Thread[]{input,outputThread})if(t!=null)while(t.isAlive())try{t.join();}catch(InterruptedException e){interrupted=true;}
     if(interrupted)Thread.currentThread().interrupt();
     queue.clear();rendered.clear();
-    if(!captureError.isEmpty())result=captureError;
-    else if(!playbackError.isEmpty())result=playbackError;
+    if(!captureError.isEmpty()){failed=true;result=captureError;}
+    else if(!playbackError.isEmpty()){failed=true;result=playbackError;}
+    diagnostics.voice(ticket,failed?DiagnosticLog.Outcome.ERROR:DiagnosticLog.Outcome.OK,SystemClock.elapsedRealtime()-sessionStart,coreMs,played,dropped.get(),outputDropped.get(),invalidAudio.get(),underruns,maxPendingMs,inferCount,inferSum,inferMax);
     msg(result+" · ส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+" · ข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
     finished.run();
    }

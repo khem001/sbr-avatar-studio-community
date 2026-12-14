@@ -11,6 +11,28 @@ final class DiagnosticStore {
  static final int DAYS=7,MAX_LINE=4096;
  static final long SEGMENT=8*MIB,MAX_TOTAL=5120*MIB,REMOTE_SCAN=7*(MAX_DAY+MAX_CRITICAL);
  final File root;
+ /** Existing active monitor only: no timer or I/O. */
+ static final class RuntimeWindow {
+  static final long CHECKPOINT=120000,UNSTABLE_CHECKPOINT=15000;
+  long started=-1,lastWrite=-1,startCpu;int samples,renderSamples,trackSamples,peakPss,peakThermal,lowStreak;
+  double renderSum,trackSum;int lastState=-1,lastCap=-1,lastThermal=-1,lastPss;boolean lastSlow;
+  String observe(long now,long cpu,int state,int cap,int pss,int thermal,float render,float track){
+   boolean first=started<0;
+   if(first){started=now;startCpu=cpu;}
+   samples++;peakPss=Math.max(peakPss,pss);peakThermal=Math.max(peakThermal,thermal);
+   if(Float.isFinite(render)&&render>=0){renderSum+=render;renderSamples++;}
+   if(Float.isFinite(track)&&track>=0){trackSum+=track;trackSamples++;}
+   boolean low=Float.isFinite(render)&&render>=0&&cap>0&&render<cap*.65f;
+   lowStreak=low?Math.min(2,lowStreak+1):0;
+   boolean slow=lowStreak>=2;
+   String reason=first?"start":state!=lastState||cap!=lastCap?"state_change":thermal!=lastThermal?"thermal_change":slow!=lastSlow?(slow?"render_slow":"render_recovered"):Math.abs((long)pss-lastPss)>=128?"memory_change":now-lastWrite>=(slow?UNSTABLE_CHECKPOINT:CHECKPOINT)?"checkpoint":null;
+   if(reason!=null){lastWrite=now;lastState=state;lastCap=cap;lastThermal=thermal;lastPss=pss;lastSlow=slow;}
+   return reason;
+  }
+  double meanRender(){return renderSamples==0?-1:renderSum/renderSamples;}
+  double meanTrack(){return trackSamples==0?-1:trackSum/trackSamples;}
+  double cpu(long now,long cpu){return started<0||now<=started?-1:100.0*Math.max(0,cpu-startCpu)/(now-started);}
+ }
  static final class Policy {
   final long bytes;final int days,seconds,groups;
   static final int PERFORMANCE=1,CREATOR=2,VOICE=4,CONNECT=8,OTHER=16,ALL=31;

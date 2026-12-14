@@ -18,7 +18,7 @@ public final class DiagnosticsActivity extends Activity {
  @Override public void onCreate(Bundle b){super.onCreate(b);log=DiagnosticLog.get(this);
   ScrollView s=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(18),dp(12),dp(18),dp(18));l.setBackgroundColor(0xfff6f5f9);s.addView(l);setContentView(s);
   text(l,"Diagnostics Center",24);text(l,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);text(l,"เก็บข้อมูลในเครื่อง · ไม่มีการส่งอัตโนมัติ · พื้นที่เป็นเพดาน ไม่จองล่วงหน้า",14);
-  enabled=new Switch(this);enabled.setText("เปิดบันทึกประสิทธิภาพและ Connect");enabled.setChecked(log.enabled());l.addView(enabled);
+  enabled=new Switch(this);enabled.setText("เปิดบันทึกตามเหตุการณ์");enabled.setChecked(log.enabled());l.addView(enabled);
   enabled.setOnCheckedChangeListener((v,on)->{if(!busy){log.setEnabled(on);HubQueueService.refreshConnection();status.setText(on?"เปิดบันทึกแล้ว · ไปใช้งาน Studio หรือ Creator ตามปกติ":"หยุดบันทึกใหม่ · ข้อมูลเดิมยังอยู่จนกว่าจะลบหรือหมดอายุ");}});
   metrics=text(l,"",15);status=text(l,"พร้อม",14);
   policyButton=btn(l,"พื้นที่ / ระยะเวลา / ประเภท Log",this::policyDialog);
@@ -27,28 +27,28 @@ public final class DiagnosticsActivity extends Activity {
   clear=btn(l,"ลบ Log ทั้งหมด",()->new AlertDialog.Builder(this).setTitle("ลบข้อมูลวิเคราะห์ทั้งหมด?").setMessage("ไม่ลบโมเดลหรือการตั้งค่า Studio").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->run("กำลังลบ",()->{log.clear();return "ลบ Log แล้ว";})).show());
   text(l,"Connect: บันทึก FCM, คิว Legacy, Direct QA capability, Lease, Negotiation, Status, GET/PUT, Verify, Journal และ Native ACK พร้อมข้อผิดพลาดแบบรหัส · ไม่มี Token หรือภาพ · อ่านระยะไกลได้เมื่อ Hub รองรับและเปิดสิทธิ์แยกใน Connect",13);
   text(l,"Render updates/s ไม่ใช่ FPS ของเกม · PSS เฉพาะโปรเซสหลัก ไม่รวม WebView renderer ทั้งหมด · CPU เทียบหนึ่งคอร์ จึงเกิน 100% ได้ · AI time เป็นเวลางานรวม ไม่ใช่ inference เพียงอย่างเดียว",13);
-  text(l,"ความถี่ Runtime ปรับได้ · RAM วัดทุกประมาณ 6 วินาที · P95 เป็นสถิติ CPU draw ไม่ใช่ GPU frame time · ยังไม่วัด GPU load หรือ A/V drift",13);
+  text(l,"บันทึกเมื่อเริ่มงาน เปลี่ยนสถานะ พบความผิดปกติ และจบงาน · มีสรุปสำรองเฉพาะเซสชันที่ทำงาน · RAM ใช้ตัวอย่างจาก Monitor เดิม · P95 เป็นสถิติ CPU draw ไม่ใช่ GPU frame time · ยังไม่วัด GPU load หรือ A/V drift",13);
   btn(l,"Renderer Benchmark · 24 / 64 / 128 / 198 / 262 / 320 Layers",()->startActivity(new Intent(this,BenchmarkActivity.class)));
   btn(l,"กลับ Settings",this::finish);reload();
  }
  private String usage()throws IOException{
   DiagnosticStore.Policy p=log.policy();
-  return String.format(Locale.US,"พื้นที่ %.2f / %d MiB · %d วัน · ทุก %d วินาที\nทิ้งจากคิว/เขียนไม่สำเร็จ %d รายการ · หมุนเวียน %.2f MiB (โปรเซสนี้)",log.size()/1048576.0,p.bytes/1048576,p.days,p.seconds,log.dropped(),log.evicted()/1048576.0);
+  return String.format(Locale.US,"พื้นที่ %.2f / %d MiB · %d วัน · ตามเหตุการณ์\nทิ้งจากคิว/เขียนไม่สำเร็จ %d รายการ · หมุนเวียน %.2f MiB (โปรเซสนี้)",log.size()/1048576.0,p.bytes/1048576,p.days,log.dropped(),log.evicted()/1048576.0);
  }
  private void policyDialog(){
   DiagnosticStore.Policy current=log.policy();LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(18),dp(8),dp(18),dp(12));
   Spinner presets=new Spinner(this);presets.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"กำหนดเอง","ประหยัด · 50 MiB","ปกติ · 250 MiB","นักพัฒนา · 1 GiB","ละเอียด · 5 GiB"}));form.addView(presets);
-  EditText size=number(form,"พื้นที่สูงสุด (50–5120 MiB)",current.bytes/1048576),days=number(form,"ระยะเวลา (1–180 วัน)",current.days),seconds=number(form,"ช่วงบันทึก (1–120 วินาที)",current.seconds);
+  EditText size=number(form,"พื้นที่สูงสุด (50–5120 MiB)",current.bytes/1048576),days=number(form,"ระยะเวลา (1–180 วัน)",current.days);
   String[] groups={"ประสิทธิภาพ / Renderer","Creator / ภาพ / AI Model","เสียง AI","Connect","เซสชัน / อื่น ๆ"};CheckBox[] checks=new CheckBox[groups.length];for(int i=0;i<groups.length;i++){checks[i]=new CheckBox(this);checks[i].setText(groups[i]);checks[i].setChecked((current.groups&(1<<i))!=0);form.addView(checks[i]);}
-  presets.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,android.view.View v,int i,long id){if(i==0)return;size.setText(""+new int[]{0,50,250,1024,5120}[i]);days.setText(""+new int[]{0,7,30,90,180}[i]);seconds.setText(""+new int[]{0,60,15,5,1}[i]);}});
+  presets.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,android.view.View v,int i,long id){if(i==0)return;size.setText(""+new int[]{0,50,250,1024,5120}[i]);days.setText(""+new int[]{0,7,30,90,180}[i]);}});
   text(form,"เมื่อใช้ค่าใหม่ ระบบจะลบ Log ที่เกินระยะเวลาหรือพื้นที่ · ส่งออกก่อนหากต้องการเก็บไว้",13);
   ScrollView scroll=new ScrollView(this);scroll.addView(form);
   AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ตั้งค่า Log ในเครื่อง").setView(scroll).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ค่า",null).create();
   dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-   try{int mb=Integer.parseInt(size.getText().toString()),ret=Integer.parseInt(days.getText().toString()),sec=Integer.parseInt(seconds.getText().toString()),mask=0;
+   try{int mb=Integer.parseInt(size.getText().toString()),ret=Integer.parseInt(days.getText().toString()),mask=0;
     if(mb<50||mb>5120)throw new IllegalArgumentException();for(int i=0;i<checks.length;i++)if(checks[i].isChecked())mask|=1<<i;
-    DiagnosticStore.Policy next=new DiagnosticStore.Policy(mb*DiagnosticStore.MIB,ret,sec,mask);dialog.dismiss();run("กำลังใช้ค่า Log",()->{log.configure(next);return usage();});
-   }catch(IllegalArgumentException e){Toast.makeText(this,"ตรวจค่าพื้นที่ ระยะเวลา และความถี่",Toast.LENGTH_SHORT).show();}
+    DiagnosticStore.Policy next=new DiagnosticStore.Policy(mb*DiagnosticStore.MIB,ret,15,mask);dialog.dismiss();run("กำลังใช้ค่า Log",()->{log.configure(next);return usage();});
+   }catch(IllegalArgumentException e){Toast.makeText(this,"ตรวจค่าพื้นที่และระยะเวลา",Toast.LENGTH_SHORT).show();}
   }));dialog.show();
  }
  private EditText number(LinearLayout form,String title,long value){text(form,title,13);EditText n=new EditText(this);n.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);n.setSingleLine(true);n.setText(""+value);form.addView(n);return n;}

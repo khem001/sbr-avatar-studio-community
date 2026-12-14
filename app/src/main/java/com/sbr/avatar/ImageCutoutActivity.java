@@ -209,6 +209,7 @@ public final class ImageCutoutActivity extends Activity {
  private interface Work {String run()throws Exception;}
  private void job(DiagnosticLog.Event event,String text,Work workItem){cancelled=false;busy(true,text);
   final DiagnosticLog log=DiagnosticLog.get(this);final long ticket=log.ticket(),started=android.os.SystemClock.elapsedRealtime();final int w=source==null?0:source.getWidth(),h=source==null?0:source.getHeight();
+  log.job(ticket,event,DiagnosticLog.Outcome.START,started,event==DiagnosticLog.Event.IMAGE_IMPORT?0:w,event==DiagnosticLog.Event.IMAGE_IMPORT?0:h);
   worker.execute(()->{String done;DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.OK;
    try{done=workItem.run();}catch(InterruptedIOException e){outcome=DiagnosticLog.Outcome.CANCELLED;done="ยกเลิกแล้ว";}catch(OutOfMemoryError e){outcome=DiagnosticLog.Outcome.OOM;done="RAM ไม่พอ · ปิดแอปอื่นแล้วลองใหม่";}catch(LinkageError e){outcome=DiagnosticLog.Outcome.NATIVE_ERROR;done="ระบบประมวลผลภาพไม่พร้อมใช้งาน";}catch(Exception e){outcome=DiagnosticLog.Outcome.ERROR;String m=e.getMessage();done=m==null?"ทำงานไม่สำเร็จ":"ไม่สำเร็จ: "+m;}
    log.job(ticket,event,outcome,started,event==DiagnosticLog.Event.IMAGE_IMPORT?0:w,event==DiagnosticLog.Event.IMAGE_IMPORT?0:h);
@@ -401,7 +402,9 @@ public final class ImageCutoutActivity extends Activity {
    String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
    byte[] labels;String localMetrics="";
    if(uri==null){
+     DiagnosticLog diagnostics=DiagnosticLog.get(this);long semanticTicket=diagnostics.ticket();
     SemanticInference.Result inference=SemanticInference.run(this,src,sha,semanticCache,()->closed||cancelled,this::aiProgress);
+     diagnostics.semantic(semanticTicket,inference.verifyMs,inference.prepareMs,inference.loadMs,inference.inferenceMs,inference.projectMs,inference.pssBeforeKiB,inference.pssLoadedKiB,inference.pssOutputKiB);
     labels=inference.labels;localMetrics=inference.summary();aiProgress(localMetrics);
    }else{
    File tmp=File.createTempFile("semantic-",".tmp",work);

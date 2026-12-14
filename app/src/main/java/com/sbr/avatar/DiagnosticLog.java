@@ -10,7 +10,7 @@ import org.json.JSONObject;
 
 /** Opt-in local diagnostics. Fixed event codes and numeric values; no exception messages or user data. */
 final class DiagnosticLog {
- enum Event {OVERLAY_START,STREAM_START,SESSION_STOP,SESSION_ERROR,STREAM_FINISH,RUNTIME,RENDERER_SAMPLE,BENCHMARK_RESULT,BENCHMARK_ABORT,
+ enum Event {OVERLAY_START,STREAM_START,SESSION_STOP,SESSION_ERROR,STREAM_FINISH,RUNTIME,RUNTIME_SUMMARY,RENDERER_SAMPLE,VOICE_LIVE,IMAGE_SEMANTIC,BENCHMARK_RESULT,BENCHMARK_ABORT,
  IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,HUB_NETWORK_RECOVERED,HUB_NETWORK_MONITOR_ERROR,HUB_FGS_TIMEOUT,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT,V2_RUNTIME_LOAD,V2_RUNTIME_RESOURCE_STOP,HUB_MUTATION_UNCERTAIN,HUB_DIRECT_QA,HUB_DIRECT_CAPABILITY,HUB_DIRECT_LEASE,HUB_DIRECT_NEGOTIATE,HUB_DIRECT_STATUS,HUB_DIRECT_GET,HUB_DIRECT_VERIFY,HUB_DIRECT_PUT,HUB_DIRECT_JOURNAL,HUB_DIRECT_ACK,HUB_LEGACY_ASSET,HUB_TRACE_STAGE,HUB_RECOVERY,HUB_RESOURCE_SNAPSHOT,HUB_DIAGNOSTICS_READ}
  enum Outcome {OK,ERROR,CANCELLED,OOM,NATIVE_ERROR,START,SAMPLE}
  private static volatile DiagnosticLog instance;
@@ -52,7 +52,7 @@ final class DiagnosticLog {
  private final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();private final Object gate=new Object();
  private DiagnosticLog(Context c){context=c.getApplicationContext();prefs=context.getSharedPreferences("diagnostics_v1",Context.MODE_PRIVATE);enabled=prefs.getBoolean("enabled",false);since=prefs.getLong("since",0);store=new DiagnosticStore(new File(context.getFilesDir(),"diagnostics-v1"));
   policy=new DiagnosticStore.Policy(Math.max(50,Math.min(5120,prefs.getInt("storage_mib",250)))*DiagnosticStore.MIB,
-   Math.max(1,Math.min(180,prefs.getInt("retention_days",30))),Math.max(1,Math.min(120,prefs.getInt("sample_seconds",15))),prefs.getInt("groups",31)&31);
+   Math.max(1,Math.min(180,prefs.getInt("retention_days",30))),15,prefs.getInt("groups",31)&31);
   // Load preferences without deleting files on the UI thread.
   store.setPolicy(policy);
  }
@@ -66,13 +66,13 @@ final class DiagnosticLog {
  long evicted(){return store.evicted();}
  void configure(DiagnosticStore.Policy next)throws IOException{
   synchronized(gate){store.configure(next,System.currentTimeMillis());policy=next;
-   prefs.edit().putInt("storage_mib",(int)(next.bytes/DiagnosticStore.MIB)).putInt("retention_days",next.days).putInt("sample_seconds",next.seconds).putInt("groups",next.groups).apply();}
+   prefs.edit().putInt("storage_mib",(int)(next.bytes/DiagnosticStore.MIB)).putInt("retention_days",next.days).remove("sample_seconds").putInt("groups",next.groups).apply();}
  }
  private static int group(String event){
   if(event.startsWith("HUB_"))return DiagnosticStore.Policy.CONNECT;
   if(event.startsWith("VOICE_"))return DiagnosticStore.Policy.VOICE;
   if(event.startsWith("IMAGE_")||event.startsWith("LAYER_")||event.startsWith("PROJECT_")||event.startsWith("RIG_")||event.startsWith("AI_MODEL_")||event.equals("CONTOUR_MESH")||event.equals("MESH_REFINE")||event.equals("BATCH_LAYER_IMPORT")||event.startsWith("EXPORT_"))return DiagnosticStore.Policy.CREATOR;
-  if(event.equals("RUNTIME")||event.equals("RENDERER_SAMPLE")||event.startsWith("BENCHMARK_")||event.startsWith("V2_RUNTIME_"))return DiagnosticStore.Policy.PERFORMANCE;
+  if(event.equals("RUNTIME")||event.equals("RUNTIME_SUMMARY")||event.equals("RENDERER_SAMPLE")||event.startsWith("BENCHMARK_")||event.startsWith("V2_RUNTIME_"))return DiagnosticStore.Policy.PERFORMANCE;
   return DiagnosticStore.Policy.OTHER;
  }
  boolean performance(){return enabled&&(policy.groups&DiagnosticStore.Policy.PERFORMANCE)!=0;}
@@ -168,11 +168,27 @@ final class DiagnosticLog {
   if(t<0||!enabled||t!=epoch)return;
   try{JSONObject j=base(event,outcome);j.put("duration_ms",Math.max(0,SystemClock.elapsedRealtime()-started));if(width>0&&height>0){j.put("width",width);j.put("height",height);}memory(j);enqueue(t,j);}catch(Exception ignored){}
  }
- void runtime(boolean stream,boolean face,boolean hidden,boolean voice,float render,float tracking,float inference,int cap,int pss,int thermal,float output,float cpu,boolean trackingHeld,long sessionMs,int peakPss,int peakThermal){
-  long t=ticket();if(t<0)return;
-  try{JSONObject j=base(Event.RUNTIME,Outcome.SAMPLE);j.put("stream",stream).put("face",face).put("hidden",hidden).put("background_voice",voice).put("render_cap",cap).put("app_pss_mib",pss).put("thermal_status",thermal).put("tracking_held",trackingHeld).put("session_elapsed_ms",Math.max(0,sessionMs)).put("window_peak_pss_mib",peakPss).put("window_peak_thermal_status",peakThermal);
+ void runtime(long t,String reason,boolean stream,boolean face,boolean hidden,boolean voice,float render,float tracking,float inference,int cap,int pss,int thermal,float output,float cpu,boolean trackingHeld,long sessionMs,int peakPss,int peakThermal){
+  if(t<0||t!=ticket())return;
+  try{JSONObject j=base(Event.RUNTIME,Outcome.SAMPLE).put("sample_reason",reason);j.put("stream",stream).put("face",face).put("hidden",hidden).put("background_voice",voice).put("render_cap",cap).put("app_pss_mib",pss).put("thermal_status",thermal).put("tracking_held",trackingHeld).put("session_elapsed_ms",Math.max(0,sessionMs)).put("window_peak_pss_mib",peakPss).put("window_peak_thermal_status",peakThermal);
    if(render>=0&&!hidden)put(j,"render_updates_s",render);if(face&&!hidden){put(j,"tracking_fps",tracking);put(j,"tracking_inference_ms",inference);}
    if(stream&&output>0)put(j,"stream_output_fps",output);if(cpu>=0)put(j,"cpu_percent_one_core",cpu);memory(j);enqueue(t,j);
+  }catch(Exception ignored){}
+ }
+ void runtimeSummary(long t,DiagnosticStore.RuntimeWindow w,long now,long cpu,boolean stream){
+  if(t<0||t!=ticket()||!performance()||w.started<0)return;
+  try{JSONObject j=base(Event.RUNTIME_SUMMARY,Outcome.OK).put("stream",stream).put("duration_ms",Math.max(0,now-w.started)).put("samples",w.samples).put("render_samples",w.renderSamples).put("tracking_samples",w.trackSamples).put("peak_sampled_pss_mib",w.peakPss).put("peak_thermal_status",w.peakThermal);
+   put(j,"mean_sampled_render_updates_s",w.meanRender());put(j,"mean_sampled_tracking_fps",w.meanTrack());put(j,"cpu_percent_one_core",w.cpu(now,cpu));memory(j);enqueue(t,j);
+  }catch(Exception ignored){}
+ }
+ void semantic(long t,long verify,long prepare,long load,long infer,long project,long before,long loaded,long output){
+  if(t<0||t!=ticket())return;
+  try{enqueue(t,base(Event.IMAGE_SEMANTIC,Outcome.OK).put("cache_hit",before<0).put("verify_ms",verify).put("prepare_ms",prepare).put("load_ms",load).put("inference_ms",infer).put("project_ms",project).put("pss_before_kib",before).put("pss_loaded_kib",loaded).put("pss_output_kib",output));}catch(Exception ignored){}
+ }
+ void voice(long t,Outcome outcome,long duration,int core,int played,int inDrops,int outDrops,int invalid,int underruns,long maxPending,long inferCount,long inferSum,long inferMax){
+  if(t<0||t!=ticket())return;
+  try{JSONObject j=base(Event.VOICE_LIVE,outcome).put("duration_ms",duration).put("core_ms",core).put("played_chunks",played).put("input_dropped",inDrops).put("output_dropped",outDrops).put("invalid_chunks",invalid).put("underruns",underruns).put("max_pending_ms",maxPending).put("inference_count",inferCount).put("inference_max_ms",inferMax);
+   if(inferCount>0)put(j,"inference_mean_ms",inferSum/(double)inferCount);enqueue(t,j);
   }catch(Exception ignored){}
  }
  void renderer(long ticket,String raw){
@@ -189,7 +205,7 @@ final class DiagnosticLog {
  void export(OutputStream out)throws Exception{export(out,0,"all");}
  void export(OutputStream out,int days,String filter)throws Exception{
   long now=System.currentTimeMillis(),from=days<=0?0:Math.max(0,now-days*DiagnosticStore.DAY);
-  DiagnosticStore.Policy p=policy;JSONObject header=new JSONObject().put("schema",1).put("type","report_header").put("app_version",BuildConfig.VERSION_NAME).put("created_ms",now).put("android_api",Build.VERSION.SDK_INT).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL).put("available_processors",Runtime.getRuntime().availableProcessors()).put("recording_enabled",enabled).put("direct_transfer_client_supported",true).put("retention_days",p.days).put("storage_limit_bytes",p.bytes).put("sample_seconds",p.seconds).put("groups",p.groups).put("rotation","oldest_segments_ordinary_first").put("export_order","day_then_stream; sort time_ms for chronology").put("from_ms",from).put("filter",filter).put("evicted_bytes_this_process",evicted()).put("dropped_this_process_approx",dropped.get());
+  DiagnosticStore.Policy p=policy;JSONObject header=new JSONObject().put("schema",1).put("type","report_header").put("app_version",BuildConfig.VERSION_NAME).put("created_ms",now).put("android_api",Build.VERSION.SDK_INT).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL).put("available_processors",Runtime.getRuntime().availableProcessors()).put("recording_enabled",enabled).put("direct_transfer_client_supported",true).put("retention_days",p.days).put("storage_limit_bytes",p.bytes).put("recording_mode","event_driven_active_checkpoints").put("groups",p.groups).put("rotation","oldest_segments_ordinary_first").put("export_order","day_then_stream; sort time_ms for chronology").put("from_ms",from).put("filter",filter).put("evicted_bytes_this_process",evicted()).put("dropped_this_process_approx",dropped.get());
   ActivityManager am=context.getSystemService(ActivityManager.class);
   if(am!=null){ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);header.put("total_ram_mib",m.totalMem/1048576).put("available_ram_mib",m.availMem/1048576);}
   write(out,header);

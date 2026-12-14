@@ -71,6 +71,19 @@ public final class DiagnosticStoreTest{
    ok(store.size(d)>DiagnosticStore.REMOTE_SCAN);
    out.reset();ok(store.writeRecent(d,d,d,out));ok(out.size()<=DiagnosticStore.REMOTE_SCAN);
   }finally{store.clear();dir.delete();}
-  System.out.println("Diagnostic retention, export, daily budget and partial-line tests passed");
+  DiagnosticStore.RuntimeWindow w=new DiagnosticStore.RuntimeWindow();
+  ok("start".equals(w.observe(1000,100,2,60,400,0,60,30)));
+  ok(w.observe(3000,300,2,60,400,0,60,30)==null);
+  ok(w.observe(5000,500,2,60,400,0,20,30)==null);
+  ok("render_slow".equals(w.observe(7000,700,2,60,400,0,20,30)));
+  ok(w.observe(9000,900,2,60,400,0,20,30)==null);
+  ok("render_recovered".equals(w.observe(11000,1100,2,60,400,0,60,30)));
+  ok("memory_change".equals(w.observe(13000,1300,2,60,550,0,60,30)));
+  ok("thermal_change".equals(w.observe(15000,1500,2,60,550,2,60,30)));
+  ok("state_change".equals(w.observe(17000,1700,6,60,550,2,-1,-1)));
+  ok("checkpoint".equals(w.observe(137000,13700,6,60,550,2,-1,-1)));
+  ok(w.samples==10&&w.renderSamples==8&&w.trackSamples==8&&w.peakPss==550&&w.peakThermal==2);
+  ok(w.meanRender()==45&&w.meanTrack()==30&&Math.abs(w.cpu(137000,13700)-10)<.01);
+  System.out.println("Diagnostic retention, event windows, export and partial-line tests passed");
  }
 }

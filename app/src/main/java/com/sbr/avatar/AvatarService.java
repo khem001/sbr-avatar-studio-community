@@ -119,7 +119,7 @@ public class AvatarService extends LifecycleService {
         }catch(Exception e){Toast.makeText(this,"ส่งสีหน้าไม่สำเร็จ",Toast.LENGTH_SHORT).show();}
     }
     private void rendererReady(){
-        if(dead||!running||ready)return;ready=true;diagSessionStart=SystemClock.uptimeMillis();diagSample=0;diagTicket=-1;diagPeakPss=0;diagPeakThermal=0;lastPssSample=0;if(streamMode){if(stream!=null)stream.enable();streamStatus=stream==null?"กำลังบันทึก":stream.description();}else refreshBounds(true);lastRenderCount=-1;lastRenderSample=0;lastRenderCap=-1;loadLiveExpressions();
+        if(dead||!running||ready)return;ready=true;diagSessionStart=SystemClock.uptimeMillis();diagSample=0;diagTicket=-1;diagWindow=new DiagnosticStore.RuntimeWindow();lastPssSample=0;if(streamMode){if(stream!=null)stream.enable();streamStatus=stream==null?"กำลังบันทึก":stream.description();}else refreshBounds(true);lastRenderCount=-1;lastRenderSample=0;lastRenderCap=-1;loadLiveExpressions();
         if(demoMode){status="โหมดจำลอง";main.removeCallbacks(demoLoop);main.post(demoLoop);}
         else{status="กำลังเปิดกล้อง";lastFrame=SystemClock.uptimeMillis();main.removeCallbacks(watchdog);main.postDelayed(watchdog,2000);startCamera();}
     }
@@ -132,7 +132,13 @@ public class AvatarService extends LifecycleService {
             try{savePosition();makeOverlay(percent,corner,locked);}catch(Exception e){fail(generation,"กู้คืน Renderer ไม่สำเร็จ");}
         }else fail(generation,code==-3?"WebGL ขัดข้องซ้ำ · หยุดกล้องแล้ว":"Renderer เปิดโมเดลไม่สำเร็จ · หยุดกล้องแล้ว");
     }
-    private long diagSample=0,diagCpu=0,diagSessionStart=0,diagTicket=-1,lastPssSample=0;private int diagPeakPss=0,diagPeakThermal=0;
+    private long diagSample=0,diagSessionStart=0,diagTicket=-1,lastPssSample=0;
+    private DiagnosticStore.RuntimeWindow diagWindow=new DiagnosticStore.RuntimeWindow();
+    private void finishDiagnostics(){
+        DiagnosticLog d=DiagnosticLog.get(this);
+        d.runtimeSummary(diagTicket,diagWindow,SystemClock.uptimeMillis(),android.os.Process.getElapsedCpuTime(),streamMode);
+        diagWindow=new DiagnosticStore.RuntimeWindow();diagTicket=-1;diagSample=0;
+    }
     private final Runnable monitor=new Runnable(){public void run(){
         if(dead||!running)return;long now=SystemClock.uptimeMillis();
         if(web!=null&&LargeRuntimeRenderer.failed(web)){fail(generation,"Texture V2 · ทรัพยากรหรือ Renderer ไม่พร้อม");return;}
@@ -165,20 +171,19 @@ public class AvatarService extends LifecycleService {
         }
         if(ready&&(lastPssSample==0||now-lastPssSample>=6000)){appPssMb=(int)(Debug.getPss()/1024);lastPssSample=now;}
         if(ready){
-            DiagnosticLog d=DiagnosticLog.get(AvatarService.this);long ticket=d.ticket();
-            if(ticket!=diagTicket){diagTicket=ticket;diagSample=0;diagCpu=0;diagPeakPss=0;diagPeakThermal=0;}
-            if(ticket>=0&&d.performance()){
-                diagPeakPss=Math.max(diagPeakPss,appPssMb);diagPeakThermal=Math.max(diagPeakThermal,thermal);
-                if(diagSample==0||now-diagSample>=d.policy().seconds*1000L){
-                    long cpu=android.os.Process.getElapsedCpuTime();float usage=diagSample==0?-1:100f*(cpu-diagCpu)/Math.max(1,now-diagSample);
-                    d.runtime(streamMode,faceSession,hidden,BackgroundVoiceService.busy,renderFps,actualFps,inferenceMs,renderCap,appPssMb,thermal,streamMode&&stream!=null?stream.measuredFps():-1,usage,trackingHeld,now-diagSessionStart,diagPeakPss,diagPeakThermal);
-                    diagCpu=cpu;diagSample=now;diagPeakPss=0;diagPeakThermal=0;
+            DiagnosticLog d=DiagnosticLog.get(AvatarService.this);long ticket=d.performance()?d.ticket():-1;
+            if(ticket!=diagTicket){diagTicket=ticket;diagWindow=new DiagnosticStore.RuntimeWindow();}
+            if(ticket>=0){
+                int state=(streamMode?1:0)|(faceSession?2:0)|(hidden?4:0)|(BackgroundVoiceService.busy?8:0)|(trackingHeld?16:0);
+                long cpu=android.os.Process.getElapsedCpuTime();
+                String reason=diagWindow.observe(now,cpu,state,renderCap,appPssMb,thermal,hidden?-1:renderFps,hidden||!faceSession?-1:actualFps);
+                if(reason!=null){
+                    d.runtime(ticket,reason,streamMode,faceSession,hidden,BackgroundVoiceService.busy,renderFps,actualFps,inferenceMs,renderCap,appPssMb,thermal,streamMode&&stream!=null?stream.measuredFps():-1,(float)diagWindow.cpu(now,cpu),trackingHeld,now-diagSessionStart,diagWindow.peakPss,diagWindow.peakThermal);
                     if(web!=null&&pageFinished&&!hidden){final WebView sampled=web;final int session=generation;sampled.evaluateJavascript("window.sbrTakeRuntimeMetrics?window.sbrTakeRuntimeMetrics():null",value->{if(!dead&&running&&web==sampled&&generation==session)d.renderer(ticket,value);});}
                 }
             }
         }
-        DiagnosticLog diag=DiagnosticLog.get(AvatarService.this);
-        main.postDelayed(this,ready?(diag.performance()&&diag.policy().seconds==1?1000:2000):250);
+        main.postDelayed(this,ready?2000:250);
     }};
     private final Runnable watchdog=new Runnable(){public void run(){if(dead)return;if(lastFrame>0 && SystemClock.uptimeMillis()-lastFrame>(cameraBound?10000:30000)){fail(generation,cameraBound?"กล้องไม่ส่งภาพ · เปิดใหม่จาก Studio":"เปิดกล้องไม่สำเร็จ · ลองใหม่");return;}main.postDelayed(this,2000);}};
     private final Runnable demoLoop=new Runnable(){public void run(){if(dead)return;if(hidden){main.postDelayed(this,250);return;}double t=SystemClock.uptimeMillis()/1000.0,b=t%4<.15?1:0;pose(new float[]{(float)Math.sin(t)*18,0,(float)Math.sin(t*.7)*5,(float)b,(float)b,(float)((Math.sin(t*8)+1)*.3),.35f,(float)Math.sin(t*.8)*.6f,(float)Math.sin(t*.4)*.35f,.2f,.2f,(float)((Math.sin(t*3)+1)*.2),.1f,0,(float)Math.sin(t)*35,45,-(float)Math.sin(t)*35,-45,.3f,.3f});main.postDelayed(this,50);}};
@@ -450,6 +455,6 @@ public class AvatarService extends LifecycleService {
         FaceLandmarker old=tracker;tracker=null;UpperTracking oldUpper=upper;upper=null;
         if(old!=null||oldUpper!=null)executor.execute(()->{try{if(old!=null)old.close();}finally{if(oldUpper!=null)oldUpper.close();}});
     }
-    private void removeOverlay(){clearLiveExpressions();geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;sentPose.clear();metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}RendererHost.release(old);}}
-    @Override public void onDestroy(){telemetryWeb=null;DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_STOP,DiagnosticLog.Outcome.OK);dead=true;overlayVoiceToken="";running=false;if(streamMode){streamActive=false;if(stream!=null){streamFinalizing=true;stream.close();stream=null;}}faceSession=false;overlayHidden=false;overlayLocked=false;calibrationStatus="";latestPose=null;activeModel="";if(status.startsWith("กำลังจับใบหน้า")||status.equals("กำลังเปิดกล้อง")||status.startsWith("ไม่พบ")||status.equals("โหมดจำลอง"))status="หยุดแล้ว";main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();executor.shutdown();if(power!=null&&thermalListener!=null)try{power.removeThermalStatusListener(thermalListener);}catch(Exception ignored){}actualFps=0;mouthOutput=0;inferenceMs=0;renderFps=-1;renderCap=0;heatLimited=false;removeOverlay();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+    private void removeOverlay(){finishDiagnostics();clearLiveExpressions();geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;sentPose.clear();metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}RendererHost.release(old);}}
+    @Override public void onDestroy(){finishDiagnostics();telemetryWeb=null;DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_STOP,DiagnosticLog.Outcome.OK);dead=true;overlayVoiceToken="";running=false;if(streamMode){streamActive=false;if(stream!=null){streamFinalizing=true;stream.close();stream=null;}}faceSession=false;overlayHidden=false;overlayLocked=false;calibrationStatus="";latestPose=null;activeModel="";if(status.startsWith("กำลังจับใบหน้า")||status.equals("กำลังเปิดกล้อง")||status.startsWith("ไม่พบ")||status.equals("โหมดจำลอง"))status="หยุดแล้ว";main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();executor.shutdown();if(power!=null&&thermalListener!=null)try{power.removeThermalStatusListener(thermalListener);}catch(Exception ignored){}actualFps=0;mouthOutput=0;inferenceMs=0;renderFps=-1;renderCap=0;heatLimited=false;removeOverlay();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }
