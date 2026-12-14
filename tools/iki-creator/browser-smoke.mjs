@@ -1424,6 +1424,14 @@ try{
  await page.goto(origin+"/runtime.html?view=1&physics=1");
  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
  assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
+ // Actual runtime maps native finger slots to independently declared controls.
+ await page.evaluate(()=>{const packet=Array(50).fill(0);packet[38]=1;window.setPose(...packet);});
+ await page.waitForFunction(()=>{const f=window.sbrIkiMotionState().fingers;return f.SbrFinger_index_1_L>10&&Math.abs(f.SbrFinger_index_2_L)<.01&&Math.abs(f.SbrFinger_middle_L)<.01;},{},{timeout:10000});
+ const heldFinger=await page.evaluate(()=>{window.sbrSetTrackingHold(true);return window.sbrIkiMotionState().fingers;});
+ await page.evaluate(()=>window.setPose(0,0,0));await page.waitForTimeout(100);
+ assert.deepEqual(await page.evaluate(()=>window.sbrIkiMotionState().fingers),heldFinger);
+ await page.evaluate(()=>{window.sbrSetTrackingHold(false);window.setPose(0,0,0);});
+ await page.waitForFunction(()=>Math.abs(window.sbrIkiMotionState().fingers.SbrFinger_index_1_L)<.05,{},{timeout:10000});
  // Real runtime applies two expressions to fresh tracked parameters.
  assert.ok((await page.evaluate(()=>window.sbrListExpressions())).includes("smile"));
  assert.equal(await page.evaluate(()=>window.sbrSetExpressionMix([{id:"smile",weight:.25},{id:"laugh",weight:.5}])),true);

@@ -20,6 +20,21 @@ public final class UpperTrackingMathTest{
   float[] x=new float[21],y=new float[21];Arrays.fill(x,.5f);Arrays.fill(y,.5f);ok(Float.isNaN(UpperTrackingMath.grip(x,y,1)));
   for(int t:new int[]{8,12,16,20}){y[t-2]=.6f;y[t]=.65f;}
   ok(UpperTrackingMath.grip(x,y,1)<.01f);
-  System.out.println("Tracking freshness, geometry, wrist assignment and grip passed");
+  // Straight and right-angle digit, independent joints, invalid landmark.
+  Arrays.fill(x,.5f);Arrays.fill(y,.5f);
+  x[0]=.5f;y[0]=.7f;
+  for(int digit=0;digit<5;digit++){
+   int base=1+digit*4;
+   for(int j=0;j<4;j++){x[base+j]=.5f;y[base+j]=.6f-j*.04f;}
+  }
+  float[] straight=UpperTrackingMath.fingerBends(x,y,1);
+  ok(straight.length==15);for(float v:straight)ok(v<.001f);
+  x[7]=.54f;y[7]=y[6];x[8]=.58f;y[8]=y[6];
+  float[] bent=UpperTrackingMath.fingerBends(x,y,1);
+  ok(bent[3]<.001f&&bent[4]>.8f&&bent[5]<.001f&&bent[7]<.001f);
+  x[7]=Float.NaN;float[] invalid=UpperTrackingMath.fingerBends(x,y,1);
+  ok(Float.isNaN(invalid[4])&&Float.isNaN(invalid[5])&&invalid[7]<.001f);
+  ok(UpperTrackingMath.POSE_SIZE==50);
+  System.out.println("Tracking freshness, geometry, wrist assignment, grip and digit bends passed");
  }
 }

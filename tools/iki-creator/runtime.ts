@@ -1,6 +1,6 @@
 import {IkiPlayer,PhysicsMotion,HairChainMotion,IdleMotion,mixExpressionFrame,type ExpressionWeight} from "@ikijs/engine";
 import {loadIkiModel,parseIkiModelWithLocalTextures,StandardParameter as P,DEFAULT_FADE_SECONDS,type IkiModel} from "@ikijs/format";
-import {PoseMotion} from "./avatar-motion.mjs";
+import {PoseMotion,nativePoseValues,fingerBindingPlan,fingerParameterValue} from "./avatar-motion.mjs";
 import {frameView,overlayBounds} from "./avatar-framing.mjs";
 import {measurePosedFraming} from "./posed-framing.mjs";
 import {RenderClock,frameCap,bindDraw} from "./render-clock.mjs";
@@ -12,6 +12,7 @@ w.sbrState="loading";w.sbrFrames=0;
 const renderClock=new RenderClock(frameCap(q.get("fps")??60));
 w.sbrRenderCap=renderClock.cap;let draw:(()=>void)|undefined;
 const pose=new PoseMotion();
+let fingerBindings:ReturnType<typeof fingerBindingPlan>=[];
 let idle:IdleMotion|undefined;
 let expressionMix:ExpressionWeight[]=[],expressionApplied=new Set<string>();
 // Snapshot bounded facial contributions, not a growing stack of poses.
@@ -47,8 +48,8 @@ function view(z:number,x:number,y:number,frame:string){
 }
 w.sbrSetView=view;
 w.sbrOverlayBounds=()=>overlayBounds(currentView,canvas.clientWidth,canvas.clientHeight);
-w.setPose=(yaw=0,pitch=0,roll=0,blinkL=0,blinkR=0,mouth=0,smile=0,gazeX=0,gazeY=0,browL=0,browR=0)=>{
- pose.set([yaw,pitch,roll,blinkL,blinkR,mouth,smile,gazeX,gazeY,browL,browR]);
+w.setPose=(...values:number[])=>{
+ pose.set(nativePoseValues(values));
 };
 w.sbrSetTrackingHold=(value:boolean)=>pose.hold(value);
 const ids=[P.AngleX,P.AngleY,P.AngleZ,P.EyeOpenLeft,P.EyeOpenRight,P.MouthOpen,P.MouthForm,P.EyeballX,P.EyeballY,P.BrowLeftY,P.BrowRightY];
@@ -80,6 +81,7 @@ function tick(now:number){
    expressionEffects=effects;expressionApplied=new Set(effects.keys());
    if(t===1)expressionFrom.clear();
   }
+  for(const binding of fingerBindings)player.setParameter(binding.id,fingerParameterValue(binding,v));
   physics?.update(pose.time);chains?.update(pose.time);
  }
  if(draw&&renderClock.due(now,w.sbrRenderCap)){
@@ -92,7 +94,7 @@ w.sbrSetPaused=(value:boolean)=>{
  if(!player||!draw)return;if(!value)raf=requestAnimationFrame(tick);
 };
 // Reports actual pose state, not claimed render FPS. Used by local diagnostics/tests.
-w.sbrIkiMotionState=()=>({current:pose.current.slice(),held:pose.held,activeMs:pose.time,framing:framing?.source,samples:framing?.samples??0,framingReason:framing?.reason,view:currentView,renderCap:renderClock.cap,draws:w.sbrFrames});
+w.sbrIkiMotionState=()=>({current:pose.current.slice(0,11),fingers:Object.fromEntries(fingerBindings.map(b=>[b.id,player?.getParameter(b.id)])),held:pose.held,activeMs:pose.time,framing:framing?.source,samples:framing?.samples??0,framingReason:framing?.reason,view:currentView,renderCap:renderClock.cap,draws:w.sbrFrames});
 function shutdown(){dead=true;cancelAnimationFrame(raf);draw=undefined;player?.destroy();player=undefined;}
 canvas.addEventListener("webglcontextlost",e=>{e.preventDefault();w.sbrState="contextlost";shutdown();});
 window.addEventListener("pagehide",shutdown);
@@ -110,6 +112,7 @@ async function readRuntimeModel(response:Response):Promise<{model:IkiModel;resol
  const response=await fetch("./local-model",{cache:"no-store"});if(!response.ok)throw Error("Local model unavailable");
  const loaded=await readRuntimeModel(response);model=loaded.model;framing=measurePosedFraming(model);
  expressionDefaults=new Map(model.parameters.map(p=>[p.id,p.default]));expressionPhysics=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
+ fingerBindings=fingerBindingPlan(model.parameters,expressionPhysics);
  if(dead)return;player=new IkiPlayer(canvas);const result=await player.load(model,loaded.resolve);if(dead)return;if(result.superseded||result.failedTextures.length)throw Error("Texture failure");
  if(q.get("physics")!=="0"){
   // Only breath and subtle ambient drift: never override tracked head, eyes or mouth.

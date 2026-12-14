@@ -1,6 +1,32 @@
 package com.sbr.avatar;
 /** Conservative 2D geometry and bounded wrist association. No invented limb pose. */
 final class UpperTrackingMath {
+ static final int DIGITS_PER_HAND=15,DIGIT_OFFSET=20,POSE_SIZE=DIGIT_OFFSET+2*DIGITS_PER_HAND;
+ // Projected 2D bend of consecutive landmark segments, not 3D curl.
+ // Reject collapsed or implausibly small segments instead of guessing.
+ static float jointBend(float[] x,float[] y,int a,int b,int c,float aspect,float minimum){
+  float ab=distance(x[a],y[a],x[b],y[b],aspect),bc=distance(x[b],y[b],x[c],y[c],aspect);
+  if(!Float.isFinite(ab)||!Float.isFinite(bc)||ab<minimum||bc<minimum)return Float.NaN;
+  double dot=((x[b]-x[a])*aspect)*((x[c]-x[b])*aspect)+(y[b]-y[a])*(y[c]-y[b]);
+  double cosine=Math.max(-1,Math.min(1,dot/(ab*(double)bc)));
+  float degrees=(float)Math.toDegrees(Math.acos(cosine));
+  return clamp((degrees-15)/85,0,1);
+ }
+ static float[] fingerBends(float[] x,float[] y,float aspect){
+  float[] values=new float[DIGITS_PER_HAND];java.util.Arrays.fill(values,Float.NaN);
+  if(x.length<21||y.length<21||!aspect(aspect))return values;
+  float palm=distance(x[0],y[0],x[9],y[9],aspect);
+  if(!Float.isFinite(palm)||palm<.025f)return values;
+  float minimum=Math.max(.004f,palm*.08f);
+  for(int digit=0;digit<5;digit++){
+   int base=1+digit*4;
+   for(int j=0;j<3;j++){
+    int b=base+j,a=j==0?0:b-1;
+    values[digit*3+j]=jointBend(x,y,a,b,b+1,aspect,minimum);
+   }
+  }
+  return values;
+ }
  static float clamp(float v,float lo,float hi){return Math.max(lo,Math.min(hi,v));}
  static boolean point(float x,float y){return Float.isFinite(x)&&Float.isFinite(y)&&x>=-.25f&&x<=1.25f&&y>=-.25f&&y<=1.25f;}
  static boolean aspect(float a){return Float.isFinite(a)&&a>=.25f&&a<=4f;}

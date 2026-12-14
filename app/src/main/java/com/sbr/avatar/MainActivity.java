@@ -515,7 +515,8 @@ public class MainActivity extends Activity {
         add(trackingAdvanced,text("ลด FPS / Tracking เมื่อเครื่องทำงานหนัก · เปิดหรือปิดได้ขณะใช้งาน มีผลในรอบตรวจถัดไป",13,MUTED,false),8);
         toggle(trackingAdvanced,"ลดความละเอียด Mesh อัตโนมัติ (Adaptive Mesh)","adaptiveMeshV3",false);
         add(trackingAdvanced,text("ลด Grid เฉพาะ Overlay เมื่อเครื่องทำงานหนัก · เปิดหรือปิดได้ขณะใช้งาน",13,MUTED,false),8);
-        toggle(trackingAdvanced,"จับไหล่และแขน","body",false);toggle(trackingAdvanced,"จับมือ / กำมือ","hands",false);
+        toggle(trackingAdvanced,"จับไหล่และแขน","body",false);toggle(trackingAdvanced,"จับมือและข้อต่อนิ้ว","hands",false);
+        add(trackingAdvanced,text("ใช้กับ Finger Rig ที่มี Layer นิ้วแยก · เปิดจับไหล่/แขนเพื่อช่วยแยกข้างเมื่อมือไขว้กัน · โมเดลที่ไม่มีพารามิเตอร์นิ้วจะไม่ขยับนิ้ว",12,MUTED,false),8);
         slider(trackingAdvanced,"ความไวปาก","lipSensitivity",50,400,200,50,"%");
         add(trackingAdvanced,text("ใช้ค่าร่วมกันทั้งสองโหมด · ปรับเทียบโดยปิดปากตามธรรมชาติ · เริ่มเซสชันใหม่หลังเปลี่ยนค่า",13,MUTED,false),8);
         slider(trackingAdvanced,"ความไวของศีรษะ","head",50,150,100,50,"%");
