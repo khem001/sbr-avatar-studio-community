@@ -81,7 +81,11 @@ export function landmarkElbowRow(runs:number[][]|undefined,box:{x:number;y:numbe
  };
  if(!pts.every(contained))return fallback;
  const middle=runs[k];if(!middle||middle.length!==2||Math.abs(e[0]-(middle[0]+middle[1])/2)>(middle[1]-middle[0])*.35)return fallback;
- if(!connectedJointBand(runs,k-2,k+2))return fallback;
+ // The small elbow band alone can lie entirely inside an isolated
+ // painted island. Require a connected path between the actual observed
+ // shoulder and wrist as well, using the same single-run overlap rule.
+ const first=Math.floor(s[1])-box.y,lastObserved=Math.floor(w[1])-box.y;
+ if(!connectedJointBand(runs,Math.min(first,k-2),Math.max(lastObserved,k+2)))return fallback;
  return k;
 }
 

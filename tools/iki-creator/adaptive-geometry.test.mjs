@@ -132,5 +132,14 @@ test("elbow evidence rejects disconnected islands and supports fractional should
  assert.equal(connectedJointBand(connected,-1,5),false);
  assert.equal(connectedJointBand(connected,1,101),false);
  const hint={shoulder:[20,20],elbow:[57,65],wrist:[20,100]};
- assert.equal(landmarkElbowRow(broken,{x:10,y:10,w:60,h:101},10,100,47,hint),47);
+ const box={x:10,y:10,w:60,h:101};
+ assert.equal(landmarkElbowRow(broken,box,10,100,47,hint),47);
+ // An island may be solid throughout the old five-row elbow band, or
+ // have a gap farther toward the shoulder/wrist. Reject either.
+ const gap=connected.map((r,i)=>i===35?[]:r);
+ const validHint={...hint,elbow:[20,65]};
+ assert.equal(landmarkElbowRow(connected,box,10,100,47,validHint),55);
+ assert.equal(landmarkElbowRow(gap,box,10,100,47,validHint),47);
+ const gradual=connected.map((r,i)=>[10+Math.floor(i/10),30+Math.floor(i/10)]);
+ assert.equal(landmarkElbowRow(gradual,box,10,100,47,{shoulder:[21,20],elbow:[25,65],wrist:[29,100]}),55);
 });
