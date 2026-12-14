@@ -5,7 +5,7 @@ import { keyTargets, keyInfo, SetKeyPoint, SetKeyPoints } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
 import { SetChainSegment, TunePhysicsBatch, reviewPhysicsRig, suggestPhysicsTuning, type PhysicsSuggestion, type PhysicsTuneJob, type PhysicsTuneReport } from "./chain-edit";
 import { useEditorStore } from "./store";
-import { sharedMaskGroup,customExpressionChannels,customExpressionFromPose,suggestSeamLinks } from "./rig-quality.mjs";
+import { sharedMaskGroup,customExpressionChannels,customExpressionFromPose,suggestSeamLinks,type RigResourceAudit } from "./rig-quality.mjs";
 
 export function SbrRigTools(){
  const doc=useEditorStore(s=>s.doc);
@@ -48,12 +48,12 @@ export function SbrRigTools(){
  const siblings=candidates.filter(p=>p.deformer===anchor?.deformer&&p.id!==root);
  const [message,setMessage]=useState("");
  const [reviewBusy,setReviewBusy]=useState(false),[reviewNote,setReviewNote]=useState("");
- const [reviewResult,setReviewResult]=useState<{revision:number;geometry:string;testedPoses:number;issueCount:number;issues:string[]}|null>(null);
+ const [reviewResult,setReviewResult]=useState<{revision:number;geometry:string;testedPoses:number;issueCount:number;issues:string[];resourceAudit?:RigResourceAudit}|null>(null);
  async function runAgentReview(){
   if(reviewBusy)return;
   const bridge=window as unknown as {
    sbrIkiLocalCommand?:(q:unknown)=>{ok:boolean;session:string;revision:number;ready:boolean};
-   sbrIkiAgentReview?:(q:unknown)=>Promise<{ok:boolean;revision:number;geometry:string;testedPoses:number;issueCount:number;issues:string[];error?:string}>;
+   sbrIkiAgentReview?:(q:unknown)=>Promise<{ok:boolean;revision:number;geometry:string;testedPoses:number;issueCount:number;issues:string[];resourceAudit?:RigResourceAudit;error?:string}>;
   };
   setReviewResult(null);setReviewNote("");setReviewBusy(true);
   try{
@@ -146,6 +146,12 @@ export function SbrRigTools(){
    {reviewNote&&<p role="status">{reviewNote}</p>}
    {reviewResult&&<p role="status">{reviewResult.revision===revision?("Geometry "+reviewResult.geometry+" · "+reviewResult.testedPoses+" poses · "+reviewResult.issueCount+" affected targets. Visual review required."):"Review is stale · model changed"}</p>}
    {reviewResult?.revision===revision&&reviewResult.issues.length>0&&<ul>{reviewResult.issues.map(issue=><li key={issue}>{issue}</li>)}</ul>}
+    {reviewResult?.revision===revision&&reviewResult.resourceAudit&&<details><summary>Resource and driver review</summary>
+     <small>Advisory references only; no automatic deletion. Parameters without direct geometry or physics inputs may still be deliberately authored.</small>
+     {([["Unreferenced parameters","unreferencedParameters"],["No geometry / physics input","parametersWithoutGeometryOrPhysicsInput"],["Unused texture references","unreferencedTextures"],["Unattached deformers","unattachedDeformers"]] as const).map(([label,key])=>{
+      const row=reviewResult.resourceAudit![key];return <p key={key}>{label}: {row.count}{row.items.length?" · "+row.items.join(", "):""}{row.count>row.items.length?" …":""}</p>;
+     })}
+    </details>}
   </details>
   <fieldset disabled={busy}><legend>Mesh rest point (preserve rig)</legend>
    <small>Move an existing vertex by a small amount, not regenerate the mesh. UVs, triangle indices and authored keyforms remain unchanged.</small>

@@ -8,7 +8,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestSeamLinks} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestSeamLinks,rigResourceAudit} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
@@ -1411,7 +1411,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
      unchanged();
      return {ok:true,protocol:"sbr-agent-review/1",session,revision:before.revision,localOnly:true,
       geometry:result.issues.length?"issues":"passed",testedPoses:result.poses,issueCount:result.issues.length,issues:result.issues.slice(0,24).map(v=>v.slice(0,240)),
-      visualReview:"required",deviceQA:"not_verified"};
+      resourceAudit:rigResourceAudit(before.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
     }finally{reviewBusy=false;}
    }catch(e){return failure(e);}
   },

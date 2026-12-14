@@ -731,6 +731,37 @@ export function rectangularCoverage(mesh,uv){
  });
 }
 
+// Advisory reference evidence. Never delete staged authoring resources.
+export function rigResourceAudit(model){
+ const nodes=new Map((model.deformers??[]).map(d=>[d.id,d])),reachable=new Set(),geometry=new Set(),referenced=new Set(),textures=new Set();
+ const mark=id=>{if(typeof id==="string")referenced.add(id);};
+ const refs=(node,target)=>{
+  for(const b of node.bindings??[])target(b.parameter);
+  for(const w of node.warps??[])target(w.parameter);
+  if(node.warp2d){target(node.warp2d.parameter);target(node.warp2d.parameterY);}
+  if(node.occlusion)target(node.occlusion.parameter);
+ };
+ const effect=id=>{if(typeof id==="string"){geometry.add(id);mark(id);}};
+ const visit=id=>{while(id&&!reachable.has(id)&&nodes.has(id)){reachable.add(id);id=nodes.get(id).parent;}};
+ for(const part of model.parts){visit(part.deformer);if(Number.isSafeInteger(part.texture?.index))textures.add(part.texture.index);refs(part,effect);}
+ for(const chain of model.physicsChains??[])visit(chain.anchorDeformer);
+ for(const node of nodes.values())refs(node,reachable.has(node.id)?effect:mark);
+ for(const spring of model.physics??[]){
+  for(const input of spring.inputs??(spring.input?[spring.input]:[]))effect(input.parameter);
+  mark(spring.output?.parameter);
+ }
+ for(const chain of model.physicsChains??[])for(const segment of chain.segments)mark(segment.output?.parameter);
+ for(const expression of model.expressions??[])for(const term of expression.parameters??[])mark(term.parameter);
+ for(const groups of [model.motions??{},model.loops??{}])for(const clips of Object.values(groups))for(const clip of clips)for(const curve of clip.curves??[])mark(curve.parameter);
+ const bounded=items=>({count:items.length,items:items.slice(0,24).map(x=>String(x).slice(0,128))});
+ return {
+  unreferencedParameters:bounded(model.parameters.map(p=>p.id).filter(id=>!referenced.has(id))),
+  parametersWithoutGeometryOrPhysicsInput:bounded(model.parameters.map(p=>p.id).filter(id=>!geometry.has(id))),
+  unreferencedTextures:bounded((model.textures??[]).map((_,i)=>i).filter(i=>!textures.has(i))),
+  unattachedDeformers:bounded([...nodes.keys()].filter(id=>!reachable.has(id))),
+  advisory:true
+ };
+}
 // Read-only review; declared parameters are not proof of visible motion.
 export function agentModelReviewPlan(model){
  const byId=new Map(model.parameters.map(p=>[p.id,p]));

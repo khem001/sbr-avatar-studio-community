@@ -88,6 +88,19 @@ public class StreamVoiceMathTest{
    check(pcm[0]==VoiceMath.pcm(.5f)&&pcm[1919]==VoiceMath.pcm(.25f));
    check(live.render(10,next,rate,pcm,true)==46080&&pcm[0]==0);
   }
+  for(int rate:new int[]{32000,40000,48000}){
+   int core=24000,frames=(int)((long)(core+1920)*rate/48000);
+   float[] full=new float[frames];java.util.Arrays.fill(full,.25f);
+   float[] next=full.clone();java.util.Arrays.fill(next,.5f);
+   short[] pcm=new short[core];StreamVoiceMath.LiveMixer live=new StreamVoiceMath.LiveMixer(core);
+   check(live.render(0,full,rate,pcm)==core-1920);
+   check(live.render(1,next,rate,pcm)==core&&pcm[0]==VoiceMath.pcm(.25f)&&pcm[1919]==VoiceMath.pcm(.5f));
+   check(live.render(2,full,rate,pcm,true)==core&&pcm[0]==0);
+   check(live.render(4,next,rate,pcm)==core-1920);
+   check(StreamVoiceMath.liveAvailable(new float[rate/2],rate,core)==core);
+   try{live.render(5,new float[rate/2-1],rate,pcm);throw new AssertionError("missing 500ms core");}catch(java.io.IOException expected){}
+   check(live.render(5,full,rate,pcm)==core);
+  }
   System.out.println("AI stream overlap, resampling, duration, output coverage, live continuity and storage tests passed");
  }
 }

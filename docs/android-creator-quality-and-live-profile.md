@@ -1,0 +1,7 @@
+# Local Creator quality evidence and shared live voice profile
+
+Only Community Android and bundled Creator changed. No Site, Plugin, network protocol or deployed Hub change.
+
+Voice Studio stores an explicit 500 ms experimental / 1000 ms default live core choice. Every existing LiveSession snapshots it on construction, including foreground, linked avatar/background and consented screen-share modes. Keep 40 ms context, coverage, bounded queues, headset and capture policy, no automatic changes. Playback mixer uses the selected core with existing gap and underrun recovery. Pressure uses actual core duration. Benchmark runs live ONNX options and preceding context, validates output coverage and compares 500/1000/2000 ms; 2000 ms comparison only. Existing thermal and memory/overload guards remain. JVM regressions cover both core sizes and incomplete output.
+
+Local Iki Agent Review reports bounded advisory evidence for unreferenced declared parameters/textures, unattached deformers, and parameters without direct geometry or physics-input reference, including expressions, motion/loop curves, mask amount, 2D warps, ancestry and chain anchors. No deletion or change to geometry acceptance. Existing UI displays this report. Layer review surfaces structural warnings at approval if present. No third-party semantic weights added. Actual latency, model compatibility, artwork quality and device/Discord QA remain pending.

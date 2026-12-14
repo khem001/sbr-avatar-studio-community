@@ -483,3 +483,20 @@ test("finger seam checks exclude transparent mesh crop guards",async()=>{
  const distant={...boxes[1],y:boxes[1].y-15};
  assert.throws(()=>fingerJointPivots([boxes[0],distant],profiles,w),/adjacent/);
 });
+
+test("resource audit distinguishes unused declarations from authored motion and reachable physics anchors",async()=>{
+ const {rigResourceAudit}=await import("./rig-quality.mjs");
+ const model={parts:[{id:"p",deformer:"child",texture:{index:0},bindings:[{parameter:"direct"}],occlusion:{parameter:"occlusion"}}],textures:[{},{}],
+  deformers:[{id:"root",bindings:[{parameter:"rootDrive"}]},{id:"child",parent:"root",warp2d:{parameter:"x",parameterY:"y"}},{id:"staged",bindings:[{parameter:"stagedDrive"}]},{id:"anchor",bindings:[{parameter:"anchorDrive"}]}],
+  parameters:["direct","occlusion","rootDrive","x","y","stagedDrive","anchorDrive","springInput","springOut","chainOut","expression","motion","loop","unused"].map(id=>({id})),
+  physics:[{inputs:[{parameter:"springInput"}],output:{parameter:"springOut"}}],physicsChains:[{anchorDeformer:"anchor",segments:[{output:{parameter:"chainOut"}}]}],
+  expressions:[{parameters:[{parameter:"expression"}]}],motions:{a:[{curves:[{parameter:"motion"}]}]},loops:{a:[{curves:[{parameter:"loop"}]}]}};
+ const before=structuredClone(model),r=rigResourceAudit(model);
+ assert.deepEqual(r.unreferencedParameters,{count:1,items:["unused"]});
+ assert.deepEqual(r.unreferencedTextures,{count:1,items:["1"]});
+ assert.deepEqual(r.unattachedDeformers,{count:1,items:["staged"]});
+ assert.deepEqual(r.parametersWithoutGeometryOrPhysicsInput.items,["stagedDrive","springOut","chainOut","expression","motion","loop","unused"]);
+ assert.deepEqual(model,before);
+ const many=rigResourceAudit({parts:[],parameters:Array.from({length:40},(_,i)=>({id:"p"+i}))});
+ assert.equal(many.unreferencedParameters.count,40);assert.equal(many.unreferencedParameters.items.length,24);
+});

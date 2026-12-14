@@ -74,16 +74,23 @@ final class StreamVoiceMath {
  // 40 ms preceding context; one second of new input. Retain only
  // real output samples for the next contiguous overlap.
  static final int LIVE_OVERLAP=1920;
- static int liveAvailable(float[] samples,int rate)throws IOException{
-  if(samples==null||rate<16000||rate>48000)throw new IOException("Invalid live audio");
-  int end=(int)Math.min(RATE+LIVE_OVERLAP,(long)samples.length*RATE/rate);
-  if(end<RATE)throw new IOException("Live AI output missing core");
+ static int liveAvailable(float[] samples,int rate)throws IOException{return liveAvailable(samples,rate,RATE);}
+ static int liveAvailable(float[] samples,int rate,int core)throws IOException{
+  if(samples==null||rate<16000||rate>48000||(core!=RATE/2&&core!=RATE&&core!=RATE*2))throw new IOException("Invalid live audio");
+  int end=(int)Math.min(core+LIVE_OVERLAP,(long)samples.length*RATE/rate);
+  if(end<core)throw new IOException("Live AI output missing core");
   requireCoverage(samples,rate,0,end);return end;
  }
  static final class LiveMixer{
   private final float[] tail=new float[LIVE_OVERLAP];
   private int tailLength=0;
   private long last=-1;
+  private final int core;
+  LiveMixer(){this(RATE);}
+  LiveMixer(int core){
+   if(core!=RATE/2&&core!=RATE)throw new IllegalArgumentException("Live core frames");
+   this.core=core;
+  }
   boolean contiguous(long sequence){return last>=0&&sequence==last+1;}
   int render(long sequence,float[] samples,int rate,short[] pcm)throws IOException{
    return render(sequence,samples,rate,pcm,false);
@@ -91,8 +98,8 @@ final class StreamVoiceMath {
   // A platform underrun interrupts even contiguous source sequences.
   // Preserve fresh context duration without blending a stale tail.
   int render(long sequence,float[] samples,int rate,short[] pcm,boolean resumed)throws IOException{
-   if(sequence<0||sequence<=last||pcm.length<RATE)throw new IOException("Invalid live audio timeline");
-   int available=liveAvailable(samples,rate),n=0;
+   if(sequence<0||sequence<=last||pcm.length<core)throw new IOException("Invalid live audio timeline");
+   int available=liveAvailable(samples,rate,core),n=0;
    boolean consecutive=contiguous(sequence);
    if(consecutive)for(int k=0;k<LIVE_OVERLAP;k++){
     float incoming=interpolate(samples,samplePosition(k,rate,RATE));
@@ -100,13 +107,13 @@ final class StreamVoiceMath {
     float f=k<tailLength?Math.min(1,k/(float)Math.max(1,tailLength-1)):1;
     pcm[n++]=VoiceMath.pcm(f==1?incoming:tail[k]*(1-f)+incoming*f);
    }
-   for(int k=LIVE_OVERLAP;k<RATE;k++){
+   for(int k=LIVE_OVERLAP;k<core;k++){
     float value=interpolate(samples,samplePosition(k,rate,RATE));
     if(!consecutive&&k-LIVE_OVERLAP<240)value*=(k-LIVE_OVERLAP)/240f;
     pcm[n++]=VoiceMath.pcm(value);
    }
-   tailLength=available-RATE;
-   for(int k=0;k<tailLength;k++)tail[k]=interpolate(samples,samplePosition(RATE+k,rate,RATE));
+   tailLength=available-core;
+   for(int k=0;k<tailLength;k++)tail[k]=interpolate(samples,samplePosition(core+k,rate,RATE));
    last=sequence;return n;
   }
  }

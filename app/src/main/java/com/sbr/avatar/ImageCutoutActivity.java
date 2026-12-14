@@ -601,6 +601,17 @@ public final class ImageCutoutActivity extends Activity {
       rows.addView(img,new LinearLayout.LayoutParams(-1,dp(180)));
      }
      label(rows,snap.report,12);
+     try{
+      org.json.JSONObject evidence=new org.json.JSONObject(snap.reportJson);
+      org.json.JSONObject structure=evidence.optJSONObject("structure");
+      if(structure!=null){
+       org.json.JSONArray warnings=structure.optJSONArray("warnings");
+       if(warnings!=null&&warnings.length()>0){
+        label(rows,"ตรวจจุดเชื่อม Layer ก่อนสร้าง Rig · "+warnings.length()+" รายการ",14);
+        for(int k=0;k<Math.min(12,warnings.length());k++)label(rows,warnings.optString(k),12);
+       }
+      }
+     }catch(org.json.JSONException ignored){}
      AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ตรวจชุด Layer").setView(scroll).setNegativeButton("กลับไปแก้",null).setPositiveButton("ยืนยันและสร้าง Rig",(d,v)->{if(idle()&&batchSnapshot==snap)registerReviewedBatch(true);}).create();
      dialog.setOnDismissListener(d->{for(Bitmap b:thumbs)b.recycle();});dialog.show();
     });delivered=true;return "ตรวจภาพตัวอย่างแล้ว · ยืนยันก่อนสร้าง Rig";

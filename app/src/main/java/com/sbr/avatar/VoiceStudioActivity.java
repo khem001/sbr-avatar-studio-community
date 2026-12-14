@@ -52,6 +52,11 @@ public final class VoiceStudioActivity extends Activity{
   button(benchmarkTools,"ทดสอบความเร็วเสียงสด (Benchmark)",this::benchmark);
   Button cancelBenchmark=new Button(this);cancelBenchmark.setAllCaps(false);cancelBenchmark.setText("ยกเลิก Benchmark");cancelBenchmark.setOnClickListener(v->{benchmarkCancelled=true;});StudioStyle.button(cancelBenchmark,false);benchmarkTools.addView(cancelBenchmark);
   benchmarkTools.addView(text("Benchmark ใช้เสียงที่อัดไว้ ไม่เปิดไมค์เพิ่ม ไม่ส่งเสียงออก และไม่ใช่เสียงสดจริง · เปรียบเทียบช่วง 0.5 / 1 / 2 วินาที"));
+  root.addView(text("ช่วงเสียงสด · ใช้กับ Studio, Background และ Discord"));
+  Spinner chunkChoice=new Spinner(this);chunkChoice.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"1 วินาที · ค่าเดิม","500 ms · ทดลองลดความหน่วง"}));root.addView(chunkChoice);
+  chunkChoice.setSelection(VoiceMath.liveChunkMillis(computePrefs.getInt("liveVoiceChunkMs",1000))==500?1:0);
+  chunkChoice.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int n,long id){computePrefs.edit().putInt("liveVoiceChunkMs",n==1?500:1000).apply();}});
+  root.addView(text("เลือก 500 ms หลัง Benchmark และทดสอบเสียงจริง · ใช้ค่าที่เลือกเมื่อเริ่มเซสชันใหม่ ไม่เปลี่ยนอัตโนมัติ"));
   root.addView(text("Live Voice · ฟังเสียง AI ต่อเนื่องจนกดหยุด · ต้องใช้หูฟังแบบสาย/USB · โหมดฟังส่วนตัวไม่อนุญาตให้จับเสียงและไม่บันทึกไฟล์"));
   button(root,"เริ่ม Live Voice",()->startLive(false));
   LinearLayout discordTools=fold(root,"ทดสอบเสียงกับ Discord");
@@ -118,23 +123,25 @@ public final class VoiceStudioActivity extends Activity{
   msg("Benchmark · กำลังโหลดโมเดลครั้งเดียว");
   worker.execute(()->{
    String report="";long loading=SystemClock.elapsedRealtime();
-   try(RvcPreview.Engine engine=new RvcPreview.Engine(getApplicationContext(),new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile)){
+   try(RvcPreview.Engine engine=new RvcPreview.Engine(getApplicationContext(),new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,()->!closed&&visible&&!benchmarkCancelled,true)){
     long loadMs=SystemClock.elapsedRealtime()-loading;
     report="โหลดโมเดล "+loadMs+" ms";
     for(int length:new int[]{8000,16000,32000}){
      if(closed||!visible||benchmarkCancelled)throw new IOException("ยกเลิก Benchmark");
      // First run for each shape is a warm-up; compare the two subsequent runs.
-     float[] warm=Arrays.copyOfRange(speech,0,length);
-     engine.run(warm,semitones,ignored->{});
+     float[] warm=new float[length+640];System.arraycopy(speech,0,warm,640,length);
+     RvcPreview.Audio warmed=engine.run(warm,semitones,ignored->{});StreamVoiceMath.liveAvailable(warmed.samples,warmed.rate,length*3);
      long total=0,worst=0;
      for(int n=0;n<2;n++){
       if(closed||!visible||benchmarkCancelled)throw new IOException("ยกเลิก Benchmark");
       int offset=n*length;
-      float[] chunk=Arrays.copyOfRange(speech,offset,offset+length);
+      float[] chunk=new float[length+640];
+      if(offset>=640)System.arraycopy(speech,offset-640,chunk,0,640);
+      System.arraycopy(speech,offset,chunk,640,length);
       long started=SystemClock.elapsedRealtime();
       RvcPreview.Audio output=engine.run(chunk,semitones,ignored->{});
       long elapsed=SystemClock.elapsedRealtime()-started;
-      if(output.samples.length==0)throw new IOException("ไม่มีเสียงผลลัพธ์");
+      StreamVoiceMath.liveAvailable(output.samples,output.rate,length*3);
       total+=elapsed;worst=Math.max(worst,elapsed);
      }
      double chunkMs=1000.0*length/RvcPreview.RATE,average=total/2.0,rtf=average/chunkMs;
@@ -142,7 +149,7 @@ public final class VoiceStudioActivity extends Activity{
      msg(report+"\nกำลังทดสอบ...");
     }
     if(benchmarkCancelled||closed||!visible)throw new IOException("ยกเลิก Benchmark");
-    msg(report+"\nเสร็จ · RTF < 1 คือแปลงเร็วกว่าเสียงเข้า ไม่รวมการจับไมค์ เล่นเสียง Crossfade และเกม");
+    msg(report+"\nเสร็จ · RTF < 1 คือแปลงเร็วกว่าเสียงเข้า · เลือก 500 ms เมื่อมีเวลาเผื่อและทดสอบจริงแล้ว · 2 s ใช้เทียบผลเท่านั้น · ไม่รวมไมค์ เล่นเสียง Crossfade และเกม");
    }catch(OutOfMemoryError e){msg(report+"\nหยุด · RAM ไม่พอ");}
     catch(Exception|LinkageError e){msg(report+"\nหยุด · "+e.getMessage());}
    finally{busy=false;}

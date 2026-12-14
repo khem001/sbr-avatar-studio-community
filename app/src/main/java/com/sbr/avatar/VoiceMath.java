@@ -9,8 +9,12 @@ final class VoiceMath {
  // Queue age is measured from completion of microphone capture, not end-to-end latency.
  static boolean liveInputFresh(long age){return age>=0&&age<=1500;}
  static boolean liveOutputFresh(long age){return age>=0&&age<=2500;}
+ static int liveChunkMillis(int ms){return ms==500?500:1000;}
  static int livePressure(int consecutive,long inferenceMs,long age,boolean dropped){
-  return inferenceMs>1000||!liveInputFresh(age)||dropped?Math.min(5,consecutive+1):0;
+  return livePressure(consecutive,inferenceMs,age,dropped,1000);
+ }
+ static int livePressure(int consecutive,long inferenceMs,long age,boolean dropped,int coreMs){
+  return inferenceMs>liveChunkMillis(coreMs)||!liveInputFresh(age)||dropped?Math.min(5,consecutive+1):0;
  }
  static boolean liveMicStalled(long last,long now){return now>=last&&now-last>=3000;}
  static boolean liveMeterDue(long last,long now){return now>=last&&now-last>=20;}

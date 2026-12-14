@@ -45,7 +45,8 @@ final class LiveVoiceEngine {
   RenderedChunk(LiveChunk chunk,RvcPreview.Audio audio,long elapsed){sequence=chunk.sequence;at=chunk.at;this.audio=audio;this.elapsed=elapsed;}
  }
  final class LiveSession{
-  static final int IN=16000,OUT=48000,CORE=16000,OVERLAP=640;
+  static final int IN=16000,OUT=48000,OVERLAP=640;
+  final int coreMs,coreIn,coreOut;
   final File pack;final int semitones,profile;final AudioDeviceInfo device;final boolean shareCapture;
   final ArrayBlockingQueue<LiveChunk> queue=new ArrayBlockingQueue<>(1);
   final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();
@@ -59,7 +60,11 @@ final class LiveVoiceEngine {
   final LiveVoiceMeter meter=new LiveVoiceMeter();
   long lastMeterAt=0;
   void sampleMouth(AudioTrack track){long now=SystemClock.elapsedRealtime();if(!VoiceMath.liveMeterDue(lastMeterAt,now))return;lastMeterAt=now;mouth.accept(meter.level(Integer.toUnsignedLong(track.getPlaybackHeadPosition()),now));}
-  LiveSession(File p,int s,int profile,AudioDeviceInfo d,boolean share){pack=p;semitones=s;this.profile=profile;device=d;shareCapture=share;}
+  LiveSession(File p,int s,int profile,AudioDeviceInfo d,boolean share){
+   pack=p;semitones=s;this.profile=profile;device=d;shareCapture=share;
+   coreMs=VoiceMath.liveChunkMillis(context.getSharedPreferences("avatar",Context.MODE_PRIVATE).getInt("liveVoiceChunkMs",1000));
+   coreIn=IN*coreMs/1000;coreOut=OUT*coreMs/1000;
+  }
   boolean active(){return !cancelled&&allowed.getAsBoolean();}
   void capture(){
    AudioRecord ar=null;
@@ -72,24 +77,24 @@ final class LiveVoiceEngine {
     if(!active())return;
     ar.startRecording();
     if(ar.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("ไมค์ไม่เริ่มทำงาน");
-    short[] pcm=new short[CORE];float[] previous=new float[OVERLAP];long sequence=0;
+    short[] pcm=new short[coreIn];float[] previous=new float[OVERLAP];long sequence=0;
     long lastRead=SystemClock.elapsedRealtime();
     // User-owned continuous session; no arbitrary duration deadline.
     while(active()){
      int n=0;
-     while(n<CORE&&active()){
-      int k=ar.read(pcm,n,Math.min(320,CORE-n),AudioRecord.READ_NON_BLOCKING);
+     while(n<coreIn&&active()){
+      int k=ar.read(pcm,n,Math.min(320,coreIn-n),AudioRecord.READ_NON_BLOCKING);
       if(k<0)throw new IOException("อ่านไมค์ไม่ได้: "+k);
       long now=SystemClock.elapsedRealtime();
       if(k==0){if(VoiceMath.liveMicStalled(lastRead,now))throw new IOException("ไมค์ไม่ส่งข้อมูลต่อเนื่อง");Thread.sleep(5);continue;}
       lastRead=now;n+=k;
      }
-     if(n<CORE||!active())break;
+     if(n<coreIn||!active())break;
      AudioRecordingConfiguration config=ar.getActiveRecordingConfiguration();
      if(config!=null&&config.isClientSilenced())throw new IOException("Android ระงับไมค์ · อาจมีแอปอื่นใช้ไมค์อยู่");
-     float[] input=new float[CORE+OVERLAP];System.arraycopy(previous,0,input,0,OVERLAP);
-     for(int j=0;j<CORE;j++)input[OVERLAP+j]=pcm[j]/32768f;
-     System.arraycopy(input,CORE,previous,0,OVERLAP);
+     float[] input=new float[coreIn+OVERLAP];System.arraycopy(previous,0,input,0,OVERLAP);
+     for(int j=0;j<coreIn;j++)input[OVERLAP+j]=pcm[j]/32768f;
+     System.arraycopy(input,coreIn,previous,0,OVERLAP);
      LiveChunk chunk=new LiveChunk(sequence++,SystemClock.elapsedRealtime(),input);
      if(!queue.offer(chunk)){if(queue.poll()!=null)dropped.incrementAndGet();queue.offer(chunk);}
     }
@@ -108,7 +113,7 @@ final class LiveVoiceEngine {
    }return n==length;
   }
   void playback(){
-   AudioTrack track=null;StreamVoiceMath.LiveMixer mixer=new StreamVoiceMath.LiveMixer();short[] pcm=new short[OUT];
+   AudioTrack track=null;StreamVoiceMath.LiveMixer mixer=new StreamVoiceMath.LiveMixer(coreOut);short[] pcm=new short[coreOut];
    try{
     if(!active())return;
     if(shareCapture)requireShareCapture(context);
@@ -140,7 +145,7 @@ final class LiveVoiceEngine {
      int n=mixer.render(chunk.sequence,output.samples,output.rate,pcm,resume);
      if(!write(track,pcm,n,SystemClock.elapsedRealtime()+1600))break;
      played++;underruns=track.getUnderrunCount();
-     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · AI "+chunk.elapsed+" ms / 1000 ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/1000.0)+"\nรอหลังรับเสียงครบ "+age+" ms (ก่อนส่งเข้า AudioTrack)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries);
+     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+"\nรอหลังรับเสียงครบ "+age+" ms (ก่อนส่งเข้า AudioTrack)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries);
     }
    }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
    catch(Exception|LinkageError e){playbackError="เสียงออก: "+e.getMessage();}
@@ -165,12 +170,12 @@ final class LiveVoiceEngine {
      if(power!=null&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("เครื่องร้อน · หยุด Live Voice");
      LiveChunk chunk=queue.poll(100,TimeUnit.MILLISECONDS);if(chunk==null)continue;
      long inputAge=SystemClock.elapsedRealtime()-chunk.at;
-     if(!VoiceMath.liveInputFresh(inputAge)){dropped.incrementAndGet();overload=VoiceMath.livePressure(overload,0,inputAge,true);if(overload>=5)throw new IOException("เสียงเข้าค้างต่อเนื่อง · หยุดเพื่อไม่ให้สะสมความหน่วง");continue;}
+     if(!VoiceMath.liveInputFresh(inputAge)){dropped.incrementAndGet();overload=VoiceMath.livePressure(overload,0,inputAge,true,coreMs);if(overload>=5)throw new IOException("เสียงเข้าค้างต่อเนื่อง · หยุดเพื่อไม่ให้สะสมความหน่วง");continue;}
      long started=SystemClock.elapsedRealtime();
      RvcPreview.Audio output=engine.run(chunk.samples,semitones,ignored->{});
      long elapsed=SystemClock.elapsedRealtime()-started;
      if(!active())break;
-     try{StreamVoiceMath.liveAvailable(output.samples,output.rate);}
+     try{StreamVoiceMath.liveAvailable(output.samples,output.rate,coreOut);}
      catch(IOException bad){
       invalidAudio.incrementAndGet();dropped.incrementAndGet();
       if(++invalidConsecutive>=5)throw new IOException("ผลเสียง AI ไม่ครอบคลุมหรือผิดรูปแบบ 5 ช่วงติดกัน",bad);
@@ -179,7 +184,7 @@ final class LiveVoiceEngine {
      invalidConsecutive=0;
      // Include queue pressure as well as compute time. Never expand queues.
      long age=SystemClock.elapsedRealtime()-chunk.at;int drops=dropped.get()+outputDropped.get();
-     overload=VoiceMath.livePressure(overload,elapsed,age,drops!=lastDrops);lastDrops=drops;
+     overload=VoiceMath.livePressure(overload,elapsed,age,drops!=lastDrops,coreMs);lastDrops=drops;
      if(overload>=5)throw new IOException("เสียง AI ตามไม่ทัน 5 ช่วงติดกัน · ลองลดภาระเกมหรือเลือกโปรไฟล์อื่น");
      if(!VoiceMath.liveOutputFresh(age)){dropped.incrementAndGet();continue;}
      RenderedChunk converted=new RenderedChunk(chunk,output,elapsed);
