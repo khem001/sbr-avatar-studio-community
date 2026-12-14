@@ -146,6 +146,29 @@ try{
   },q);
   assert.ok(preview.r.ok,JSON.stringify(preview.r));assert.ok(Buffer.from(preview.chunk,"base64").subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));
   assert.equal((await page.evaluate(q=>window.sbrIkiAgentPreview({...q,case:"missing"}),q)).ok,false);
+  const localImage=await page.evaluate(q=>window.sbrIkiLocalReviewImage({...q,case:"yaw_left"}),q);
+  assert.ok(localImage.ok,JSON.stringify({...localImage,image:undefined}));
+  assert.equal(localImage.visualReview,"required");
+  assert.equal(localImage.case,"yaw_left");
+  const localPng=Buffer.from(localImage.image.split(",")[1],"base64");
+  assert.equal(localPng.length,localImage.bytes);
+  assert.ok(localPng.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));
+  assert.equal(await page.evaluate(()=>window.sbrIkiPreviewChunk(0,8)),null,"Local image must release native preview bytes");
+  assert.equal((await page.evaluate(q=>window.sbrIkiLocalReviewImage({...q,revision:q.revision+1,case:"neutral"}),q)).ok,false);
+  assert.equal((await page.evaluate(q=>window.sbrIkiLocalReviewImage({...q,case:"missing"}),q)).ok,false);
+  const reviewToolsPanel=page.locator("details.sbr-rig-tools");
+  const reviewToolsOpen=await reviewToolsPanel.getAttribute("open")!==null;
+  if(!reviewToolsOpen)await reviewToolsPanel.locator(":scope > summary").click();
+  const localReviewPanel=reviewToolsPanel.locator("details").filter({has:page.locator("summary").filter({hasText:/^Agent review$/})});
+  const localReviewOpen=await localReviewPanel.getAttribute("open")!==null;
+  if(!localReviewOpen)await localReviewPanel.locator(":scope > summary").click();
+  await localReviewPanel.getByRole("button",{name:"Review current rig",exact:true}).click();
+  await localReviewPanel.getByRole("img",{name:"Rig review neutral",exact:true}).waitFor({state:"visible",timeout:60000});
+  await localReviewPanel.getByRole("button",{name:"Render next review pose",exact:true}).click();
+  await localReviewPanel.getByRole("img",{name:"Rig review yaw_left",exact:true}).waitFor({state:"visible",timeout:10000});
+  assert.equal(await localReviewPanel.locator("figure img").count(),1,"Retain only selected pose");
+  if(!localReviewOpen)await localReviewPanel.locator(":scope > summary").click();
+  if(!reviewToolsOpen)await reviewToolsPanel.locator(":scope > summary").click();
   assert.deepEqual(decode(await readExport()),model,"Agent review must not mutate the model");
  }
  // Authored motion uses the existing format and one reviewed local command.

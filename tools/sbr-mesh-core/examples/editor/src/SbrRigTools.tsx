@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { EditCommand } from "@ikijs/editor";
 import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotionBatch, CreatePartKeyform, CreateCustomParameter, CreatePoseLattice, EditPoseBatch, type PoseEditJob, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush, reviewSeamMotion, previewSeamRepair } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint, SetKeyPoints } from "./keyform-edit";
@@ -49,19 +49,43 @@ export function SbrRigTools(){
  const [message,setMessage]=useState("");
  const [reviewBusy,setReviewBusy]=useState(false),[reviewNote,setReviewNote]=useState("");
  const [reviewResult,setReviewResult]=useState<{revision:number;geometry:string;testedPoses:number;issueCount:number;issues:string[];resourceAudit?:RigResourceAudit}|null>(null);
+ type ReviewCase={name:string;pose:Record<string,number>};
+ type ReviewImage={revision:number;case:string;image:string;bytes:number};
+ const [reviewCases,setReviewCases]=useState<{revision:number;session:string;cases:ReviewCase[]}|null>(null);
+ const [reviewImage,setReviewImage]=useState<ReviewImage|null>(null),[reviewSeen,setReviewSeen]=useState<string[]>([]);
+ const [reviewImageNote,setReviewImageNote]=useState("");
+ // Drop the one retained PNG and all progress when the model changes.
+ useEffect(()=>{setReviewCases(null);setReviewImage(null);setReviewSeen([]);setReviewImageNote("");},[doc,revision]);
+ function renderReviewCase(plan:{revision:number;session:string;cases:ReviewCase[]},name:string){
+  setReviewImage(null);setReviewImageNote("");
+  try{
+   const now=useEditorStore.getState();
+   if(now.doc!==doc||now.revision!==plan.revision||!plan.cases.some(c=>c.name===name))throw Error("Review is stale — run again");
+   const bridge=window as unknown as {sbrIkiLocalReviewImage?:(q:unknown)=>{ok:boolean;revision:number;case:string;image:string;bytes:number;error?:string}};
+   const result=bridge.sbrIkiLocalReviewImage?.({session:plan.session,revision:plan.revision,case:name});
+   if(!result?.ok||result.revision!==plan.revision||result.case!==name||!result.image.startsWith("data:image/png;base64,"))throw Error(result?.error??"Rendered preview unavailable");
+   setReviewImage(result);setReviewSeen(old=>old.includes(name)?old:[...old,name]);
+  }catch(e){setReviewImageNote(String(e));}
+ }
  async function runAgentReview(){
   if(reviewBusy)return;
   const bridge=window as unknown as {
    sbrIkiLocalCommand?:(q:unknown)=>{ok:boolean;session:string;revision:number;ready:boolean};
    sbrIkiAgentReview?:(q:unknown)=>Promise<{ok:boolean;revision:number;geometry:string;testedPoses:number;issueCount:number;issues:string[];resourceAudit?:RigResourceAudit;error?:string}>;
+   sbrIkiAgentPlan?:(q:unknown)=>{ok:boolean;revision:number;cases:ReviewCase[];error?:string};
   };
-  setReviewResult(null);setReviewNote("");setReviewBusy(true);
+  setReviewResult(null);setReviewCases(null);setReviewImage(null);setReviewSeen([]);setReviewNote("");setReviewImageNote("");setReviewBusy(true);
   try{
    const state=bridge.sbrIkiLocalCommand?.({op:"inspect",offset:0});
    if(!state?.ok||!state.ready||!bridge.sbrIkiAgentReview)throw Error("Editor review unavailable");
    const result=await bridge.sbrIkiAgentReview({session:state.session,revision:state.revision});
    if(!result.ok)throw Error(result.error??"Review failed");
+   if(useEditorStore.getState().doc!==doc||useEditorStore.getState().revision!==state.revision)throw Error("Review is stale — run again");
    setReviewResult(result);
+   const plan=bridge.sbrIkiAgentPlan?.({session:state.session,revision:state.revision});
+   if(!plan?.ok||plan.revision!==state.revision||!Array.isArray(plan.cases)||!plan.cases.length||plan.cases.length>12){setReviewImageNote(plan?.error??"Visual pose plan unavailable");return;}
+   const local={revision:state.revision,session:state.session,cases:plan.cases};
+   setReviewCases(local);renderReviewCase(local,local.cases[0].name);
   }catch(e){setReviewNote(String(e));}
   finally{setReviewBusy(false);}
  }
@@ -146,6 +170,15 @@ export function SbrRigTools(){
    {reviewNote&&<p role="status">{reviewNote}</p>}
    {reviewResult&&<p role="status">{reviewResult.revision===revision?("Geometry "+reviewResult.geometry+" · "+reviewResult.testedPoses+" poses · "+reviewResult.issueCount+" affected targets. Visual review required."):"Review is stale · model changed"}</p>}
    {reviewResult?.revision===revision&&reviewResult.issues.length>0&&<ul>{reviewResult.issues.map(issue=><li key={issue}>{issue}</li>)}</ul>}
+   {reviewImageNote&&<p role="status">{reviewImageNote}</p>}
+   {reviewCases?.revision===revision&&<div>
+    <small>Actual rendered pose previews · {reviewSeen.length}/{reviewCases.cases.length} rendered. Inspect each image; rendering does not mean visual acceptance.</small>
+    <label>Review pose<select aria-label="SBR review pose" value={reviewImage?.revision===revision?reviewImage.case:""} disabled={busy||reviewBusy} onChange={event=>renderReviewCase(reviewCases,event.target.value)}>
+     <option value="" disabled>Select pose</option>{reviewCases.cases.map(c=><option key={c.name} value={c.name}>{c.name}</option>)}
+    </select></label>
+    <button type="button" disabled={busy||reviewBusy||reviewSeen.length>=reviewCases.cases.length} onClick={()=>{const next=reviewCases.cases.find(c=>!reviewSeen.includes(c.name));if(next)renderReviewCase(reviewCases,next.name);}}>Render next review pose</button>
+    {reviewImage?.revision===revision&&<figure style={{margin:"8px 0"}}><img alt={"Rig review "+reviewImage.case} src={reviewImage.image} style={{display:"block",width:"100%",maxHeight:360,objectFit:"contain",background:"#77727d"}}/><figcaption>{reviewImage.case} · {Math.ceil(reviewImage.bytes/1024)} KiB</figcaption></figure>}
+   </div>}
     {reviewResult?.revision===revision&&reviewResult.resourceAudit&&<details><summary>Resource and driver review</summary>
      <small>Advisory references only; no automatic deletion. Parameters without direct geometry or physics inputs may still be deliberately authored.</small>
      {([["Unreferenced parameters","unreferencedParameters"],["No geometry / physics input","parametersWithoutGeometryOrPhysicsInput"],["Unused texture references","unreferencedTextures"],["Unattached deformers","unattachedDeformers"]] as const).map(([label,key])=>{

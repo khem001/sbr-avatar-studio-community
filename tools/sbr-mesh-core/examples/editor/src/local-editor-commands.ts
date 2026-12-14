@@ -1415,6 +1415,35 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     }finally{reviewBusy=false;}
    }catch(e){return failure(e);}
   },
+  sbrIkiLocalReviewImage:(input:unknown)=>{
+   try{
+    const q=obj(input);exact(q,["session","revision","case"]);const s=identity(q);
+    if(reviewBusy)throw Error("Review already running");
+    const selected=agentModelReviewPlan(s.doc.getModel()).cases.find(c=>c.name===q.case);
+    if(!selected)throw Error("Unknown review pose");
+    const bridge=window as unknown as {
+     sbrIkiPreviewBegin?:(pose:Record<string,number>)=>number;
+     sbrIkiPreviewChunk?:(offset:number,length:number)=>string|null;
+     sbrIkiPreviewEnd?:()=>void;
+    };
+    if(!bridge.sbrIkiPreviewBegin||!bridge.sbrIkiPreviewChunk||!bridge.sbrIkiPreviewEnd)throw Error("Local preview unavailable");
+    try{
+     const bytes=bridge.sbrIkiPreviewBegin(selected.pose);
+     if(!Number.isSafeInteger(bytes)||bytes<8||bytes>2*1024*1024)throw Error("Actual renderer preview failed");
+     // Chunk size is divisible by three; only the last may have padding.
+     const chunks:string[]=[];
+     for(let offset=0;offset<bytes;offset+=24576){
+      const length=Math.min(24576,bytes-offset),chunk=bridge.sbrIkiPreviewChunk(offset,length);
+      if(typeof chunk!=="string"||chunk.length!==4*Math.ceil(length/3))throw Error("Preview chunk unavailable");
+      chunks.push(chunk);
+     }
+     const now=identity(q);if(now.doc!==s.doc||now.importSeq!==s.importSeq)throw Error("Review revision changed");
+     const data=chunks.join("");
+     if(!data.startsWith("iVBORw0KGgo"))throw Error("Preview PNG unavailable");
+     return {ok:true,session,revision:s.revision,case:selected.name,pose:selected.pose,bytes,image:"data:image/png;base64,"+data,visualReview:"required",localOnly:true};
+    }finally{bridge.sbrIkiPreviewEnd();}
+   }catch(e){return failure(e);}
+  },
   sbrIkiAgentPreview:(input:unknown)=>{
    try{
     const q=obj(input);exact(q,["session","revision","case"]);const s=identity(q);
