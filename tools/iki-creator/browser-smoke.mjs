@@ -1584,8 +1584,8 @@ try{
  await page.goto(origin+"/index.html?host=android");
  await page.waitForFunction(()=>typeof window.sbrIkiImportNativePsd==="function");
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
- await page.waitForFunction(()=>window.sbrIkiLayerImportResult().state!=="pending",{},{timeout:60000});
- const rearReceipt=await page.evaluate(()=>window.sbrIkiLayerImportResult());assert.equal(rearReceipt.state,"committed",JSON.stringify(rearReceipt));
+ await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state!=="pending",{},{timeout:60000});
+ const rearReceipt=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.equal(rearReceipt.state,"committed",JSON.stringify(rearReceipt));
  const rear=decode(await readExport());
  assert.ok(rear.physics.some(r=>r.id==="hairBack"&&r.output.parameter==="ParamHairBackSway"));
  assert.ok(!rear.physics.some(r=>r.id==="hairSway"||r.id==="hairTilt"));
