@@ -6,7 +6,20 @@ import org.json.*;
 
 /** Explicit semantic hints from a person or GPT. No automatic role recognition. */
 final class LayerPromptPlan{
- static final int MAX_BYTES=65536,MAX_LAYERS=12;
+ static final int MAX_BYTES=65536,MAX_LAYERS=32;
+ static final long STANDARD_PIXELS=32_000_000L,MAX_PIXELS=64_000_000L;
+ long pixels(){return (long)width*height*layers.size();}
+ boolean needsHighResources(){return pixels()>STANDARD_PIXELS;}
+ // Additive extensions must be bound to the actual prior bundle and preserve
+ // every existing prompt. Same-role repair retains its existing behavior.
+ boolean extensionOf(LayerPromptPlan prior,String bundle)throws IOException{
+  Map<String,Layer> previous=new HashMap<>();for(Layer l:prior.layers)previous.put(l.role,l);
+  Set<String> next=new HashSet<>();for(Layer l:layers)next.add(l.role);
+  if(next.equals(previous.keySet()))return false;
+  if(!next.containsAll(previous.keySet())||sourceHash==null||bundle==null||!bundle.equals(parentHash))throw new IOException("Extension requires all previous roles and exact parent identity");
+  for(Layer l:layers){Layer old=previous.get(l.role);if(old!=null&&(!Arrays.equals(l.xy,old.xy)||!Arrays.equals(l.tags,old.tags)))throw new IOException("Extension must preserve existing prompts; repair separately");}
+  return true;
+ }
  static final class Layer{
   final String role;final float[] xy,tags;
   Layer(String role,float[] xy,float[] tags){this.role=role;this.xy=xy;this.tags=tags;}
@@ -58,7 +71,7 @@ final class LayerPromptPlan{
   if(bound&&(backgroundHash!=null)!=o.getBoolean("useBackground"))throw new IOException("Background hash required only when used");
   ImageMaskEngine.count(width,height);
   JSONArray list=o.getJSONArray("layers");
-  if(list.length()<4||list.length()>MAX_LAYERS||(long)width*height*list.length()>32_000_000L)throw new IOException("Layer or pixel budget");
+  if(list.length()<4||list.length()>MAX_LAYERS||(long)width*height*list.length()>MAX_PIXELS)throw new IOException("Layer or pixel budget (32 roles / 64 million canvas pixels)");
   List<Layer> layers=new ArrayList<>();Set<String> roles=new HashSet<>();
   for(int i=0;i<list.length();i++){
    JSONObject l=list.getJSONObject(i);keys(l,"role","points");

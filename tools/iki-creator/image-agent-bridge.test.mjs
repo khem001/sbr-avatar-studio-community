@@ -22,3 +22,9 @@ test("review bridge refuses incomplete required roles and broken finger parents 
  const valid=[...base,"arm_L","extra_body_hand_L","extra_body_finger_index_1_L","extra_body_finger_index_2_L"];
  assert.equal(nextAgentStep(createFromReviewedLayers({...input,report:{...report,layers:layers(valid)}})).request.operation,"iki.create");
 });
+
+test("review bridge accepts expanded 32-role local batch and refuses 33",()=>{
+ const layers=[...report.layers,...Array.from({length:27},(_,i)=>({role:"extra_body_piece_"+i,sha256:"d".repeat(64)}))];
+ assert.equal(nextAgentStep(createFromReviewedLayers({...input,report:{...report,layers}})).request.operation,"iki.create");
+ assert.throws(()=>createFromReviewedLayers({...input,report:{...report,layers:[...layers,{role:"extra_body_over",sha256:"e".repeat(64)}]}}));
+});

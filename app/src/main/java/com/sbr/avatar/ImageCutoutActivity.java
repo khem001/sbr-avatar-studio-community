@@ -721,6 +721,7 @@ public final class ImageCutoutActivity extends Activity {
    .setNegativeButton("ยกเลิก",null).setPositiveButton(launch?"สร้าง Rig":"ยืนยันและเก็บ",(d,v)->{
     if(!idle()||batchSnapshot!=snapshot)return;
     job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังเก็บต้นฉบับที่ตรวจแล้ว",()->{
+     if(launch&&snapshot.plan.needsHighResources()&&!IkiCreatorActivity.highResources(this))throw new IOException("RAM tier สูงไม่พร้อมสำหรับสร้าง Rig ของชุดนี้");
      String expected=snapshot.bundleHash;
      if(!expected.equals(MeshRevision.hashIkiSource(new FileInputStream(snapshot.bundle))))throw new IOException("Layer bundle changed");
      check();
@@ -807,7 +808,7 @@ public final class ImageCutoutActivity extends Activity {
   final SamLayerBatch.Snapshot snapshot=batchSnapshot;
   new AlertDialog.Builder(this).setTitle("AI Layer · รายงานคุณภาพ").setMessage(snapshot.report+"\nต้องตรวจภาพจริง · คำเตือนไม่ใช่ผลยืนยันความผิดพลาด")
    .setNeutralButton("ส่งออกรายงาน JSON",(d,v)->{if(idle())createFile(EXPORT_LAYER_REVIEW,"application/json","SBR-layer-review.json");})
-   .setNegativeButton("ปิด",null).setPositiveButton("นำเข้าแผนแก้ Layer",(d,v)->{if(idle())startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_REPAIR_PLAN);}).show();
+   .setNegativeButton("ปิด",null).setPositiveButton("นำเข้าแผนแก้ / เพิ่ม Layer",(d,v)->{if(idle())startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_REPAIR_PLAN);}).show();
  }
  private File recoveryRoot(){return new File(getFilesDir(),"layer-batch-recovery-v1");}
  private void batchRecovery(){
@@ -839,10 +840,12 @@ public final class ImageCutoutActivity extends Activity {
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจแผนเลเยอร์",()->{
    final LayerPromptPlan plan;try(InputStream in=getContentResolver().openInputStream(uri)){plan=LayerPromptPlan.read(in,src.getWidth(),src.getHeight());}
    if(plan.useBackground&&backgroundMask==null)throw new IOException("แผนต้องใช้ Mask พื้นหลัง แต่ยังไม่มี");
+   if(plan.needsHighResources()&&!IkiCreatorActivity.highResources(this))throw new IOException("ชุดนี้ต้องใช้ RAM tier สูงของ Creator");
    int w=src.getWidth(),h=src.getHeight();plan.bind(LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,w,0,y,w,1),()->closed||cancelled),LayerSourceIdentity.mask(w,h,plan.useBackground?backgroundMask:null,()->closed||cancelled),prior==null?null:prior.bundleHash);
+   boolean extension=prior!=null&&plan.extensionOf(prior.plan,prior.bundleHash);
    StringBuilder roles=new StringBuilder();for(LayerPromptPlan.Layer l:plan.layers)roles.append(l.role).append(" · ").append(l.tags.length).append(" จุด\n");
-   runOnUiThread(()->{if(closed||cancelled||source!=src)return;new AlertDialog.Builder(this).setTitle("ตรวจแผน AI ก่อนเริ่ม").setMessage("ยืนยันว่าแผนสร้างจากภาพนี้ ("+plan.width+" × "+plan.height+")\n"+roles+"\nชื่อชิ้นส่วนมาจากแผน ไม่ใช่ AI จำแนกเอง · ผลอาจซ้อนกันและไม่เติมส่วนถูกบัง")
-    .setNegativeButton("ยกเลิก",null).setPositiveButton("เริ่มแยก",(d,v)->{if(!idle()||source!=src)return;runLayerBatch(src,plan,prior);}).show();});
+   runOnUiThread(()->{if(closed||cancelled||source!=src)return;new AlertDialog.Builder(this).setTitle("ตรวจแผน AI ก่อนเริ่ม").setMessage("ยืนยันว่าแผนสร้างจากภาพนี้ ("+plan.width+" × "+plan.height+")\n"+roles+(extension?"\nเพิ่มเฉพาะ Layer ใหม่ · ใช้ PNG เดิมที่ตรวจ SHA แล้ว":"")+"\nชื่อชิ้นส่วนมาจากแผน ไม่ใช่ AI จำแนกเอง · ผลอาจซ้อนกันและไม่เติมส่วนถูกบัง")
+    .setNegativeButton("ยกเลิก",null).setPositiveButton("เริ่มแยก",(d,v)->{if(!idle()||source!=src||prior!=null&&batchSnapshot!=prior)return;runLayerBatch(src,plan,prior);}).show();});
    return "ตรวจโครงสร้างแผนแล้ว · ยืนยันก่อนเริ่ม";
   });
  }

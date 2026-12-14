@@ -26,6 +26,10 @@ public final class LayerStructureReviewTest {
   for(int i=0;i<edges.length();i++){JSONObject edge=edges.getJSONObject(i);parents.put(edge.getString("child"),edge.getString("candidate_parent"));}
   ok("arm_L".equals(parents.get("extra_body_hand_L"))&&"extra_body_hand_L".equals(parents.get("extra_body_finger_index_1_L"))&&"extra_body_finger_index_1_L".equals(parents.get("extra_body_finger_index_2_L")));
   ok(chain.getJSONArray("warnings").toString().contains("missing_attachment_parent:extra_body_finger_middle_2_L"));
-  System.out.println("Layer structure anchors, overlaps, depth, polarity, limb hierarchy, ambiguity and cancellation passed");
+  List<LayerAlphaReview.Stats> detailed=new ArrayList<>();for(int n=0;n<32;n++)detailed.add(box("extra_body_piece_"+n,1,1,4,4));
+  ok(LayerStructureReview.analyze(detailed,null,true,()->false).getJSONArray("nodes").length()==32);
+  detailed.add(box("extra_body_over",1,1,4,4));
+  try{LayerStructureReview.analyze(detailed,null,true,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  System.out.println("Layer structure anchors, overlaps, expanded layer budget, depth, limb hierarchy and cancellation passed");
  }
 }

@@ -27,6 +27,22 @@ public final class LayerPromptPlanTest{
   String canonical=bound.boundJson(h,null,null);LayerPromptPlan roundtrip=parse(canonical);
   if(!canonical.equals(roundtrip.boundJson(h,null,null)))throw new AssertionError("Plan identity not stable");
   roundtrip.bind(h,null,null);
-  System.out.println("Layer prompt roles, bounds, required parts, and schema passed");
+  StringBuilder extra=new StringBuilder();for(int n=0;n<27;n++)extra.append(",{\"role\":\"extra_body_piece_").append(n).append("\",\"points\":[[10,20,1]]}");
+  String expanded=v2.substring(0,v2.length()-2)+extra+"]}";
+  LayerPromptPlan full=parse(expanded);
+  if(full.layers.size()!=32||full.needsHighResources())throw new AssertionError("Expanded plan");
+  reject(expanded.substring(0,expanded.length()-2)+",{\"role\":\"extra_body_over\",\"points\":[[10,20,1]]}]}");
+  String linked=expanded.replace("\"parent_bundle_sha256\":null","\"parent_bundle_sha256\":\""+pHash+"\"");
+  LayerPromptPlan add=parse(linked);
+  if(!add.extensionOf(bound,pHash)||bound.extensionOf(bound,pHash))throw new AssertionError("Extension detection");
+  try{full.extensionOf(bound,pHash);throw new AssertionError("Unbound extension");}catch(IOException expected){}
+  try{parse(linked.replace("[10,20,1],[5,5,0]","[11,20,1],[5,5,0]")).extensionOf(bound,pHash);throw new AssertionError("Changed prior prompts");}catch(IOException expected){}
+  try{bound.extensionOf(add,pHash);throw new AssertionError("Removed roles");}catch(IOException expected){}
+  String high=expanded.replace("\"width\":100","\"width\":1400").replace("\"height\":200","\"height\":1400");
+  LayerPromptPlan highPlan=LayerPromptPlan.read(new ByteArrayInputStream(high.getBytes(StandardCharsets.UTF_8)),1400,1400);
+  if(!highPlan.needsHighResources()||highPlan.pixels()!=62_720_000L)throw new AssertionError("High pixel budget");
+  String tooHigh=high.replace("1400","1500");
+  try{LayerPromptPlan.read(new ByteArrayInputStream(tooHigh.getBytes(StandardCharsets.UTF_8)),1500,1500);throw new AssertionError("Pixel cap");}catch(IOException expected){}
+  System.out.println("Layer prompt roles, expanded budget, additive revisions and schema passed");
  }
 }

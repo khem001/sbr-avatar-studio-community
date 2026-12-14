@@ -8,7 +8,7 @@ export function createFromReviewedLayers({id,report,registration,verifiedBundle,
  need(report?.format==="sbr-layer-review/1"&&valid(report.source_sha256)&&valid(report.bundle_sha256)&&report.visual_review==="required","Invalid local layer report");
  need(registration?.format==="sbr-layer-registration/1"&&registration.visual_accepted===true&&registration.rig_created===false&&registration.source_sha256===report.bundle_sha256&&registration.image_sha256===report.source_sha256,"Registration mismatch");
  need(verifiedBundle?.sha256===report.bundle_sha256&&Number.isSafeInteger(verifiedBundle.bytes)&&verifiedBundle.bytes>0&&verifiedBundle.bytes<=44*1024*1024&&verifiedBundle.bytes===registration.bytes,"Bundle evidence mismatch");
- need(Array.isArray(report.layers)&&report.layers.length>=4&&report.layers.length<=12&&report.layers.every(l=>typeof l.role==="string"&&valid(l.sha256))&&new Set(report.layers.map(l=>l.role)).size===report.layers.length,"Invalid layer evidence");
+ need(Array.isArray(report.layers)&&report.layers.length>=4&&report.layers.length<=32&&report.layers.every(l=>typeof l.role==="string"&&valid(l.sha256))&&new Set(report.layers.map(l=>l.role)).size===report.layers.length,"Invalid layer evidence");
  const roles=new Set(report.layers.map(l=>l.role));
  // Mirror the minimum body/face/lip contract of the Android prompt path.
  // Do not send a reviewed but structurally incomplete source into create.

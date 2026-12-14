@@ -9,7 +9,7 @@ import java.util.function.BooleanSupplier;
 /** One explicitly resumable private fresh-batch checkpoint. No background jobs or publication. */
 final class LayerBatchCheckpoint {
  static final Object LOCK=new Object();
- static final long MAX_TOTAL=24L*1024*1024,RESERVE=128L*1024*1024;
+ static final long MAX_TOTAL=30L*1024*1024,RESERVE=128L*1024*1024;
  private final File root;
  private final String plan;
  private final int width,height;

@@ -12,6 +12,11 @@ final class IkiLayerBundle {
  static final long MAX=44L*1024*1024,PIXELS=32_000_000L;
  interface Reader{byte[] read(String hash)throws Exception;}
  static void write(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed)throws Exception{
+  write(destination,manifest,reader,allowed,false);
+ }
+ // Only the local batch path can explicitly request the larger envelope.
+ // Remote callers retain the original pixel budget.
+ static void write(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed,boolean high)throws Exception{
   if(manifest==null||manifest.isEmpty()||manifest.size()>32||!allowed.getAsBoolean())throw new IOException("Layer count or permission");
   File dir=destination.getAbsoluteFile().getParentFile();
   if(!dir.isDirectory()||dir.getUsableSpace()<CreatorProjectStore.RESERVE+MAX)throw new IOException("Bundle storage");
@@ -29,7 +34,7 @@ final class IkiLayerBundle {
      if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(png))))throw new IOException("Layer hash mismatch");
      ByteBuffer b=ByteBuffer.wrap(png);int pw=b.getInt(16),ph=b.getInt(20);
      if(w==0){w=pw;h=ph;}else if(pw!=w||ph!=h)throw new IOException("Layer canvases differ");
-     if((pixels+=px)>PIXELS)throw new IOException("Layer pixel budget");
+     if((pixels+=px)>(high?64_000_000L:PIXELS))throw new IOException("Layer pixel budget");
      String data=Base64.getEncoder().encodeToString(png);if((encoded+=data.length())>MAX-65536)throw new IOException("Bundle budget");
      if(!first)writer.write(',');first=false;
      writer.write("{\"name\":"+JSONObject.quote(name)+",\"png\":\"");writer.write(data);writer.write("\"}");
