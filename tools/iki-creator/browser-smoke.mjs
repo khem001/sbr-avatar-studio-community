@@ -958,6 +958,26 @@ try{
   spring.damping=10;spring.output.scale=.25;
   assert.deepEqual(await snapshot(),tunedModel);
   await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),before);
+  const weak=await applyEdit({type:"physics.tune_batch",jobs:[{...springJob,value:.5}]});assert.ok(weak.ok,JSON.stringify(weak));
+  const weakModel=await snapshot();
+  // Open the existing section without toggling it closed if already open.
+  const advanced=page.locator("details.sbr-rig-tools");
+  if(!(await advanced.getAttribute("open")!==null))await advanced.locator(":scope > summary").click();
+  const panel=advanced.locator("details").filter({has:page.locator("summary").filter({hasText:"Physics batch and motion test"})});
+  if(await panel.getAttribute("open")===null)await panel.locator(":scope > summary").click();
+  await page.getByLabel("SBR batch physics rig",{exact:true}).selectOption(proofSpring.id);
+  await page.getByRole("button",{name:"Suggest physics tuning",exact:true}).click();
+  const proposal=page.getByLabel("SBR physics suggestion",{exact:true});
+  await proposal.waitFor({state:"visible",timeout:60000});
+  assert.deepEqual(await snapshot(),weakModel);
+  page.once("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"Apply suggested physics",exact:true}).click();
+  const improved=await snapshot();
+  assert.ok(improved.physics.find(r=>r.id===proofSpring.id).damping>.5);
+  assert.deepEqual(improved.parts,weakModel.parts);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),weakModel);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),before);
+  await advanced.locator(":scope > summary").click();
  }
  // Whole-layer transfer on the actual split-backed editor; undo exact data.
  {

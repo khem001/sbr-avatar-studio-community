@@ -31,7 +31,7 @@ export class SetChainSegment implements EditCommand{
 }
 
 export type PhysicsTuneJob={kind:"spring"|"chain";id:string;segment:number;field:string;value:number};
-export type PhysicsTuneReport={id:string;inputs:number;reversalTests:number;outputs:{parameter:string;peak:number;releaseError:number;pinnedFrames:number;clippedFrames:number;resets:number;maxFrameDelta:number;tailSpread:number;neutralFinal:number}[];status:"sampled"|"unexcited"};
+export type PhysicsTuneReport={id:string;inputs:number;reversalTests:number;outputs:{parameter:string;peak:number;releaseError:number;pinnedFrames:number;clippedFrames:number;resets:number;maxFrameDelta:number;tailSpread:number;neutralFinal:number;reversalSpan:number}[];status:"sampled"|"unexcited"};
 export function reviewPhysicsRig(model:IkiModel,kind:"spring"|"chain",id:string):PhysicsTuneReport{
  const spring=kind==="spring"?model.physics?.find(r=>r.id===id):undefined;
  const chain=kind==="chain"?model.physicsChains?.find(r=>r.id===id):undefined;
@@ -48,14 +48,15 @@ export function reviewPhysicsRig(model:IkiModel,kind:"spring"|"chain",id:string)
  const baseline=stepRun(model,rigs,chains,{});
  const rows=outputs.map(parameter=>{
   const neutral=baseline.get(parameter);if(!neutral||!Number.isFinite(neutral.final))throw Error("Missing neutral physics trace");
-  return {parameter,peak:0,releaseError:0,pinnedFrames:neutral.pinned.frames,clippedFrames:neutral.clippedFrames,resets:neutral.resets,maxFrameDelta:neutral.maxFrameDelta,tailSpread:neutral.tailSpread,neutralFinal:neutral.final};
+  return {parameter,peak:0,releaseError:0,pinnedFrames:neutral.pinned.frames,clippedFrames:neutral.clippedFrames,resets:neutral.resets,maxFrameDelta:neutral.maxFrameDelta,tailSpread:neutral.tailSpread,neutralFinal:neutral.final,reversalSpan:0};
  });
- const record=(trace:ReturnType<typeof stepRun>,released:boolean)=>{
+ const record=(trace:ReturnType<typeof stepRun>,released:boolean,reversal=false)=>{
   for(const row of rows){
    const a=trace.get(row.parameter);
-   if(!a||![a.peak,a.final,a.maxFrameDelta,a.tailSpread].every(Number.isFinite))throw Error("Nonfinite physics trace");
+   if(!a||![a.peak,a.final,a.maxFrameDelta,a.tailSpread,a.lo,a.hi].every(Number.isFinite))throw Error("Nonfinite physics trace");
    if(Math.abs(a.peak)>Math.abs(row.peak))row.peak=a.peak;
    if(released){row.releaseError=Math.max(row.releaseError,Math.abs(a.final-row.neutralFinal));row.tailSpread=Math.max(row.tailSpread,a.tailSpread);}
+   if(reversal)row.reversalSpan=Math.max(row.reversalSpan,a.hi-a.lo);
    row.maxFrameDelta=Math.max(row.maxFrameDelta,a.maxFrameDelta);
    row.pinnedFrames=Math.max(row.pinnedFrames,a.pinned.frames);
    row.clippedFrames=Math.max(row.clippedFrames,a.clippedFrames);
@@ -70,7 +71,7 @@ export function reviewPhysicsRig(model:IkiModel,kind:"spring"|"chain",id:string)
   reverse[id]=i%2===0?v:Math.max(p.min,Math.min(p.max,2*rest-v));
  });
  const reversalTests=settings.length?(Object.keys(combined).length>1&&JSON.stringify(combined)!==JSON.stringify(reverse)?[combined,reverse]:[combined]):[];
- for(const values of reversalTests)record(reversalRun(model,rigs,chains,values),true);
+ for(const values of reversalTests)record(reversalRun(model,rigs,chains,values),true,true);
  return {id,inputs:settings.length,reversalTests:reversalTests.length,outputs:rows,status:settings.length?"sampled":"unexcited"};
 }
 
@@ -85,6 +86,68 @@ function guardSpring(s:IkiPhysics,model:IkiModel){
 function guardChain(chain:IkiPhysicsChain){
  if(!Number.isFinite(chain.gravity.angle)||Math.abs(chain.gravity.angle)>360||!Number.isFinite(chain.gravity.strength)||chain.gravity.strength<0||chain.gravity.strength>30)throw Error("Gravity outside safe edit range");
  for(const s of chain.segments)if(s.mass<.1||s.mass>10||s.stiffness<0||s.stiffness>200||s.damping<0||s.damping>40||Math.abs(s.output.scale)>4||(s.stiffness+chain.gravity.strength)/s.mass>1800||s.damping/s.mass>90||Math.abs(s.restAngle??0)>360)throw Error("Physics coefficient outside safe edit range");
+}
+export type PhysicsSuggestion={jobs:PhysicsTuneJob[];before:PhysicsTuneReport;after:PhysicsTuneReport;beforeScore:number;afterScore:number;tested:number};
+/** A bounded, deterministic candidate search. No model mutation. A useful
+ * movement range and neutral equilibrium are explicit constraints, not just
+ * a preference for small output. Scores compare one rig with itself only. */
+export function suggestPhysicsTuning(model:IkiModel,kind:"spring"|"chain",id:string):PhysicsSuggestion|null{
+ const before=reviewPhysicsRig(model,kind,id);
+ if(before.status!=="sampled"||before.outputs.some(o=>o.resets>0))throw Error("Need finite excited baseline for automatic tuning");
+ const range=(parameter:string)=>{
+  const p=model.parameters.find(v=>v.id===parameter),r=p?p.max-p.min:0;
+  if(!Number.isFinite(r)||r<=0)throw Error("Physics output has no range");
+  return r;
+ };
+ const score=(report:PhysicsTuneReport)=>Math.max(...report.outputs.map(o=>{
+  const r=range(o.parameter);
+  return (o.releaseError+o.tailSpread)/r+o.clippedFrames/300+o.pinnedFrames/300+o.resets*10;
+ }));
+ const beforeScore=score(before);
+ // No needless tuning of an already settled, unclipped rig.
+ if(beforeScore<.001||before.outputs.every(o=>o.reversalSpan/range(o.parameter)<.01))return null;
+ const spring=kind==="spring"?model.physics?.find(r=>r.id===id):undefined;
+ const chain=kind==="chain"?model.physicsChains?.find(r=>r.id===id):undefined;
+ if(!spring&&!chain)throw Error("Physics rig missing");
+ let best:PhysicsSuggestion|null=null,tested=0;
+ const clipped=before.outputs.some(o=>o.clippedFrames>0);
+ // Critical damping is only a starting point; actual nonlinear chain
+ // and spring traces determine eligibility. Do not change mass/stiffness.
+ for(const [ratio,scale] of [[.65,1],[.85,1],[1.05,1],...(clipped?[[.85,.85],[1.05,.75]]:[])]){
+  const candidate:IkiModel={...model,physics:structuredClone(model.physics),physicsChains:structuredClone(model.physicsChains)};
+  const jobs:PhysicsTuneJob[]=[];
+  const update=(s:{mass:number;stiffness:number;damping:number;output:{scale:number}},gravity:number,segment:number)=>{
+   const target=Math.max(s.damping,ratio*2*Math.sqrt(s.mass*(s.stiffness+gravity)));
+   const damping=Math.round(Math.min(40,90*s.mass,target)*1000)/1000;
+   if(damping>s.damping+1e-6){s.damping=damping;jobs.push({kind,id,segment,field:"damping",value:damping});}
+   if(scale!==1&&s.output.scale!==0){
+    const v=Math.round(s.output.scale*scale*1000000)/1000000;
+    if(v!==s.output.scale){s.output.scale=v;jobs.push({kind,id,segment,field:"scale",value:v});}
+   }
+  };
+  try{
+   if(spring){const s=candidate.physics!.find(r=>r.id===id)!;update(s,0,-1);guardSpring(s,candidate);}
+   else{const ch=candidate.physicsChains!.find(r=>r.id===id)!;ch.segments.forEach((s,i)=>update(s,ch.gravity.strength,i));guardChain(ch);}
+   if(!jobs.length||jobs.length>16)continue;
+   tested++;
+   const after=reviewPhysicsRig(candidate,kind,id);
+   if(after.status!=="sampled"||after.outputs.length!==before.outputs.length)continue;
+   const safe=after.outputs.every((o,i)=>{
+    const b=before.outputs[i],r=range(o.parameter);
+    return o.parameter===b.parameter&&o.resets===0&&o.pinnedFrames<60&&o.clippedFrames<=b.clippedFrames&&
+     Math.abs(o.neutralFinal-b.neutralFinal)<=.02*r&&
+     o.reversalSpan>=.65*b.reversalSpan&&o.reversalSpan<=1.25*b.reversalSpan+.01*r&&
+     Math.abs(o.peak)>=.65*Math.abs(b.peak)&&
+     o.maxFrameDelta<=b.maxFrameDelta+.02*r&&
+     o.releaseError<=b.releaseError+.001*r&&o.tailSpread<=b.tailSpread+.001*r;
+   });
+   const afterScore=score(after);
+   if(!safe||beforeScore-afterScore<Math.max(.0001,beforeScore*.03)||best&&afterScore>=best.afterScore)continue;
+   best={jobs,before,after,beforeScore,afterScore,tested};
+  }catch{ /* Reject this candidate; keep the original authored rig. */ }
+ }
+ if(best)best.tested=tested;
+ return best;
 }
 export class TunePhysicsBatch implements EditCommand{
  readonly label="Tune physics batch";

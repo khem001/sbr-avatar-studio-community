@@ -3,7 +3,7 @@ import type { EditCommand } from "@ikijs/editor";
 import { Reviewed, MoveMeshPoint, MoveMeshPoints, smoothMeshPoints, TransferPartMotionBatch, CreatePartKeyform, CreateCustomParameter, CreatePoseLattice, EditPoseBatch, type PoseEditJob, meshPointPoses, canRebuildSupplementalSway, RebuildSupplementalSway, SetPartMask, SetPartBlend, MoveMaskGroup, SetCustomExpression, RebuildPartKeyforms, RefineLayerTopology, BakeAccessoryAttachment, canBakeAttachment, attachmentParents, BrushPartMotion, pairedMotionBrush, reviewSeamMotion } from "./local-editor-commands";
 import { keyTargets, keyInfo, SetKeyPoint, SetKeyPoints } from "./keyform-edit";
 import { eligiblePart, AddHangingChain } from "./chain-author";
-import { SetChainSegment, TunePhysicsBatch, reviewPhysicsRig, type PhysicsTuneJob, type PhysicsTuneReport } from "./chain-edit";
+import { SetChainSegment, TunePhysicsBatch, reviewPhysicsRig, suggestPhysicsTuning, type PhysicsSuggestion, type PhysicsTuneJob, type PhysicsTuneReport } from "./chain-edit";
 import { useEditorStore } from "./store";
 import { sharedMaskGroup,customExpressionChannels,customExpressionFromPose,suggestSeamLinks } from "./rig-quality.mjs";
 
@@ -39,6 +39,9 @@ export function SbrRigTools(){
  const [physicsKind,setPhysicsKind]=useState<"spring"|"chain">("spring"),[physicsId,setPhysicsId]=useState(""),[physicsSegment,setPhysicsSegment]=useState("-1"),[physicsField,setPhysicsField]=useState("damping"),[physicsValue,setPhysicsValue]=useState("");
  const [physicsQueue,setPhysicsQueue]=useState<{revision:number;jobs:PhysicsTuneJob[]}>({revision:-1,jobs:[]});
  const [physicsReport,setPhysicsReport]=useState<{revision:number;report:PhysicsTuneReport}|null>(null);
+ const [physicsSuggestion,setPhysicsSuggestion]=useState<{revision:number;kind:"spring"|"chain";id:string;value:PhysicsSuggestion}|null>(null);
+ const [physicsSearching,setPhysicsSearching]=useState(false);
+ const activeSuggestion=physicsSuggestion?.revision===revision&&physicsSuggestion.kind===physicsKind&&physicsSuggestion.id===physicsId?physicsSuggestion.value:null;
  const candidates=model.parts.filter(p=>eligiblePart(model,p));
  const [root,setRoot]=useState(""),[middle,setMiddle]=useState(""),[tip,setTip]=useState("");
  const anchor=candidates.find(p=>p.id===root);
@@ -305,7 +308,7 @@ export function SbrRigTools(){
   </fieldset>
   <details><summary>Physics batch and motion test</summary>
    <small>Queue coefficients, gravity or joint range stops. Test the selected rig through actual step and release simulation; not a collision proof.</small>
-   <fieldset disabled={busy}>
+   <fieldset disabled={busy||physicsSearching}>
     <label>Rig type<select value={physicsKind} onChange={e=>{setPhysicsKind(e.target.value as "spring"|"chain");setPhysicsId("");setPhysicsSegment("-1");setPhysicsField("damping");}}><option value="spring">Spring</option><option value="chain">Chain</option></select></label>
     <label>Rig<select aria-label="SBR batch physics rig" value={physicsId} onChange={e=>{setPhysicsId(e.target.value);setPhysicsSegment("-1");}}><option value="">Select</option>{(physicsKind==="spring"?(model.physics??[]):chains).map(r=><option key={r.id}>{r.id}</option>)}</select></label>
     <label>Property<select value={physicsField} onChange={e=>setPhysicsField(e.target.value)}>{(physicsKind==="spring"?["mass","stiffness","damping","scale"]:["mass","stiffness","damping","scale","restAngle","gravityAngle","gravityStrength","jointLimit"]).map(f=><option key={f}>{f}</option>)}</select></label>
@@ -316,7 +319,27 @@ export function SbrRigTools(){
     <button type="button" disabled={physicsQueue.revision!==revision||!physicsQueue.jobs.length} onClick={()=>{apply(new TunePhysicsBatch(physicsQueue.jobs));setPhysicsQueue({revision:-1,jobs:[]});}}>Apply physics batch</button>
     <button type="button" onClick={()=>setPhysicsQueue({revision:-1,jobs:[]})}>Clear physics queue</button>
     <button type="button" disabled={!physicsId} onClick={()=>{try{setPhysicsReport({revision,report:reviewPhysicsRig(model,physicsKind,physicsId)});}catch(e){setPhysicsReport(null);setMessage(String(e));}}}>Test motion response</button>
-    {physicsReport?.revision===revision&&<div role="status"><small>{physicsReport.report.id}: {physicsReport.report.status} · {physicsReport.report.inputs} input tests · {physicsReport.report.reversalTests} reversal tests</small>{physicsReport.report.outputs.map(r=><p key={r.parameter}>{r.parameter}: peak {r.peak.toFixed(3)}, neutral {r.neutralFinal.toFixed(3)}, release error {r.releaseError.toFixed(3)}, tail spread {r.tailSpread.toFixed(3)}, max frame change {r.maxFrameDelta.toFixed(3)}, clipped {r.pinnedFrames} consecutive / {r.clippedFrames} total frames (worst run), resets {r.resets}</p>)}</div>}
+    <button type="button" disabled={!physicsId||physicsSearching} onClick={()=>{
+     setPhysicsSuggestion(null);setPhysicsSearching(true);setMessage("Testing bounded physics candidates…");
+     const selected={revision,kind:physicsKind,id:physicsId};
+     // Yield once to paint progress. Use a detached descriptor and reject
+     // stale results; the existing editor owns every actual mutation.
+     setTimeout(()=>{try{
+      if(useEditorStore.getState().revision!==selected.revision)throw Error("Model changed before tuning");
+      const value=suggestPhysicsTuning(useEditorStore.getState().doc.getModel(),selected.kind,selected.id);
+      if(useEditorStore.getState().revision!==selected.revision)throw Error("Model changed during tuning");
+      if(value){setPhysicsSuggestion({...selected,value});setMessage("Physics suggestion ready · inspect before applying");}
+      else setMessage("No measured improvement within movement-preservation limits");
+     }catch(e){setMessage(String(e));}finally{setPhysicsSearching(false);}},0);
+    }}>{physicsSearching?"Testing physics…":"Suggest physics tuning"}</button>
+    {activeSuggestion&&<div role="status" aria-label="SBR physics suggestion">
+     <small>{activeSuggestion.tested} candidates tested · normalized error {activeSuggestion.beforeScore.toFixed(5)} → {activeSuggestion.afterScore.toFixed(5)} (lower is better; this rig only)</small>
+     {activeSuggestion.jobs.map(j=><p key={j.id+":"+j.segment+":"+j.field}>{j.segment>=0?"Segment "+(j.segment+1)+" · ":""}{j.field}: {j.value}</p>)}
+     {activeSuggestion.after.outputs.map((r,i)=><p key={r.parameter}>{r.parameter}: motion span {activeSuggestion.before.outputs[i].reversalSpan.toFixed(3)} → {r.reversalSpan.toFixed(3)} · recovery error {activeSuggestion.before.outputs[i].releaseError.toFixed(3)} → {r.releaseError.toFixed(3)} · clipping {r.clippedFrames} frames</p>)}
+     <button type="button" onClick={()=>{if(useEditorStore.getState().revision!==revision)return;if(window.confirm("Apply tested physics values? Undo restores previous coefficients.")){apply(new TunePhysicsBatch(activeSuggestion.jobs));setPhysicsSuggestion(null);}}}>Apply suggested physics</button>
+     <button type="button" onClick={()=>setPhysicsSuggestion(null)}>Discard suggestion</button>
+    </div>}
+    {physicsReport?.revision===revision&&<div role="status"><small>{physicsReport.report.id}: {physicsReport.report.status} · {physicsReport.report.inputs} input tests · {physicsReport.report.reversalTests} reversal tests</small>{physicsReport.report.outputs.map(r=><p key={r.parameter}>{r.parameter}: peak {r.peak.toFixed(3)}, neutral {r.neutralFinal.toFixed(3)}, release error {r.releaseError.toFixed(3)}, tail spread {r.tailSpread.toFixed(3)}, max frame change {r.maxFrameDelta.toFixed(3)}, reversal span {r.reversalSpan.toFixed(3)}, clipped {r.pinnedFrames} consecutive / {r.clippedFrames} total frames (worst run), resets {r.resets}</p>)}</div>}
    </fieldset>
   </details>
   <fieldset disabled={busy}><legend>Create hanging chain</legend><small>Choose separated, adjacent pieces from root to tip, sharing one matrix. No automatic cutting.</small>
