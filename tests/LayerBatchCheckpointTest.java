@@ -31,6 +31,23 @@ public final class LayerBatchCheckpointTest {
    reject(()->reopened.load("body",()->false));
    LayerBatchCheckpoint.discard(root);ok(!LayerBatchCheckpoint.exists(root));
    LayerBatchCheckpoint fresh=LayerBatchCheckpoint.open(root,plan(3),other,null,()->false);ok(fresh.load("face",()->false)==null);
+   LayerPromptPlan prior=plan(3);
+   String base=prior.boundJson(other,null,null);
+   String extended=base.substring(0,base.length()-2)+",{\"role\":\"nose\",\"points\":[[4,4,1]]}]}";
+   extended=extended.replace("\"parent_bundle_sha256\":null","\"parent_bundle_sha256\":\""+hash+"\"");
+   LayerPromptPlan extension=LayerPromptPlan.read(new ByteArrayInputStream(extended.getBytes(StandardCharsets.UTF_8)),8,8);
+   File extra=Files.createTempDirectory("extension-recovery-proof").toFile();
+   try{
+    reject(()->LayerBatchCheckpoint.open(extra,extension,other,null,()->false));
+    reject(()->LayerBatchCheckpoint.openExtension(extra,extension,prior,other,other,null,()->false));
+    LayerBatchCheckpoint ex=LayerBatchCheckpoint.openExtension(extra,extension,prior,hash,other,null,()->false);
+    ok(ex.tracks("nose")&&!ex.tracks("face"));reject(()->ex.save("face",png,()->false));
+    ex.save("nose",png,()->false);
+    LayerPromptPlan saved=LayerBatchCheckpoint.readPlan(extra,8,8);
+    LayerBatchCheckpoint resumed=LayerBatchCheckpoint.openExtension(extra,saved,prior,hash,other,null,()->false);
+    ok(Arrays.equals(resumed.load("nose",()->false),png));
+    reject(()->LayerBatchCheckpoint.openExtension(extra,saved,plan(2),hash,other,null,()->false));
+   }finally{LayerBatchCheckpoint.discard(extra);}
   }finally{LayerBatchCheckpoint.discard(root);}
   System.out.println("Layer checkpoint restart, exact plan, orphan retry, cancellation, corruption and discard passed");
  }

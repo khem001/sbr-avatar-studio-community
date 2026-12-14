@@ -481,13 +481,14 @@ public final class ImageCutoutActivity extends Activity {
    }
    String bgHash=LayerSourceIdentity.mask(w,h,bg,()->closed||cancelled);
    String mapHash=LayerSourceIdentity.mask(w,h,labels,()->closed||cancelled);
-   LayerPromptPlan plan=SemanticLayerPlan.create(labels,w,h,sha,bgHash,leftRight,hairFront,()->closed||cancelled);
+   boolean high=IkiCreatorActivity.highResources(this);
+   LayerPromptPlan plan=SemanticLayerPlan.create(labels,w,h,sha,bgHash,leftRight,hairFront,true,high,()->closed||cancelled);
    boolean facialFallback=false;
    if(!guidedPointsValid(plan,src,bg)){
     // A weak optional facial proposal must not prevent the original
     // verified five-role plan from being used. Required points still
     // go through exactly the same source/background validation.
-    plan=SemanticLayerPlan.create(labels,w,h,sha,bgHash,leftRight,hairFront,false,()->closed||cancelled);
+    plan=SemanticLayerPlan.create(labels,w,h,sha,bgHash,leftRight,hairFront,false,high,()->closed||cancelled);
     facialFallback=true;
     if(!guidedPointsValid(plan,src,bg))throw new IOException("Semantic Map มีจุดนอกตัวละคร · ตรวจภาพต้นทางและ Mask");
    }
@@ -500,7 +501,7 @@ public final class ImageCutoutActivity extends Activity {
     org.json.JSONObject hints=FaceHintInference.run(this,src,()->closed||cancelled).put("source_sha256",sha);
     float[][] pose=BodyHintInference.run(this,src,()->closed||cancelled);
     LayerPromptPlan observed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight,pose);
-    LayerPromptPlan candidate=SemanticLayerPlan.mergeObservedArms(plan,observed,labels,()->closed||cancelled);
+    LayerPromptPlan candidate=SemanticLayerPlan.mergeObservedArms(plan,observed,labels,high,()->closed||cancelled);
     if(candidate!=plan&&guidedPointsValid(candidate,src,bg)){
      org.json.JSONArray rows=new org.json.JSONArray();
      if(pose!=null)for(int i=0;i<pose.length;i++)if(pose[i]!=null)rows.put(new org.json.JSONObject().put("id",BodyHintMath.IDS[i]).put("xy",new org.json.JSONArray().put(pose[i][0]).put(pose[i][1])));
@@ -811,25 +812,33 @@ public final class ImageCutoutActivity extends Activity {
    .setNegativeButton("ปิด",null).setPositiveButton("นำเข้าแผนแก้ / เพิ่ม Layer",(d,v)->{if(idle())startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_REPAIR_PLAN);}).show();
  }
  private File recoveryRoot(){return new File(getFilesDir(),"layer-batch-recovery-v1");}
+ private File extensionRecoveryRoot(){return new File(getFilesDir(),"layer-extension-recovery-v1");}
  private void batchRecovery(){
-  new AlertDialog.Builder(this).setTitle("งานแยก Layer ที่บันทึกไว้").setItems(new String[]{"ทำต่อจาก Checkpoint","ลบ Checkpoint เพื่อเริ่มงานใหม่"},(d,i)->{
+  new AlertDialog.Builder(this).setTitle("งานแยก Layer ที่บันทึกไว้").setItems(new String[]{"ทำต่อจากงานสร้างชุดใหม่","ทำต่อจากงานเพิ่ม Layer","ลบ Checkpoint สร้างชุดใหม่","ลบ Checkpoint เพิ่ม Layer"},(d,i)->{
    if(!idle())return;
-   if(i==0)resumeLayerBatch();
-   else new AlertDialog.Builder(this).setTitle("ลบงานที่บันทึกไว้?").setMessage("ลบเฉพาะ Checkpoint ของงานแยก Layer ไม่ลบชุดที่เปิดอยู่ โมเดล หรือโปรเจกต์ที่บันทึกแล้ว").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(dd,v)->{
-    if(idle())job(DiagnosticLog.Event.LAYER_DELETE,"กำลังลบ Checkpoint",()->{LayerBatchCheckpoint.discard(recoveryRoot());return "ลบ Checkpoint แล้ว";});
-   }).show();
+   if(i<2)resumeLayerBatch(i==1);
+   else{
+    final File root=i==3?extensionRecoveryRoot():recoveryRoot();
+    new AlertDialog.Builder(this).setTitle("ลบงานที่บันทึกไว้?").setMessage("ลบเฉพาะ Checkpoint ที่เลือก ไม่ลบชุดที่เปิดอยู่ โมเดล หรือโปรเจกต์ที่บันทึกแล้ว").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(dd,v)->{
+     if(idle())job(DiagnosticLog.Event.LAYER_DELETE,"กำลังลบ Checkpoint",()->{LayerBatchCheckpoint.discard(root);return "ลบ Checkpoint แล้ว";});
+    }).show();
+   }
   }).setNegativeButton("ปิด",null).show();
  }
- private void resumeLayerBatch(){
+ private void resumeLayerBatch(boolean extension){
   if(source==null){status.setText("เปิดภาพเดิมและ Mask พื้นหลังเดิมก่อนทำต่อ");return;}
-  final Bitmap src=source;final byte[] bg=backgroundMask;
+  final Bitmap src=source;final byte[] bg=backgroundMask;final SamLayerBatch.Snapshot prior=extension?batchSnapshot:null;
+  final File root=extension?extensionRecoveryRoot():recoveryRoot();
+  if(extension&&prior==null){status.setText("เปิดชุด Layer ต้นฉบับที่ตรงกันก่อนทำต่อ · หากเป็นงานสร้างชุดใหม่ให้กู้คืนชุดนั้นก่อน");return;}
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจงานเดิม",()->{
-   if(!LayerBatchCheckpoint.exists(recoveryRoot()))throw new IOException("ยังไม่มี Checkpoint");
-   int w=src.getWidth(),h=src.getHeight();LayerPromptPlan plan=LayerBatchCheckpoint.readPlan(recoveryRoot(),w,h);
+   if(!LayerBatchCheckpoint.exists(root))throw new IOException("ยังไม่มี Checkpoint");
+   int w=src.getWidth(),h=src.getHeight();LayerPromptPlan plan=LayerBatchCheckpoint.readPlan(root,w,h);
+   if(plan.needsHighResources()&&!IkiCreatorActivity.highResources(this))throw new IOException("RAM tier สูงไม่พร้อม");
    String image=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,w,0,y,w,1),()->closed||cancelled);
    String maskHash=LayerSourceIdentity.mask(w,h,plan.useBackground?bg:null,()->closed||cancelled);
-   plan.bind(image,maskHash,null);
-   runOnUiThread(()->{if(closed||cancelled||source!=src)return;new AlertDialog.Builder(this).setTitle("ทำต่อจาก Checkpoint?").setMessage("ยืนยันภาพและแผนเดิมที่ตรง SHA-256 แล้ว · ใช้ PNG ที่บันทึกสำเร็จ และรันเฉพาะส่วนที่ยังไม่เสร็จ · ต้องตรวจภาพอีกครั้ง").setNegativeButton("ยกเลิก",null).setPositiveButton("ทำต่อ",(d,v)->{if(idle()&&source==src)runLayerBatch(src,plan,null);}).show();});
+   plan.bind(image,maskHash,prior==null?null:prior.bundleHash);
+   if(extension&&(!plan.extensionOf(prior.plan,prior.bundleHash)||!prior.bundleHash.equals(MeshRevision.hashIkiSource(new FileInputStream(prior.bundle)))))throw new IOException("ชุดต้นฉบับไม่ตรง Checkpoint");
+   runOnUiThread(()->{if(closed||cancelled||source!=src||backgroundMask!=bg||extension&&batchSnapshot!=prior)return;new AlertDialog.Builder(this).setTitle("ทำต่อจาก Checkpoint?").setMessage("ยืนยันภาพและแผนเดิมที่ตรง SHA-256 แล้ว · ใช้ PNG ที่บันทึกสำเร็จ และรันเฉพาะส่วนที่ยังไม่เสร็จ · ต้องตรวจภาพอีกครั้ง").setNegativeButton("ยกเลิก",null).setPositiveButton("ทำต่อ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg&&(!extension||batchSnapshot==prior))runLayerBatch(src,plan,prior);}).show();});
    return "ตรวจงานเดิมแล้ว · ยืนยันเพื่อทำต่อ";
   });
  }
@@ -853,7 +862,7 @@ public final class ImageCutoutActivity extends Activity {
   final byte[] bg=backgroundMask;final File dir=work;
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังแยกชุดเลเยอร์ AI",()->{
    SamLayerBatch.Snapshot next=SamLayerBatch.run(this,src,bg,plan,samCache,dir,prior,()->closed||cancelled,this::aiProgress);
-   runOnUiThread(()->{if(closed||cancelled||source!=src){next.discard();return;}clearBatch();batchSnapshot=next;batchReady=next.bundle;});
+   runOnUiThread(()->{if(closed||cancelled||source!=src||backgroundMask!=bg||prior!=null&&batchSnapshot!=prior){next.discard();return;}clearBatch();batchSnapshot=next;batchReady=next.bundle;});
    return "สร้างชุด AI "+plan.layers.size()+" เลเยอร์แล้ว · เปิดรายงานและตรวจภาพ";
   });
  }

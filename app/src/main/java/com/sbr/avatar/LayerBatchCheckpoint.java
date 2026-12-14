@@ -6,7 +6,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 
-/** One explicitly resumable private fresh-batch checkpoint. No background jobs or publication. */
+/** Explicit private fresh-batch or exact-parent additive checkpoint. No background jobs or publication. */
 final class LayerBatchCheckpoint {
  static final Object LOCK=new Object();
  static final long MAX_TOTAL=30L*1024*1024,RESERVE=128L*1024*1024;
@@ -35,9 +35,17 @@ final class LayerBatchCheckpoint {
   }finally{temp.delete();}
  }
  static LayerBatchCheckpoint open(File root,LayerPromptPlan plan,String source,String background,BooleanSupplier cancel)throws Exception{
-  if(plan.parentHash!=null)throw new IOException("Recovery is only for fresh layer batches");
-  plan.bind(source,background,null);
-  String json=plan.boundJson(source,background,null);
+  return openBound(root,plan,source,background,null,null,cancel);
+ }
+ static LayerBatchCheckpoint openExtension(File root,LayerPromptPlan plan,LayerPromptPlan prior,String parent,String source,String background,BooleanSupplier cancel)throws Exception{
+  if(prior==null||!plan.extensionOf(prior,parent))throw new IOException("Recovery requires an exact additive extension");
+  prior.bind(source,background,prior.parentHash);
+  Set<String> previous=new HashSet<>();for(LayerPromptPlan.Layer l:prior.layers)previous.add(l.role);
+  return openBound(root,plan,source,background,parent,previous,cancel);
+ }
+ private static LayerBatchCheckpoint openBound(File root,LayerPromptPlan plan,String source,String background,String parent,Set<String> previous,BooleanSupplier cancel)throws Exception{
+  plan.bind(source,background,parent);
+  String json=plan.boundJson(source,background,parent);
   byte[] bytes=json.getBytes(StandardCharsets.UTF_8);
   if(bytes.length>LayerPromptPlan.MAX_BYTES)throw new IOException("Plan budget");
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Cannot create recovery directory");
@@ -50,9 +58,10 @@ final class LayerBatchCheckpoint {
    File[] existing=root.listFiles();if(existing==null||existing.length!=0)throw new IOException("Unrecognized recovery files; discard checkpoint first");
    write(root,planFile(root),bytes,cancel);
   }
-  Set<String> roles=new HashSet<>();for(LayerPromptPlan.Layer l:plan.layers)roles.add(l.role);
+  Set<String> roles=new HashSet<>();for(LayerPromptPlan.Layer l:plan.layers)if(previous==null||!previous.contains(l.role))roles.add(l.role);
   return new LayerBatchCheckpoint(root,json,plan.width,plan.height,roles);
  }
+ boolean tracks(String role){return roles.contains(role);}
  private File file(String role,String suffix)throws IOException{
   if(!roles.contains(role)||!role.matches("[A-Za-z0-9_]{1,64}"))throw new IOException("Recovery role");
   return new File(root,role+suffix);

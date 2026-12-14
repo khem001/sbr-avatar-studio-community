@@ -212,6 +212,10 @@ final class SemanticLayerPlan {
  // canvas, side convention and visible facial regions. Preserve the
  // semantic plan if optional landmark evidence does not qualify.
  static LayerPromptPlan mergeObservedArms(LayerPromptPlan semantic,LayerPromptPlan observed,byte[] labels,BooleanSupplier cancel)throws Exception{
+  return mergeObservedArms(semantic,observed,labels,false,cancel);
+ }
+ static LayerPromptPlan mergeObservedArms(LayerPromptPlan semantic,LayerPromptPlan observed,byte[] labels,boolean high,BooleanSupplier cancel)throws Exception{
+  long budget=pixelBudget(high);
   int w=semantic.width,h=semantic.height,n=ImageMaskEngine.count(w,h);
   if(observed==null||labels==null||labels.length!=n||observed.width!=w||observed.height!=h||semantic.sourceHash==null||
       !semantic.sourceHash.equals(observed.sourceHash)||!Objects.equals(semantic.backgroundHash,observed.backgroundHash)||semantic.parentHash!=null||observed.parentHash!=null)throw new IOException("Semantic/landmark source mismatch");
@@ -229,7 +233,7 @@ final class SemanticLayerPlan {
   for(String name:new String[]{"arm_R","arm_L"}){
    ImageMaskEngine.check(cancel);
    LayerPromptPlan.Layer arm=other.get(name);if(arm==null||base.containsKey(name))continue;
-   if(base.size()+accepted.size()+1>LayerPromptPlan.MAX_LAYERS||(long)n*(base.size()+accepted.size()+1)>32_000_000L)break;
+   if(base.size()+accepted.size()+1>LayerPromptPlan.MAX_LAYERS||(long)n*(base.size()+accepted.size()+1)>budget)break;
    boolean valid=true;int positives=0;
    for(int j=0;j<arm.tags.length;j++)if(arm.tags[j]==1){
     int x=(int)arm.xy[2*j],y=(int)arm.xy[2*j+1];positives++;
@@ -277,13 +281,18 @@ final class SemanticLayerPlan {
  private static boolean plausibleNose(Seed nose,Seed a,Seed b,Seed mouth,int span){
   return nose!=null&&nose.x>=a.x+span*.20&&nose.x<=b.x-span*.20&&nose.y>=Math.min(a.y,b.y)-span*.10&&nose.y<mouth.y-Math.max(2,span*.06)&&Math.abs(nose.x-mouth.x)<=span*.30&&nose.count<=Math.max(a.count,b.count)*2L;
  }
- private static boolean room(JSONArray layers,int pixels){
-  return layers.length()<LayerPromptPlan.MAX_LAYERS&&(long)pixels*(layers.length()+1)<=32_000_000L;
+ static long pixelBudget(boolean high){return high?LayerPromptPlan.MAX_PIXELS:LayerPromptPlan.STANDARD_PIXELS;}
+ private static boolean room(JSONArray layers,int pixels,long budget){
+  return layers.length()<LayerPromptPlan.MAX_LAYERS&&(long)pixels*(layers.length()+1)<=budget;
  }
  static LayerPromptPlan create(byte[] labels,int w,int h,String source,String bg,boolean leftRight,boolean hairFront,BooleanSupplier cancel)throws Exception{
   return create(labels,w,h,source,bg,leftRight,hairFront,true,cancel);
  }
  static LayerPromptPlan create(byte[] labels,int w,int h,String source,String bg,boolean leftRight,boolean hairFront,boolean facialDetails,BooleanSupplier cancel)throws Exception{
+  return create(labels,w,h,source,bg,leftRight,hairFront,facialDetails,false,cancel);
+ }
+ static LayerPromptPlan create(byte[] labels,int w,int h,String source,String bg,boolean leftRight,boolean hairFront,boolean facialDetails,boolean high,BooleanSupplier cancel)throws Exception{
+  long budget=pixelBudget(high);
   int n=ImageMaskEngine.count(w,h);
   if(labels==null||labels.length!=n)throw new IOException("Semantic map dimensions");
   for(int i=0;i<n;i++){if((i&65535)==0)ImageMaskEngine.check(cancel);if((labels[i]&255)>=PALETTE.length)throw new IOException("Unknown semantic class");}
@@ -305,13 +314,13 @@ final class SemanticLayerPlan {
   Seed hair=hairFront?components.seed(labels,w,h,3,0,cancel):null;
   // Hair is a single user-selected front-role trial; the provider does not
   // distinguish front/back. Unknown accessories are deliberately unassigned.
-  boolean separateClothes=skin!=null&&clothes!=null&&(long)n*(hair!=null&&(long)n*6<=32_000_000L?7:6)<=32_000_000L;
+  boolean separateClothes=skin!=null&&clothes!=null&&(long)n*(hair!=null&&(long)n*6<=budget?7:6)<=budget;
   JSONArray layers=new JSONArray().put(broadRole("body",body,span,face,a,b,mouth,hair,separateClothes?clothes:null))
     .put(role("face",face,a,b,mouth,body,hair))
     .put(role(leftRight?"eye_R":"eye_L",a,b,mouth,face,hair))
     .put(role(leftRight?"eye_L":"eye_R",b,a,mouth,face,hair))
     .put(role("mouth",mouth,a,b,face,body,hair));
-  if(hair!=null&&(long)n*(layers.length()+1)<=32_000_000L){
+  if(hair!=null&&room(layers,n,budget)){
    layers.put(broadRole("hair_front",hair,span,face,a,b,mouth,body,clothes));
   }
   if(separateClothes){
@@ -320,7 +329,7 @@ final class SemanticLayerPlan {
   // The 12-class provider has explicit brow and nose classes. They are
   // visible-region prompts only: no iris, hidden skin or eyelash inferred.
   // Reuse the same component workspace and reject weak or misplaced art.
-  if(facialDetails&&room(layers,n)){
+  if(facialDetails&&room(layers,n,budget)){
    Seed browA=components.seed(labels,w,h,swap?7:6,0,cancel),browB=components.seed(labels,w,h,swap?6:7,0,cancel);
    Seed nose=components.seed(labels,w,h,8,0,cancel);
    if(!plausibleBrow(browA,a,b,span))browA=null;
@@ -329,9 +338,9 @@ final class SemanticLayerPlan {
    // Prefer the central nose before optional brows if the canvas budget
    // permits only one additional layer. No extra positive on the face
    // plate is removed; missing backing art still requires user review.
-   if(nose!=null&&room(layers,n))layers.put(role("nose",nose,a,b,mouth,face,hair,browA,browB));
-   if(browA!=null&&room(layers,n))layers.put(role(leftRight?"brow_R":"brow_L",browA,a,b,face,hair,nose,browB));
-   if(browB!=null&&room(layers,n))layers.put(role(leftRight?"brow_L":"brow_R",browB,a,b,face,hair,nose,browA));
+   if(nose!=null&&room(layers,n,budget))layers.put(role("nose",nose,a,b,mouth,face,hair,browA,browB));
+   if(browA!=null&&room(layers,n,budget))layers.put(role(leftRight?"brow_R":"brow_L",browA,a,b,face,hair,nose,browB));
+   if(browB!=null&&room(layers,n,budget))layers.put(role(leftRight?"brow_L":"brow_R",browB,a,b,face,hair,nose,browA));
    // Prevent eye extraction from following a nearby eyebrow or nose.
    // Only add negatives for admitted optional layers, never conflicting
    // with a positive. The face plate is not carved automatically.

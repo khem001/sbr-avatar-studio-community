@@ -38,15 +38,18 @@ final class SamLayerBatch{
   String imageHash=LayerSourceIdentity.pixels(w,h,(y,row)->source.getPixels(row,0,w,0,y,w,1),cancel),backgroundHash=LayerSourceIdentity.mask(w,h,usedBackground,cancel);
   plan.bind(imageHash,backgroundHash,prior==null?null:prior.bundleHash);
   Map<String,LayerPromptPlan.Layer> old=new HashMap<>();
+  boolean extension=false;
   if(prior!=null){
    if(prior.source!=source||prior.background!=usedBackground||prior.plan.useBackground!=plan.useBackground)throw new IOException("Source/background changed; generate a new batch");
    for(LayerPromptPlan.Layer l:prior.plan.layers)old.put(l.role,l);
-   boolean extension=plan.extensionOf(prior.plan,prior.bundleHash);
+   extension=plan.extensionOf(prior.plan,prior.bundleHash);
    if(extension&&replacement!=null)throw new IOException("Hidden repair cannot extend roles");
    if(!prior.bundleHash.equals(MeshRevision.hashIkiSource(new FileInputStream(prior.bundle))))throw new IOException("Previous bundle changed");
   }
   if(work.getUsableSpace()<CreatorProjectStore.RESERVE+80L*1024*1024)throw new IOException("Batch storage budget");
-  LayerBatchCheckpoint checkpoint=prior==null?LayerBatchCheckpoint.open(new File(context.getFilesDir(),"layer-batch-recovery-v1"),plan,imageHash,backgroundHash,cancel):null;
+  File extensionRoot=new File(context.getFilesDir(),"layer-extension-recovery-v1");
+  LayerBatchCheckpoint checkpoint=prior==null?LayerBatchCheckpoint.open(new File(context.getFilesDir(),"layer-batch-recovery-v1"),plan,imageHash,backgroundHash,cancel):
+   extension?LayerBatchCheckpoint.openExtension(extensionRoot,plan,prior.plan,prior.bundleHash,imageHash,backgroundHash,cancel):null;
   String prefix="ai-"+UUID.randomUUID()+"-";
   File dest=new File(work,prefix+"layers.sbrlayers");
   Map<String,File> files=new LinkedHashMap<>();Map<String,String> hashes=new LinkedHashMap<>();
@@ -66,7 +69,7 @@ final class SamLayerBatch{
     ImageMaskEngine.check(cancel);
     LayerPromptPlan.Layer layer=plan.layers.get(i);String step=(i+1)+"/"+plan.layers.size()+" · "+layer.role;
     File f=new File(work,prefix+layer.role+".png");files.put(layer.role,f);
-    byte[] restored=checkpoint==null?null:checkpoint.load(layer.role,cancel);
+    byte[] restored=checkpoint==null||!checkpoint.tracks(layer.role)?null:checkpoint.load(layer.role,cancel);
     boolean fromCheckpoint=restored!=null;
     boolean reconstructed=replacement!=null&&replacement.role.equals(layer.role);
     boolean reuse=!reconstructed&&(fromCheckpoint||prior!=null&&old.containsKey(layer.role)&&samePrompt(layer,old.get(layer.role)));
@@ -104,7 +107,7 @@ final class SamLayerBatch{
      int[] row=new int[w];for(int y=0;y<h;y++){ImageMaskEngine.check(cancel);decoded.getPixels(row,0,w,0,y,w,1);s.row(y,row);}
     }finally{decoded.recycle();}
     if(s.count()==0||s.nonzero==n&&s.soft==0)throw new IOException("Empty or opaque layer: "+layer.role);
-    if(checkpoint!=null&&!fromCheckpoint)checkpoint.save(layer.role,png,cancel);
+    if(checkpoint!=null&&checkpoint.tracks(layer.role)&&!fromCheckpoint)checkpoint.save(layer.role,png,cancel);
     int missed=s.missed(layer.xy,layer.tags,true),negative=s.missed(layer.xy,layer.tags,false);
     List<String> warnings=LayerAlphaReview.warnings(s,missed,negative);if(!warnings.isEmpty())warned++;
     JSONObject row=new JSONObject().put("role",layer.role).put("sha256",sha).put("reused",reuse).put("recovered",fromCheckpoint).put("visible_pixels",s.count()).put("soft_alpha_pixels",s.soft).put("bounds",new JSONArray(Arrays.asList(s.left,s.top,s.right,s.bottom))).put("positive_missing",missed).put("negative_retained",negative).put("warnings",new JSONArray(warnings));
@@ -134,6 +137,7 @@ final class SamLayerBatch{
    ImageMaskEngine.check(cancel);
    String json=new JSONObject().put("format","sbr-layer-review/1").put("bundle_sha256",hash).put("source_sha256",imageHash).put("background_sha256",backgroundHash==null?JSONObject.NULL:backgroundHash).put("parent_bundle_sha256",prior==null?JSONObject.NULL:prior.bundleHash).put("width",w).put("height",h).put("generated",generated).put("reused",reused).put("recovered",recovered).put("warned_layers",warned).put("layers",rows).put("paired_overlap",pairs).put("foreground_pixels",foregroundKnown?foreground.cardinality():JSONObject.NULL).put("uncovered_foreground",foregroundKnown?uncovered:JSONObject.NULL).put("structure",structure).put("visual_review","required").toString();
    Snapshot snapshot=new Snapshot(dest,plan,source,usedBackground,files,hashes,"Generated: "+generated+" · Reused: "+reused+" · Recovered: "+recovered+" · Warned layers: "+warned+"\n"+report,json,hash);
+   if(extension)LayerBatchCheckpoint.discard(extensionRoot);
    success=true;return snapshot;
   }finally{cache.clear();if(!success){dest.delete();for(File f:files.values())f.delete();}}
  }

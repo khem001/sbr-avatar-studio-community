@@ -62,6 +62,14 @@ public class SemanticLayerPlanTest {
   rect(detailed,w,27,34,11,5,6);rect(detailed,w,62,34,11,5,7);rect(detailed,w,47,53,6,8,8);
   LayerPromptPlan features=SemanticLayerPlan.create(detailed,w,h,hash,null,true,true,()->false);
   ok(features.layers.size()==10);
+  ok(SemanticLayerPlan.pixelBudget(false)==32_000_000L&&SemanticLayerPlan.pixelBudget(true)==64_000_000L);
+  // Same supported semantic classes, larger canvas: the standard envelope
+  // admits fewer roles, the explicit high profile keeps the full detail plan.
+  int bigW=1800,bigH=2000;byte[] big=new byte[bigW*bigH];
+  for(int y=0;y<bigH;y++)for(int x=0;x<bigW;x++)big[y*bigW+x]=detailed[(y*h/bigH)*w+x*w/bigW];
+  LayerPromptPlan standard=SemanticLayerPlan.create(big,bigW,bigH,hash,null,true,true,true,false,()->false);
+  LayerPromptPlan high=SemanticLayerPlan.create(big,bigW,bigH,hash,null,true,true,true,true,()->false);
+  ok(standard.layers.size()==8&&high.layers.size()==10&&high.needsHighResources()&&!standard.needsHighResources());
   java.util.Map<String,LayerPromptPlan.Layer> named=new java.util.HashMap<>();
   for(LayerPromptPlan.Layer l:features.layers)named.put(l.role,l);
   ok(named.get("brow_R").xy[0]<40&&named.get("brow_L").xy[0]>60&&named.get("nose").xy[1]>50);
