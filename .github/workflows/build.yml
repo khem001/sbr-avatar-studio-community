@@ -50,6 +50,8 @@ jobs:
           python3 tests/test_gradle_retry.py
           python3 tests/test_public_source.py
           python3 tools/public_source.py --ref HEAD
+      - name: Verify APK release gate fixtures (no APK build)
+        run: python3 tests/test_apk_release_gates.py
       - name: Guard retired source paths
         run: node tools/check-retired-code.js
       - name: Check SVG rig
@@ -352,7 +354,7 @@ jobs:
       - name: Assemble requested APK
         if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
         run: python3 tools/gradle_retry.py --no-daemon :app:assembleDebug
-      - name: Verify Foundation APK contents
+      - name: Verify current SBR APK contents
         if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
         run: python3 tools/check_foundation_apk.py app/build/outputs/apk/debug/app-debug.apk
       - name: Android lint
