@@ -220,7 +220,7 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.CoolVoiceInstallerTest
           javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StreamAudioMath.java tests/StreamAudioMathTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.StreamAudioMathTest
-          javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StreamVoiceMath.java tests/StreamVoiceMathTest.java
+          javac -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/VoiceMath.java app/src/main/java/com/sbr/avatar/StreamVoiceMath.java tests/StreamVoiceMathTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.StreamVoiceMathTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/StreamCompletion.java tests/StreamCompletionTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.StreamCompletionTest
