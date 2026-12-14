@@ -102,6 +102,67 @@ final class SemanticLayerPlan {
   }
   return out;
  }
+ // Combine independently sourced evidence only after matching the image,
+ // canvas, side convention and visible facial regions. Preserve the
+ // semantic plan if optional landmark evidence does not qualify.
+ static LayerPromptPlan mergeObservedArms(LayerPromptPlan semantic,LayerPromptPlan observed,byte[] labels,BooleanSupplier cancel)throws Exception{
+  int w=semantic.width,h=semantic.height,n=ImageMaskEngine.count(w,h);
+  if(observed==null||labels==null||labels.length!=n||observed.width!=w||observed.height!=h||semantic.sourceHash==null||
+      !semantic.sourceHash.equals(observed.sourceHash)||!Objects.equals(semantic.backgroundHash,observed.backgroundHash)||semantic.parentHash!=null||observed.parentHash!=null)throw new IOException("Semantic/landmark source mismatch");
+  Map<String,LayerPromptPlan.Layer> base=new LinkedHashMap<>(),other=new LinkedHashMap<>();
+  for(LayerPromptPlan.Layer l:semantic.layers)base.put(l.role,l);
+  for(LayerPromptPlan.Layer l:observed.layers)other.put(l.role,l);
+  float[] left=base.get("eye_L").xy,right=base.get("eye_R").xy;
+  double span=Math.abs(left[0]-right[0]),tolerance=Math.max(4,span*.45);
+  for(String name:new String[]{"eye_L","eye_R","face","mouth"}){
+   ImageMaskEngine.check(cancel);
+   LayerPromptPlan.Layer s=base.get(name),o=other.get(name);
+   if(o==null||Math.hypot(s.xy[0]-o.xy[0],s.xy[1]-o.xy[1])>tolerance)return semantic;
+  }
+  List<LayerPromptPlan.Layer> accepted=new ArrayList<>();
+  for(String name:new String[]{"arm_R","arm_L"}){
+   ImageMaskEngine.check(cancel);
+   LayerPromptPlan.Layer arm=other.get(name);if(arm==null||base.containsKey(name))continue;
+   if(base.size()+accepted.size()+1>LayerPromptPlan.MAX_LAYERS||(long)n*(base.size()+accepted.size()+1)>32_000_000L)break;
+   boolean valid=true;int positives=0;
+   for(int j=0;j<arm.tags.length;j++)if(arm.tags[j]==1){
+    int x=(int)arm.xy[2*j],y=(int)arm.xy[2*j+1];positives++;
+    if(x<1||x>=w-1||y<1||y>=h-1||y<=base.get("mouth").xy[1]){valid=false;break;}
+    // Both upper arm and forearm need solid skin/clothes support.
+    for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+     int cls=labels[(y+dy)*w+x+dx]&255;if(cls!=1&&cls!=10)valid=false;
+    }
+    for(LayerPromptPlan.Layer s:base.values())for(int k=0;k<s.tags.length;k++)if(s.tags[k]==1&&Math.hypot(x-s.xy[2*k],y-s.xy[2*k+1])<4)valid=false;
+   }
+   if(valid&&positives==2)accepted.add(arm);
+  }
+  if(accepted.isEmpty())return semantic;
+  JSONObject merged=new JSONObject(semantic.boundJson(semantic.sourceHash,semantic.backgroundHash,null));JSONArray layers=merged.getJSONArray("layers");
+  // Keep source-supported semantic positives. Exclude accepted arm
+  // positives from torso/clothing prompts, with exact deduplication.
+  for(int i=0;i<layers.length();i++){
+   JSONObject l=layers.getJSONObject(i);String role=l.getString("role");
+   if(!role.equals("body")&&!role.equals("extra_body_clothes"))continue;
+   JSONArray pts=l.getJSONArray("points");
+   for(LayerPromptPlan.Layer arm:accepted)for(int j=0;j<arm.tags.length;j++)if(arm.tags[j]==1)addUnique(pts,arm.xy[2*j],arm.xy[2*j+1],0);
+  }
+  for(LayerPromptPlan.Layer arm:accepted){
+   JSONArray pts=new JSONArray();
+   for(int j=0;j<arm.tags.length;j++)if(arm.tags[j]==1)addUnique(pts,arm.xy[2*j],arm.xy[2*j+1],1);
+   for(LayerPromptPlan.Layer s:base.values())for(int j=0;j<s.tags.length;j++)if(s.tags[j]==1)addUnique(pts,s.xy[2*j],s.xy[2*j+1],0);
+   for(LayerPromptPlan.Layer sibling:accepted)if(sibling!=arm)for(int j=0;j<sibling.tags.length;j++)if(sibling.tags[j]==1)addUnique(pts,sibling.xy[2*j],sibling.xy[2*j+1],0);
+   layers.put(new JSONObject().put("role",arm.role).put("points",pts));
+  }
+  return LayerPromptPlan.read(new ByteArrayInputStream(merged.toString().getBytes(StandardCharsets.UTF_8)),w,h);
+ }
+ private static void addUnique(JSONArray pts,float x,float y,int tag)throws Exception{
+  for(int i=0;i<pts.length();i++){
+   JSONArray p=pts.getJSONArray(i);
+   if(p.getDouble(0)==x&&p.getDouble(1)==y){if(p.getInt(2)!=tag)throw new IOException("Conflicting semantic/arm point");return;}
+  }
+  if(pts.length()>=SamMaskMath.MAX_POINTS)throw new IOException("Combined prompt budget");
+  pts.put(new JSONArray().put(x).put(y).put(tag));
+ }
  static LayerPromptPlan create(byte[] labels,int w,int h,String source,String bg,boolean leftRight,boolean hairFront,BooleanSupplier cancel)throws Exception{
   int n=ImageMaskEngine.count(w,h);
   if(labels==null||labels.length!=n)throw new IOException("Semantic map dimensions");

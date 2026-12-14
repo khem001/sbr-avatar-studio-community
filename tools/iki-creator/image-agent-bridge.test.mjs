@@ -12,3 +12,13 @@ test("reviewed registered exact source enters existing agent planner",()=>{
 test("reject stale registration, unreviewed source, missing authenticated confirmation and missing grants",()=>{
  for(const change of [{sourceConfirmed:false},{registration:{...registration,visual_accepted:false}},{registration:{...registration,source_sha256:image}},{verifiedBundle:{sha256:image,bytes:100}},{verifiedBundle:{sha256:hash,bytes:101}},{capabilities:{agent:true}},{report:{...report,source_sha256:hash}}])assert.throws(()=>createFromReviewedLayers({...input,...change}));
 });
+
+test("review bridge refuses incomplete required roles and broken finger parents before create",()=>{
+ const layers=roles=>roles.map(role=>({role,sha256:"c".repeat(64)}));
+ const base=["body","face","eye_L","eye_R","mouth"];
+ for(const names of [base.filter(r=>r!=="body"),base.filter(r=>r!=="mouth"),[...base,"lip_upper"],[...base,"extra_body_finger_index_L"],[...base,"arm_L","extra_body_hand_L","extra_body_finger_index_2_L"],[...base,"arm_L","extra_body_hand_L","extra_body_finger_index_L","extra_body_finger_index_1_L"]]){
+  assert.throws(()=>createFromReviewedLayers({...input,report:{...report,layers:layers(names)}}));
+ }
+ const valid=[...base,"arm_L","extra_body_hand_L","extra_body_finger_index_1_L","extra_body_finger_index_2_L"];
+ assert.equal(nextAgentStep(createFromReviewedLayers({...input,report:{...report,layers:layers(valid)}})).request.operation,"iki.create");
+});

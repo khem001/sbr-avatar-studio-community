@@ -6,6 +6,17 @@ import org.json.*;
 /** Observed alpha structure and optional relative-depth evidence, not semantic inference. */
 final class LayerStructureReview {
  private static String parent(String r){
+  // Explicit digits/limb layers must not be reported as attached directly
+  // to the torso; match the existing Creator hierarchy conventions.
+  java.util.regex.Matcher finger=java.util.regex.Pattern.compile("^extra_body_finger_(thumb|index|middle|ring|little)(?:_([123]))?_([LR])$").matcher(r);
+  if(finger.matches()){
+   String segment=finger.group(2),side=finger.group(3);
+   if(segment==null||segment.equals("1"))return "extra_body_hand_"+side;
+   return "extra_body_finger_"+finger.group(1)+"_"+(Integer.parseInt(segment)-1)+"_"+side;
+  }
+  if(r.matches("extra_body_hand_[LR]"))return "arm_"+r.substring(r.length()-1);
+  if(r.matches("extra_body_shin_[LR]"))return "extra_body_thigh_"+r.substring(r.length()-1);
+  if(r.matches("extra_body_foot_[LR]"))return "extra_body_shin_"+r.substring(r.length()-1);
   if(r.equals("face")||r.startsWith("arm_")||r.startsWith("extra_body_"))return "body";
   if(r.startsWith("forearm_pose_"))return "arm_"+r.substring(r.length()-1);
   if(r.startsWith("iris_")||r.startsWith("lash_")||r.startsWith("lash_lower_"))return "eye_"+r.substring(r.length()-1);
@@ -43,6 +54,7 @@ final class LayerStructureReview {
     else row.put("near_score_p10_p50_p90",JSONObject.NULL);
    }
    nodes.put(row);String parent=parent(s.role);
+   if(parent!=null&&!map.containsKey(parent)&&(s.role.startsWith("extra_body_finger_")||s.role.matches("extra_body_(hand|shin|foot)_[LR]")))warnings.put("missing_attachment_parent:"+s.role+":"+parent);
    if(parent!=null&&map.containsKey(parent)){
     LayerAlphaReview.Stats a=map.get(parent);int overlap=LayerAlphaReview.overlap(a,s);
     double dx=Math.max(0,Math.max(a.left-s.right,s.left-a.right)),dy=Math.max(0,Math.max(a.top-s.bottom,s.top-a.bottom)),gap=Math.hypot(dx,dy);

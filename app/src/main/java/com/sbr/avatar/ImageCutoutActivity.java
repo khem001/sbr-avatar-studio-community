@@ -347,7 +347,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void guidedPlanTools(){
   final Bitmap src=source;final byte[] bg=backgroundMask;if(src==null)return;
-  new AlertDialog.Builder(this).setTitle("AI แผนเริ่มต้น 5–7 Layer").setMessage("ตรวจใบหน้าและท่าร่างกายจากภาพ · หากเห็นแขนห้อยทั้งสองข้างชัดเจนจะเสนอ Layer แขนเพิ่ม · ยังไม่แยกผมหรือเสื้อผ้าซับซ้อน · เลือกว่าด้าน L อยู่ด้านใดของภาพตามชื่อ Rig")
+  new AlertDialog.Builder(this).setTitle("AI แผนเริ่มต้น 5–7 Layer").setMessage("ตรวจใบหน้าและท่าร่างกายจากภาพ · หากเห็นแขนห้อยและมีหลักฐานเพียงพอจะเสนอ Layer แขนเพิ่ม · ยังไม่แยกผมหรือเสื้อผ้าซับซ้อน · เลือกว่าด้าน L อยู่ด้านใดของภาพตามชื่อ Rig")
    .setNegativeButton("ยกเลิก",null).setNeutralButton("L ซ้ายภาพ",(d,v)->{if(idle()&&source==src)draftGuidedPlan(src,bg,false);})
    .setPositiveButton("L ขวาภาพ",(d,v)->{if(idle()&&source==src)draftGuidedPlan(src,bg,true);}).show();
  }
@@ -374,7 +374,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void confirmSemantic(Uri uri){
   final Bitmap src=source;final byte[] bg=backgroundMask;if(src==null)return;
-  new AlertDialog.Builder(this).setTitle("Semantic Map · AnimeSeg 12 สี").setMessage("ยืนยันว่า PNG สีทึบมาจากภาพเดียวกัน ขนาดตรงกัน ไม่ปรับสีหรือย่อขยาย · โปรแกรมไม่ได้รันโมเดลภายนอกเอง · ผมทั้งชุดอาจเสนอเป็น hair_front เพียงชั้นเดียว ต้องตรวจลำดับและส่วนที่ถูกบังเอง")
+  new AlertDialog.Builder(this).setTitle("Semantic Map · AnimeSeg 12 สี").setMessage("ยืนยันว่า PNG สีทึบมาจากภาพเดียวกัน ขนาดตรงกัน ไม่ปรับสีหรือย่อขยาย · โปรแกรมไม่ได้รัน AnimeSeg เอง แต่จะลองตรวจใบหน้าและแขนด้วยโมเดลในเครื่องร่วมกัน · ผมทั้งชุดอาจเสนอเป็น hair_front เพียงชั้นเดียว ต้องตรวจลำดับและส่วนที่ถูกบังเอง")
    .setNegativeButton("ยกเลิก",null).setNeutralButton("L ซ้ายภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(uri,src,bg,false);})
    .setPositiveButton("L ขวาภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(uri,src,bg,true);}).show();
  }
@@ -404,8 +404,24 @@ public final class ImageCutoutActivity extends Activity {
    String mapHash=LayerSourceIdentity.mask(w,h,labels,()->closed||cancelled);
    LayerPromptPlan plan=SemanticLayerPlan.create(labels,w,h,sha,bgHash,leftRight,hairFront,()->closed||cancelled);
    if(!guidedPointsValid(plan,src,bg))throw new IOException("Semantic Map มีจุดนอกตัวละคร · ตรวจภาพต้นทางและ Mask");
-   previewGuidedPlan(src,bg,plan,"Semantic Map นำเข้า · ผู้ใช้ยืนยันการจัดแนว · "+mapHash.substring(0,12)+" · ผม/เสื้อผ้าเป็นข้อเสนอ ต้องตรวจ Layer",null);
-   return "เตรียมแผนจาก Semantic Map "+plan.layers.size()+" Layer แล้ว";
+   LayerPromptPlan combined=plan;String hintJson=null,note="Semantic Map นำเข้า · "+mapHash.substring(0,12)+" · ผม/เสื้อผ้าเป็นข้อเสนอ";
+   // Optional existing inference, sequential sessions, no new provider.
+   // If either detector is unavailable or disagrees, retain the valid map.
+   try{
+    aiProgress("ตรวจใบหน้าและแขนร่วมกับ Semantic Map");
+    org.json.JSONObject hints=FaceHintInference.run(this,src,()->closed||cancelled).put("source_sha256",sha);
+    float[][] pose=BodyHintInference.run(this,src,()->closed||cancelled);
+    LayerPromptPlan observed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight,pose);
+    LayerPromptPlan candidate=SemanticLayerPlan.mergeObservedArms(plan,observed,labels,()->closed||cancelled);
+    if(candidate!=plan&&guidedPointsValid(candidate,src,bg)){
+     org.json.JSONArray rows=new org.json.JSONArray();
+     if(pose!=null)for(int i=0;i<pose.length;i++)if(pose[i]!=null)rows.put(new org.json.JSONObject().put("id",BodyHintMath.IDS[i]).put("xy",new org.json.JSONArray().put(pose[i][0]).put(pose[i][1])));
+     hints.put("guided_plan_roles",candidate.layers.size()).put("body_pose_status","Semantic + landmark").put("guided_plan_json",candidate.boundJson(sha,bgHash,null)).put("character_left_is_right",leftRight).put("body_landmarks",rows);
+     hintJson=hints.toString();combined=candidate;note+=" · เพิ่มแขนจากหลักฐานร่วม "+(combined.layers.size()-plan.layers.size())+" Layer";
+    }else note+=" · ไม่มีแขนที่ผ่านหลักฐานร่วม";
+   }catch(Exception e){check();note+=" · ใช้ Semantic Map เท่านั้น (Landmark ไม่พร้อมหรือไม่ตรง)";}
+   check();previewGuidedPlan(src,bg,combined,note+" · ต้องตรวจ Layer",hintJson);
+   return "เตรียมแผนจาก Semantic Map "+combined.layers.size()+" Layer แล้ว";
   });
  }
  private void previewGuidedPlan(Bitmap src,byte[] bg,LayerPromptPlan plan,String note,String hintJson)throws Exception{
@@ -418,7 +434,7 @@ public final class ImageCutoutActivity extends Activity {
     check();
    }catch(Exception|OutOfMemoryError e){marked.recycle();throw e;}
    runOnUiThread(()->{
-    if(closed||cancelled||source!=src||backgroundMask!=bg){marked.recycle();return;}if(hintJson!=null)faceHints=hintJson;
+    if(closed||cancelled||source!=src||backgroundMask!=bg){marked.recycle();return;}faceHints=hintJson;
     ImageView view=new ImageView(this);view.setImageBitmap(marked);view.setAdjustViewBounds(true);view.setMaxHeight(dp(420));view.setScaleType(ImageView.ScaleType.FIT_CENTER);
     AlertDialog dlg=new AlertDialog.Builder(this).setTitle("ตรวจจุดที่ AI เสนอ").setMessage(note+" · "+plan.layers.size()+" Layer\nจุดม่วงคือจุดเก็บ · ยังไม่ใช่ Mask หรือ Rig ที่ยืนยันแล้ว · ถ้าไม่ตรงให้ใช้แผน JSON").setView(view)
      .setNegativeButton("ยกเลิก",null).setPositiveButton("ยืนยันแยก Layer",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)runLayerBatch(src,plan,null);}).create();

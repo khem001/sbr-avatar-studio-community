@@ -20,6 +20,12 @@ public final class LayerStructureReviewTest {
   ok(LayerStructureReview.analyze(List.of(face,box("hair_front",4,4,20,20)),depth,true,()->false).getJSONArray("nodes").getJSONObject(0).isNull("near_score_p10_p50_p90"));
   try{LayerStructureReview.analyze(layers,new byte[1],true,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
   try{LayerStructureReview.analyze(layers,depth,true,()->true);throw new AssertionError();}catch(java.io.InterruptedIOException expected){}
-  System.out.println("Layer structure anchors, overlaps, depth, polarity, ambiguity and cancellation passed");
+  var rig=List.of(box("body",4,4,20,20),box("arm_L",20,10,25,22),box("extra_body_hand_L",20,20,25,25),box("extra_body_finger_index_1_L",20,24,23,28),box("extra_body_finger_index_2_L",20,27,23,31),box("extra_body_finger_middle_2_L",24,26,27,31));
+  JSONObject chain=LayerStructureReview.analyze(rig,null,true,()->false);
+  Map<String,String> parents=new LinkedHashMap<>();JSONArray edges=chain.getJSONArray("candidate_attachments");
+  for(int i=0;i<edges.length();i++){JSONObject edge=edges.getJSONObject(i);parents.put(edge.getString("child"),edge.getString("candidate_parent"));}
+  ok("arm_L".equals(parents.get("extra_body_hand_L"))&&"extra_body_hand_L".equals(parents.get("extra_body_finger_index_1_L"))&&"extra_body_finger_index_1_L".equals(parents.get("extra_body_finger_index_2_L")));
+  ok(chain.getJSONArray("warnings").toString().contains("missing_attachment_parent:extra_body_finger_middle_2_L"));
+  System.out.println("Layer structure anchors, overlaps, depth, polarity, limb hierarchy, ambiguity and cancellation passed");
  }
 }

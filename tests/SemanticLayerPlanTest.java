@@ -1,5 +1,7 @@
 package com.sbr.avatar;
 import java.io.*;
+import org.json.*;
+import java.nio.charset.StandardCharsets;
 public class SemanticLayerPlanTest {
  static void ok(boolean b){if(!b)throw new AssertionError();}
  static void rect(byte[] a,int w,int x,int y,int ww,int hh,int k){for(int j=y;j<y+hh;j++)for(int i=x;i<x+ww;i++)a[j*w+i]=(byte)k;}
@@ -35,6 +37,25 @@ public class SemanticLayerPlanTest {
   byte[] lateral=map.clone();rect(lateral,w,0,87,6,50,1);
   LayerPromptPlan centered=SemanticLayerPlan.create(lateral,w,h,hash,null,true,true,()->false);
   ok(centered.layers.get(0).xy[0]>=35&&centered.layers.get(0).xy[0]<65);
+  // Imported semantic regions and separately observed arms combine only
+  // for the same source, matching face, and two supported arm positives.
+  byte[] arms=map.clone();rect(arms,w,5,87,12,46,10);
+  JSONObject observed=new JSONObject(plan.boundJson(hash,null,null));
+  JSONArray observedLayers=observed.getJSONArray("layers");
+  observedLayers.put(new JSONObject().put("role","arm_R").put("points",new JSONArray().put(new JSONArray().put(10).put(95).put(1)).put(new JSONArray().put(10).put(120).put(1))));
+  LayerPromptPlan guide=LayerPromptPlan.read(new ByteArrayInputStream(observed.toString().getBytes(StandardCharsets.UTF_8)),w,h);
+  LayerPromptPlan hybrid=SemanticLayerPlan.mergeObservedArms(plan,guide,arms,()->false);
+  ok(hybrid.layers.size()==8&&hybrid.layers.get(7).role.equals("arm_R"));
+  ok(hybrid.layers.get(0).tags.length==plan.layers.get(0).tags.length+2);
+  ok(SemanticLayerPlan.mergeObservedArms(plan,guide,map,()->false)==plan);
+  JSONObject mismatch=new JSONObject(observed.toString());mismatch.put("source_sha256","b".repeat(64));
+  LayerPromptPlan wrong=LayerPromptPlan.read(new ByteArrayInputStream(mismatch.toString().getBytes(StandardCharsets.UTF_8)),w,h);
+  try{SemanticLayerPlan.mergeObservedArms(plan,wrong,arms,()->false);throw new AssertionError();}catch(IOException expected){}
+  JSONObject swapped=new JSONObject(observed.toString());JSONArray swap=swapped.getJSONArray("layers");
+  swap.getJSONObject(2).put("role","eye_L");swap.getJSONObject(3).put("role","eye_R");
+  LayerPromptPlan opposite=LayerPromptPlan.read(new ByteArrayInputStream(swapped.toString().getBytes(StandardCharsets.UTF_8)),w,h);
+  ok(SemanticLayerPlan.mergeObservedArms(plan,opposite,arms,()->false)==plan);
+  try{SemanticLayerPlan.mergeObservedArms(plan,guide,arms,()->true);throw new AssertionError();}catch(InterruptedIOException expected){}
   map[0]=99;try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}map[0]=0;
   rect(map,w,25,40,15,10,2);try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
   System.out.println("Semantic palette, supported points, optional clothing/hair, source binding and refusal passed");
