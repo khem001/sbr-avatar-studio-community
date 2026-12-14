@@ -2,6 +2,21 @@ package com.sbr.avatar;
 /** Conservative admission check for experimental preview only, not a measured GPU/RAM limit. */
 final class CreatorMemoryBudget {
  static final long MIB=1048576L;
+ static final String SEMANTIC_THREADS="semanticCpuThreads",SEMANTIC_TRIAL_RAM="semanticTrialRam";
+ static int semanticThreads(int requested,int processors){
+  int n=requested==1||requested==2||requested==4||requested==6||requested==8?requested:2;
+  return Math.min(n,Math.max(1,processors));
+ }
+ // Both modes retain the model-size multiplier and Android's memory floor.
+ // These are admission heuristics, not proven native peak-memory budgets.
+ static long semanticReserve(long modelBytes,boolean trial){
+  if(modelBytes<=0||modelBytes>Long.MAX_VALUE/6)throw new IllegalArgumentException("Semantic model bytes");
+  return Math.max((trial?3072L:4096L)*MIB,modelBytes*6);
+ }
+ static boolean permitSemantic(long available,long threshold,boolean low,long modelBytes,boolean trial){
+  if(low||threshold<0||available<threshold||modelBytes<=0||modelBytes>Long.MAX_VALUE/6)return false;
+  return available-threshold>=semanticReserve(modelBytes,trial);
+ }
  /** Local sampling throttle and recovery delay; uses elapsed realtime, never network. */
  static final class Gate {
   static final long SAMPLE_MS=5000,RECOVERY_MS=15000;

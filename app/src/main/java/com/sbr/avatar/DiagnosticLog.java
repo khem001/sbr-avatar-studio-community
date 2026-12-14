@@ -181,9 +181,9 @@ final class DiagnosticLog {
    put(j,"mean_sampled_render_updates_s",w.meanRender());put(j,"mean_sampled_tracking_fps",w.meanTrack());put(j,"cpu_percent_one_core",w.cpu(now,cpu));memory(j);enqueue(t,j);
   }catch(Exception ignored){}
  }
- void semantic(long t,long verify,long prepare,long load,long infer,long project,long before,long loaded,long output){
+ void semantic(long t,long verify,long prepare,long load,long infer,long project,long before,long loaded,long output,int threads,boolean trial,long headroom){
   if(t<0||t!=ticket())return;
-  try{enqueue(t,base(Event.IMAGE_SEMANTIC,Outcome.OK).put("cache_hit",before<0).put("verify_ms",verify).put("prepare_ms",prepare).put("load_ms",load).put("inference_ms",infer).put("project_ms",project).put("pss_before_kib",before).put("pss_loaded_kib",loaded).put("pss_output_kib",output));}catch(Exception ignored){}
+  try{enqueue(t,base(Event.IMAGE_SEMANTIC,Outcome.OK).put("cache_hit",before<0).put("cpu_threads",threads).put("trial_ram",trial).put("admission_headroom_mib",headroom).put("verify_ms",verify).put("prepare_ms",prepare).put("load_ms",load).put("inference_ms",infer).put("project_ms",project).put("pss_before_kib",before).put("pss_loaded_kib",loaded).put("pss_output_kib",output));}catch(Exception ignored){}
  }
  enum VoiceTransition {HEAT_HIGH,HEAT_RECOVERED,PRESSURE_HIGH,PRESSURE_RECOVERED}
  void voiceTransition(long t,VoiceTransition transition,int thermal,int consecutive,boolean stopHeat,boolean stopPressure){

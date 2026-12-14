@@ -13,22 +13,37 @@ import java.util.function.BooleanSupplier;
 
 /** Experimental user-supplied exact ONNX, no bundled model or remote inference. */
 final class SemanticInference {
- private static void guard(Context context,long bytes)throws IOException{
-  if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy)throw new IOException("หยุด Studio และเสียง AI ก่อน");
+ static final class Settings {
+  final int threads;final boolean trial;
+  Settings(Context c){
+   android.content.SharedPreferences p=c.getSharedPreferences("avatar",Context.MODE_PRIVATE);
+   threads=CreatorMemoryBudget.semanticThreads(p.getInt(CreatorMemoryBudget.SEMANTIC_THREADS,2),Runtime.getRuntime().availableProcessors());
+   trial=p.getBoolean(CreatorMemoryBudget.SEMANTIC_TRIAL_RAM,false);
+  }
+  String label(){return "CPU "+threads+" threads · RAM สำรอง "+(trial?"3 GiB (ทดลอง)":"4 GiB");}
+ }
+ private static long guard(Context context,long bytes,Settings settings)throws IOException{
+  if(HubQueueService.running)throw new IOException("หยุดงาน Connect ที่กำลังทำก่อนรัน AnimeSeg");
+  if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy)throw new IOException("หยุด Studio และเสียง AI ก่อนรัน AnimeSeg");
   ActivityManager am=context.getSystemService(ActivityManager.class);
   if(am==null)throw new IOException("ตรวจ RAM ไม่ได้");
   ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();am.getMemoryInfo(mem);
-  if(mem.lowMemory||mem.availMem<mem.threshold||mem.availMem-mem.threshold<Math.max(4L*1024*1024*1024,bytes*6))throw new IOException("RAM ว่างไม่พอสำหรับ AnimeSeg ทดลอง");
+  long reserve=CreatorMemoryBudget.semanticReserve(bytes,settings.trial);
+  long headroom=Math.max(0,mem.availMem-mem.threshold);
+  if(!CreatorMemoryBudget.permitSemantic(mem.availMem,mem.threshold,mem.lowMemory,bytes,settings.trial))
+   throw new IOException("RAM เหนือเกณฑ์ Android "+headroom/1048576+" / "+reserve/1048576+" MiB"+(mem.lowMemory?" · Android แจ้งหน่วยความจำต่ำ":""));
+  return headroom/1048576;
  }
  static final class Result{
   final byte[] labels;
+  final int threads;final boolean trial;final long admissionHeadroomMiB;
   final long verifyMs,prepareMs,loadMs,inferenceMs,projectMs,pssBeforeKiB,pssLoadedKiB,pssOutputKiB;
-  Result(byte[] labels,long verifyMs,long prepareMs,long loadMs,long inferenceMs,long projectMs,long pssBeforeKiB,long pssLoadedKiB,long pssOutputKiB){
-   this.labels=labels;this.verifyMs=verifyMs;this.prepareMs=prepareMs;this.loadMs=loadMs;this.inferenceMs=inferenceMs;this.projectMs=projectMs;this.pssBeforeKiB=pssBeforeKiB;this.pssLoadedKiB=pssLoadedKiB;this.pssOutputKiB=pssOutputKiB;
+  Result(byte[] labels,long verifyMs,long prepareMs,long loadMs,long inferenceMs,long projectMs,long pssBeforeKiB,long pssLoadedKiB,long pssOutputKiB,int threads,boolean trial,long admissionHeadroomMiB){
+   this.threads=threads;this.trial=trial;this.admissionHeadroomMiB=admissionHeadroomMiB;this.labels=labels;this.verifyMs=verifyMs;this.prepareMs=prepareMs;this.loadMs=loadMs;this.inferenceMs=inferenceMs;this.projectMs=projectMs;this.pssBeforeKiB=pssBeforeKiB;this.pssLoadedKiB=pssLoadedKiB;this.pssOutputKiB=pssOutputKiB;
   }
   String summary(){
    if(pssBeforeKiB<0)return "ใช้ผล Semantic เดิม · ตรวจ SHA "+verifyMs+" ms · ไม่โหลดหรือรันโมเดลซ้ำ";
-   return "CPU 2 threads · SHA "+verifyMs+" ms · เตรียมภาพ "+prepareMs+" ms · โหลด "+loadMs+" ms · inference "+inferenceMs+" ms · จัดแนว "+projectMs+" ms · PSS ก่อน/โหลด/ผล "+(pssBeforeKiB/1024)+"/"+(pssLoadedKiB/1024)+"/"+(pssOutputKiB/1024)+" MiB (ตัวอย่างรายช่วง ไม่ใช่ RAM สูงสุด)";
+   return "CPU "+threads+" threads · RAM ก่อนโหลด "+admissionHeadroomMiB+" MiB เหนือเกณฑ์ระบบ · SHA "+verifyMs+" ms · เตรียมภาพ "+prepareMs+" ms · โหลด "+loadMs+" ms · inference "+inferenceMs+" ms · จัดแนว "+projectMs+" ms · PSS ก่อน/โหลด/ผล "+(pssBeforeKiB/1024)+"/"+(pssLoadedKiB/1024)+"/"+(pssOutputKiB/1024)+" MiB (ตัวอย่างรายช่วง ไม่ใช่ RAM สูงสุด)";
   }
  }
  static final String CACHE_KEY=PinnedSamModels.Kind.SEMANTIC.sha+":rgb-white-768-v1";
@@ -36,6 +51,7 @@ final class SemanticInference {
   synchronized(PinnedSamModels.LOCK){
    ImageMaskEngine.count(source.getWidth(),source.getHeight());
    ImageMaskEngine.check(cancel);progress.update("AnimeSeg ONNX · ตรวจ SHA-256");
+   Settings settings=new Settings(context);
    long ticket=cache.ticket();
    long start=SystemClock.elapsedRealtime();
    PinnedSamModels models=new PinnedSamModels(new File(context.getFilesDir(),"pinned-sam-v1"));
@@ -43,8 +59,8 @@ final class SemanticInference {
    if(file.length()!=468065838L)throw new IOException("Semantic model size");
    long verifyMs=SystemClock.elapsedRealtime()-start;
    byte[] cached=cache.get(ticket,sourceHash,CACHE_KEY,source.getWidth(),source.getHeight());
-   if(cached!=null){ImageMaskEngine.check(cancel);return new Result(cached,verifyMs,0,0,0,0,-1,-1,-1);}
-   guard(context,file.length());start=SystemClock.elapsedRealtime();
+   if(cached!=null){ImageMaskEngine.check(cancel);return new Result(cached,verifyMs,0,0,0,0,-1,-1,-1,0,settings.trial,-1);}
+   guard(context,file.length(),settings);start=SystemClock.elapsedRealtime();
    int side=SemanticLayerPlan.SIDE;
    float[] input=new float[3*SemanticLayerPlan.N];
    Bitmap resized=Bitmap.createScaledBitmap(source,side,side,true);
@@ -53,13 +69,13 @@ final class SemanticInference {
     for(int y=0;y<side;y++){ImageMaskEngine.check(cancel);resized.getPixels(row,0,side,0,y,side,1);for(int x=0;x<side;x++)SemanticLayerPlan.rgb(input,y*side+x,row[x]);}
    }finally{if(resized!=source)resized.recycle();}
    long prepareMs=SystemClock.elapsedRealtime()-start;
-   guard(context,file.length());ImageMaskEngine.check(cancel);progress.update("AnimeSeg · กำลังโหลด CPU");
+   long headroom=guard(context,file.length(),settings);ImageMaskEngine.check(cancel);progress.update("AnimeSeg · "+settings.label()+" · กำลังโหลด");
    long pssBefore=Debug.getPss(),pssLoaded,pssOutput,loadMs,inferenceMs;
    String stage="โหลด Session";
    OrtEnvironment env=OrtEnvironment.getEnvironment();int[] raw;
    long[] inputShape={1,3,side,side},outputShape={1,side,side};
    try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
-    options.setIntraOpNumThreads(2);options.setInterOpNumThreads(1);options.setCPUArenaAllocator(false);options.setMemoryPatternOptimization(false);
+    options.setIntraOpNumThreads(settings.threads);options.setInterOpNumThreads(1);options.setCPUArenaAllocator(false);options.setMemoryPatternOptimization(false);
     // One image per session: avoid extra prepacked weights and idle spins.
     // These are supported ORT 1.20 settings; benchmark trade-offs on device.
     options.addConfigEntry("session.disable_prepacking","1");
@@ -91,7 +107,7 @@ final class SemanticInference {
    start=SystemClock.elapsedRealtime();
    byte[] labels=SemanticLayerPlan.resizeLabels(raw,source.getWidth(),source.getHeight(),cancel);
    ImageMaskEngine.check(cancel);cache.put(ticket,sourceHash,CACHE_KEY,source.getWidth(),source.getHeight(),labels);
-   return new Result(labels,verifyMs,prepareMs,loadMs,inferenceMs,SystemClock.elapsedRealtime()-start,pssBefore,pssLoaded,pssOutput);
+   return new Result(labels,verifyMs,prepareMs,loadMs,inferenceMs,SystemClock.elapsedRealtime()-start,pssBefore,pssLoaded,pssOutput,settings.threads,settings.trial,headroom);
   }
  }
 }

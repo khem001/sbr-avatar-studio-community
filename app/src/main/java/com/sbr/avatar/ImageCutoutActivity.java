@@ -277,10 +277,13 @@ public final class ImageCutoutActivity extends Activity {
   PinnedSamModels models=new PinnedSamModels(new File(getFilesDir(),"pinned-sam-v1"));
   PinnedSamModels.Kind[] types=PinnedSamModels.Kind.values();
   String[] labels={"MobileSAM Encoder","MobileSAM Decoder","ISNet พื้นหลัง","MI-GAN เติมภาพ (ทดลองส่วนตัว)","Depth Anything V2 Small (ทดลอง)","AnimeSeg ONNX 12 คลาส (ทดลองส่วนตัว)"};
-  String[] items=new String[types.length];
-  for(int i=0;i<items.length;i++)items[i]=labels[i]+(models.file(types[i]).isFile()?" · พบไฟล์":" · ยังไม่มี");
+  String[] items=new String[types.length+1];
+  for(int i=0;i<types.length;i++)items[i]=labels[i]+(models.file(types[i]).isFile()?" · พบไฟล์":" · ยังไม่มี");
+  items[types.length]="ตั้งค่า AnimeSeg · "+new SemanticInference.Settings(this).label();
   new AlertDialog.Builder(this).setTitle("โมเดล AI ในเครื่อง").setItems(items,(d,i)->{
-   if(!idle())return;PinnedSamModels.Kind k=types[i];
+   if(!idle())return;
+   if(i==types.length){semanticSettings();return;}
+   PinnedSamModels.Kind k=types[i];
    new AlertDialog.Builder(this).setTitle(labels[i]).setMessage(k.name+"\nต้องตรง SHA-256 · ไม่มีส่งภาพหรือดาวน์โหลดอัตโนมัติ · ตรวจสิทธิ์ไฟล์ก่อนใช้")
     .setPositiveButton("นำเข้า ONNX",(dd,j)->{
      if(!idle())return;
@@ -288,6 +291,26 @@ public final class ImageCutoutActivity extends Activity {
     }).setNeutralButton("แหล่งโมเดล",(dd,j)->{if(!idle())return;try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(k.url)));}catch(ActivityNotFoundException e){status.setText("เปิดเบราว์เซอร์ไม่ได้");}})
     .setNegativeButton("ปิด",null).show();
   }).setNeutralButton("คืน RAM",(d,j)->{if(idle()){samCache.clear();semanticCache.clear();status.setText("ล้างผลวิเคราะห์ภาพแล้ว");}}).setNegativeButton("ปิด",null).show();
+ }
+ private void semanticSettings(){
+  if(!idle())return;
+  android.content.SharedPreferences prefs=getSharedPreferences("avatar",MODE_PRIVATE);
+  LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);int padding=StudioStyle.dp(this,18);form.setPadding(padding,padding,padding,padding);
+  label(form,"CPU Threads · ใช้เมื่อเริ่มงานใหม่",15);
+  int[] choices={1,2,4,6,8};int processors=Math.max(1,Runtime.getRuntime().availableProcessors());
+  int selected=prefs.getInt(CreatorMemoryBudget.SEMANTIC_THREADS,2),index=1;
+  String[] titles=new String[choices.length];for(int n=0;n<choices.length;n++){titles[n]=choices[n]+" threads"+(choices[n]>processors?" · ใช้ได้ "+processors:"");if(choices[n]==selected)index=n;}
+  Spinner threads=new Spinner(this);threads.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,titles));threads.setSelection(index);form.addView(threads);
+  CheckBox trial=new CheckBox(this);trial.setText("ทดลองใช้ RAM สำรอง 3 GiB แทน 4 GiB");trial.setChecked(prefs.getBoolean(CreatorMemoryBudget.SEMANTIC_TRIAL_RAM,false));form.addView(trial);
+  label(form,"RAM สำรองเหนือเกณฑ์ Android · ไม่ใช่ RAM ที่โมเดลใช้จริง · โหมดทดลองอาจถูกระบบปิดเมื่อ RAM ไม่พอ",13);
+  CheckBox fresh=new CheckBox(this);fresh.setText("ล้าง Semantic Cache เพื่อทดสอบรันใหม่");form.addView(fresh);
+  label(form,"คงโมเดล FP32 768 และ 12 คลาสเดิม · เปรียบเทียบเวลาจากผลและ Diagnostics",13);
+  new AlertDialog.Builder(this).setTitle("AnimeSeg · การประมวลผล").setView(form).setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ค่า",(d,n)->{
+   if(!idle())return;
+   prefs.edit().putInt(CreatorMemoryBudget.SEMANTIC_THREADS,choices[threads.getSelectedItemPosition()]).putBoolean(CreatorMemoryBudget.SEMANTIC_TRIAL_RAM,trial.isChecked()).apply();
+   if(fresh.isChecked())semanticCache.clear();
+   status.setText(new SemanticInference.Settings(this).label()+(fresh.isChecked()?" · ล้าง Cache แล้ว":" · ใช้ Cache เดิมได้"));
+  }).show();
  }
  private void importPinned(Uri uri,PinnedSamModels.Kind k){
   job(DiagnosticLog.Event.AI_MODEL_IMPORT,"กำลังตรวจโมเดล",()->{
@@ -381,7 +404,7 @@ public final class ImageCutoutActivity extends Activity {
     .setNegativeButton("ยกเลิก",null).setPositiveButton("โมเดล AI",(d,v)->{if(idle())samModels();}).show();return;
   }
   final Bitmap src=source;final byte[] bg=backgroundMask;
-  new AlertDialog.Builder(this).setTitle("AnimeSeg ONNX · ในเครื่อง").setMessage("ใช้ CPU 2 threads · 12 คลาส · ต้องตรวจผลก่อนสร้าง Layer · เป็นรุ่นทดลองที่ยังไม่ยืนยันความเข้ากันได้กับ Android · โปรดใช้เฉพาะไฟล์ที่ได้รับสิทธิ์")
+  new AlertDialog.Builder(this).setTitle("AnimeSeg ONNX · ในเครื่อง").setMessage(new SemanticInference.Settings(this).label()+" · 12 คลาส · ต้องตรวจผลก่อนสร้าง Layer · ยังไม่ยืนยันความเข้ากันได้กับ Android · ใช้เฉพาะไฟล์ที่ได้รับสิทธิ์")
    .setNegativeButton("ยกเลิก",null).setNeutralButton("L ซ้ายภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(null,src,bg,false);})
    .setPositiveButton("L ขวาภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(null,src,bg,true);}).show();
  }
@@ -404,7 +427,7 @@ public final class ImageCutoutActivity extends Activity {
    if(uri==null){
      DiagnosticLog diagnostics=DiagnosticLog.get(this);long semanticTicket=diagnostics.ticket();
     SemanticInference.Result inference=SemanticInference.run(this,src,sha,semanticCache,()->closed||cancelled,this::aiProgress);
-     diagnostics.semantic(semanticTicket,inference.verifyMs,inference.prepareMs,inference.loadMs,inference.inferenceMs,inference.projectMs,inference.pssBeforeKiB,inference.pssLoadedKiB,inference.pssOutputKiB);
+     diagnostics.semantic(semanticTicket,inference.verifyMs,inference.prepareMs,inference.loadMs,inference.inferenceMs,inference.projectMs,inference.pssBeforeKiB,inference.pssLoadedKiB,inference.pssOutputKiB,inference.threads,inference.trial,inference.admissionHeadroomMiB);
     labels=inference.labels;localMetrics=inference.summary();aiProgress(localMetrics);
    }else{
    File tmp=File.createTempFile("semantic-",".tmp",work);
