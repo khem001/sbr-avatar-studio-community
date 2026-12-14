@@ -54,3 +54,5 @@ export function fingerJointPivots(boxes:{x:number;y:number;width:number;height:n
 
 export interface RigResourceAudit {unreferencedParameters:{count:number;items:string[]};parametersWithoutGeometryOrPhysicsInput:{count:number;items:string[]};unreferencedTextures:{count:number;items:string[]};unattachedDeformers:{count:number;items:string[]};advisory:true}
 export function rigResourceAudit(model:IkiModel):RigResourceAudit;
+
+export function garmentSwayRole(role:string):boolean;

@@ -1573,7 +1573,7 @@ try{
  // the actual import/rig/render path rather than asserting a mock spring.
  const rearLayers=await page.evaluate(()=>{
   const out=[];
-  for(const [name,x,y,rx,ry,color] of [["hair_back",128,91,77,84,"#4b3750"],["mouth_open",128,151,14,9,"#8b4253"]]){
+  for(const [name,x,y,rx,ry,color] of [["hair_back",128,91,77,84,"#4b3750"],["mouth_open",128,151,14,9,"#8b4253"],["extra_body_skirt_hem",128,224,18,16,"#7755bb"]]){
    const c=document.createElement("canvas");c.width=c.height=256;const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
    out.push({name:name+".png",png:c.toDataURL("image/png").split(",")[1]});
   }return out;
@@ -1592,6 +1592,14 @@ try{
  const rearPart=rear.parts.find(p=>p.id==="hair_back");assert.ok(rearPart.warps.some(w=>w.parameter==="ParamHairBackSway"));
  assert.ok(rear.parameters.some(p=>p.id==="ParamAmbientSway"));
  assert.ok(rear.parts.some(p=>p.id==="mouth_open"));
+ const garment=rear.parts.find(p=>p.id==="extra_body_skirt_hem"),garmentId="SbrSway_extra_body_skirt_hem";
+ assert.ok(garment?.mesh&&garment.deformer==="bodyWarp");
+ const clothSpring=rear.physics.find(r=>r.output.parameter===garmentId);
+ assert.ok(clothSpring?.inputs?.some(i=>i.parameter==="ParamBodyAngleX"));
+ const clothWarp=garment.warps.find(w=>w.parameter===garmentId);
+ assert.ok(clothWarp.keyforms[2].offsets.some(v=>Math.abs(v)>.001));
+ assert.ok(clothWarp.keyforms[1].offsets.every(v=>v===0));
+ assert.ok(garment.mesh.vertices.every((v,i)=>i%2!==0||garment.mesh.vertices[i+1]<.25||clothWarp.keyforms[2].offsets[i]===0));
  assert.deepEqual(errors,[]);
  console.log("Synthetic aligned layers, embedded and split runtime, sequential texture decode and hash rejection passed");
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

@@ -4,7 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots } from "./rig-quality.mjs";
+import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 
@@ -28,6 +28,19 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
       for(const id of outputs)add(id,id.startsWith("SbrSway_extra_body_")?sb:sh);
       for(const c of chains)add(c.id,c.body?sb:sh);
       poses.set(JSON.stringify(values),values);
+      // Opposite cloth / body phase and shifted stance are independent
+      // sources of deformation, not just the all-positive extreme.
+      const cloth=outputs.filter(id=>garmentSwayRole(id.slice("SbrSway_".length)));
+      if(cloth.length){
+        const opposite={...values};
+        for(const id of cloth){const p=byId.get(id);if(p)opposite[id]=p[sb==="min"?"max":"min"];}
+        poses.set(JSON.stringify(opposite),opposite);
+        const balance=byId.get("SbrBodyBalance");
+        if(balance)for(const v of [balance.min,balance.max]){
+          const shifted={...opposite,[balance.id]:v};
+          poses.set(JSON.stringify(shifted),shifted);
+        }
+      }
     }
   return [...poses.values()];
 }
@@ -115,7 +128,8 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
 export function supplementalSwayFrames(part:IkiPart,root=0,strength=1){
   if(!part.mesh||!Number.isFinite(root)||root<0||root>.8||!Number.isFinite(strength)||strength<0||strength>1)throw Error("Invalid sway anchor or strength");
   const animal=animalSwayKind(part.id);
-  const extent=Math.min(animal==="tail"?.16:.08,part.height*(animal==="tail"?.12:.07)/part.width)*strength;
+  const garment=garmentSwayRole(part.id);
+  const extent=Math.min(animal==="tail"?.16:garment?.05:.08,part.height*(animal==="tail"?.12:garment?.045:.07)/part.width)*strength;
   const mesh=part.mesh;
   return [-1,0,1].map(value=>({value,offsets:mesh.vertices.map((_,i)=>{
     if(i%2!==0||value===0)return 0;
@@ -143,7 +157,14 @@ export function supplementalSwayHasRoom(model:IkiModel,part:IkiPart,frames:Retur
 }
 function addSupplementalSway(model:IkiModel,part:IkiPart){
   if(!isFlexibleAccessory(part.id)||!part.mesh)return;
-  const frames=supplementalSwayFrames(part);
+  const garment=garmentSwayRole(part.id);
+  // Outside the body grid only allow garment motion with an actual
+  // top attachment inside that grid. Do not animate a clamped guess.
+  if(garment){
+    const body=model.deformers?.find(d=>d.id==="bodyWarp");
+    if(body?.kind!=="warp"||part.deformer!==body.id)return;
+  }
+  const frames=supplementalSwayFrames(part,garment?.25:0);
   if(!supplementalSwayHasRoom(model,part,frames))return;
   if(model.parameters.length>=LIMITS.parameters)throw Error("Supplemental motion parameter budget");
   const parameter="SbrSway_"+part.id;
@@ -159,6 +180,9 @@ function addSupplementalSway(model:IkiModel,part:IkiPart){
       {parameter:driver,weight:.65,mode:"lag"},
       {parameter:yaw,weight:.35,mode:"lag"}
     ],output:{parameter,scale:.75},mass:1,stiffness:animal==="ear"?75:24,damping:animal==="ear"?8:4.5});
+  }else if(garment){
+    if(!model.parameters.some(p=>p.id===P.BodyAngleX))throw Error("Garment sway yaw driver missing");
+    (model.physics??=[]).push({id:"sbrSpring_"+part.id,inputs:[{parameter:driver,weight:.7,mode:"lag"},{parameter:P.BodyAngleX,weight:.3,mode:"lag"}],output:{parameter,scale:.65},mass:1,stiffness:38,damping:7});
   }else (model.physics??=[]).push({id:"sbrSpring_"+part.id,input:{parameter:driver,weight:1,mode:"lag"},output:{parameter,scale:.75},mass:1,stiffness:body?32:60,damping:body?5:7});
 }
 

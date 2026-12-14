@@ -11,8 +11,13 @@ export function swayProgress(role,y,root){
  return Math.max(0,Math.min(1,(t-root)/(1-root)));
 }
 
+// Only explicitly separated hanging garment panels; never the entire
+// body, fitted shirt, shoulder, sleeve or an arbitrary extra layer.
+export function garmentSwayRole(role){
+ return /^extra_body_(?:skirt_panel|skirt_hem|coat_tail|cape_panel|cloth_flap|dress_hem)(?:_[LR])?$/.test(role);
+}
 export function isFlexibleAccessory(role) {
-  return animalSwayKind(role)!==null || /^extra_(head|ear|body)_(earring|earrings|earwear|ribbon|hair_ribbon|hair_tassel|tassel|scarf|necktie|tie)(?:_[LR])?$/.test(role);
+  return garmentSwayRole(role) || animalSwayKind(role)!==null || /^extra_(head|ear|body)_(earring|earrings|earwear|ribbon|hair_ribbon|hair_tassel|tassel|scarf|necktie|tie)(?:_[LR])?$/.test(role);
 }
 
 export function accessoryMesh(rgba,width,height,bbox,adaptive=false) {
@@ -527,8 +532,12 @@ export function bodyBalancePlan(width,legs){
  if(!Number.isFinite(width)||width<=0||legs.length!==2||legs.some(l=>![l.hip.x,l.hip.y,l.ankle.x,l.ankle.y].every(Number.isFinite)||l.hip.y<=l.ankle.y))throw Error("Invalid balance geometry");
  const lengths=legs.map(l=>l.hip.y-l.ankle.y);
  // Small 2D stance shift; preserve independent manual joint controls.
- const shift=Math.min(width*.035,Math.min(...lengths)*.075);
- const angles=lengths.map(len=>Math.atan2(shift,len)*180/Math.PI);
+ const horizontal=legs.map(l=>Math.abs(l.ankle.x-l.hip.x));
+ // Limit the even-in-angle horizontal error for a slanted stance.
+ // asin gives exact horizontal compensation from the vertical span
+ // at both endpoints; the residual dx*(cos(theta)-1) is bounded.
+ const shift=Math.min(width*.035,Math.min(...lengths)*.075,...lengths.map((len,i)=>horizontal[i]>0?.09*len*len/horizontal[i]:Infinity));
+ const angles=lengths.map(len=>Math.asin(shift/len)*180/Math.PI);
  return {shift,angles};
 }
 

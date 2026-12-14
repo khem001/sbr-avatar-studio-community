@@ -519,3 +519,19 @@ test("subdivided boundary seam interpolates only complete unique shared edges",a
  assert.equal(suggestInterpolatedSeamLinks(source,detached).length,3);
  assert.throws(()=>suggestInterpolatedSeamLinks(source,{...target,transform:{x:100,y:0}}));
 });
+
+test("explicit garment panels have a bounded root band and slanted stance compensation",async()=>{
+ const {garmentSwayRole,isFlexibleAccessory,swayProgress,bodyBalancePlan}=await import("./rig-quality.mjs");
+ for(const id of ["extra_body_skirt_hem","extra_body_cape_panel_L","extra_body_coat_tail_R","extra_body_cloth_flap"]){
+  assert.ok(garmentSwayRole(id)&&isFlexibleAccessory(id));
+  assert.equal(swayProgress(id,.5,.25),0);assert.equal(swayProgress(id,.25,.25),0);assert.equal(swayProgress(id,-.5,.25),1);
+ }
+ for(const id of ["extra_body_shirt","extra_body_sleeve_L","extra_body_skin","extra_head_cape_panel","extra_body_skirt_panel_1"])assert.equal(garmentSwayRole(id),false);
+ const legs=[{hip:{x:-10,y:0},ankle:{x:-45,y:-40}},{hip:{x:10,y:0},ankle:{x:70,y:-30}}];
+ const plan=bodyBalancePlan(100,legs);
+ for(let i=0;i<legs.length;i++)for(const v of [-1,1]){
+  const dx=legs[i].ankle.x-legs[i].hip.x,dy=legs[i].ankle.y-legs[i].hip.y,a=-v*plan.angles[i]*Math.PI/180;
+  const drift=v*plan.shift+dx*Math.cos(a)-dy*Math.sin(a)-dx;
+  assert.ok(Math.abs(drift)<=plan.shift*.05+1e-9);
+ }
+});
