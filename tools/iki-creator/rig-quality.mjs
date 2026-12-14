@@ -98,6 +98,53 @@ export function accessoryMesh(rgba,width,height,bbox,adaptive=false) {
   return candidate.area<=base.area*.95&&candidate.mesh.indices.length<=base.mesh.indices.length*2?candidate.mesh:base.mesh;
 }
 
+// Canonical effective pose: ParameterStore treats absent, neutral and
+// clamped-equivalent overrides identically. Never change the model.
+export function effectiveReviewPose(parameters,values){
+ const out={};
+ for(const [id,value] of Object.entries(values)){
+  const p=parameters.get(id);
+  if(!p||!Number.isFinite(value))continue;
+  const rest=Math.max(p.min,Math.min(p.max,p.default));
+  const actual=Math.max(p.min,Math.min(p.max,value));
+  if(actual!==rest)Object.defineProperty(out,id,{value:actual,enumerable:true,writable:true,configurable:true});
+ }
+ return out;
+}
+// Bounded intermediate facial stress poses. Separate gaze from mouth/eye
+// interactions to avoid the full Cartesian product of tracking channels.
+export function facialInteractionPoses(model,ids){
+ const byId=new Map(model.parameters.map(p=>[p.id,p]));
+ const x=byId.get(ids.x),y=byId.get(ids.y);
+ if(!x||!y||x.min===x.max||y.min===y.max)return [];
+ const out=new Map();
+ const mid=(p,end)=>(Math.max(p.min,Math.min(p.max,p.default))+p[end])/2;
+ const assign=(values,id,kind)=>{
+  const p=byId.get(id);if(!p||p.min===p.max)return;
+  values[id]=kind==="partial"?(p.min+p.max)/2:p[kind];
+ };
+ const add=values=>{
+  const effective=effectiveReviewPose(byId,values);
+  out.set(JSON.stringify(Object.entries(effective).sort(([a],[b])=>a.localeCompare(b))),effective);
+ };
+ const active=id=>{const p=byId.get(id);return p&&p.min!==p.max;};
+ for(const sx of ["min","max"])for(const sy of ["min","max"]){
+  const head={[ids.x]:mid(x,sx),[ids.y]:mid(y,sy)};
+  if(active(ids.gazeX)||active(ids.gazeY))for(const gx of ["min","max"])for(const gy of ["min","max"]){
+   const pose={...head};assign(pose,ids.gazeX,gx);assign(pose,ids.gazeY,gy);add(pose);
+  }
+  for(const [eye,smile] of [[ids.leftOpen,ids.leftSmile],[ids.rightOpen,ids.rightSmile]]){
+   if(!active(eye))continue;
+   const pose={...head};assign(pose,eye,"partial");assign(pose,smile,"max");
+   assign(pose,ids.gazeX,sx==="min"?"max":"min");add(pose);
+  }
+  if(active(ids.mouthOpen)&&active(ids.mouthForm))for(const form of ["min","max"]){
+   const pose={...head};assign(pose,ids.mouthOpen,"partial");assign(pose,ids.mouthForm,form);add(pose);
+  }
+ }
+ return [...out.values()];
+}
+
 export function headIntermediatePoses(model,axes) {
   const [ax,ay]=axes.map(id=>model.parameters.find(p=>p.id===id));
   if(!ax||!ay)return [];
@@ -424,7 +471,9 @@ export function sourceSeamCenter(parent,child){
  // A modest horizontal correction; do not guess anatomical depth, vertical
  // joint height, or topology. The existing pose/fold proof still decides.
  const limit=width*.25;
- return Math.max(center-limit,Math.min(center+limit,proposal));
+ const corrected=Math.max(center-limit,Math.min(center+limit,proposal));
+ // A clamp must not turn observed contact into an anchor in empty art.
+ return corrected>=best.start+.5&&corrected<=best.end-.5?corrected:null;
 }
 
 // The actual landing path reads only the part and its ancestor chain.

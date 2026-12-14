@@ -4,7 +4,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { pngSize, LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses } from "./rig-quality.mjs";
+import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 
@@ -50,7 +50,9 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
 // Yield between small batches rather than reducing review quality.
 export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   const all=new Map<string,FoldPose>();
-  function add(values:Record<string,number>){
+  const parameters=new Map(model.parameters.map(p=>[p.id,p]));
+  function add(input:Record<string,number>){
+    const values=effectiveReviewPose(parameters,input);
     const key=JSON.stringify(Object.entries(values).sort(([a],[b])=>a.localeCompare(b)));
     if(!all.has(key)){
       if(all.size>=32768)throw Error("Quality review exceeds 32768 distinct poses; split authored parameter groups");
@@ -107,6 +109,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   }
   for(const values of handGripReviewPoses(model))add(values);
   for(const values of headIntermediatePoses(model,[P.AngleX,P.AngleY]))add(values);
+  for(const values of facialInteractionPoses(model,{x:P.AngleX,y:P.AngleY,gazeX:P.EyeballX,gazeY:P.EyeballY,leftOpen:P.EyeOpenLeft,rightOpen:P.EyeOpenRight,leftSmile:P.EyeSmileLeft,rightSmile:P.EyeSmileRight,mouthOpen:P.MouthOpen,mouthForm:P.MouthForm}))add(values);
   const poses=[...all.values()];
   const failures=new Map<string,string>();
   for(let i=0;i<poses.length;i+=8){

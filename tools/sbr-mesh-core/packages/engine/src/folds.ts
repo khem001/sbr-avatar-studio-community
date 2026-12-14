@@ -356,8 +356,11 @@ export function checkFolds(
     part.mesh ? [partSweep(part, part.mesh, deformers, worlds, restStore)] : [],
   );
 
+  // Review poses are independent. Reuse the parameter maps and reset to
+  // the same clamped defaults before each pose instead of reallocating them.
+  const store = new ParameterStore(model.parameters);
   for (const pose of poses) {
-    const store = new ParameterStore(model.parameters);
+    store.reset();
     for (const [id, v] of Object.entries(pose.values)) store.set(id, v);
     const value = (id: string) => store.get(id);
     const expected = (target: FoldTarget["target"]) =>

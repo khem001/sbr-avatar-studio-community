@@ -546,3 +546,32 @@ test("whole hand fold review samples combined explicit digits with wrist and anc
  assert.ok(poses.every(p=>!("ParamWristL" in p)&&!(("SbrFinger_thumb_R" in p)&&("SbrFinger_middle_L" in p))));
  assert.deepEqual(handGripReviewPoses({parameters:[]}),[]);
 });
+
+
+test("effective review pose preserves clamped values and removes only equivalent overrides",async()=>{
+ const {effectiveReviewPose}=await import("./rig-quality.mjs");
+ const parameters=new Map([["a",{min:-1,max:1,default:0}],["b",{min:0,max:1,default:2}],["c",{min:0,max:0,default:0}]]);
+ assert.deepEqual(effectiveReviewPose(parameters,{a:0,b:1,c:99,unknown:1}),{});
+ assert.deepEqual(effectiveReviewPose(parameters,{a:4,b:-2}),{a:1,b:0});
+ assert.deepEqual(effectiveReviewPose(parameters,{a:NaN}),{});
+});
+test("intermediate facial poses cover asymmetric gaze, partial winks and mouth form",async()=>{
+ const {facialInteractionPoses}=await import("./rig-quality.mjs");
+ const ids={x:"x",y:"y",gazeX:"gx",gazeY:"gy",leftOpen:"lo",rightOpen:"ro",leftSmile:"ls",rightSmile:"rs",mouthOpen:"mo",mouthForm:"mf"};
+ const parameters=[...["x","y"].map(id=>({id,min:-30,max:30,default:0})),...["gx","gy","mf"].map(id=>({id,min:-1,max:1,default:0})),...["lo","ro"].map(id=>({id,min:0,max:1,default:1})),...["ls","rs","mo"].map(id=>({id,min:0,max:1,default:0}))];
+ const model={parameters},before=JSON.stringify(model),poses=facialInteractionPoses(model,ids);
+ assert.equal(poses.length,32);
+ assert.ok(poses.some(p=>p.x===-15&&p.y===15&&p.gx===1&&p.gy===-1));
+ assert.ok(poses.some(p=>p.x===15&&p.y===-15&&p.lo===.5&&p.ls===1&&p.gx===-1&&!Object.hasOwn(p,"ro")));
+ assert.ok(poses.some(p=>p.mo===.5&&p.mf===-1));
+ assert.equal(JSON.stringify(model),before);
+ assert.deepEqual(facialInteractionPoses({parameters:parameters.slice(0,2)},ids),[]);
+});
+test("seam correction cannot clamp an anchor outside observed solid contact",async()=>{
+ const {sourceSeamProfile,sourceSeamCenter}=await import("./rig-quality.mjs");
+ const w=40,h=16,box={x:0,y:0,w,h};
+ const edge=sourceSeamProfile(image(w,h,(x)=>x>=32?255:0),w,h,box);
+ assert.equal(sourceSeamCenter(edge,edge),null);
+ const supported=sourceSeamProfile(image(w,h,(x)=>x>=24?255:0),w,h,box);
+ assert.equal(sourceSeamCenter(supported,supported),30);
+});

@@ -1,0 +1,7 @@
+# Creator intermediate facial review and seam support
+
+Add up to 32 effective intermediate facial interaction poses for a fully declared model: four head X/Y midpoint combinations, crossed independently with gaze corners, partial left/right smile-winks with opposing horizontal gaze, and partial mouth opening with both mouth forms. Existing corner, authored keyform, limb and secondary-motion checks remain. Reuse the existing engine fold gate and expected closure policy. The sample sweep is not exhaustive or a visual-quality metric.
+
+Normalize overrides to the same effective clamped/default values as ParameterStore before deduplication, so rest and explicitly neutral coordinates are not checked repeatedly. Reuse one ParameterStore per engine sweep with reset before each pose; no change to pose evaluation or playback. Keep original authored and distinct pose budgets. No new idle work or runtime tracking changes.
+
+Source-aware joint correction now returns no evidence if the permitted bounded horizontal correction would land outside the observed solid support run. Existing limb callers retain their prior geometric fallback and finger callers retain their refusal policy. No new seam cutoff or geometry range, no invented pixels. Tests cover effective pose identity, asymmetric face combinations, no unsupported controls, and observed contact. Existing CI browser fixture exercises actual generated rigs. Real visual/device measurements still required; no APK, Site, Plugin or model-format changes.

@@ -1,6 +1,8 @@
 import type {IkiMesh,IkiModel} from "@ikijs/format";
 export function isFlexibleAccessory(role:string):boolean;
 export function accessoryMesh(rgba:ArrayLike<number>,width:number,height:number,bbox:{x:number;y:number;w:number;h:number},adaptive?:boolean):IkiMesh;
+export function effectiveReviewPose(parameters:Map<string,Pick<import("@ikijs/format").IkiParameter,"min"|"max"|"default">>,values:Record<string,number>):Record<string,number>;
+export function facialInteractionPoses(model:IkiModel,ids:{x:string;y:string;gazeX:string;gazeY:string;leftOpen:string;rightOpen:string;leftSmile:string;rightSmile:string;mouthOpen:string;mouthForm:string}):Record<string,number>[];
 export function headIntermediatePoses(model:IkiModel,axes:[string,string]):Record<string,number>[];
 export function attachmentWarps(source:import("@ikijs/format").IkiPart,part:import("@ikijs/format").IkiPart,axes:string[],multiAnchor?:boolean):import("@ikijs/format").IkiWarp[];
 export function animalSwayKind(role:string):"ear"|"tail"|null;
