@@ -24,6 +24,9 @@ final class SemanticLayerPlan {
   final int[] queue;final BitSet visited=new BitSet();
   Components(int n){queue=new int[n];}
   Seed seed(byte[] labels,int w,int h,int kind,int minY,BooleanSupplier cancel)throws IOException{
+   return seed(labels,w,h,kind,minY,0,w,cancel);
+  }
+  Seed seed(byte[] labels,int w,int h,int kind,int minY,int minX,int maxX,BooleanSupplier cancel)throws IOException{
    visited.clear();int top=Math.max(0,minY),largest=0,runner=0;Seed chosen=null;
    for(int y=top;y<h;y++){ImageMaskEngine.check(cancel);for(int x=0;x<w;x++){
     int first=y*w+x;if(visited.get(first)||(labels[first]&255)!=kind)continue;
@@ -41,7 +44,7 @@ final class SemanticLayerPlan {
     for(int i=0;i<tail;i++){
      if((i&4095)==0)ImageMaskEngine.check(cancel);
      int at=queue[i],px=at%w,py=at/w;
-     if(px==0||px==w-1||py<=top||py>=h-1)continue;
+     if(px==0||px==w-1||px<minX||px>=maxX||py<=top||py>=h-1)continue;
      boolean interior=true;
      for(int dy=-1;dy<=1&&interior;dy++)for(int dx=-1;dx<=1;dx++)if((labels[at+dy*w+dx]&255)!=kind){interior=false;break;}
      if(!interior)continue;
@@ -76,7 +79,11 @@ final class SemanticLayerPlan {
   int span=b.x-a.x;
   if(span<8||Math.abs(a.y-b.y)>span*.5||mouth.y<=Math.max(a.y,b.y)||mouth.y-Math.min(a.y,b.y)>span*1.6||mouth.x<a.x||mouth.x>b.x||face.x<a.x-span*.5||face.x>b.x+span*.5||Math.abs(face.y-mouth.y)>span*1.5)throw new IOException("Ambiguous face geometry; use manual plan");
   int below=mouth.y+Math.max(3,span/5);
-  Seed skin=components.seed(labels,w,h,1,below,cancel),clothes=components.seed(labels,w,h,10,below,cancel);
+  // Skin also labels hands and exposed legs. Require an interior seed
+  // inside the face-centered torso corridor; do not select distant islands
+  // solely because their connected component is larger.
+  int minX=Math.max(0,a.x-span/2),maxX=Math.min(w,b.x+span/2+1);
+  Seed skin=components.seed(labels,w,h,1,below,minX,maxX,cancel),clothes=components.seed(labels,w,h,10,below,minX,maxX,cancel);
   Seed body=skin!=null?skin:clothes;
   if(body==null)throw new IOException("Map needs visible torso below face");
   Seed hair=hairFront?components.seed(labels,w,h,3,0,cancel):null;

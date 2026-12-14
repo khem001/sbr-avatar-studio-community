@@ -28,7 +28,6 @@ final class GuidedLayerPlan {
    if(span>=16&&Math.abs(s[1]-t[1])<=span*.35&&second[0]-first[0]>=span*.25&&second[0]-first[0]<=span*1.5&&Math.abs(first[1]-second[1])<=span*.25&&Math.min(first[1],second[1])>Math.max(s[1],t[1])+span*.4&&Math.abs((first[0]+second[0]-s[0]-t[0])*.5f)<=span*.5f)
     hips=new JSONObject().put("left_image",new JSONArray().put(first[0]).put(first[1])).put("right_image",new JSONArray().put(second[0]).put(second[1]));
   }
-  if(arms.length()!=2)arms=new JSONObject();
   if(arms.length()==0&&hips==null)return null;
   JSONObject result=new JSONObject().put("format","sbr-arm-hints/1").put("bundle_sha256",bundle).put("width",plan.width).put("height",plan.height).put("arms",arms);
   if(hips!=null)result.put("hips",hips);
@@ -55,16 +54,20 @@ final class GuidedLayerPlan {
   JSONArray layers=new JSONArray().put(layer("body",body,nose,mouth)).put(layer("face",nose,a,b,mouth,body))
    .put(layer(characterLeftIsRight?"eye_R":"eye_L",a,b,nose,mouth)).put(layer(characterLeftIsRight?"eye_L":"eye_R",b,a,nose,mouth))
    .put(layer("mouth",mouth,a,b,nose));
-  if(observed!=null&&observed.left!=null&&(long)w*h*7<=32_000_000L){
-   // Existing arm rigger expects one aligned hanging arm per role. A second
-   // positive prompt supports the forearm; body/opposite-arm points exclude leakage.
-   float[][] left=observed.left,right=observed.right;
-   JSONObject torso=layers.getJSONObject(0);torso.getJSONArray("points").put(point(left[0],0)).put(point(right[0],0)).put(point(left[1],0)).put(point(right[1],0));
-   JSONObject al=layer(characterLeftIsRight?"arm_R":"arm_L",left[0],body,nose,right[0],right[1]);
-   al.getJSONArray("points").put(point(left[1],1));
-   JSONObject ar=layer(characterLeftIsRight?"arm_L":"arm_R",right[0],body,nose,left[0],left[1]);
-   ar.getJSONArray("points").put(point(right[1],1));
-   layers.put(al).put(ar);
+  if(observed!=null){
+   float[][][] arms={observed.left,observed.right};
+   int count=(arms[0]==null?0:1)+(arms[1]==null?0:1);
+   if((long)w*h*(5+count)<=32_000_000L){
+    for(int i=0;i<2;i++){
+     float[][] own=arms[i],other=arms[1-i];if(own==null)continue;
+     layers.getJSONObject(0).getJSONArray("points").put(point(own[0],0)).put(point(own[1],0));
+     boolean screenRight=i==1;
+     JSONObject arm=layer(screenRight==characterLeftIsRight?"arm_L":"arm_R",own[0],body,nose);
+     JSONArray points=arm.getJSONArray("points");
+     if(other!=null)points.put(point(other[0],0)).put(point(other[1],0));
+     points.put(point(own[1],1));layers.put(arm);
+    }
+   }
   }
   JSONObject plan=new JSONObject().put("format","sbr-layer-prompts/2").put("width",w).put("height",h).put("useBackground",bg!=null).put("source_sha256",source).put("background_sha256",bg==null?JSONObject.NULL:bg).put("parent_bundle_sha256",JSONObject.NULL).put("layers",layers);
   return LayerPromptPlan.read(new ByteArrayInputStream(plan.toString().getBytes(StandardCharsets.UTF_8)),w,h);

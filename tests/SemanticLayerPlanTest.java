@@ -21,6 +21,10 @@ public class SemanticLayerPlanTest {
   ok(clean.layers.get(2).xy[0]>=25&&clean.layers.get(2).xy[0]<40);
   byte[] ambiguous=map.clone();rect(ambiguous,w,1,1,15,10,4);
   try{SemanticLayerPlan.create(ambiguous,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
+  // A detached side island of exposed skin must not replace the torso.
+  byte[] lateral=map.clone();rect(lateral,w,0,87,6,50,1);
+  LayerPromptPlan centered=SemanticLayerPlan.create(lateral,w,h,hash,null,true,true,()->false);
+  ok(centered.layers.get(0).xy[0]>=35&&centered.layers.get(0).xy[0]<65);
   map[0]=99;try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}map[0]=0;
   rect(map,w,25,40,15,10,2);try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
   System.out.println("Semantic palette, supported points, optional clothing/hair, source binding and refusal passed");

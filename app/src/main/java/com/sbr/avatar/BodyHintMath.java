@@ -26,9 +26,18 @@ final class BodyHintMath {
   }
   // Shoulder geometry alone is not a detected torso; retain original face-derived seed if hips are missing.
   float[][] left=arm(pts,l,mid,span,w,h,-1),right=arm(pts,r,mid,span,w,h,1);
-  if(left==null||right==null){left=null;right=null;}
-  if(torso==null&&left==null)return null;
+  // A missing observation is different from an observed incompatible pose.
+  // Keep a supported single arm only when the other side has incomplete
+  // evidence, never when both complete observations disagree with the rig.
+  if(left==null&&right!=null&&!missingArm(pts,l,w,h))right=null;
+  if(right==null&&left!=null&&!missingArm(pts,r,w,h))left=null;
+  if(torso==null&&left==null&&right==null)return null;
   return new Hints(torso,left,right);
+ }
+ private static boolean missingArm(float[][] pts,int i,int w,int h){
+  // If an available point is malformed, do not interpret it as occlusion.
+  float[] e=pts[i+2],t=pts[i+4];
+  return (e==null||t==null)&&(e==null||valid(e,w,h))&&(t==null||valid(t,w,h));
  }
  private static float[][] arm(float[][] pts,int i,float[] mid,float span,int w,int h,int sign){
   float[] s=pts[i],e=pts[i+2],t=pts[i+4];

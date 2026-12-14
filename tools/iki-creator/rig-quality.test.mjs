@@ -425,3 +425,14 @@ test("attachment repairs a moderately excessive differential without modifying r
  assert.ok(o[1].offsets.slice(4).every(v=>Math.abs(v)<1e-9));
  assert.deepEqual({source,part},before);
 });
+
+test("agent preview allocates bounded cases to declared arm and hand channels",async()=>{
+ const {agentModelReviewPlan}=await import("./rig-quality.mjs");
+ const ids=["ParamAngleX","ParamAngleY","ParamEyeLOpen","ParamEyeROpen","ParamMouthOpenY","ParamMouthForm","ParamBodyAngleX","ParamBodyAngleZ","ParamArmL","ParamElbowL","ParamWristL","ParamArmR","SbrWrist_R"];
+ const plan=agentModelReviewPlan({parts:[],parameters:ids.map(id=>({id,min:-1,max:1,default:0}))});
+ assert.ok(plan.cases.length<=12);
+ assert.deepEqual(plan.cases[0],{name:"neutral",pose:{}});
+ assert.deepEqual(plan.cases.find(c=>c.name==="limb_l").pose,{ParamArmL:1,ParamElbowL:1,ParamWristL:1});
+ assert.deepEqual(plan.cases.find(c=>c.name==="limb_r").pose,{ParamArmR:1,SbrWrist_R:1});
+ assert.ok(plan.channels.find(c=>c.name==="limb_l").declared.includes("ParamWristL"));
+});

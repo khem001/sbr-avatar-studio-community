@@ -697,18 +697,25 @@ export function agentModelReviewPlan(model){
    if(pose[id]===p.default)delete pose[id];
   }
   const k=JSON.stringify(Object.entries(pose).sort(([a],[b])=>a.localeCompare(b)));
-  if(!seen.has(k)){seen.add(k);cases.push({name,pose});}
+  if(!seen.has(k)&&cases.length<12){seen.add(k);cases.push({name,pose});}
  };
  add("neutral",{});
  add("yaw_left",{ParamAngleX:-1});add("yaw_right",{ParamAngleX:1});
  add("pitch_up",{ParamAngleY:1});add("pitch_down",{ParamAngleY:-1});
- add("left_up",{ParamAngleX:-1,ParamAngleY:1});add("right_down",{ParamAngleX:1,ParamAngleY:-1});
+ const limbs=["L","R"].filter(side=>["ParamArm","ParamElbow","ParamWrist","SbrWrist_","SbrKnee_"].some(prefix=>byId.has(prefix+side)));
+ if(!limbs.length){add("left_up",{ParamAngleX:-1,ParamAngleY:1});add("right_down",{ParamAngleX:1,ParamAngleY:-1});}
  add("blink",{ParamEyeLOpen:-1,ParamEyeROpen:-1});
  add("mouth_open",{ParamMouthOpenY:1});add("smile",{ParamMouthForm:1});
  add("body_turn",{ParamBodyAngleX:1,ParamBodyAngleZ:-1});
+ // Prioritize actual limb motion over redundant head combinations when
+ // the model declares those controls. Never exceed native preview budget.
+ for(const side of limbs){
+  add("limb_"+side.toLowerCase(),{["ParamArm"+side]:1,["ParamElbow"+side]:1,["ParamWrist"+side]:1,["SbrWrist_"+side]:1,["SbrHip_"+side]:.5,["SbrKnee_"+side]:1,["SbrAnkle_"+side]:.5});
+ }
  add("combined",{ParamAngleX:.5,ParamAngleY:-.5,ParamMouthOpenY:.7,ParamMouthForm:.5});
  const counts={parts:model.parts.length,meshes:model.parts.filter(p=>p.mesh).length,vertices:model.parts.reduce((n,p)=>n+(p.mesh?.vertices.length??0)/2,0),triangles:model.parts.reduce((n,p)=>n+(p.mesh?p.mesh.indices.length/3:2),0),parameters:model.parameters.length,deformers:model.deformers?.length??0,springs:model.physics?.length??0,chains:model.physicsChains?.length??0,expressions:model.expressions?.length??0,textures:model.textures?.length??0};
  const roles=[["head",["ParamAngleX","ParamAngleY"]],["blink",["ParamEyeLOpen","ParamEyeROpen"]],["mouth",["ParamMouthOpenY","ParamMouthForm"]],["body",["ParamBodyAngleX","ParamBodyAngleY","ParamBodyAngleZ"]]];
+ for(const side of limbs)roles.push(["limb_"+side.toLowerCase(),["ParamArm","ParamElbow","ParamWrist","SbrWrist_","SbrHip_","SbrKnee_","SbrAnkle_"].map(prefix=>prefix+side)]);
  return {counts,channels:roles.map(([name,ids])=>({name,declared:ids.filter(id=>byId.has(id))})),cases};
 }
 

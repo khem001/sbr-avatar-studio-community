@@ -29,6 +29,13 @@ public class GuidedLayerPlanTest{
   ok(GuidedLayerPlan.rigHints(hints.toString(),plan,hash,null,"b".repeat(64))==null);
   ok(GuidedLayerPlan.rigHints(hints.toString(),seven,"c".repeat(64),null,"b".repeat(64))==null);
   pose[4]=new float[]{50,145};ok(GuidedLayerPlan.create(hints,100,160,hash,null,true,pose).layers.size()==5);
+  pose[4]=null;var single=GuidedLayerPlan.create(hints,100,160,hash,null,true,pose);
+  ok(single.layers.size()==6&&single.layers.get(5).role.equals("arm_R"));
+  JSONArray partial=new JSONArray();
+  for(int i=0;i<BodyHintMath.IDS.length;i++)if(pose[i]!=null)partial.put(new JSONObject().put("id",BodyHintMath.IDS[i]).put("xy",new JSONArray().put(pose[i][0]).put(pose[i][1])));
+  hints.put("guided_plan_json",single.boundJson(hash,null,null)).put("body_landmarks",partial);
+  String singleEvidence=GuidedLayerPlan.rigHints(hints.toString(),single,hash,null,"b".repeat(64));
+  ok(singleEvidence!=null&&new JSONObject(singleEvidence).getJSONObject("arms").length()==1&&new JSONObject(singleEvidence).getJSONObject("arms").has("arm_R"));
   hints.put("height",100);try{GuidedLayerPlan.create(hints,100,100,hash,null,true);throw new AssertionError();}catch(IOException expected){}
   System.out.println("Guided landmark plan, role convention, source identity and cropped-body refusal passed");
  }

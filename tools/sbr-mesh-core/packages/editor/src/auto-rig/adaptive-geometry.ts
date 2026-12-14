@@ -126,11 +126,12 @@ export function weightContourKnots(base:number[],runs:number[][]|undefined,heigh
 // Require a persistent single painted run in all three bands. Never infer
 // a wrist from missing alpha, a sleeve-only crop or disconnected fingers.
 export type WristEvidence={row:number;span:number};
-export function wristEvidence(runs:number[][]|undefined,elbow:number,last:number):WristEvidence|undefined{
+export function wristEvidence(runs:number[][]|undefined,elbow:number,last:number,hint?:{row:number;x:number}):WristEvidence|undefined{
  if(!runs||!Number.isFinite(elbow)||!Number.isInteger(last)||last>=runs.length||last-elbow<36)return undefined;
  const length=last-elbow,window=Math.max(3,Math.min(8,Math.round(length*.08)));
  const mean=(k:number)=>{let sum=0;for(let j=k-1;j<=k+1;j++){const v=singleWidth(runs[j]);if(v<4)return 0;sum+=v;}return sum/3;};
- let best:WristEvidence|undefined,score=0;
+ let best:WristEvidence|undefined,score=0,observed:WristEvidence|undefined,observedDistance=Infinity;
+ const validHint=hint&&Number.isFinite(hint.row)&&Number.isFinite(hint.x)&&hint.row>=elbow+length*.5&&hint.row<=elbow+length*.78;
  for(let k=Math.ceil(elbow+length*.5);k<=Math.floor(elbow+length*.78);k++){
   if(k+window+1>last)continue;
   const a=mean(k-window),b=mean(k),c=mean(k+window);
@@ -147,8 +148,15 @@ export function wristEvidence(runs:number[][]|undefined,elbow:number,last:number
   if(span<12||span>length*.5)continue;
   const q=1-b/Math.min(a,c);
   if(q>score){score=q;best={row:k,span};}
+  // Observed wrist only ranks already admitted silhouette candidates.
+  if(validHint&&hint){
+   const distance=Math.abs(k-hint.row),row=runs[k];
+   if(distance<=Math.max(3,length*.08)&&hint.x>=row[0]&&hint.x<row[1]&&distance<observedDistance){
+    observed={row:k,span};observedDistance=distance;
+   }
+  }
  }
- return best;
+ return observed??best;
 }
 // Horizontal row displacement is a bounded shear, not independent digit
 // rotation. Every vertex on a row has the same dx and unchanged y, keeping

@@ -85,3 +85,13 @@ test("wrist detection refuses disconnected palm evidence",async()=>{
  const runs=Array.from({length:100},(_,i)=>i>=69&&i<=73?[25,35]:i>=74?[60,80]:[20,40]);
  assert.equal(wristEvidence(runs,30,99),undefined);
 });
+
+test("observed wrist ranks only alpha-supported candidates",async()=>{
+ const {wristEvidence}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const runs=Array.from({length:100},(_,i)=>i>=69&&i<=73?[25,35]:[20,40]);
+ const base=wristEvidence(runs,30,99);
+ assert.ok(base);
+ assert.deepEqual(wristEvidence(runs,30,99,{row:71,x:100}),base);
+ assert.equal(wristEvidence(runs,30,99,{row:71,x:30})?.row,71);
+ assert.equal(wristEvidence(Array.from({length:100},()=>[20,40]),30,99,{row:71,x:30}),undefined);
+});

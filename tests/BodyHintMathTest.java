@@ -11,6 +11,9 @@ public class BodyHintMathTest{
   points[6]=null;ok(BodyHintMath.analyze(points,nose,chin,200,220)==null);
   points[4]=new float[]{150,185};h=BodyHintMath.analyze(points,nose,chin,200,220);
   ok(h!=null&&h.torso==null&&h.left!=null);
+  points[4]=null;h=BodyHintMath.analyze(points,nose,chin,200,220);
+  ok(h!=null&&h.left!=null&&h.right==null);
+  points[4]=new float[]{150,185};
   ok(BodyHintMath.analyze(points,new float[]{10,60},chin,200,220)==null);
   points[0]=new float[]{Float.NaN,110};ok(BodyHintMath.analyze(points,nose,chin,200,220)==null);
   System.out.println("Pose-derived torso, hanging arms, ambiguity and finite-coordinate guards passed");

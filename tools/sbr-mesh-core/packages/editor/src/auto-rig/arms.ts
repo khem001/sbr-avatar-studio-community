@@ -284,7 +284,7 @@ export function armGeometry(layer: LayerInput, bodyAxisX: number): ArmGeometry {
   });
   return {
     shoulder,
-    wrist: wristEvidence(rowRuns,ke,last),
+    wrist: wristEvidence(rowRuns,ke,last,layer.armJointHint?{row:layer.armJointHint.wrist[1]-bbox.y,x:layer.armJointHint.wrist[0]}:undefined),
     shoulderRadius: ru,
     elbow,
     capRadius,
