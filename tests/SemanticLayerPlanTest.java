@@ -1,0 +1,22 @@
+package com.sbr.avatar;
+import java.io.*;
+public class SemanticLayerPlanTest {
+ static void ok(boolean b){if(!b)throw new AssertionError();}
+ static void rect(byte[] a,int w,int x,int y,int ww,int hh,int k){for(int j=y;j<y+hh;j++)for(int i=x;i<x+ww;i++)a[j*w+i]=(byte)k;}
+ public static void main(String[] args)throws Exception{
+  int w=100,h=140;byte[] map=new byte[w*h];String hash="a".repeat(64);
+  rect(map,w,15,5,70,30,3);rect(map,w,20,30,60,55,2);
+  rect(map,w,25,40,15,10,4);rect(map,w,60,40,15,10,5);
+  rect(map,w,43,65,14,9,9);rect(map,w,35,85,30,20,1);rect(map,w,15,105,70,30,10);
+  LayerPromptPlan plan=SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);
+  ok(plan.layers.size()==7&&plan.layers.get(2).role.equals("eye_R")&&plan.layers.get(5).role.equals("hair_front")&&plan.layers.get(6).role.equals("extra_body_clothes"));
+  ok(plan.layers.get(0).xy[1]>85&&plan.sourceHash.equals(hash));
+  ok(SemanticLayerPlan.create(map,w,h,hash,null,false,false,()->false).layers.size()==6);
+  for(int i=0;i<SemanticLayerPlan.PALETTE.length;i++)ok(SemanticLayerPlan.label(0xff000000|SemanticLayerPlan.PALETTE[i])==i);
+  try{SemanticLayerPlan.label(0xff123456);throw new AssertionError();}catch(IOException expected){}
+  try{SemanticLayerPlan.label(0x00ff0000);throw new AssertionError();}catch(IOException expected){}
+  map[0]=99;try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}map[0]=0;
+  rect(map,w,25,40,15,10,2);try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
+  System.out.println("Semantic palette, supported points, optional clothing/hair, source binding and refusal passed");
+ }
+}
