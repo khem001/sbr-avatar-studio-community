@@ -94,6 +94,16 @@ export function decideAgentReview(task,{accept,edits=[]}){
  requireThat(new TextEncoder().encode(JSON.stringify(edits)).length<=6000,"Edit budget");
  s.round++;s.phase="edit";return command(s,"iki.edit",{...s.model,edits});
 }
+// Explicit owner-directed recovery for an expired read, never a mutation.
+ // The executor checks the original envelope expiry before using this.
+export function abandonCreatorRead(task){
+ const s=copy(task),p=s.pending;
+ const readPhase={"iki.agent_plan":"plan","iki.agent_review":"review","iki.preview":"preview"};
+ requireThat(p&&Object.hasOwn(readPhase,p.operation)&&s.phase===readPhase[p.operation]&&s.model,"Only a pending creator read may be abandoned");
+ requireThat(s.sequence<48,"Step budget exhausted");
+ event(s,"expired_read_abandoned",{request_id:p.request_id,operation:p.operation});
+ s.pending=null;return s;
+}
 // For lost write acknowledgement: the existing ledger is authoritative.
 // No new request ID for the uncertain original mutation.
 export function reconcileAgentTask(task,checkpoint){

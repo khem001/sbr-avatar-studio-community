@@ -50,3 +50,22 @@ test("maximum pose count, safe resumable continuation and read-only grant",async
  assert.equal(s.task.captures.length,12);assert.equal(s.task.phase,"visual_required");
  await assert.rejects(applyCreatorDecision(s,{accept:false,edits:[{type:"part.order",id:"face",value:2}]},f.io),/capability/);
 });
+
+test("expired read recovery is explicit, durable and does not resubmit the original",async()=>{
+ const {recoverExpiredCreatorRead}=await import("./agent-executor.mjs");
+ const f=fixture(),submit=f.io.submit;let failed=false;
+ f.io.submit=async q=>{if(!failed){failed=true;throw Error("lost read");}return submit(q);};
+ await assert.rejects(driveCreator(initial(),f.io),/lost read/);
+ const pending=f.state;
+ await assert.rejects(recoverExpiredCreatorRead(pending,f.io),/not expired/);
+ f.io.now=()=>1301;
+ const cleared=await recoverExpiredCreatorRead(pending,f.io);
+ assert.equal(cleared.original,null);assert.equal(cleared.task.phase,"plan");assert.equal(f.requests.length,0);
+ assert.deepEqual(f.state,cleared);
+ const done=await driveCreator(cleared,f.io);
+ assert.equal(done.task.phase,"visual_required");assert.notEqual(f.requests[0].request_id,pending.original.request_id);
+ const lost=fixture({lost:true});const ready=await driveCreator(initial(),lost.io);
+ await assert.rejects(applyCreatorDecision(ready,{accept:false,edits:[{type:"part.order",id:"face",value:2}]},lost.io),/lost ACK/);
+ lost.io.now=()=>1301;
+ await assert.rejects(recoverExpiredCreatorRead(lost.state,lost.io),/pending creator read/);
+});

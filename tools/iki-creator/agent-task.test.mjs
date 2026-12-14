@@ -88,3 +88,14 @@ test("physics batch requires explicit negotiated capability",()=>{
  assert.throws(()=>decideAgentReview(review("passed",nativePlan(false)),{accept:false,edits:[edit]}));
  assert.deepEqual(decideAgentReview(review("passed",nativePlan(true)),{accept:false,edits:[edit]}).request.args.edits,[edit]);
 });
+
+test("expired read can be abandoned without resetting sequence or allowing mutation retry",async()=>{
+ const {abandonCreatorRead}=await import("./agent-task.mjs");
+ const first=nextAgentStep(createAgentTask({id:"qa",model,capabilities:caps}));
+ const cleared=abandonCreatorRead(first.task),next=nextAgentStep(cleared);
+ assert.equal(next.request.operation,"iki.agent_plan");
+ assert.notEqual(next.request.request_id,first.request.request_id);
+ assert.equal(cleared.events.at(-1).type,"expired_read_abandoned");
+ assert.throws(()=>abandonCreatorRead(nextAgentStep(createAgentTask({id:"qa",source_sha256:hash,capabilities:caps})).task),/pending creator read/);
+ assert.throws(()=>abandonCreatorRead({...first.task,sequence:48}),/Step budget/);
+});

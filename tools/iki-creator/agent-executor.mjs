@@ -1,7 +1,7 @@
 // Transport-neutral execution coordinator for the existing Android creator contract.
 // Caller owns authenticated installation, durable storage, visual judgement and expiry.
 // Never sends a mutation again after uncertainty. No networking or GPT API embedded.
-import {nextAgentStep,acceptNativeReceipt,recordVerifiedImage,decideAgentReview,reconcileAgentTask} from "./agent-task.mjs";
+import {nextAgentStep,acceptNativeReceipt,recordVerifiedImage,decideAgentReview,reconcileAgentTask,abandonCreatorRead} from "./agent-task.mjs";
 const HASH=/^[a-f0-9]{64}$/, MAX=2097152, CHUNK=24000;
 const copy=x=>JSON.parse(JSON.stringify(x));
 function need(ok,msg){if(!ok)throw Error(msg);}
@@ -106,4 +106,15 @@ export async function reconcileCreator(state,checkpoint,io){
  checkIO(io);assertState(state);need(state.original,"No original to reconcile");
  const task=reconcileAgentTask(state.task,checkpoint);
  return commit({...copy(state),task,original:task.pending?state.original:null},io);
+}
+
+// Explicit call after expiry. Does not issue network traffic; the next
+// deliberate drive may issue a fresh read of the same immutable model.
+// Mutations remain subject to the existing native checkpoint protocol.
+export async function recoverExpiredCreatorRead(state,io){
+ checkIO(io);assertState(state);
+ const now=io.now();
+ need(state.original&&Number.isSafeInteger(now)&&now>state.original.expires_at,"Original read has not expired");
+ const task=abandonCreatorRead(state.task);
+ return commit({...copy(state),task,original:null},io);
 }

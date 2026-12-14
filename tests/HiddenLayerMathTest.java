@@ -9,6 +9,12 @@ public class HiddenLayerMathTest{
   a[10*w+12]=1;
   byte[] hole=HiddenLayerMath.candidate(a,b,w,h,2,()->false);
   ok(HiddenLayerMath.count(hole)==19&&(hole[10*w+12]&255)==0&&(hole[10*w+13]&255)==255&&(hole[10*w+14]&255)==0);
+  // A nearby but detached occluder must not be filled across a blank gap.
+  byte[] islands=new byte[w*h];
+  for(int y=5;y<15;y++){islands[y*w+12]=(byte)255;islands[y*w+14]=(byte)255;}
+  byte[] connected=HiddenLayerMath.candidate(a,islands,w,h,3,()->false);
+  ok(HiddenLayerMath.count(connected)==9);
+  for(int y=5;y<15;y++)ok(connected[y*w+14]==0);
   HiddenLayerMath.verifyRow(new int[]{0xff112233,0},new int[]{0xff112233,0xffaabbcc},new byte[]{0,(byte)255},0);
   try{HiddenLayerMath.verifyRow(new int[]{0xff112233,0},new int[]{0xff112234,0xffaabbcc},new byte[]{0,(byte)255},0);throw new AssertionError();}catch(IOException expected){}
   try{HiddenLayerMath.candidate(a,new byte[w*h],w,h,2,()->false);throw new AssertionError();}catch(IOException expected){}

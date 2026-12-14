@@ -11,6 +11,16 @@ public class SemanticLayerPlanTest {
   LayerPromptPlan plan=SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);
   ok(plan.layers.size()==7&&plan.layers.get(2).role.equals("eye_R")&&plan.layers.get(5).role.equals("hair_front")&&plan.layers.get(6).role.equals("extra_body_clothes"));
   ok(plan.layers.get(0).xy[1]>85&&plan.sourceHash.equals(hash));
+  // Positive support stays inside the original solid semantic component;
+  // broad hair and clothes have additional separated prompts.
+  for(int index:new int[]{0,5,6}){
+   LayerPromptPlan.Layer layer=plan.layers.get(index);int cls=index==0?1:index==5?3:10,positives=0;
+   for(int j=0;j<layer.tags.length;j++)if(layer.tags[j]==1){
+    int x=(int)layer.xy[j*2],y=(int)layer.xy[j*2+1];positives++;
+    for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++)ok(map[(y+dy)*w+x+dx]==cls);
+   }
+   ok(positives>=1&&positives<=3);if(index!=0)ok(positives>=2);
+  }
   ok(SemanticLayerPlan.create(map,w,h,hash,null,false,false,()->false).layers.size()==6);
   for(int i=0;i<SemanticLayerPlan.PALETTE.length;i++)ok(SemanticLayerPlan.label(0xff000000|SemanticLayerPlan.PALETTE[i])==i);
   try{SemanticLayerPlan.label(0xff123456);throw new AssertionError();}catch(IOException expected){}
