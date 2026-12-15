@@ -39,9 +39,15 @@ public class HubLocalCommandsTest {
    health.put("avatar_iki_agent_write_protocol","wrong");check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
    health.put("avatar_iki_agent_write_protocol",HubLocalCommands.AGENT_WRITE_PROTOCOL);
    check(HubLocalCommands.ikiAgentWriteSupported(health,"qa"));check(!HubLocalCommands.ikiAgentWriteSupported(health,"other"));
+   check(!HubLocalCommands.ikiMotionPreviewSupported(health,"qa"));
+   health.put("avatar_iki_motion_preview_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL);
+   check(HubLocalCommands.ikiMotionPreviewSupported(health,"qa")&&!HubLocalCommands.ikiMotionPreviewSupported(health,"other"));
    check(!HubLocalCommands.ikiCapacitySupported(health,"qa"));
    health.put("avatar_iki_capacity_protocol",HubLocalCommands.CAPACITY_PROTOCOL);
    check(HubLocalCommands.ikiCapacitySupported(health,"qa")&&!HubLocalCommands.ikiCapacitySupported(health,"other"));
+   check(!HubLocalCommands.ikiSourceProofSupported(health,"qa"));
+   health.put("avatar_iki_source_proof_protocol",HubLocalCommands.SOURCE_PROOF_PROTOCOL);
+   check(HubLocalCommands.ikiSourceProofSupported(health,"qa")&&!HubLocalCommands.ikiSourceProofSupported(health,"other"));
    check(!HubLocalCommands.ikiFramedSupported(health,"qa"));
    health.put("avatar_iki_framed_layers_protocol","wrong");check(!HubLocalCommands.ikiFramedSupported(health,"qa"));
    health.put("avatar_iki_framed_layers_protocol",HubLocalCommands.FRAMED_PROTOCOL);
@@ -148,6 +154,15 @@ public class HubLocalCommandsTest {
    reject(req("iki.agent_checkpoint",new JSONObject().put("original",new JSONObject(req("iki.agent_checkpoint",checkpoint,900))),1100));
    reject(req("iki.agent_checkpoint",new JSONObject().put("original",new JSONObject(req("iki.create",create,0))),1100));
    reject(req("iki.create",new JSONObject().put("source_sha256","bad"),1100));
+   JSONObject clip=new JSONObject().put("description","QA").put("duration",1).put("fadeIn",0).put("fadeOut",0)
+     .put("curves",new JSONArray().put(new JSONObject().put("parameter","ParamAngleX").put("interpolation","linear").put("keys",new JSONArray().put(new JSONArray().put(0).put(0)))));
+   JSONObject motion=new JSONObject(identity.toString()).put("clip",clip).put("options",new JSONObject().put("repeat",1).put("loop","Idle").put("expression","").put("next",""));
+   check(HubLocalCommands.parse(req("iki.motion_review",motion,1100),1000).op.equals("iki.motion_review"));
+   motion.put("frame",60);check(HubLocalCommands.parse(req("iki.motion_preview",motion,1100),1000).op.equals("iki.motion_preview"));
+   reject(req("iki.motion_preview",new JSONObject(motion.toString()).put("frame",3901),1100));
+   reject(req("iki.motion_review",motion,1100));
+   check(HubLocalCommands.parse(req("iki.source_verify",create,1100),1000).op.equals("iki.source_verify"));
+   check(!HubReplayCache.tracked("iki.motion_preview")&&!HubReplayCache.tracked("iki.source_verify"));
    JSONObject preview=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","a".repeat(64)).put("pose",new JSONObject());
    check(HubLocalCommands.parse(req("iki.preview",preview,1100),1000).op.equals("iki.preview"));
    preview.getJSONObject("pose").put("AngleX","bad");reject(req("iki.preview",preview,1100));

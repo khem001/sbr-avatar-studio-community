@@ -259,6 +259,16 @@ try{
   assert.ok(review.ok,JSON.stringify(review));assert.equal(review.completedClips,3);assert.ok(review.testedPoses>1&&review.frames>60&&review.testedPoses<=122);
   assert.equal((await page.evaluate(q=>window.sbrIkiMotionReview({...q,revision:q.revision+1}),q)).ok,false);
   assert.equal((await page.evaluate(q=>window.sbrIkiMotionReview({...q,options:{...q.options,repeat:4}}),q)).ok,false);
+  const frame=await page.evaluate(({clip,options})=>{
+   const result=window.sbrIkiMotionPreviewBegin({clip,options,frame:30});
+   if(!result)return null;
+   const chunks=[];for(let offset=0;offset<result.bytes;offset+=24576)chunks.push(window.sbrIkiPreviewChunk(offset,Math.min(24576,result.bytes-offset)));
+   window.sbrIkiPreviewEnd();return {result,chunks};
+  },q);
+  assert.ok(frame,"Motion frame refused");assert.equal(frame.result.frame,30);assert.equal(frame.result.elapsed_ms,500);
+  const image=Buffer.concat(frame.chunks.map(x=>Buffer.from(x,"base64")));
+  assert.equal(image.length,frame.result.bytes);assert.equal(image.subarray(1,4).toString(),"PNG");
+  assert.equal(await page.evaluate(({clip,options})=>window.sbrIkiMotionPreviewBegin({clip,options,frame:3901}),q),null);
   assert.deepEqual(decode(await readExport()).motions.sbr_test,[clip]);
   await page.locator("summary").filter({hasText:"Motion timeline"}).click();
   const deleted=await editMotion({type:"motion.delete_clip",group:"sbr_test"});assert.ok(deleted.ok,JSON.stringify(deleted));

@@ -75,6 +75,14 @@ public final class HubAssetInboxTest{
   check(usage.getInt("ready_files")==1&&usage.getInt("partial_files")==0&&usage.getLong("installation_bytes")==png.length);
   check(other.inventory(()->true).getInt("ready_files")==0);
   check(IkiLayerBundle.inventory(new File(root,"retained"),()->true).getInt("files")==1);
+  org.json.JSONObject proof=IkiLayerBundle.proveRetained(new File(root,"retained"),sourceHash,()->true);
+  check(proof.getBoolean("source_verified")&&!proof.getBoolean("release_authorized")&&proof.getJSONArray("assets").length()==2);
+  check(proof.getJSONArray("assets").getJSONObject(0).getString("sha256").equals(hash));
+  String framedHash=IkiLayerBundle.retain(new File(root,"retained"),framedFile);
+  org.json.JSONObject framedProof=IkiLayerBundle.proveRetained(new File(root,"retained"),framedHash,()->true);
+  check(framedProof.getJSONArray("assets").getJSONObject(0).getString("sha256").equals(hash));
+  rejected=false;try{IkiLayerBundle.proveRetained(new File(root,"retained"),framedHash,()->false);}catch(Exception e){rejected=true;}check(rejected);
+  check(box.status(hash,png.length).getBoolean("ready"));
   rejected=false;try{box.inventory(()->false);}catch(Exception e){rejected=true;}check(rejected);
   File large=new File(root,"large-source.json");try(RandomAccessFile out=new RandomAccessFile(large,"rw")){out.setLength(5L*1024*1024);}
   String largeHash=IkiLayerBundle.retain(new File(root,"retained"),large);check(MeshRevision.validHash(largeHash));check(IkiLayerBundle.verified(new File(root,"retained"),largeHash).length()==large.length());

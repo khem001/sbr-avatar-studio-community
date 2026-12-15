@@ -101,6 +101,13 @@ final class HubLocalCommands {
  }
  static boolean ikiAgentWriteSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&AGENT_WRITE_PROTOCOL.equals(health.optString("avatar_iki_agent_write_protocol"));}
  static final String FRAMED_PROTOCOL="sbr-iki-framed-layers/1",CAPACITY_PROTOCOL="sbr-iki-capacity/1";
+ static final String MOTION_PREVIEW_PROTOCOL="sbr-iki-motion-preview/1",SOURCE_PROOF_PROTOCOL="sbr-iki-source-proof/1";
+ static boolean ikiMotionPreviewSupported(JSONObject health,String installation){
+  return ikiAgentSupported(health,installation)&&MOTION_PREVIEW_PROTOCOL.equals(health.optString("avatar_iki_motion_preview_protocol"));
+ }
+ static boolean ikiSourceProofSupported(JSONObject health,String installation){
+  return ikiCapacitySupported(health,installation)&&SOURCE_PROOF_PROTOCOL.equals(health.optString("avatar_iki_source_proof_protocol"));
+ }
  static boolean ikiCapacitySupported(JSONObject health,String installation){
   return ikiAgentSupported(health,installation)&&CAPACITY_PROTOCOL.equals(health.optString("avatar_iki_capacity_protocol"));
  }
@@ -110,7 +117,7 @@ final class HubLocalCommands {
  static boolean ikiAgentCheckpointSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&AGENT_CHECKPOINT_PROTOCOL.equals(health.optString("avatar_iki_agent_checkpoint_protocol"));}
  static boolean ikiAgentOperation(String op){return "iki.agent_checkpoint".equals(op)||"iki.agent_list".equals(op)||"iki.agent_plan".equals(op)||"iki.agent_review".equals(op);}
  static boolean ikiAgentSupported(JSONObject health,String installation){return health!=null&&HubQueueContract.supported(health,installation)&&"sbr-iki-editor/1".equals(health.optString("avatar_iki_protocol"))&&AGENT_PROTOCOL.equals(health.optString("avatar_iki_agent_protocol"));}
- static boolean ikiOperation(String op){return ikiAgentOperation(op)||"iki.list".equals(op)||"iki.inspect".equals(op)||"iki.prepare_layers".equals(op)||ikiWritesModel(op)||"iki.preview".equals(op)||"iki.preview_read".equals(op);}
+ static boolean ikiOperation(String op){return ikiAgentOperation(op)||"iki.list".equals(op)||"iki.inspect".equals(op)||"iki.prepare_layers".equals(op)||ikiWritesModel(op)||"iki.preview".equals(op)||"iki.preview_read".equals(op)||"iki.motion_preview".equals(op)||"iki.motion_review".equals(op)||"iki.source_verify".equals(op);}
  static boolean ikiWritesModel(String op){return "iki.create".equals(op)||"iki.edit".equals(op);}
  private static void ikiIdentity(JSONObject args)throws Exception{
   String name=string(args,"model_id",100);
@@ -130,12 +137,29 @@ final class HubLocalCommands {
   // execute an expired request. Actual retention is checked in the ledger.
   return parse(original.toString(),exp-1);
  }
+ private static void validateMotion(String op,JSONObject args)throws Exception{
+  boolean frame="iki.motion_preview".equals(op);
+  if(frame)keys(args,"model_id","sha256","clip","options","frame");else keys(args,"model_id","sha256","clip","options");
+  ikiIdentity(args);if(frame)HubDraftCommands.integer(args,"frame",0,3900);
+  JSONObject clip=args.getJSONObject("clip"),options=args.getJSONObject("options");
+  keys(clip,"description","duration","fadeIn","fadeOut","curves");keys(options,"repeat","loop","expression","next");
+  HubDraftCommands.integer(options,"repeat",1,3);
+  JSONArray curves=clip.getJSONArray("curves");if(curves.length()<1||curves.length()>12)throw new IOException("Motion track budget");
+  int total=0;for(int i=0;i<curves.length();i++){
+   JSONObject curve=curves.getJSONObject(i);keys(curve,"parameter","interpolation","keys");
+   JSONArray stops=curve.getJSONArray("keys");if(stops.length()<1||stops.length()>32||(total+=stops.length())>128)throw new IOException("Motion key budget");
+   for(int k=0;k<stops.length();k++)if(stops.getJSONArray(k).length()!=2)throw new IOException("Motion key shape");
+  }
+  if(new JSONObject().put("clip",clip).put("options",options).put("frame",frame?args.getInt("frame"):0).toString().getBytes(StandardCharsets.UTF_8).length>7000)throw new IOException("Motion request budget");
+ }
  private static void validateIki(String op,JSONObject args)throws Exception{
   switch(op){
    case "iki.list":case "iki.agent_list":keys(args,"offset");offset(args);break;
    case "iki.agent_plan":case "iki.agent_review":keys(args,"model_id","sha256");ikiIdentity(args);break;
    case "iki.agent_checkpoint":checkpointOriginal(args);break;
    case "iki.inspect":keys(args,"model_id","sha256","offset");offset(args);String name=string(args,"model_id",100);if(!name.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:iki|sbrmesh3)")||name.startsWith(".")||!MeshRevision.validHash(string(args,"sha256",64)))throw new IOException("Iki identity");break;
+   case "iki.motion_preview":case "iki.motion_review":validateMotion(op,args);break;
+   case "iki.source_verify":keys(args,"source_sha256");if(!MeshRevision.validHash(string(args,"source_sha256",64)))throw new IOException("Source hash");break;
    case "iki.preview":keys(args,"model_id","sha256","pose");ikiIdentity(args);JSONObject pose=args.getJSONObject("pose");if(pose.length()>32)throw new IOException("Pose count");Iterator<String> namesPose=pose.keys();while(namesPose.hasNext()){String id=namesPose.next();if(!id.matches("[A-Za-z0-9_.:-]{1,128}"))throw new IOException("Parameter ID");Object value=pose.get(id);if(!(value instanceof Number)||!Double.isFinite(((Number)value).doubleValue())||Math.abs(((Number)value).doubleValue())>100000)throw new IOException("Pose value");}break;
    case "iki.preview_read":keys(args,"model_id","sha256","preview_sha256","offset");ikiIdentity(args);if(!MeshRevision.validHash(string(args,"preview_sha256",64)))throw new IOException("Preview hash");Object pos=args.get("offset");if(!(pos instanceof Integer)||((Integer)pos)<0||((Integer)pos)>2*1024*1024)throw new IOException("Preview offset");break;
    case "iki.create":keys(args,"source_sha256");if(!MeshRevision.validHash(string(args,"source_sha256",64)))throw new IOException("Source hash");break;
@@ -161,7 +185,7 @@ final class HubLocalCommands {
   switch(op){
    case "project.list":case "model.list":keys(args);break;
    case HubRemoteDiagnostics.OP:HubRemoteDiagnostics.validate(args);break;
-   case "iki.agent_checkpoint":case "iki.agent_list":case "iki.agent_plan":case "iki.agent_review":case "iki.list":case "iki.inspect":case "iki.prepare_layers":case "iki.create":case "iki.edit":case "iki.preview":case "iki.preview_read":validateIki(op,args);break;
+   case "iki.agent_checkpoint":case "iki.agent_list":case "iki.agent_plan":case "iki.agent_review":case "iki.list":case "iki.inspect":case "iki.prepare_layers":case "iki.create":case "iki.edit":case "iki.preview":case "iki.preview_read":case "iki.motion_preview":case "iki.motion_review":case "iki.source_verify":validateIki(op,args);break;
    case "project.revisions":keys(args,"kind","project_id");kind=string(args,"kind",20);
     if(!kind.equals("image")&&!kind.equals("rig"))throw new IOException("Project kind");
     target=string(args,"project_id",36);if(!target.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))throw new IOException("Project ID");break;
@@ -196,7 +220,7 @@ final class HubLocalCommands {
     if(!models.ids().contains(r.target))throw new IOException("Model not found");
     MeshImportReview m=models.inspect(r.target);
     body.put("model_id",r.target).put("mesh_version",m.version).put("layers",m.layers).put("vertices",m.vertices).put("triangles",m.triangles).put("masked",m.masked).put("parameters",m.parameters).put("texels",m.texels).put("png_bytes",m.pngBytes).put("normalized_bytes",m.fileBytes).put("normalized_sha256",m.sha256);break;
-   case "iki.agent_checkpoint":case "iki.agent_list":case "iki.agent_plan":case "iki.agent_review":case "iki.list":case "iki.inspect":case "iki.prepare_layers":case "iki.create":case "iki.edit":case "iki.preview":case "iki.preview_read":
+   case "iki.agent_checkpoint":case "iki.agent_list":case "iki.agent_plan":case "iki.agent_review":case "iki.list":case "iki.inspect":case "iki.prepare_layers":case "iki.create":case "iki.edit":case "iki.preview":case "iki.preview_read":case "iki.motion_preview":case "iki.motion_review":case "iki.source_verify":
     if(!creator||!permitted.getAsBoolean())throw new IOException("Creator scope required");body=models.iki(r.op,r.args,permitted);if(!permitted.getAsBoolean())throw new IOException("Creator permission revoked");break;
    default:if(!creator||!permitted.getAsBoolean())throw new IOException("Creator scope required");body=HubDraftCommands.execute(r,rigs,models,installation,permitted);break;
   }

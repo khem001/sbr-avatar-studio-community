@@ -160,7 +160,10 @@ final class IkiRemoteEditor {
   open();
   Object size=eval("window.sbrIkiPreviewBegin(JSON.parse("+JSONObject.quote(pose.toString())+"))");
   if(!(size instanceof Number))throw new IOException("Iki preview unavailable");
-  int n=((Number)size).intValue();if(n<1||n>2*1024*1024)throw new IOException("Iki preview budget");
+  return readPreview(((Number)size).intValue());
+ }
+ private byte[] readPreview(int n)throws Exception{
+  if(n<1||n>2*1024*1024)throw new IOException("Iki preview budget");
   ByteArrayOutputStream out=new ByteArrayOutputStream(n);
   try{for(int offset=0;offset<n;){check();int count=Math.min(24576,n-offset);Object raw=eval("window.sbrIkiPreviewChunk("+offset+","+count+")");if(!(raw instanceof String))throw new IOException("Iki preview interrupted");byte[] bytes=Base64.getDecoder().decode((String)raw);if(bytes.length!=count)throw new IOException("Iki preview chunk length");out.write(bytes);offset+=count;}}
   finally{eval("window.sbrIkiPreviewEnd();true");}
@@ -171,6 +174,42 @@ final class IkiRemoteEditor {
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,allowSplitRead,false,permit);
   try{return job.capture(pose);}finally{job.dispose();}
+ }
+ static final class MotionFrame {
+  final byte[] png;final JSONObject evidence;
+  MotionFrame(byte[] png,JSONObject evidence){this.png=png;this.evidence=evidence;}
+ }
+ private MotionFrame motionFrame(JSONObject args)throws Exception{
+  open();
+  JSONObject input=new JSONObject().put("clip",args.getJSONObject("clip")).put("options",args.getJSONObject("options")).put("frame",args.getInt("frame"));
+  Object raw=eval("window.sbrIkiMotionPreviewBegin?window.sbrIkiMotionPreviewBegin(JSON.parse("+JSONObject.quote(input.toString())+")):null");
+  if(!(raw instanceof JSONObject))throw new IOException("Iki motion frame rejected");
+  JSONObject report=(JSONObject)raw;
+  if(report.getInt("frame")!=args.getInt("frame")||report.getInt("elapsed_ms")<0||report.getInt("physics_outputs")<0)throw new IOException("Motion frame identity");
+  byte[] png=readPreview(report.getInt("bytes"));report.remove("bytes");check();
+  return new MotionFrame(png,report);
+ }
+ static MotionFrame motionPreview(Context c,File input,JSONObject args,BooleanSupplier permit)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,false,permit);
+  try{return job.motionFrame(args);}finally{job.dispose();}
+ }
+ private JSONObject motionReport(JSONObject args)throws Exception{
+  open();JSONObject current=ready(-1);
+  JSONObject q=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision"))
+    .put("clip",args.getJSONObject("clip")).put("options",args.getJSONObject("options"));
+  Object raw=eval("window.sbrIkiMotionReview?window.sbrIkiMotionReview(JSON.parse("+JSONObject.quote(q.toString())+")):null");
+  if(!(raw instanceof JSONObject))throw new IOException("Iki motion review unavailable");
+  JSONObject report=(JSONObject)raw;
+  if(!report.optBoolean("ok")||!"sbr-motion-runtime-review/1".equals(report.optString("protocol"))||
+    !q.getString("session").equals(report.optString("session"))||q.getLong("revision")!=report.optLong("revision",-1)||!report.optBoolean("localOnly"))
+   throw new IOException("Motion review rejected");
+  check();report.remove("session");report.put("editor_revision",report.getLong("revision"));report.remove("revision");return report;
+ }
+ static JSONObject motionReview(Context c,File input,JSONObject args,BooleanSupplier permit)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,false,permit);
+  try{return job.motionReport(args);}finally{job.dispose();}
  }
  private JSONObject agent(boolean review)throws Exception{
   open();JSONObject current=ready(-1);

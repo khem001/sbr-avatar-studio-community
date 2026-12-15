@@ -1,5 +1,5 @@
 import { useEditorStore } from "./store";
-import { installLocalEditorCommands } from "./local-editor-commands";
+import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions } from "./local-editor-commands";
 import { validateSbrModel, adoptSbrModel, validateSbrDocument } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
 import { LIMITS, pngSize, readBoundedUtf8, parseSplitDescriptor, readSplitTexture } from "./sbr-limits.mjs";
@@ -70,14 +70,13 @@ if (androidHost) {
     if(splitBusy())clearSplit();
   });
   installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot&&!splitBusy(),rev=>rev===readyRevision);
-  Object.assign(window, {
-    sbrIkiPreviewBegin: (input:unknown) => {
+  const capturePose=(input:unknown,enginePose=false):number => {
       previewBytes=undefined;
       const state=useEditorStore.getState(),active=player,canvas=previewCanvas;
       if(!active||!canvas||paused||nativeImportBusy||snapshot||splitBusy()||state.importing||state.capture||state.revision!==readyRevision||!state.doc.getModel().parts.length)return 0;
       if(!input||typeof input!=="object"||Array.isArray(input))return 0;
       const pose=input as Record<string,unknown>,entries=Object.entries(pose);
-      if(entries.length>32)return 0;
+      if(entries.length>(enginePose?128:32))return 0;
       const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
       for(const [id,value] of entries){const p=byId.get(id);if(!p||typeof value!=="number"||!Number.isFinite(value)||value<p.min||value>p.max)return 0;}
       // The pinned player has no public synchronous render API. Draw and copy in
@@ -105,6 +104,23 @@ if (androidHost) {
         return previewBytes.length;
       }catch{previewBytes=undefined;return 0;}
       finally{copy.width=copy.height=0;for(const [id,value] of old)active.setParameter(id,value);draw.call(active);}
+  };
+  Object.assign(window, {
+    sbrIkiPreviewBegin: (input:unknown)=>capturePose(input),
+    sbrIkiMotionPreviewBegin: (input:unknown)=>{
+      previewBytes=undefined;
+      const state=useEditorStore.getState();
+      if(!player||!previewCanvas||paused||nativeImportBusy||snapshot||splitBusy()||state.importing||state.capture||state.revision!==readyRevision)return null;
+      if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="clip,frame,options")return null;
+      const q=input as {clip:unknown;options:unknown;frame:unknown};
+      if(typeof q.frame!=="number"||!Number.isSafeInteger(q.frame)||q.frame<0||q.frame>3900||new TextEncoder().encode(JSON.stringify(q)).length>7000)return null;
+      try{
+        const run=new MotionRuntimeSession(state.doc.getModel(),parseMotionDraft(q.clip),parseMotionRuntimeOptions(q.options));
+        for(let i=0;i<=q.frame;i++){if(run.done)return null;run.step(1000/60);}
+        const bytes=capturePose(run.pose(),true);
+        if(!bytes)return null;
+        return {bytes,frame:q.frame,elapsed_ms:Math.round(run.elapsed*1000),physics_outputs:run.outputs.size,physics_peak:run.peaks};
+      }catch{previewBytes=undefined;return null;}
     },
     sbrIkiPreviewChunk: (offset:number,length:number)=>{
       if(!previewBytes||!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<1||length>24576||offset+length>previewBytes.length)return null;

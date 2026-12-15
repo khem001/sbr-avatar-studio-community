@@ -160,6 +160,40 @@ final class IkiLayerBundle {
    return hash;
   }finally{temp.delete();}
  }
+ /** Read back canonical remote bundles, one bounded row at a time. */
+ static JSONObject proveRetained(File root,String hash,BooleanSupplier allowed)throws Exception{
+  if(!allowed.getAsBoolean())throw new InterruptedIOException("Permission");
+  File file=verified(root,hash);JSONArray assets=new JSONArray();Set<String> names=new HashSet<>();
+  try(BufferedReader in=Files.newBufferedReader(file.toPath(),StandardCharsets.UTF_8)){
+   String prefix=until(in,'[',256,allowed);
+   boolean framed=prefix.startsWith("{\"format\":\"sbrlayers/2\",\"canvas\":");
+   if(!framed&&!prefix.equals("{\"format\":\"sbrlayers/1\",\"layers\":"))throw new IOException("Canonical source header");
+   if(framed&&!prefix.matches("\\{\"format\":\"sbrlayers/2\",\"canvas\":\\{\"width\":[0-9]{1,4},\"height\":[0-9]{1,4}\\},\"layers\":"))throw new IOException("Canonical framed header");
+   while(true){
+    if(assets.length()>=32)throw new IOException("Source layer count");
+    JSONObject row=new JSONObject(until(in,'}',(PngLayer.MAX_BYTES+2)/3*4+512,allowed)+"}");
+    if(framed)exact(row,"name","png","x","y","width","height");else exact(row,"name","png");
+    String name=row.getString("name");
+    if(!name.matches("[A-Za-z0-9_]{1,80}\\.png")||!names.add(name.toLowerCase(Locale.ROOT)))throw new IOException("Source layer identity");
+    byte[] png=Base64.getDecoder().decode(row.getString("png"));PngLayer.inspect(png);
+    assets.put(new JSONObject().put("name",name).put("sha256",MeshRevision.hash(new ByteArrayInputStream(png))).put("bytes",png.length));
+    int next=in.read();if(next==']')break;if(next!=',')throw new IOException("Source delimiter");
+   }
+   if(!until(in,'}',128,allowed).equals(",\"warnings\":[]")||in.read()!=-1)throw new IOException("Canonical source tail");
+  }
+  if(!allowed.getAsBoolean()||!hash.equals(MeshRevision.hashIkiSource(new FileInputStream(file))))throw new IOException("Source changed or permission");
+  return new JSONObject().put("source_sha256",hash).put("source_verified",true).put("assets",assets).put("source_bytes",file.length()).put("release_authorized",false);
+ }
+ private static String until(BufferedReader in,char stop,int max,BooleanSupplier allowed)throws IOException{
+  StringBuilder value=new StringBuilder();int ch;
+  while((ch=in.read())!=-1){
+   if(ch==stop)return value.toString();
+   if(value.length()>=max)throw new IOException("Source field budget");
+   if((value.length()&16383)==0&&!allowed.getAsBoolean())throw new InterruptedIOException("Permission");
+   value.append((char)ch);
+  }
+  throw new EOFException("Incomplete source");
+ }
  static File verified(File root,String hash)throws Exception{
   if(!MeshRevision.validHash(hash))throw new IOException("Source hash");
   File f=new File(root,hash+".json");if(!f.isFile()||f.length()<1||f.length()>MAX||!hash.equals(MeshRevision.hashIkiSource(new FileInputStream(f))))throw new IOException("Source archive unavailable or corrupt");

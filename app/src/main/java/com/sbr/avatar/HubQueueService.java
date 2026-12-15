@@ -301,6 +301,7 @@ public final class HubQueueService extends ContextWrapper {
        if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model changed or permission revoked");
        boolean split=IkiSplitModel.isArchive(file),canEdit=credentials.publishGranted()&&(!split||agentWrite);
        JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes(advanced,detailed,transfer,template,pose,physics):new JSONArray()).put("physics_rig_negotiated",physics&&canEdit).put("pose_rig_negotiated",pose&&canEdit).put("template_rig_negotiated",template&&canEdit).put("transfer_rig_negotiated",transfer&&canEdit).put("detailed_rig_negotiated",detailed&&canEdit).put("advanced_rig_negotiated",advanced&&canEdit).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true).put("checkpoint_negotiated",checkpoint);
+       if(HubLocalCommands.ikiMotionPreviewSupported(directHealth,id))registry.put("motion_preview_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL);
        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
       }
       if("iki.list".equals(op)){
@@ -336,6 +337,22 @@ public final class HubQueueService extends ContextWrapper {
         if(framed)result.put("format","sbrlayers/2").put("canvas",new JSONObject().put("width",frames.width).put("height",frames.height)).put("framed_layers_protocol",HubLocalCommands.FRAMED_PROTOCOL);
         return result;
        }finally{temp.delete();}
+      }
+      if("iki.source_verify".equals(op)){
+       if(!HubLocalCommands.ikiSourceProofSupported(directHealth,id))throw new IOException("Source proof capability not negotiated");
+       return IkiLayerBundle.proveRetained(new File(getFilesDir(),"iki-source-v1"),args.getString("source_sha256"),allow);
+      }
+      if("iki.motion_preview".equals(op)||"iki.motion_review".equals(op)){
+       if(!HubLocalCommands.ikiMotionPreviewSupported(directHealth,id))throw new IOException("Motion capability not negotiated");
+       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);
+       if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file)))throw new IOException("Motion revision conflict");
+       boolean preview="iki.motion_preview".equals(op);
+       IkiRemoteEditor.MotionFrame frame=preview?IkiRemoteEditor.motionPreview(HubQueueService.this,file,args,allow):null;
+       JSONObject report=preview?frame.evidence:IkiRemoteEditor.motionReview(HubQueueService.this,file,args,allow);
+       if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Motion revision or permission");
+       JSONObject result=preview?ikiPreviewCache.put(MeshRevision.hash(model+"\\n"+hash),1,frame.png,System.currentTimeMillis()/1000):new JSONObject();
+       return result.put("model_id",model).put("model_sha256",hash).put("motion_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL)
+         .put("motion_evidence",report).put("physics_simulated",true).put("visual_review","required").put("active_model_changed",false);
       }
       if("iki.preview".equals(op)||"iki.preview_read".equals(op)){
        if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");
