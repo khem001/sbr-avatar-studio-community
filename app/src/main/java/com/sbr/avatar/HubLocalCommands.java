@@ -100,6 +100,10 @@ final class HubLocalCommands {
   }
  }
  static boolean ikiAgentWriteSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&AGENT_WRITE_PROTOCOL.equals(health.optString("avatar_iki_agent_write_protocol"));}
+ static final String FRAMED_PROTOCOL="sbr-iki-framed-layers/1";
+ static boolean ikiFramedSupported(JSONObject health,String installation){
+  return ikiAgentWriteSupported(health,installation)&&FRAMED_PROTOCOL.equals(health.optString("avatar_iki_framed_layers_protocol"));
+ }
  static boolean ikiAgentCheckpointSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&AGENT_CHECKPOINT_PROTOCOL.equals(health.optString("avatar_iki_agent_checkpoint_protocol"));}
  static boolean ikiAgentOperation(String op){return "iki.agent_checkpoint".equals(op)||"iki.agent_list".equals(op)||"iki.agent_plan".equals(op)||"iki.agent_review".equals(op);}
  static boolean ikiAgentSupported(JSONObject health,String installation){return health!=null&&HubQueueContract.supported(health,installation)&&"sbr-iki-editor/1".equals(health.optString("avatar_iki_protocol"))&&AGENT_PROTOCOL.equals(health.optString("avatar_iki_agent_protocol"));}
@@ -135,7 +139,9 @@ final class HubLocalCommands {
    case "iki.edit":keys(args,"model_id","sha256","edits");ikiIdentity(args);
     JSONArray edits=args.getJSONArray("edits");if(edits.length()<1||edits.length()>16)throw new IOException("Edit count");
     for(int i=0;i<edits.length();i++){JSONObject edit=edits.getJSONObject(i);String type=string(edit,"type",40);if(advancedEdit(type))validateAdvancedEdit(edit,type);else if(!IKI_EDIT_TYPES.contains(type))throw new IOException("Iki edit type");}break;
-   case "iki.prepare_layers":keys(args,"layers");JSONArray list=args.getJSONArray("layers");if(list.length()<1||list.length()>32)throw new IOException("Layer count");
+   case "iki.prepare_layers":
+    if(args.has("canvas")){IkiLayerBundle.framedManifest(args);break;}
+    keys(args,"layers");JSONArray list=args.getJSONArray("layers");if(list.length()<1||list.length()>32)throw new IOException("Layer count");
     Set<String> names=new HashSet<>();for(int i=0;i<list.length();i++){JSONObject row=list.getJSONObject(i);keys(row,"name","sha256");String n=string(row,"name",84);if(!n.matches("[A-Za-z0-9_]{1,80}\\.png")||!names.add(n.toLowerCase(Locale.ROOT))||!MeshRevision.validHash(string(row,"sha256",64)))throw new IOException("Layer identity");}break;
    default:throw new IOException("Iki operation");
   }

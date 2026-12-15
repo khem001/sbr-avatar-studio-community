@@ -6,17 +6,68 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 import org.json.JSONObject;
+import org.json.JSONArray;
 
-/** Bounded local handoff for already aligned PNGs. No new transport or rig engine. */
+/** Bounded local handoff for aligned or explicitly framed PNGs. No new transport or rig engine. */
 final class IkiLayerBundle {
  static final long MAX=44L*1024*1024,PIXELS=32_000_000L;
  interface Reader{byte[] read(String hash)throws Exception;}
+ static final long FRAMED_WORK_PIXELS=64_000_000L;
+ static final class Frame {
+  final int x,y,width,height;
+  Frame(int x,int y,int width,int height){this.x=x;this.y=y;this.width=width;this.height=height;}
+ }
+ static final class Framed {
+  final int width,height;
+  final Map<String,String> hashes;
+  final Map<String,Frame> frames;
+  private Framed(int w,int h,Map<String,String> hashes,Map<String,Frame> frames){
+   width=w;height=h;this.hashes=Collections.unmodifiableMap(hashes);this.frames=Collections.unmodifiableMap(frames);
+  }
+ }
+ private static void exact(JSONObject row,String... expected)throws IOException{
+  Set<String> fields=new HashSet<>();Iterator<String> it=row.keys();
+  while(it.hasNext())fields.add(it.next());
+  if(!fields.equals(new HashSet<>(Arrays.asList(expected))))throw new IOException("Framed layer fields");
+ }
+ private static int integer(JSONObject row,String key,int min,int max)throws Exception{
+  Object v=row.get(key);if(!(v instanceof Integer)||(Integer)v<min||(Integer)v>max)throw new IOException("Invalid "+key);
+  return (Integer)v;
+ }
+ /** Strict manifest; PNG bytes and dimensions are checked again on assembly. */
+ static Framed framedManifest(JSONObject args)throws Exception{
+  exact(args,"canvas","layers");JSONObject c=args.getJSONObject("canvas");exact(c,"width","height");
+  int w=integer(c,"width",1,PngLayer.MAX_DIM),h=integer(c,"height",1,PngLayer.MAX_DIM);
+  JSONArray rows=args.getJSONArray("layers");int n=rows.length();
+  if(n<1||n>32||(long)w*h*n>FRAMED_WORK_PIXELS)throw new IOException("Framed layer work budget");
+  Map<String,String> hashes=new TreeMap<>();Map<String,Frame> frames=new TreeMap<>();
+  Set<String> seen=new HashSet<>();long pixels=0;
+  for(int i=0;i<n;i++){
+   JSONObject row=rows.getJSONObject(i);exact(row,"name","sha256","x","y","width","height");
+   Object name=row.get("name"),hash=row.get("sha256");
+   if(!(name instanceof String)||!((String)name).matches("[A-Za-z0-9_]{1,80}\\.png")||
+      !seen.add(((String)name).toLowerCase(Locale.ROOT))||!(hash instanceof String)||!MeshRevision.validHash((String)hash))
+     throw new IOException("Layer identity");
+   int x=integer(row,"x",0,w-1),y=integer(row,"y",0,h-1);
+   int fw=integer(row,"width",1,w-x),fh=integer(row,"height",1,h-y);
+   if((pixels+=(long)fw*fh)>PIXELS)throw new IOException("Layer pixel budget");
+   hashes.put((String)name,(String)hash);frames.put((String)name,new Frame(x,y,fw,fh));
+  }
+  return new Framed(w,h,hashes,frames);
+ }
+ static void writeFramed(File destination,Framed manifest,Reader reader,BooleanSupplier allowed)throws Exception{
+  if(manifest==null)throw new IOException("Framed manifest");
+  writeInternal(destination,manifest.hashes,reader,allowed,false,manifest);
+ }
  static void write(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed)throws Exception{
   write(destination,manifest,reader,allowed,false);
  }
  // Only the local batch path can explicitly request the larger envelope.
  // Remote callers retain the original pixel budget.
  static void write(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed,boolean high)throws Exception{
+  writeInternal(destination,manifest,reader,allowed,high,null);
+ }
+ private static void writeInternal(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed,boolean high,Framed framed)throws Exception{
   if(manifest==null||manifest.isEmpty()||manifest.size()>32||!allowed.getAsBoolean())throw new IOException("Layer count or permission");
   File dir=destination.getAbsoluteFile().getParentFile();
   if(!dir.isDirectory()||dir.getUsableSpace()<CreatorProjectStore.RESERVE+MAX)throw new IOException("Bundle storage");
@@ -24,7 +75,8 @@ final class IkiLayerBundle {
   int w=0,h=0;long pixels=0,encoded=0;boolean first=true;
   try{
    try(FileOutputStream out=new FileOutputStream(temp);BufferedWriter writer=new BufferedWriter(new OutputStreamWriter(out,StandardCharsets.UTF_8))){
-    writer.write("{\"format\":\"sbrlayers/1\",\"layers\":[");
+    if(framed==null)writer.write("{\"format\":\"sbrlayers/1\",\"layers\":[");
+    else writer.write("{\"format\":\"sbrlayers/2\",\"canvas\":{\"width\":"+framed.width+",\"height\":"+framed.height+"},\"layers\":[");
     for(Map.Entry<String,String> e:manifest.entrySet()){
      if(!allowed.getAsBoolean())throw new InterruptedIOException("Permission");
      String name=e.getKey(),hash=e.getValue();
@@ -33,11 +85,16 @@ final class IkiLayerBundle {
      long px=PngLayer.inspect(png);
      if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(png))))throw new IOException("Layer hash mismatch");
      ByteBuffer b=ByteBuffer.wrap(png);int pw=b.getInt(16),ph=b.getInt(20);
-     if(w==0){w=pw;h=ph;}else if(pw!=w||ph!=h)throw new IOException("Layer canvases differ");
+     Frame frame=framed==null?null:framed.frames.get(name);
+     if(framed!=null){
+      if(frame==null||pw!=frame.width||ph!=frame.height)throw new IOException("Layer frame PNG dimensions differ");
+     }else if(w==0){w=pw;h=ph;}else if(pw!=w||ph!=h)throw new IOException("Layer canvases differ");
      if((pixels+=px)>(high?64_000_000L:PIXELS))throw new IOException("Layer pixel budget");
      String data=Base64.getEncoder().encodeToString(png);if((encoded+=data.length())>MAX-65536)throw new IOException("Bundle budget");
      if(!first)writer.write(',');first=false;
-     writer.write("{\"name\":"+JSONObject.quote(name)+",\"png\":\"");writer.write(data);writer.write("\"}");
+     writer.write("{\"name\":"+JSONObject.quote(name)+",\"png\":\"");writer.write(data);writer.write("\"");
+     if(frame!=null)writer.write(",\"x\":"+frame.x+",\"y\":"+frame.y+",\"width\":"+frame.width+",\"height\":"+frame.height);
+     writer.write("}");
     }
     writer.write("],\"warnings\":[]}");writer.flush();out.getFD().sync();
    }

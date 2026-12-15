@@ -309,14 +309,21 @@ public final class HubQueueService extends ContextWrapper {
        String source=ModelLibrary.ikiSourceHash(HubQueueService.this,model);if(source!=null)result.put("source_sha256",source);return result;
       }
       if("iki.prepare_layers".equals(op)){
+       boolean framed=args.has("canvas");
+       if(framed&&!HubLocalCommands.ikiFramedSupported(directHealth,id))throw new IOException("Framed layers capability not negotiated");
+       IkiLayerBundle.Framed frames=framed?IkiLayerBundle.framedManifest(args):null;
        Map<String,String> manifest=new TreeMap<>();JSONArray list=args.getJSONArray("layers");for(int i=0;i<list.length();i++){JSONObject row=list.getJSONObject(i);manifest.put(row.getString("name"),row.getString("sha256"));}
        File temp=File.createTempFile("iki-remote-",".json",getCacheDir());
        try{
-        new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id).writeIkiBundle(temp,manifest,allow);
+        HubAssetInbox inbox=new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id);
+        if(framed)inbox.writeIkiFramedBundle(temp,frames,allow);
+        else inbox.writeIkiBundle(temp,manifest,allow);
         if(!allow.getAsBoolean())throw new IOException("Permission");
         String hash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),temp);
         if(!allow.getAsBoolean())throw new IOException("Permission");
-        return new JSONObject().put("source_sha256",hash).put("layers",manifest.size()).put("bytes",temp.length()).put("rig_created",false);
+        JSONObject result=new JSONObject().put("source_sha256",hash).put("layers",manifest.size()).put("bytes",temp.length()).put("rig_created",false);
+        if(framed)result.put("format","sbrlayers/2").put("canvas",new JSONObject().put("width",frames.width).put("height",frames.height)).put("framed_layers_protocol",HubLocalCommands.FRAMED_PROTOCOL);
+        return result;
        }finally{temp.delete();}
       }
       if("iki.preview".equals(op)||"iki.preview_read".equals(op)){

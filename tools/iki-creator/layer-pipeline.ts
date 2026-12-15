@@ -82,7 +82,10 @@ export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasure
     status("จัด Texture "+(pageIndex+1)+"/"+pages.length+": "+l.role);
     const frame=layerFrame(file);
     const x=l.bbox.x-(frame?.x??0),y=l.bbox.y-(frame?.y??0);
-    if(frame&&(x<0||y<0||x+l.bbox.w>frame.width||y+l.bbox.h>frame.height))
+    // The shared alpha bbox includes one transparent pixel for AA.
+    // createImageBitmap fills out-of-source pixels with transparent black.
+    if(frame&&(x< -1||y< -1||x+l.bbox.w>frame.width+1||y+l.bbox.h>frame.height+1||
+        x>=frame.width||y>=frame.height||x+l.bbox.w<=0||y+l.bbox.h<=0))
       throw Error("Atlas crop outside source frame");
     const bitmap=await createImageBitmap(file,x,y,l.bbox.w,l.bbox.h,options);
     try{

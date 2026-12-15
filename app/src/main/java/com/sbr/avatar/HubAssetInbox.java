@@ -98,6 +98,10 @@ final class HubAssetInbox {
  void writeIkiBundle(File destination,Map<String,String> manifest,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
   check(permitted);IkiLayerBundle.write(destination,manifest,hash->{check(permitted);return read(file(hash,".png"));},permitted);
  }}
+ /** Assemble verified inbox bytes with explicit original-canvas frames. */
+ void writeIkiFramedBundle(File destination,IkiLayerBundle.Framed manifest,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
+  check(permitted);IkiLayerBundle.writeFramed(destination,manifest,hash->{check(permitted);return read(file(hash,".png"));},permitted);
+ }}
  /** Revalidate a ready asset (including decode) before skipping network; never trust status alone. */
  JSONObject directStatus(String hash,int total,BooleanSupplier permitted,PngDecoder decoder)throws Exception{synchronized(LOCK){
   check(permitted);if(decoder==null||total<1||total>MAX_BYTES)throw new IOException("Direct status bounds");

@@ -54,6 +54,23 @@ public final class HubAssetInboxTest{
   rejected=false;try{box.writeIkiBundle(bundle,manifest,()->false);}catch(Exception e){rejected=true;}check(rejected&&Arrays.equals(original,Files.readAllBytes(bundle.toPath())));
   rejected=false;try{other.writeIkiBundle(bundle,manifest,()->true);}catch(Exception e){rejected=true;}check(rejected&&Arrays.equals(original,Files.readAllBytes(bundle.toPath())));
   check(Arrays.equals(original,Files.readAllBytes(IkiLayerBundle.verified(new File(root,"retained"),sourceHash).toPath())));
+  int pw=java.nio.ByteBuffer.wrap(png).getInt(16),ph=java.nio.ByteBuffer.wrap(png).getInt(20);
+  org.json.JSONObject row=new org.json.JSONObject().put("name","face.png").put("sha256",hash).put("x",3).put("y",4).put("width",pw).put("height",ph);
+  org.json.JSONObject framed=new org.json.JSONObject().put("canvas",new org.json.JSONObject().put("width",pw+6).put("height",ph+8)).put("layers",new org.json.JSONArray().put(row));
+  File framedFile=new File(root,"framed.json");
+  box.writeIkiFramedBundle(framedFile,IkiLayerBundle.framedManifest(framed),()->true);
+  byte[] framedBytes=Files.readAllBytes(framedFile.toPath());
+  org.json.JSONObject output=new org.json.JSONObject(Files.readString(framedFile.toPath()));
+  check(output.getString("format").equals("sbrlayers/2")&&output.getJSONObject("canvas").getInt("width")==pw+6);
+  org.json.JSONObject outRow=output.getJSONArray("layers").getJSONObject(0);
+  check(outRow.getInt("x")==3&&outRow.getInt("y")==4&&Arrays.equals(Base64.getDecoder().decode(outRow.getString("png")),png));
+  org.json.JSONObject badFrame=new org.json.JSONObject(framed.toString());badFrame.getJSONArray("layers").getJSONObject(0).put("width",pw+1);
+  rejected=false;try{box.writeIkiFramedBundle(framedFile,IkiLayerBundle.framedManifest(badFrame),()->true);}catch(Exception e){rejected=true;}
+  check(rejected&&Arrays.equals(framedBytes,Files.readAllBytes(framedFile.toPath())));
+  rejected=false;try{other.writeIkiFramedBundle(framedFile,IkiLayerBundle.framedManifest(framed),()->true);}catch(Exception e){rejected=true;}
+  check(rejected&&Arrays.equals(framedBytes,Files.readAllBytes(framedFile.toPath())));
+  rejected=false;try{box.writeIkiFramedBundle(framedFile,IkiLayerBundle.framedManifest(framed),()->false);}catch(Exception e){rejected=true;}
+  check(rejected&&Arrays.equals(framedBytes,Files.readAllBytes(framedFile.toPath())));
   File large=new File(root,"large-source.json");try(RandomAccessFile out=new RandomAccessFile(large,"rw")){out.setLength(5L*1024*1024);}
   String largeHash=IkiLayerBundle.retain(new File(root,"retained"),large);check(MeshRevision.validHash(largeHash));check(IkiLayerBundle.verified(new File(root,"retained"),largeHash).length()==large.length());
   HubAssetInbox.clearAll(root);

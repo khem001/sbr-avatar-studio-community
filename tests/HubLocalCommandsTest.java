@@ -39,6 +39,10 @@ public class HubLocalCommandsTest {
    health.put("avatar_iki_agent_write_protocol","wrong");check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
    health.put("avatar_iki_agent_write_protocol",HubLocalCommands.AGENT_WRITE_PROTOCOL);
    check(HubLocalCommands.ikiAgentWriteSupported(health,"qa"));check(!HubLocalCommands.ikiAgentWriteSupported(health,"other"));
+   check(!HubLocalCommands.ikiFramedSupported(health,"qa"));
+   health.put("avatar_iki_framed_layers_protocol","wrong");check(!HubLocalCommands.ikiFramedSupported(health,"qa"));
+   health.put("avatar_iki_framed_layers_protocol",HubLocalCommands.FRAMED_PROTOCOL);
+   check(HubLocalCommands.ikiFramedSupported(health,"qa")&&!HubLocalCommands.ikiFramedSupported(health,"other"));
    check(HubLocalCommands.ikiEditTypes().length()==11);
    check(!HubLocalCommands.ikiAdvancedSupported(health,"qa"));
    health.put("avatar_iki_agent_rig_protocol","wrong");check(!HubLocalCommands.ikiAdvancedSupported(health,"qa"));
@@ -111,6 +115,23 @@ public class HubLocalCommandsTest {
    JSONObject input=new JSONObject().put("layers",new JSONArray().put(layer));
    check(HubLocalCommands.parse(req("iki.prepare_layers",input,1100),1000).op.equals("iki.prepare_layers"));
    reject(req("iki.prepare_layers",new JSONObject().put("layers",new JSONArray().put(layer).put(layer)),1100));
+   JSONObject framedRow=new JSONObject(layer.toString()).put("x",489).put("y",176).put("width",133).put("height",112);
+   JSONObject framed=new JSONObject().put("canvas",new JSONObject().put("width",1122).put("height",1402)).put("layers",new JSONArray().put(framedRow));
+   check(HubLocalCommands.parse(req("iki.prepare_layers",framed,1100),1000).op.equals("iki.prepare_layers"));
+   for(String field:Arrays.asList("x","y","width","height")){
+    JSONObject invalid=new JSONObject(framed.toString());invalid.getJSONArray("layers").getJSONObject(0).put(field,-1);
+    reject(req("iki.prepare_layers",invalid,1100));
+   }
+   JSONObject fractional=new JSONObject(framed.toString());fractional.getJSONArray("layers").getJSONObject(0).put("x",0.5);
+   reject(req("iki.prepare_layers",fractional,1100));
+   JSONObject duplicate=new JSONObject(framed.toString());duplicate.getJSONArray("layers").put(new JSONObject(framedRow.toString()).put("name","FACE.png"));
+   reject(req("iki.prepare_layers",duplicate,1100));
+   JSONObject over=new JSONObject(framed.toString());over.getJSONArray("layers").getJSONObject(0).put("x",1122);
+   reject(req("iki.prepare_layers",over,1100));
+   JSONObject many=new JSONObject(framed.toString());JSONArray crops=new JSONArray();
+   for(int i=0;i<29;i++)crops.put(new JSONObject(framedRow.toString()).put("name","extra_body_"+i+".png"));
+   many.put("layers",crops);check(IkiLayerBundle.framedManifest(many).frames.size()==29);
+   many.getJSONObject("canvas").put("width",2048).put("height",2048);reject(req("iki.prepare_layers",many,1100));
    JSONObject create=new JSONObject().put("source_sha256","a".repeat(64));
    check(HubLocalCommands.parse(req("iki.create",create,1100),1000).op.equals("iki.create"));
    JSONObject original=new JSONObject(req("iki.create",create,900)).put("request_id","old-create");
