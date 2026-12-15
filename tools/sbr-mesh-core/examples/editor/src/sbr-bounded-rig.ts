@@ -2,7 +2,7 @@ import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION
 import { checkFolds, foldPoses, landParts, type FoldPose } from "@ikijs/engine";
 import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
-import { pngSize, LIMITS } from "./sbr-limits.mjs";
+import { LIMITS } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
 import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
@@ -191,8 +191,7 @@ function addSupplementalSway(model:IkiModel,part:IkiPart){
 }
 
 export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false,hints?:unknown) {
-  await preflightNativePng(files);
-  const [w,h]=pngSize(await files[0].slice(0,33).arrayBuffer());
+  const {width:w,height:h}=await preflightNativePng(files);
   const measured=await measureFiles(files,w,h,status);
   const byRole=new Map(measured.layers.map(l=>[l.role,l.bbox]));
   const face=byRole.get("face"),left=byRole.get("eye_L"),right=byRole.get("eye_R");

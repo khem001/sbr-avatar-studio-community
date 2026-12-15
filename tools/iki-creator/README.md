@@ -40,3 +40,7 @@ undo/redo. The synthetic fixture is not an AI inference result. New Android file
 and retain Iki JSON compatibility; .iki remains importable. No Hub or plugin deployment.
 See docs/iki-remote-creator.md for the native workflow and current limits.
 MIT upstream notices are kept in the core and helper source.
+
+## Framed prepared layer bundle (RC6 candidate, local only)
+
+The existing Android prepared-layer import accepts `sbrlayers/2` with exact top-level `format,canvas,layers,warnings`. Canvas is `{width,height}`; each layer is `{name,png,x,y,width,height}` where png is bare PNG Base64, dimensions match the PNG, x/y are integer top-left original-canvas offsets, and the complete frame must fit the canvas. Names are case-insensitively unique. The legacy /1 path remains unchanged. Actual PNG pixels retain the existing admission budget; virtual alignment is transient (one layer at a time) with a separate 64M normal / 256M high scan-work ceiling. Atlas reads the original cropped texture using local offsets. Existing GPU/model limits, required semantic roles, source retention and visual quality checks remain unchanged. No remote capability or wire format is changed by this candidate; `iki.prepare_layers` still takes aligned /1 assets until a negotiated Android+Hub follow-up. Browser proof exercises framed geometry parity and rejection without replacing an existing document. Physical device quality remains unverified.

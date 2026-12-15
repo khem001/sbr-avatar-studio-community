@@ -117,6 +117,46 @@ try{
  const model=decode(await readExport());
  assert.deepEqual(await page.evaluate(()=>window.sbrIkiNativeImportStatus()),{state:"committed",source:sourceToken});
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
+ // Local framed /2 handoff: retain original canvas and geometry while PNGs
+ // contain only their occupied crop. Same Android import bridge and rig engine.
+ {
+  const cropped=await page.evaluate(async input=>{
+   const layers=[];
+   for(const l of input.layers){
+    const bmp=await createImageBitmap(new Blob([Uint8Array.from(atob(l.png),c=>c.charCodeAt(0))],{type:"image/png"}));
+    const c=document.createElement("canvas");c.width=bmp.width;c.height=bmp.height;
+    const ctx=c.getContext("2d");ctx.drawImage(bmp,0,0);bmp.close();
+    const data=ctx.getImageData(0,0,c.width,c.height);
+    let x0=c.width,y0=c.height,x1=0,y1=0;
+    for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(data.data[(y*c.width+x)*4+3]){
+     x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+1);y1=Math.max(y1,y+1);
+    }
+    const width=x1-x0,height=y1-y0;
+    const out=document.createElement("canvas");out.width=width;out.height=height;
+    out.getContext("2d").putImageData(ctx.getImageData(x0,y0,width,height),0,0);
+    layers.push({name:l.name,png:out.toDataURL("image/png").split(",")[1],x:x0,y:y0,width,height});
+   }
+   return {format:"sbrlayers/2",canvas:{width:256,height:256},layers,warnings:[]};
+  },bundle);
+  const useBundle=async input=>{
+   await page.unroute("**/local-layers");
+   await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(input)}));
+   assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+   await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state!=="pending",{},{timeout:60000});
+   return page.evaluate(()=>window.sbrIkiNativeImportStatus());
+  };
+  const invalid=structuredClone(cropped);invalid.layers[0].x=256;
+  assert.equal((await useBundle(invalid)).state,"rejected");
+  assert.deepEqual(decode(await readExport()),model);
+  const receipt=await useBundle(cropped);
+  assert.equal(receipt.state,"committed",JSON.stringify(receipt));
+  const cropModel=decode(await readExport());
+  assert.deepEqual(cropModel.canvas,model.canvas);
+  assert.deepEqual(cropModel.parts,model.parts);
+  // Restore the original fixture for the remaining legacy regression.
+  assert.equal((await useBundle(bundle)).state,"committed");
+  assert.deepEqual(decode(await readExport()),model);
+ }
  // Agent review uses actual geometry and renderer, without mutating model.
  {
   await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);

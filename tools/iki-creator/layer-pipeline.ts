@@ -1,5 +1,6 @@
 import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LocalTextureAsset,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
+import {layerFrame} from "./sbr-import-policy";
 import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole,sourceAlphaFootprint,sourceAlphaOverlap,sourceSeamProfile} from "./rig-quality.mjs";
 import type {IkiMesh} from "@ikijs/format";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
@@ -23,8 +24,20 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
   status("วัด Layer: "+file.name);
   const bitmap=await createImageBitmap(file,options);
   try{
-   if(bitmap.width!==w||bitmap.height!==h)throw Error("Decoded canvas dimensions changed: "+file.name);
-   const role=byName.get(file.name)!,rgba=bitmapRgba(bitmap);
+   const frame=layerFrame(file);
+   if(bitmap.width!==(frame?.width??w)||bitmap.height!==(frame?.height??h)||
+      (frame&&(frame.canvasWidth!==w||frame.canvasHeight!==h)))
+     throw Error("Decoded canvas dimensions changed: "+file.name);
+   const role=byName.get(file.name)!;
+   let rgba=bitmapRgba(bitmap);
+   if(frame){
+    // Preserve the original coordinate system for existing rig, alpha and seam checks.
+    // The expanded buffer is transient; no full-canvas PNG or GPU texture is produced.
+    const aligned=new Uint8ClampedArray(w*h*4), stride=frame.width*4;
+    for(let y=0;y<frame.height;y++)
+      aligned.set(rgba.subarray(y*stride,(y+1)*stride),((frame.y+y)*w+frame.x)*4);
+    rgba=aligned;
+   }
    if(needed.has(role))alpha.set(role,sourceAlphaFootprint(rgba,w,h));
    if(articulatedLimbRole(role)||/^arm_[LR]$/.test(role)){
     const bbox=detectAlphaBbox(rgba,w,h);if(!bbox)throw Error("Empty layer: "+file.name);
@@ -67,7 +80,11 @@ export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasure
    for(const p of layout.placements){
     const l=byRole.get(p.id)!,file=byFile.get(l.fileName)!;
     status("จัด Texture "+(pageIndex+1)+"/"+pages.length+": "+l.role);
-    const bitmap=await createImageBitmap(file,l.bbox.x,l.bbox.y,l.bbox.w,l.bbox.h,options);
+    const frame=layerFrame(file);
+    const x=l.bbox.x-(frame?.x??0),y=l.bbox.y-(frame?.y??0);
+    if(frame&&(x<0||y<0||x+l.bbox.w>frame.width||y+l.bbox.h>frame.height))
+      throw Error("Atlas crop outside source frame");
+    const bitmap=await createImageBitmap(file,x,y,l.bbox.w,l.bbox.h,options);
     try{
      const {x,y,width:w,height:h}=p,pad=layout.padding;
      if(bitmap.width!==w||bitmap.height!==h)throw Error("Crop dimensions changed");
