@@ -16,8 +16,9 @@ export function createAgentTask({id,model,source_sha256,capabilities}){
  return {version:1,id,input:source_sha256?{source_sha256}:modelRef(model),model:model?modelRef(model):null,phase:model?"plan":"create",writeAllowed:capabilities.write===true&&capabilities.publish===true,sequence:0,round:0,pending:null,events:[],cases:[],captures:[],registry:[],geometry:null};
 }
 function event(s,type,detail={}){requireThat(s.events.length<160,"Task event budget");s.events.push({type,...detail});}
+function stageSteps(s){return s.sequence-(s.stageStart??0);}
 function command(s,operation,args){
- requireThat(!s.pending&&s.sequence<48,"Pending command or step budget");
+ requireThat(!s.pending&&Number.isSafeInteger(s.sequence)&&s.sequence>=0&&stageSteps(s)<48,"Pending command or step budget");
  const request={request_id:s.id+"-"+(++s.sequence),operation,args:copy(args)};
  s.pending=request;event(s,"submitted",{request_id:request.request_id,operation});
  return {task:s,request:copy(request)};
@@ -83,8 +84,42 @@ export function acceptNativeReceipt(task,receipt){
 // Use only after the caller has read the complete actual PNG and independently verified its SHA-256.
 export function recordVerifiedImage(task,{sha256,bytes}){
  const s=copy(task);requireThat(s.phase==="image_required"&&s.image?.sha256===sha256&&s.image.bytes===bytes,"Preview evidence conflict");
- s.captures.push(s.image);event(s,"image_verified",{name:s.image.name,sha256});delete s.image;
+ s.captures.push(s.image);event(s,"image_verified",{name:s.image.name,sha256});delete s.image;delete s.previewRetries;
  s.phase=s.captures.length===s.cases.length?"visual_required":"preview";return s;
+}
+/** Partition ordered, already valid typed operations. Never split the
+ * semantics of a single native operation or use an unnegotiated edit. */
+export function planCreatorEditBatches(task,edits){
+ requireThat(!task.pending&&task.phase==="visual_required"&&task.writeAllowed===true&&Array.isArray(edits)&&edits.length>=1&&edits.length<=256,"Edit plan unavailable");
+ const batches=[];let batch=[];
+ const size=a=>new TextEncoder().encode(JSON.stringify(a)).length;
+ for(const e of edits){
+  requireThat(e&&typeof e==="object"&&!Array.isArray(e)&&task.registry.includes(e.type)&&size([e])<=6000,"Edit capability or single operation budget");
+  if(batch.length===16||size([...batch,e])>6000){batches.push(batch);batch=[];}
+  batch.push(copy(e));
+ }
+ if(batch.length)batches.push(batch);
+ return batches;
+}
+/** Explicitly recover an unverified preview, not a mutation. Keep prior
+ * verified poses; issue a fresh read ID only after the caller persists state. */
+export function abandonUnverifiedPreview(task){
+ const s=copy(task);
+ requireThat(!s.pending&&s.phase==="image_required"&&s.image&&s.cases[s.captures.length]?.name===s.image.name,"No unverified preview");
+ requireThat((s.previewRetries??0)<2&&stageSteps(s)<48,"Preview retry budget");
+ s.previewRetries=(s.previewRetries??0)+1;
+ event(s,"unverified_preview_abandoned",{request_id:s.image.request_id,sha256:s.image.sha256});
+ delete s.image;s.phase="preview";return s;
+}
+/** Continue from a settled immutable model after the caller archives the exact
+ * old stage. Sequence is never reset, and no old visual evidence is reused. */
+export function nextCreatorStage(task,archiveSha256){
+ requireThat(!task.pending&&!task.image&&task.model&&["visual_required","reviewed","manual_review"].includes(task.phase)&&HASH.test(archiveSha256),"Stage not settled or archive missing");
+ requireThat(Number.isSafeInteger(task.sequence)&&task.sequence>=0&&(task.stage??0)<31,"Stage budget");
+ const s=copy(task);s.stage=(s.stage??0)+1;s.stageStart=s.sequence;s.priorStageSha256=archiveSha256;
+ s.phase="plan";s.round=0;s.events=[];s.cases=[];s.captures=[];s.registry=[];s.geometry=null;
+ delete s.planEvidence;delete s.reviewEvidence;delete s.recovery;delete s.previewRetries;
+ event(s,"stage_continued",{prior_stage_sha256:archiveSha256,model:copy(s.model)});return s;
 }
 export function decideAgentReview(task,{accept,edits=[]}){
  const s=copy(task);requireThat(!s.pending&&s.phase==="visual_required"&&typeof accept==="boolean","Visual review incomplete");
@@ -100,7 +135,7 @@ export function abandonCreatorRead(task){
  const s=copy(task),p=s.pending;
  const readPhase={"iki.agent_plan":"plan","iki.agent_review":"review","iki.preview":"preview"};
  requireThat(p&&Object.hasOwn(readPhase,p.operation)&&s.phase===readPhase[p.operation]&&s.model,"Only a pending creator read may be abandoned");
- requireThat(s.sequence<48,"Step budget exhausted");
+ requireThat(stageSteps(s)<48,"Step budget exhausted");
  event(s,"expired_read_abandoned",{request_id:p.request_id,operation:p.operation});
  s.pending=null;return s;
 }

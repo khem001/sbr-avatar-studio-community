@@ -17,6 +17,12 @@ public final class HubPreviewContractTest {
   for(int i=1;i<4;i++)check(cache.read("qa",4,hashes[i],0,104).getString("sha256").equals(hashes[i]));
   denied=false;try{cache.read("qa",4,hashes[0],0,104);}catch(Exception e){denied=true;}check(denied);
   cache.put("qa",5,png,105);denied=false;try{cache.read("qa",4,hashes[3],0,105);}catch(Exception e){denied=true;}check(denied);
+  // Existing legacy expiry stays fixed. Iki retries cannot extend without progress.
+  HubPreviewContract.Cache iki=new HubPreviewContract.Cache(true);
+  JSONObject q=iki.put("qa",4,png,100);String h=q.getString("sha256");
+  iki.read("qa",4,h,0,399);
+  denied=false;try{iki.read("qa",4,h,0,400);}catch(Exception e){denied=true;}check(denied);
+  iki.clear();
   cache.clear();System.out.println("Pose validation, actual renderer units, revision-bound PNG chunks and expiry");
  }
 }

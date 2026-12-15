@@ -20,18 +20,28 @@ final class HubPreviewContract {
  }
  static final class Cache{
   static final int MAX_ENTRIES=3;
-  private static final class Entry{final byte[] bytes;final long expires;Entry(byte[] b,long e){bytes=b.clone();expires=e;}}
+  private static final long IDLE_SECONDS=300,MAX_READ_SECONDS=1200;
+  private final boolean renewReads;
+  Cache(){this(false);}
+  Cache(boolean renewReads){this.renewReads=renewReads;}
+  private static final class Entry{
+   final byte[] bytes;final long created;long expires;int highWater;
+   Entry(byte[] b,long now){bytes=b.clone();created=now;expires=now+IDLE_SECONDS;}
+  }
   private final LinkedHashMap<String,Entry> entries=new LinkedHashMap<>();private String project="";private long revision;
   synchronized JSONObject put(String project,long revision,byte[] png,long now)throws Exception{
    PngLayer.inspect(png);if(!this.project.equals(project)||this.revision!=revision){entries.clear();this.project=project;this.revision=revision;}
    entries.entrySet().removeIf(e->now>=e.getValue().expires);String hash=MeshRevision.hash(new ByteArrayInputStream(png));entries.remove(hash);
    while(entries.size()>=MAX_ENTRIES)entries.remove(entries.keySet().iterator().next());
-   entries.put(hash,new Entry(png,now+300));return read(project,revision,hash,0,now);
+   entries.put(hash,new Entry(png,now));return read(project,revision,hash,0,now);
   }
   synchronized JSONObject read(String project,long revision,String hash,int offset,long now)throws Exception{
    entries.entrySet().removeIf(e->now>=e.getValue().expires);Entry e=entries.get(hash);
    if(e==null||!this.project.equals(project)||this.revision!=revision||offset<0||offset>e.bytes.length)throw new IOException("Preview missing or expired");
-   byte[] bytes=e.bytes;int end=Math.min(bytes.length,offset+24000);return new JSONObject().put("project_id",project).put("revision",revision).put("sha256",hash).put("mime_type","image/png").put("width",dimension(bytes,16)).put("height",dimension(bytes,20)).put("total_bytes",bytes.length).put("offset",offset).put("next_offset",end).put("done",end==bytes.length).put("base64",Base64.getEncoder().encodeToString(Arrays.copyOfRange(bytes,offset,end)));
+   byte[] bytes=e.bytes;int end=Math.min(bytes.length,offset+24000);
+   // Only forward progress renews an Iki read; retries cannot pin memory forever.
+   if(renewReads&&offset<=e.highWater&&end>e.highWater){e.highWater=end;e.expires=Math.min(e.created+MAX_READ_SECONDS,Math.max(e.expires,now+IDLE_SECONDS));}
+   return new JSONObject().put("project_id",project).put("revision",revision).put("sha256",hash).put("mime_type","image/png").put("width",dimension(bytes,16)).put("height",dimension(bytes,20)).put("total_bytes",bytes.length).put("offset",offset).put("next_offset",end).put("done",end==bytes.length).put("base64",Base64.getEncoder().encodeToString(Arrays.copyOfRange(bytes,offset,end)));
   }
   /** Candidate direct upload source, bound to the actual cached preview revision and raw hash. */
   synchronized byte[] directPng(String project,long revision,String hash,long now,java.util.function.BooleanSupplier permitted)throws Exception{

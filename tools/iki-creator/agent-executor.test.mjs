@@ -69,3 +69,26 @@ test("expired read recovery is explicit, durable and does not resubmit the origi
  lost.io.now=()=>1301;
  await assert.rejects(recoverExpiredCreatorRead(lost.state,lost.io),/pending creator read/);
 });
+
+test("lost preview can be recaptured without bypassing image verification",async()=>{
+ const {recoverCreatorPreview}=await import("./agent-executor.mjs");
+ const f=fixture(),submit=f.io.submit;let fail=true;
+ f.io.submit=async q=>{if(q.operation==="iki.preview_read"&&fail){fail=false;throw Error("cache lost");}return submit(q);};
+ await assert.rejects(driveCreator(initial(),f.io),/cache lost/);
+ const old=f.state.task.image.request_id;
+ const recovered=await recoverCreatorPreview(f.state,f.io);assert.equal(recovered.task.phase,"preview");
+ assert.equal(recovered.task.captures.length,0);
+ const done=await driveCreator(recovered,f.io);assert.equal(done.task.phase,"visual_required");
+ assert.notEqual(done.task.captures[0].request_id,old);assert.equal(f.images.length,2);
+});
+test("stage archive must be verified before rollover",async()=>{
+ const {continueCreatorStage}=await import("./agent-executor.mjs");
+ const f=fixture(),s=await driveCreator(initial(),f.io);
+ f.io.archiveStage=async()=>({sha256:"bad",bytes:0});
+ await assert.rejects(continueCreatorStage(s,f.io),/readback/);assert.deepEqual(f.state,s);
+ f.io.archiveStage=async a=>({sha256:createHash("sha256").update(a.bytes).digest("hex"),bytes:a.bytes.length});
+ const next=await continueCreatorStage(s,f.io);
+ assert.equal(next.task.stage,1);assert.equal(next.task.sequence,s.task.sequence);
+ assert.equal(next.task.phase,"plan");assert.equal(next.task.captures.length,0);
+ assert.equal((await driveCreator(next,f.io)).task.phase,"visual_required");
+});

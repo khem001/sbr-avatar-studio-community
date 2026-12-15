@@ -88,6 +88,16 @@ final class HubAssetInbox {
  private static long used(File parent)throws IOException{
   long total=0;File[] dirs=parent.listFiles();if(dirs==null)return 0;for(File dir:dirs)if(dir.isDirectory()&&MeshRevision.validHash(dir.getName())&&dir.getCanonicalFile().getParentFile().equals(parent.getCanonicalFile())){File[] files=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)"));if(files!=null)for(File f:files)if(f.isFile())total+=f.length();}return total;
  }
+ /** Read-only usage of the actual current inbox; no listing of user filenames. */
+ JSONObject inventory(BooleanSupplier permitted)throws Exception{synchronized(LOCK){
+  check(permitted);File[] files=root.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)"));
+  if(files==null)throw new IOException("Inbox inventory unavailable");
+  int ready=0,partial=0;long bytes=0;
+  for(File f:files){check(permitted);if(f.isFile()){if(f.getName().endsWith(".png"))ready++;else partial++;bytes+=f.length();}}
+  long total=used(root.getParentFile());check(permitted);
+  return new JSONObject().put("ready_files",ready).put("partial_files",partial).put("file_limit",MAX_FILES).put("installation_bytes",bytes)
+    .put("global_bytes",total).put("global_limit_bytes",GLOBAL_MAX).put("free_bytes",root.getUsableSpace()).put("reserve_bytes",RESERVE);
+ }}
  JSONObject release(String hash,BooleanSupplier permitted)throws Exception{synchronized(LOCK){check(permitted);boolean removed=Files.deleteIfExists(file(hash,".part").toPath());check(permitted);removed=Files.deleteIfExists(file(hash,".png").toPath())||removed;return new JSONObject().put("sha256",hash).put("released",true).put("removed",removed);}}
  static void clearAll(File parent)throws IOException{synchronized(LOCK){File[] dirs=parent.listFiles();if(dirs==null)return;for(File dir:dirs)if(dir.isDirectory()&&MeshRevision.validHash(dir.getName())&&dir.getCanonicalFile().getParentFile().equals(parent.getCanonicalFile())){File[] files=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)"));if(files!=null)for(File file:files)Files.deleteIfExists(file.toPath());dir.delete();}}}
  static JSONObject progress(String hash,int total,int next,boolean ready)throws Exception{return new JSONObject().put("sha256",hash).put("total_bytes",total).put("next_offset",next).put("ready",ready);}

@@ -93,6 +93,10 @@ final class IkiRemoteEditor {
  private JSONObject ready(long after)throws Exception{
   while(true){check();Object value=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
    if(value instanceof JSONObject){JSONObject s=(JSONObject)value;if(s.optBoolean("ok")&&s.optBoolean("ready")&&s.optLong("revision",-1)>after&&s.getJSONArray("parts").length()>0)return s;}
+   if(create){
+    Object status=eval("window.sbrIkiNativeImportStatus?window.sbrIkiNativeImportStatus():null");
+    if(status instanceof JSONObject&&"rejected".equals(((JSONObject)status).optString("state")))throw new IOException("Iki layer import rejected");
+   }
    Thread.sleep(250);
   }
  }

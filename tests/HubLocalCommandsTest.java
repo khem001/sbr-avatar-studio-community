@@ -39,6 +39,9 @@ public class HubLocalCommandsTest {
    health.put("avatar_iki_agent_write_protocol","wrong");check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
    health.put("avatar_iki_agent_write_protocol",HubLocalCommands.AGENT_WRITE_PROTOCOL);
    check(HubLocalCommands.ikiAgentWriteSupported(health,"qa"));check(!HubLocalCommands.ikiAgentWriteSupported(health,"other"));
+   check(!HubLocalCommands.ikiCapacitySupported(health,"qa"));
+   health.put("avatar_iki_capacity_protocol",HubLocalCommands.CAPACITY_PROTOCOL);
+   check(HubLocalCommands.ikiCapacitySupported(health,"qa")&&!HubLocalCommands.ikiCapacitySupported(health,"other"));
    check(!HubLocalCommands.ikiFramedSupported(health,"qa"));
    health.put("avatar_iki_framed_layers_protocol","wrong");check(!HubLocalCommands.ikiFramedSupported(health,"qa"));
    health.put("avatar_iki_framed_layers_protocol",HubLocalCommands.FRAMED_PROTOCOL);

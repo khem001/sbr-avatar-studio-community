@@ -117,7 +117,7 @@ public final class HubQueueService extends ContextWrapper {
  static volatile String status="Connect ปิดอยู่";
  private HubCredentials credentials;
  private final HubPreviewContract.Cache previewCache=new HubPreviewContract.Cache();
- private final HubPreviewContract.Cache ikiPreviewCache=new HubPreviewContract.Cache();
+ private final HubPreviewContract.Cache ikiPreviewCache=new HubPreviewContract.Cache(true);
  private HubReplayCache replay;
  private boolean negotiated=false,pushSupported=false,creatorSupported=false;
  private String registeredScope="";
@@ -282,7 +282,18 @@ public final class HubQueueService extends ContextWrapper {
          boolean split=IkiSplitModel.isArchive(file);
          rows.put(new JSONObject().put("model_id",model).put("sha256",ModelLibrary.runtimeRightsHash(HubQueueService.this,model)).put("bytes",file.length()).put("storage",split?"split":"embedded").put("hash_verified",false).put("edit_candidate",credentials.publishGranted()&&(!split||agentWrite)));
         }
-        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL).put("image_inference","not_verified").put("split_edit",agentWrite&&credentials.publishGranted()?"candidate":"not_available").put("device_qa","not_verified");
+        JSONObject result=new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL).put("image_inference","not_verified").put("split_edit",agentWrite&&credentials.publishGranted()?"candidate":"not_available").put("device_qa","not_verified");
+        if(offset==0&&HubLocalCommands.ikiCapacitySupported(directHealth,id)){
+         JSONObject capacity=new JSONObject().put("protocol",HubLocalCommands.CAPACITY_PROTOCOL)
+           .put("inbox",new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id).inventory(allow))
+           .put("source_archive",IkiLayerBundle.inventory(new File(getFilesDir(),"iki-source-v1"),allow))
+           .put("high_resource_profile",IkiCreatorActivity.highResources(HubQueueService.this))
+           .put("request_bytes",HubLocalCommands.MAX_REQUEST).put("max_edits",16)
+           .put("crop_pixels",IkiLayerBundle.PIXELS).put("virtual_work_pixels",IkiLayerBundle.FRAMED_WORK_PIXELS);
+         if(!allow.getAsBoolean())throw new IOException("Permission");
+         result.put("capacity",capacity);
+        }
+        return result;
        }
        String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);
        if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model revision conflict");

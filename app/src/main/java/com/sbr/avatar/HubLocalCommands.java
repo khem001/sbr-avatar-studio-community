@@ -100,7 +100,10 @@ final class HubLocalCommands {
   }
  }
  static boolean ikiAgentWriteSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&AGENT_WRITE_PROTOCOL.equals(health.optString("avatar_iki_agent_write_protocol"));}
- static final String FRAMED_PROTOCOL="sbr-iki-framed-layers/1";
+ static final String FRAMED_PROTOCOL="sbr-iki-framed-layers/1",CAPACITY_PROTOCOL="sbr-iki-capacity/1";
+ static boolean ikiCapacitySupported(JSONObject health,String installation){
+  return ikiAgentSupported(health,installation)&&CAPACITY_PROTOCOL.equals(health.optString("avatar_iki_capacity_protocol"));
+ }
  static boolean ikiFramedSupported(JSONObject health,String installation){
   return ikiAgentWriteSupported(health,installation)&&FRAMED_PROTOCOL.equals(health.optString("avatar_iki_framed_layers_protocol"));
  }

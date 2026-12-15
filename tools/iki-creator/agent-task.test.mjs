@@ -99,3 +99,23 @@ test("expired read can be abandoned without resetting sequence or allowing mutat
  assert.throws(()=>abandonCreatorRead(nextAgentStep(createAgentTask({id:"qa",source_sha256:hash,capabilities:caps})).task),/pending creator read/);
  assert.throws(()=>abandonCreatorRead({...first.task,sequence:48}),/Step budget/);
 });
+
+test("edit partition preserves order and rejects oversized single ops or unknown types",async()=>{
+ const {planCreatorEditBatches}=await import("./agent-task.mjs");
+ const task=review(),edits=Array.from({length:65},(_,i)=>({type:"part.order",id:"part_"+i,value:i}));
+ const batches=planCreatorEditBatches(task,edits);
+ assert.deepEqual(batches.flat(),edits);assert.deepEqual(batches.map(x=>x.length),[16,16,16,16,1]);
+ assert.throws(()=>planCreatorEditBatches(task,[{type:"eval"}]),/capability/);
+ assert.throws(()=>planCreatorEditBatches(task,[{type:"part.order",id:"x".repeat(7000),value:1}]),/budget/);
+ const large=Array.from({length:12},(_,i)=>({type:"part.order",id:"x".repeat(700)+i,value:i}));
+ assert.ok(planCreatorEditBatches(task,large).length>1);
+});
+test("settled stage rollover preserves model and monotonic request identity",async()=>{
+ const {nextCreatorStage}=await import("./agent-task.mjs");
+ const task=review(),continued=nextCreatorStage({...task,sequence:48},hash);
+ assert.equal(continued.stageStart,48);assert.equal(continued.round,0);assert.deepEqual(continued.model,task.model);
+ assert.equal(continued.captures.length,0);assert.equal(continued.geometry,null);
+ assert.equal(nextAgentStep(continued).request.request_id,"qa-49");
+ assert.throws(()=>nextCreatorStage({...task,pending:{operation:"iki.edit"}},hash),/settled/);
+ assert.throws(()=>nextCreatorStage(task,"bad"),/archive/);
+});

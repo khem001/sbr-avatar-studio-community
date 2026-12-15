@@ -71,6 +71,11 @@ public final class HubAssetInboxTest{
   check(rejected&&Arrays.equals(framedBytes,Files.readAllBytes(framedFile.toPath())));
   rejected=false;try{box.writeIkiFramedBundle(framedFile,IkiLayerBundle.framedManifest(framed),()->false);}catch(Exception e){rejected=true;}
   check(rejected&&Arrays.equals(framedBytes,Files.readAllBytes(framedFile.toPath())));
+  org.json.JSONObject usage=box.inventory(()->true);
+  check(usage.getInt("ready_files")==1&&usage.getInt("partial_files")==0&&usage.getLong("installation_bytes")==png.length);
+  check(other.inventory(()->true).getInt("ready_files")==0);
+  check(IkiLayerBundle.inventory(new File(root,"retained"),()->true).getInt("files")==1);
+  rejected=false;try{box.inventory(()->false);}catch(Exception e){rejected=true;}check(rejected);
   File large=new File(root,"large-source.json");try(RandomAccessFile out=new RandomAccessFile(large,"rw")){out.setLength(5L*1024*1024);}
   String largeHash=IkiLayerBundle.retain(new File(root,"retained"),large);check(MeshRevision.validHash(largeHash));check(IkiLayerBundle.verified(new File(root,"retained"),largeHash).length()==large.length());
   HubAssetInbox.clearAll(root);

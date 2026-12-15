@@ -1,7 +1,7 @@
 // Transport-neutral execution coordinator for the existing Android creator contract.
 // Caller owns authenticated installation, durable storage, visual judgement and expiry.
 // Never sends a mutation again after uncertainty. No networking or GPT API embedded.
-import {nextAgentStep,acceptNativeReceipt,recordVerifiedImage,decideAgentReview,reconcileAgentTask,abandonCreatorRead} from "./agent-task.mjs";
+import {nextAgentStep,acceptNativeReceipt,recordVerifiedImage,decideAgentReview,reconcileAgentTask,abandonCreatorRead,abandonUnverifiedPreview,nextCreatorStage} from "./agent-task.mjs";
 const HASH=/^[a-f0-9]{64}$/, MAX=2097152, CHUNK=24000;
 const copy=x=>JSON.parse(JSON.stringify(x));
 function need(ok,msg){if(!ok)throw Error(msg);}
@@ -117,4 +117,23 @@ export async function recoverExpiredCreatorRead(state,io){
  need(state.original&&Number.isSafeInteger(now)&&now>state.original.expires_at,"Original read has not expired");
  const task=abandonCreatorRead(state.task);
  return commit({...copy(state),task,original:null},io);
+}
+
+/** Read-only preview recovery after a failed capture. Explicit caller decision;
+ * never skip an image check and never reuse an uncertain mutation. */
+export async function recoverCreatorPreview(state,io){
+ checkIO(io);assertState(state);need(!state.original,"Pending original");
+ return commit({...copy(state),task:abandonUnverifiedPreview(state.task)},io);
+}
+/** Archive the complete settled stage before resetting its bounded budget.
+ * archiveStage must durably retain exact bytes and return the readback hash.
+ * A failed archive leaves the original persisted state untouched. */
+export async function continueCreatorStage(state,io){
+ checkIO(io);assertState(state);need(!state.original&&typeof io.archiveStage==="function","Settled stage and durable archive required");
+ const raw=new TextEncoder().encode(JSON.stringify(state));
+ const sha256=await digest(raw);
+ const next=nextCreatorStage(state.task,sha256);
+ const proof=await io.archiveStage({taskId:state.task.id,stage:state.task.stage??0,sha256,bytes:raw});
+ need(proof?.sha256===sha256&&proof?.bytes===raw.length,"Stage archive readback mismatch");
+ return commit({...copy(state),task:next},io);
 }
