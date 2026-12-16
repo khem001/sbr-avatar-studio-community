@@ -7,6 +7,7 @@ import org.json.*;
 final class HubDirectSession {
  static final String PROTOCOL="sbr-avatar-direct-session/1",GET="hub_to_android",PUT="android_to_hub",PNG="image/png";
  static final String RECEIPT_PROTOCOL="sbr-avatar-direct-receipt/1";
+ static final String IKI_PREVIEW_PROTOCOL="sbr-iki-preview-direct/1",IKI_PREVIEW_OP="iki.preview_upload";
  static final int MAX_JSON=4096;
  static final long MAX_SAFE_INTEGER=9007199254740991L;
  private static void require(boolean ok)throws IOException{if(!ok)throw new IOException("Direct session contract");}
@@ -32,12 +33,22 @@ final class HubDirectSession {
  /** Inputs must be from the authenticated queue, never from arbitrary UI or model JSON. */
  static Request parse(String installation,String request,String lease,String op,long requestExpiry,JSONObject args,long now)throws Exception{
   require(installation!=null&&installation.matches(INSTALL)&&request!=null&&request.matches("[A-Za-z0-9_-]{1,80}")&&lease!=null&&lease.matches(LEASE)&&now>=0&&requestExpiry<=MAX_SAFE_INTEGER&&requestExpiry>now&&requestExpiry-now<=600);
-  boolean get="asset.fetch".equals(op);require(get||"draft.preview_upload".equals(op));
+  boolean get="asset.fetch".equals(op),iki=IKI_PREVIEW_OP.equals(op);require(get||uploadOperation(op));
   if(get)HubLocalCommands.keys(args,"transfer_id","sha256","total_bytes");
   else HubLocalCommands.keys(args,"transfer_id","sha256","total_bytes","project_id","revision");
-  return new Request(installation,request,lease,str(args,"transfer_id",ID),get?GET:PUT,str(args,"sha256",HASH),(int)integer(args,"total_bytes",1,HubDirectPngResponse.MAX_BYTES),get?null:str(args,"project_id",PROJECT),get?0:integer(args,"revision",1,Long.MAX_VALUE),requestExpiry);
+  return new Request(installation,request,lease,str(args,"transfer_id",ID),get?GET:PUT,str(args,"sha256",HASH),(int)integer(args,"total_bytes",1,HubDirectPngResponse.MAX_BYTES),get?null:str(args,"project_id",iki?HASH:PROJECT),get?0:integer(args,"revision",1,iki?1:Long.MAX_VALUE),requestExpiry);
  }
- static boolean candidateOperation(String op){return "asset.fetch".equals(op)||"draft.preview_upload".equals(op);}
+ static boolean uploadOperation(String op){return "draft.preview_upload".equals(op)||IKI_PREVIEW_OP.equals(op);}
+ static boolean candidateOperation(String op){return "asset.fetch".equals(op)||uploadOperation(op);}
+ static boolean ikiPreviewEnabled(JSONObject health,String installation){
+  return enabled(health,installation)&&HubLocalCommands.ikiAgentSupported(health,installation)&&IKI_PREVIEW_PROTOCOL.equals(health.optString("avatar_iki_preview_direct_protocol"));
+ }
+ /** Cache keys are intentionally distinct: UUID for legacy drafts, hex SHA
+  * for Iki model+revision identities. No cross-cache fallback. */
+ static boolean ikiPreview(Request request){return request!=null&&PUT.equals(request.direction)&&request.project!=null&&request.project.matches(HASH);}
+ static boolean requestAllowed(JSONObject health,Request request){
+  return request!=null&&enabled(health,request.installation)&&(!ikiPreview(request)||ikiPreviewEnabled(health,request.installation));
+ }
  static boolean directAllowed(JSONObject health,String installation,String scope){return "avatar.creator".equals(scope)&&enabled(health,installation);}
  static boolean candidateLease(JSONObject reply){JSONObject r=reply==null?null:reply.optJSONObject("request");return r!=null&&candidateOperation(r.optString("operation"));}
  static boolean enabled(JSONObject health,String installation){

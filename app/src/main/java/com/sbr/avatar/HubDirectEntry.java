@@ -14,6 +14,7 @@ final class HubDirectEntry{
   if(!HubLocalCommands.PROTOCOL.equals(r.optString("protocol"))||!(r.get("request_id") instanceof String)||!(r.get("operation") instanceof String)||!(lease.get("lease_id") instanceof String))throw new IOException("Direct request");
   Object expiry=r.get("expires_at");if(!(expiry instanceof Long)&&!(expiry instanceof Integer))throw new IOException("Direct expiry");
   HubDirectSession.Request request=HubDirectSession.parse(installation,r.getString("request_id"),lease.getString("lease_id"),r.getString("operation"),((Number)expiry).longValue(),r.getJSONObject("args"),System.currentTimeMillis()/1000);
+  if(!HubDirectSession.requestAllowed(health,request))throw new IOException("Direct preview capability not negotiated");
   HubCredentials current=new HubCredentials(context);
   BooleanSupplier active=()->{if(!permitted.getAsBoolean()||!current.creatorGranted())return false;try{return installation.equals(current.read().getString("installation_id"));}catch(Exception ex){return false;}};
   HubDirectControlHttp control=new HubDirectControlHttp(health,credential,request,active);

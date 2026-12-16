@@ -15,7 +15,7 @@ final class HubDirectControlHttp implements HubDirectDispatch.Control{
  private final BooleanSupplier permitted;
  private final boolean receiptEnabled;
  HubDirectControlHttp(JSONObject health,JSONObject credential,HubDirectSession.Request request,BooleanSupplier permitted)throws Exception{
-  if(request==null||permitted==null||!HubDirectSession.enabled(health,request.installation))throw new IOException("Direct capability absent");
+  if(request==null||permitted==null||!HubDirectSession.requestAllowed(health,request))throw new IOException("Direct capability absent");
   HubCredentials.validate(credential);
   if(!request.installation.equals(credential.getString("installation_id")))throw new IOException("Direct installation");
   this.credential=new JSONObject(credential.toString());this.request=request;this.permitted=permitted;this.receiptEnabled=HubDirectSession.receiptEnabled(health,request.installation);

@@ -205,13 +205,15 @@ public final class HubQueueService extends ContextWrapper {
     String directId=directRequest.getString("request_id");long directExpiry=directRequest.getLong("expires_at"),now=System.currentTimeMillis()/1000;
     DiagnosticLog.get(this).bindRequest(directId);
     if(directExpiry<=now){DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.LEASE_EXPIRED,-1);update("Direct Transfer · คำสั่งหมดอายุ · ตรวจผลเดิมที่ Hub");return HubWakePolicy.WAIT;}
-    if(reconcile&&!"draft.preview_upload".equals(directRequest.optString("operation"))){update("Direct Transfer · ไม่พบ PUT เดิมสำหรับกู้ Receipt");return HubWakePolicy.WAIT;}
+    boolean ikiUpload=HubDirectSession.IKI_PREVIEW_OP.equals(directRequest.optString("operation"));
+    if(ikiUpload&&!HubDirectSession.ikiPreviewEnabled(directHealth,id))return HubWakePolicy.WAIT;
+    if(reconcile&&!HubDirectSession.uploadOperation(directRequest.optString("operation"))){update("Direct Transfer · ไม่พบ PUT เดิมสำหรับกู้ Receipt");return HubWakePolicy.WAIT;}
     long hold=directRecovery.blockedDelay(directId,now);
     if(!reconcile&&hold>=0){DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.LOCAL_HOLD,hold);update("Direct Transfer · รอตรวจผลเดิม · ไม่ส่งไฟล์ซ้ำ");return hold;}
     long ticket=journal.begin(directRequest.getString("operation"),System.currentTimeMillis());
     journal.running(ticket,false,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.START);
     try{
-     HubDirectEntry.run(this,directHealth,credential,reply,previewCache,()->permitted()&&credentials.creatorGranted()&&idle(),reconcile);
+     HubDirectEntry.run(this,directHealth,credential,reply,ikiUpload?ikiPreviewCache:previewCache,()->permitted()&&credentials.creatorGranted()&&idle(),reconcile);
      journal.local(ticket,true,System.currentTimeMillis());journal.acknowledged(ticket,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OK);
      directRecovery.clear();failures=0;long next=HubWakePolicy.afterDirect(reconcile,permitted());DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.DIRECT_COMPLETE,next);update("Direct Transfer · ส่งผลยืนยันแล้ว");return next;
     }catch(Exception|OutOfMemoryError e){journal.local(ticket,false,System.currentTimeMillis());if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_DIRECT_QA,(Exception)e);else diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OOM);directRecovery.failed(directId,directExpiry,System.currentTimeMillis()/1000);long next=HubWakePolicy.afterDirect(reconcile,permitted());DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.DIRECT_FAILED,next);DiagnosticLog.get(this).resourceSnapshot(id);update("Direct Transfer · ตรวจ Receipt/Lease เดิม · ไม่ส่งไฟล์ซ้ำ");return next;}
@@ -302,6 +304,7 @@ public final class HubQueueService extends ContextWrapper {
        boolean split=IkiSplitModel.isArchive(file),canEdit=credentials.publishGranted()&&(!split||agentWrite);
        JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes(advanced,detailed,transfer,template,pose,physics):new JSONArray()).put("physics_rig_negotiated",physics&&canEdit).put("pose_rig_negotiated",pose&&canEdit).put("template_rig_negotiated",template&&canEdit).put("transfer_rig_negotiated",transfer&&canEdit).put("detailed_rig_negotiated",detailed&&canEdit).put("advanced_rig_negotiated",advanced&&canEdit).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true).put("checkpoint_negotiated",checkpoint);
        if(HubLocalCommands.ikiMotionPreviewSupported(directHealth,id))registry.put("motion_preview_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL);
+       if(HubDirectSession.ikiPreviewEnabled(directHealth,id))registry.put("preview_direct_protocol",HubDirectSession.IKI_PREVIEW_PROTOCOL);
        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
       }
       if("iki.list".equals(op)){
