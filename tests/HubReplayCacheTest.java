@@ -60,6 +60,8 @@ public final class HubReplayCacheTest {
    check(new HubReplayCache(durableRoot).checkpointDurable("device",scope,ik,now+2,3,0).getString("state").equals("started"));
    reject(()->dc.offer("device",lease,binding,now+2));
    dc.complete("device",scope,ik,receipt(ik));
+   JSONObject downgraded=new HubReplayCache(durableRoot).checkpoint("device",scope,ik,now+121);
+   check(downgraded.getString("state").equals("uncertain")&&!downgraded.has("native_receipt")&&!downgraded.getBoolean("retry_authorized"));
    JSONObject durableDone=new HubReplayCache(durableRoot).checkpointDurable("device",scope,ik,now+90000,3,0);
    check(durableDone.getString("state").equals("completed")&&durableDone.getJSONObject("native_receipt").toString().equals(receipt(ik).toString())&&!durableDone.getBoolean("retry_authorized"));
    check(dc.checkpointDurable("device",scope,ik,now+90000,4,0).getString("state").equals("unknown"));

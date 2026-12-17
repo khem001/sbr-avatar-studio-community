@@ -103,7 +103,8 @@ final class HubReplayCache {
    if(!Files.exists(f.toPath(),LinkOption.NOFOLLOW_LINKS))return report.put("state","missing");
    JSONObject j=read(f);
    if(!fingerprint(scope,r).equals(j.getString("fingerprint")))throw new IOException("Mutation identity conflict");
-   if(!"done".equals(j.getString("state")))return report.put("state","uncertain");
+   // A downgraded health contract must not bypass bound epoch evidence.
+   if(j.has("binding")||!"done".equals(j.getString("state")))return report.put("state","uncertain");
    JSONObject result=j.getJSONObject("result");validateResult(r,result);
    return report.put("state","native_completed").put("native_receipt",result);
   }
