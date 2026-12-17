@@ -19,6 +19,18 @@ public class HubQueueContractTest{
   JSONObject failure=HubQueueContract.failure(lease),complete=HubQueueContract.completion(id,lease,failure);
   check(complete.getString("request_id").equals("qa-1"));check(!complete.toString().contains("token"));
   JSONObject ack=HubQueueContract.pollBody(id).put("request_id","qa-1").put("lease_id",token).put("state","completed");check(HubQueueContract.acknowledged(ack,id,lease));ack.put("lease_id","wrong");check(!HubQueueContract.acknowledged(ack,id,lease));
+  JSONObject mutation=new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","qa-iki").put("operation","iki.create").put("expires_at",1100).put("args",new JSONObject().put("source_sha256","a".repeat(64)));
+  JSONObject offered=HubQueueContract.pollBody(id,HubQueueContract.CREATOR).put("state","leased").put("lease_id",token).put("request",mutation);
+  HubQueueContract.Lease ml=HubQueueContract.lease(offered,id,1000,HubQueueContract.CREATOR);
+  check(!HubQueueContract.mutationBeginSupported(health,id));
+  health.put("avatar_iki_mutation_begin_protocol",HubQueueContract.MUTATION_BEGIN).put("permission_epoch",3).put("module_epoch",0);
+  offered.put("mutation_begin_protocol",HubQueueContract.MUTATION_BEGIN).put("permission_epoch",3).put("module_epoch",0).put("request_sha256",HubReplayCache.fingerprint(ml.scope,ml.request));
+  JSONObject binding=HubQueueContract.mutationBinding(offered,health,id,ml);
+  JSONObject begin=HubQueueContract.beginBody(id,ml,binding);
+  check(HubQueueContract.beginAcknowledged(new JSONObject(begin.toString()).put("state","started"),id,ml,binding));
+  check(!HubQueueContract.beginAcknowledged(new JSONObject(begin.toString()).put("state","started").put("lease_id","wrong"),id,ml,binding));
+  check(!HubQueueContract.beginAcknowledged(new JSONObject(begin.toString()).put("state","started").put("permission_epoch",4),id,ml,binding));
+  boolean mismatch=false;try{HubQueueContract.mutationBinding(new JSONObject(offered.toString()).put("request_sha256","b".repeat(64)),health,id,ml);}catch(Exception e){mismatch=true;}check(mismatch);
   System.out.println("Avatar queue negotiation, scope, lease and receipt guards passed");
  }
 }

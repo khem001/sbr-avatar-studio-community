@@ -11,7 +11,8 @@ import org.json.*;
  */
 final class HubReplayCache {
  static final int MAX=256, MAX_RECEIPT=4096, MAX_RECORD=8192;
- static final long GRACE=600;
+ static final long GRACE=600, DURABLE_GRACE=7L*24*60*60;
+ static boolean durableOperation(String op){return "iki.prepare_layers".equals(op)||"iki.create".equals(op)||"iki.edit".equals(op);}
  private static final Set<String> MUTATIONS=new HashSet<>(Arrays.asList("draft.create","draft.create_image","draft.create_asset","draft.patch","draft.restore","draft.publish","asset.release","iki.prepare_layers","iki.create","iki.edit"));
  private final File root;
  HubReplayCache(File root){this.root=root;}
@@ -25,7 +26,7 @@ final class HubReplayCache {
   if(value instanceof Number||value instanceof Boolean)return value.toString();
   throw new IOException("Unsupported request value");
  }
- private static String fingerprint(String scope,HubLocalCommands.Request r)throws Exception{return MeshRevision.hash(scope+"\n"+r.op+"\n"+r.expires+"\n"+canonical(r.args));}
+ static String fingerprint(String scope,HubLocalCommands.Request r)throws Exception{return MeshRevision.hash(scope+"\n"+r.op+"\n"+r.expires+"\n"+canonical(r.args));}
  private File path(String installation,HubLocalCommands.Request r)throws Exception{
   if(installation==null||!installation.matches("[A-Za-z0-9_-]{1,128}")||r==null)throw new IOException("Mutation identity");
   return new File(root,MeshRevision.hash(installation+"\n"+r.id)+".json");
@@ -39,8 +40,11 @@ final class HubReplayCache {
   JSONObject j=new JSONObject(new String(Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8));
   if(!MeshRevision.validHash(j.getString("fingerprint"))||j.getLong("expires")<=0)throw new IOException("Mutation journal invalid");
   String state=j.getString("state");
-  if("pending".equals(state)){if(j.length()!=3)throw new IOException("Mutation journal invalid");}
-  else if("done".equals(state)){if(j.length()!=4||!(j.get("result") instanceof JSONObject))throw new IOException("Mutation journal invalid");}
+  boolean durable=j.has("binding");
+  if(durable)HubQueueContract.validateMutationBinding(j.getJSONObject("binding"),j.getString("fingerprint"));
+  int extra=durable?1:0;
+  if("pending".equals(state)||durable&&"offered".equals(state)){if(j.length()!=3+extra)throw new IOException("Mutation journal invalid");}
+  else if("done".equals(state)){if(j.length()!=4+extra||!(j.get("result") instanceof JSONObject))throw new IOException("Mutation journal invalid");}
   else throw new IOException("Mutation journal invalid");
   return j;
  }
@@ -63,7 +67,7 @@ final class HubReplayCache {
    }
    if(!name.matches("[a-f0-9]{64}\\.json"))throw new IOException("Mutation journal path");
    JSONObject j=read(file);long expires=j.getLong("expires");
-   if(now>=expires&&now-expires>=GRACE){Files.deleteIfExists(file.toPath());continue;}count++;
+   if(now>=expires&&now-expires>=(j.has("binding")?DURABLE_GRACE:GRACE)){Files.deleteIfExists(file.toPath());continue;}count++;
   }
   return count;
  }
@@ -76,7 +80,7 @@ final class HubReplayCache {
    if(now<0||r.expires<=now||r.expires-now>HubLocalCommands.MAX_TTL)throw new IOException("Mutation expired");
    prepare();int count=prune(now);File f=path(installation,r);String fp=fingerprint(scope,r);
    if(f.exists()){
-    JSONObject j=read(f);if(!fp.equals(j.getString("fingerprint")))throw new IOException("Mutation identity conflict");
+    JSONObject j=read(f);if(!fp.equals(j.getString("fingerprint"))||j.has("binding"))throw new IOException("Mutation identity conflict");
     if(!"done".equals(j.getString("state")))throw new Uncertain();
     JSONObject result=j.getJSONObject("result");validateResult(r,result);return result;
    }
@@ -102,6 +106,62 @@ final class HubReplayCache {
    if(!"done".equals(j.getString("state")))return report.put("state","uncertain");
    JSONObject result=j.getJSONObject("result");validateResult(r,result);
    return report.put("state","native_completed").put("native_receipt",result);
+  }
+ }
+ /** Persist an authenticated offer before the server begin exchange. */
+ JSONObject offer(String installation,HubQueueContract.Lease lease,JSONObject binding,long now)throws Exception{
+  HubLocalCommands.Request r=lease.request;
+  if(!durableOperation(r.op)||now<0||r.expires<=now||r.expires-now>HubLocalCommands.MAX_TTL)throw new IOException("Mutation expired or unsupported");
+  synchronized(HubReplayCache.class){
+   String fp=fingerprint(lease.scope,r);HubQueueContract.validateMutationBinding(binding,fp);
+   if(!lease.id.equals(binding.getString("lease_id")))throw new IOException("Mutation lease conflict");
+   prepare();int count=prune(now);File f=path(installation,r);
+   if(f.exists()){
+    JSONObject j=read(f);
+    if(!fp.equals(j.getString("fingerprint"))||!j.has("binding")||!canonical(binding).equals(canonical(j.getJSONObject("binding"))))throw new IOException("Mutation binding conflict");
+    if("done".equals(j.getString("state"))){JSONObject result=j.getJSONObject("result");validateResult(r,result);return result;}
+    if(!"offered".equals(j.getString("state")))throw new Uncertain();
+    return null;
+   }
+   if(count>=MAX)throw new IOException("Mutation journal capacity");
+   write(f,new JSONObject().put("fingerprint",fp).put("expires",r.expires).put("binding",binding).put("state","offered"));
+   return null;
+  }
+ }
+ /** Called only after an exact acknowledged server begin, before local writes. */
+ void startOffered(String installation,HubQueueContract.Lease lease,JSONObject binding,long now)throws Exception{
+  HubLocalCommands.Request r=lease.request;
+  if(!durableOperation(r.op)||now<0||r.expires<=now||r.expires-now>HubLocalCommands.MAX_TTL)throw new IOException("Mutation expired or unsupported");
+  synchronized(HubReplayCache.class){
+   String fp=fingerprint(lease.scope,r);HubQueueContract.validateMutationBinding(binding,fp);
+   File f=path(installation,r);JSONObject j=read(f);
+   if(!lease.id.equals(binding.getString("lease_id"))||!fp.equals(j.getString("fingerprint"))||!j.has("binding")||!canonical(binding).equals(canonical(j.getJSONObject("binding")))||!"offered".equals(j.getString("state")))throw new IOException("Mutation start conflict");
+   j.put("state","pending");write(f,j);
+  }
+ }
+ /** Missing or expired evidence is unknown, not proof of nonexecution.
+  * Legacy rows cannot acquire a new lease binding retroactively.
+  */
+ JSONObject checkpointDurable(String installation,String scope,HubLocalCommands.Request r,long now,long permissionEpoch,long moduleEpoch)throws Exception{
+  if(!durableOperation(r.op)||now<0||permissionEpoch<0||moduleEpoch<0)throw new IOException("Checkpoint identity");
+  synchronized(HubReplayCache.class){
+   JSONObject report=new JSONObject().put("original_request_id",r.id).put("operation",r.op).put("original_expires_at",r.expires).put("retry_authorized",false);
+   if(r.expires>now&&r.expires-now>HubLocalCommands.MAX_TTL)throw new IOException("Checkpoint expiry");
+   File f=path(installation,r);
+   if(!root.exists())return report.put("state","unknown");
+   if(!root.isDirectory()||Files.isSymbolicLink(root.toPath()))throw new IOException("Mutation storage unavailable");
+   if(!Files.exists(f.toPath(),LinkOption.NOFOLLOW_LINKS))return report.put("state","unknown");
+   JSONObject j=read(f);
+   if(!fingerprint(scope,r).equals(j.getString("fingerprint")))throw new IOException("Mutation identity conflict");
+   if(!j.has("binding")||now>=r.expires&&now-r.expires>=DURABLE_GRACE)return report.put("state","unknown");
+   JSONObject binding=j.getJSONObject("binding");
+   if(binding.getLong("permission_epoch")!=permissionEpoch||binding.getLong("module_epoch")!=moduleEpoch)return report.put("state","unknown");
+   report.put("binding",binding);
+   String state=j.getString("state");
+   if("offered".equals(state))return report.put("state","never_started");
+   if("pending".equals(state))return report.put("state","started");
+   JSONObject result=j.getJSONObject("result");validateResult(r,result);
+   return report.put("state","completed").put("native_receipt",result);
   }
  }
  private static void validateResult(HubLocalCommands.Request r,JSONObject result)throws Exception{

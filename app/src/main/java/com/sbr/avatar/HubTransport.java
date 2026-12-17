@@ -43,6 +43,10 @@ final class HubTransport {
   JSONObject body=direct?HubQueueContract.directPollBody(credential.getString("installation_id"),scope,recovery):HubQueueContract.pollBody(credential.getString("installation_id"),scope);
   return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubRemoteDiagnostics.advertise(body,granted));
  }
+ static JSONObject beginMutation(JSONObject credential,HubQueueContract.Lease lease,JSONObject binding,java.util.function.BooleanSupplier permit)throws Exception{
+  HubCredentials.validate(credential);
+  return post("/api/connect/avatar/begin",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.beginBody(credential.getString("installation_id"),lease,binding),permit);
+ }
  static JSONObject completeDiagnostics(JSONObject credential,HubQueueContract.Lease lease,JSONObject result,java.util.function.BooleanSupplier permit)throws Exception{
   HubCredentials.validate(credential);HubRemoteDiagnostics.check(permit);
   return post("/api/connect/avatar/complete",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.completion(credential.getString("installation_id"),lease,result),permit);
@@ -60,7 +64,7 @@ final class HubTransport {
  private static JSONObject post(String route,String service,String installation,JSONObject body,java.util.function.BooleanSupplier permit)throws Exception{
   HubRemoteDiagnostics.check(permit);
   if(!HubBootstrap.enabled())throw new IOException("Connect not configured");
-  boolean queue=route.equals("/api/connect/avatar/poll")||route.equals("/api/connect/avatar/complete")||route.equals("/api/connect/avatar/push/register");
+  boolean queue=route.equals("/api/connect/avatar/poll")||route.equals("/api/connect/avatar/complete")||route.equals("/api/connect/avatar/begin")||route.equals("/api/connect/avatar/push/register");
   if(!queue&&!route.equals("/api/connect/pair")&&!route.equals("/api/connect/health"))throw new IOException("Route not allowed");
   if(queue&&installation==null)throw new IOException("Installation required");
   if(!HubBootstrap.token(service)||(installation!=null&&!HubBootstrap.token(installation)))throw new IOException("Invalid authentication");

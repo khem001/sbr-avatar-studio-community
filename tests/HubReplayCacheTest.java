@@ -43,6 +43,33 @@ public final class HubReplayCacheTest {
    for(int i=1;i<HubReplayCache.MAX;i++)check(cache.begin("device",scope,request("id"+i,"QA",now+721),now+721)==null);
    reject(()->cache.begin("device",scope,request("overflow","QA",now+721),now+721));
    reject(()->new HubReplayCache(root).begin("device",scope,fresh,now+722));
+   File durableRoot=new File(root,"durable");
+   HubReplayCache dc=new HubReplayCache(durableRoot);
+   HubLocalCommands.Request ik=HubLocalCommands.parse(new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","iki-qa").put("operation","iki.create").put("expires_at",now+120).put("args",new JSONObject().put("source_sha256","a".repeat(64))).toString(),now);
+   HubQueueContract.Lease lease=new HubQueueContract.Lease("lease_abcdefghijklmnop",ik,scope);
+   JSONObject binding=new JSONObject().put("lease_id",lease.id).put("permission_epoch",3).put("module_epoch",0).put("request_sha256",HubReplayCache.fingerprint(scope,ik));
+   check(dc.checkpointDurable("device",scope,ik,now,3,0).getString("state").equals("unknown"));
+   check(dc.offer("device",lease,binding,now)==null);
+   check(new HubReplayCache(durableRoot).checkpointDurable("device",scope,ik,now+1,3,0).getString("state").equals("never_started"));
+   check(dc.offer("device",lease,binding,now+1)==null);
+   reject(()->dc.begin("device",scope,ik,now+1));
+   JSONObject changed=new JSONObject(binding.toString()).put("module_epoch",1);
+   reject(()->dc.startOffered("device",lease,changed,now+1));
+   reject(()->dc.startOffered("device",lease,binding,now+120));
+   dc.startOffered("device",lease,binding,now+1);
+   check(new HubReplayCache(durableRoot).checkpointDurable("device",scope,ik,now+2,3,0).getString("state").equals("started"));
+   reject(()->dc.offer("device",lease,binding,now+2));
+   dc.complete("device",scope,ik,receipt(ik));
+   JSONObject durableDone=new HubReplayCache(durableRoot).checkpointDurable("device",scope,ik,now+90000,3,0);
+   check(durableDone.getString("state").equals("completed")&&durableDone.getJSONObject("native_receipt").toString().equals(receipt(ik).toString())&&!durableDone.getBoolean("retry_authorized"));
+   check(dc.checkpointDurable("device",scope,ik,now+90000,4,0).getString("state").equals("unknown"));
+   check(dc.checkpointDurable("device",scope,ik,now+120+HubReplayCache.DURABLE_GRACE,3,0).getString("state").equals("unknown"));
+   check(dc.offer("device",lease,binding,now+3).getJSONObject("result").getInt("revision")==1);
+   // Point-in-time absence and corruption must be distinguishable without retry authority.
+   File source=new File(root,"sources");String hash="a".repeat(64);
+   try{IkiLayerBundle.proveRetainedDetailed(source,hash,()->true);throw new AssertionError();}catch(IkiLayerBundle.SourceAbsent expected){checks++;}
+   check(source.mkdir());Files.write(new File(source,hash+".json").toPath(),new byte[]{1});
+   try{IkiLayerBundle.proveRetainedDetailed(source,hash,()->true);throw new AssertionError();}catch(IkiLayerBundle.SourceUnverifiable expected){checks++;}
    System.out.println("Restart-safe mutation ledger: "+checks+" checks passed");
   }finally{try(java.util.stream.Stream<Path> paths=Files.walk(root.toPath())){for(Path f:paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(f);}}
  }

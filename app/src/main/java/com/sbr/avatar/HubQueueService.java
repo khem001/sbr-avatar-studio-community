@@ -246,7 +246,21 @@ public final class HubQueueService extends ContextWrapper {
    JSONObject result;
    try{
     try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_EXECUTE)){
-    result=replay.begin(id,scope,lease.request,System.currentTimeMillis()/1000);
+    boolean durable=HubReplayCache.durableOperation(lease.request.op)&&HubQueueContract.mutationBeginSupported(directHealth,id);
+    if(durable){
+     JSONObject binding=HubQueueContract.mutationBinding(reply,directHealth,id,lease);
+     java.util.function.BooleanSupplier startAllowed=()->receiptAllowed(lease,true)&&idle();
+     if(!startAllowed.getAsBoolean())throw new IOException("Mutation permission");
+     result=replay.offer(id,lease,binding,System.currentTimeMillis()/1000);
+     if(result==null){
+      JSONObject started=HubTransport.beginMutation(credential,lease,binding,startAllowed);
+      if(!HubQueueContract.beginAcknowledged(started,id,lease,binding)||!startAllowed.getAsBoolean())throw new IOException("Mutation begin not acknowledged");
+      replay.startOffered(id,lease,binding,System.currentTimeMillis()/1000);
+     }
+    }else{
+     if(reply.has("mutation_begin_protocol"))throw new IOException("Unnegotiated mutation begin");
+     result=replay.begin(id,scope,lease.request,System.currentTimeMillis()/1000);
+    }
     journal.running(monitorTicket,result!=null,System.currentTimeMillis());
     if(result==null){
     CreatorProjectStore images=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
@@ -271,9 +285,10 @@ public final class HubQueueService extends ContextWrapper {
         if(!checkpoint)throw new IOException("Agent checkpoint capability not negotiated");
         HubLocalCommands.Request original=HubLocalCommands.checkpointOriginal(args);
         if(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted())throw new IOException("Publication permission required");
-        JSONObject report=replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
+        boolean durableCheckpoint=HubQueueContract.mutationBeginSupported(directHealth,id);
+        JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch")):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
         if(!allow.getAsBoolean()||(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted()))throw new IOException("Checkpoint permission revoked");
-        return report.put("checkpoint_protocol",HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
+        return report.put("checkpoint_protocol",durableCheckpoint?HubQueueContract.CHECKPOINT_V2:HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
        }
        if("iki.agent_list".equals(op)){
         ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model))ids.add(model);
@@ -343,7 +358,9 @@ public final class HubQueueService extends ContextWrapper {
       }
       if("iki.source_verify".equals(op)){
        if(!HubLocalCommands.ikiSourceProofSupported(directHealth,id))throw new IOException("Source proof capability not negotiated");
-       return IkiLayerBundle.proveRetained(new File(getFilesDir(),"iki-source-v1"),args.getString("source_sha256"),allow);
+       File root=new File(getFilesDir(),"iki-source-v1");String sourceHash=args.getString("source_sha256");
+       if(HubQueueContract.mutationBeginSupported(directHealth,id))return IkiLayerBundle.proveRetainedDetailed(root,sourceHash,allow);
+       return IkiLayerBundle.proveRetained(root,sourceHash,allow);
       }
       if("iki.motion_preview".equals(op)||"iki.motion_review".equals(op)){
        if(!HubLocalCommands.ikiMotionPreviewSupported(directHealth,id))throw new IOException("Motion capability not negotiated");
@@ -415,7 +432,12 @@ public final class HubQueueService extends ContextWrapper {
      if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,(Exception)e);
      else diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,DiagnosticLog.Outcome.OOM);
     }
-    result=HubQueueContract.failure(lease);
+    String code="local_command_failed";
+    if("iki.source_verify".equals(lease.request.op)&&HubQueueContract.mutationBeginSupported(directHealth,id)&&receiptAllowed(lease,false)){
+     if(e instanceof IkiLayerBundle.SourceAbsent)code="iki_source_absent";
+     else if(e instanceof IkiLayerBundle.SourceUnverifiable)code="iki_source_unverifiable";
+    }
+    result=HubQueueContract.failure(lease,code);
    }
    diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,"ok".equals(result.optString("status"))?DiagnosticLog.Outcome.OK:DiagnosticLog.Outcome.ERROR);
    journal.local(monitorTicket,"ok".equals(result.optString("status")),System.currentTimeMillis());

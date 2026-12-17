@@ -4,6 +4,33 @@ import org.json.*;
 /** New negotiated queue contract. No server support assumed. */
 final class HubQueueContract {
  static final String CAPABILITY="sbr-avatar-queue/1",SCOPE="avatar.read",CREATOR="avatar.creator";
+ static final String MUTATION_BEGIN="sbr-iki-mutation-begin/1",CHECKPOINT_V2="sbr-iki-agent-checkpoint/2";
+ static boolean mutationBeginSupported(JSONObject health,String installation){
+  return health!=null&&supported(health,installation)&&MUTATION_BEGIN.equals(health.optString("avatar_iki_mutation_begin_protocol"));
+ }
+ static long epoch(JSONObject value,String field)throws Exception{
+  Object v=value.get(field);if(!(v instanceof Integer)&&!(v instanceof Long))throw new IOException("Mutation epoch");
+  long n=((Number)v).longValue();if(n<0||n>9007199254740991L)throw new IOException("Mutation epoch");return n;
+ }
+ static void validateMutationBinding(JSONObject binding,String fingerprint)throws Exception{
+  if(binding.length()!=4||!MeshRevision.validHash(fingerprint)||!fingerprint.equals(binding.getString("request_sha256"))||!binding.getString("lease_id").matches("[A-Za-z0-9_-]{20,128}"))throw new IOException("Mutation binding");
+  epoch(binding,"permission_epoch");epoch(binding,"module_epoch");
+ }
+ static JSONObject mutationBinding(JSONObject reply,JSONObject health,String installation,Lease lease)throws Exception{
+  if(!mutationBeginSupported(health,installation)||!HubReplayCache.durableOperation(lease.request.op)||!CREATOR.equals(lease.scope)||!MUTATION_BEGIN.equals(reply.optString("mutation_begin_protocol")))throw new IOException("Mutation begin not negotiated");
+  long permission=epoch(reply,"permission_epoch"),module=epoch(reply,"module_epoch");
+  if(permission!=epoch(health,"permission_epoch")||module!=epoch(health,"module_epoch"))throw new IOException("Mutation epoch changed");
+  JSONObject binding=new JSONObject().put("lease_id",lease.id).put("permission_epoch",permission).put("module_epoch",module).put("request_sha256",reply.getString("request_sha256"));
+  validateMutationBinding(binding,HubReplayCache.fingerprint(lease.scope,lease.request));return binding;
+ }
+ static JSONObject beginBody(String installation,Lease lease,JSONObject binding)throws Exception{
+  validateMutationBinding(binding,HubReplayCache.fingerprint(lease.scope,lease.request));
+  if(!CREATOR.equals(lease.scope)||!lease.id.equals(binding.getString("lease_id"))||!HubReplayCache.durableOperation(lease.request.op))throw new IOException("Mutation lease binding");
+  return pollBody(installation,lease.scope).put("mutation_begin_protocol",MUTATION_BEGIN).put("lease_id",lease.id).put("request_id",lease.request.id).put("permission_epoch",binding.getLong("permission_epoch")).put("module_epoch",binding.getLong("module_epoch")).put("request_sha256",binding.getString("request_sha256"));
+ }
+ static boolean beginAcknowledged(JSONObject reply,String installation,Lease lease,JSONObject binding)throws Exception{
+  return CAPABILITY.equals(reply.optString("protocol"))&&MUTATION_BEGIN.equals(reply.optString("mutation_begin_protocol"))&&installation.equals(reply.optString("installation_id"))&&lease.scope.equals(reply.optString("scope"))&&lease.id.equals(reply.optString("lease_id"))&&lease.request.id.equals(reply.optString("request_id"))&&"started".equals(reply.optString("state"))&&binding.getString("request_sha256").equals(reply.optString("request_sha256"))&&epoch(reply,"permission_epoch")==binding.getLong("permission_epoch")&&epoch(reply,"module_epoch")==binding.getLong("module_epoch");
+ }
  static boolean supported(JSONObject health,String installation){
   return "active".equals(health.optString("state",health.optString("status","")))&&"avatar".equals(health.optString("app_id"))&&installation.equals(health.optString("installation_id"))&&"sbr-hub/1".equals(health.optString("protocol"))&&CAPABILITY.equals(health.optString("avatar_queue_protocol"));
  }
@@ -33,6 +60,10 @@ final class HubQueueContract {
   if("ok".equals(status)&&!(result.opt("result") instanceof JSONObject)||"error".equals(status)&&!(result.opt("error") instanceof String))throw new IOException("Invalid result body");
   return pollBody(installation,lease.scope).put("lease_id",lease.id).put("request_id",lease.request.id).put("result",result);
  }
- static JSONObject failure(Lease lease)throws Exception{return new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id",lease.request.id).put("operation",lease.request.op).put("source","android-local").put("status","error").put("error","local_command_failed");}
+ static JSONObject failure(Lease lease)throws Exception{return failure(lease,"local_command_failed");}
+ static JSONObject failure(Lease lease,String code)throws Exception{
+  if(!"local_command_failed".equals(code)&&(!"iki.source_verify".equals(lease.request.op)||!("iki_source_absent".equals(code)||"iki_source_unverifiable".equals(code))))throw new IOException("Invalid failure code");
+  return new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id",lease.request.id).put("operation",lease.request.op).put("source","android-local").put("status","error").put("error",code);
+ }
  static boolean acknowledged(JSONObject reply,String installation,Lease lease){return CAPABILITY.equals(reply.optString("protocol"))&&installation.equals(reply.optString("installation_id"))&&lease.request.id.equals(reply.optString("request_id"))&&lease.id.equals(reply.optString("lease_id"))&&"completed".equals(reply.optString("state"));}
 }

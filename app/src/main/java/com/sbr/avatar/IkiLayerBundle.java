@@ -160,6 +160,21 @@ final class IkiLayerBundle {
    return hash;
   }finally{temp.delete();}
  }
+ static final class SourceAbsent extends IOException{SourceAbsent(){super("Source absent");}}
+ static final class SourceUnverifiable extends IOException{SourceUnverifiable(){super("Source unverifiable");}}
+ /** Absence is a point-in-time observation, never proof of nonexecution. */
+ static synchronized JSONObject proveRetainedDetailed(File root,String hash,BooleanSupplier allowed)throws Exception{
+  if(!allowed.getAsBoolean())throw new InterruptedIOException("Permission");
+  if(!MeshRevision.validHash(hash))throw new SourceUnverifiable();
+  if(Files.notExists(root.toPath(),LinkOption.NOFOLLOW_LINKS)){if(!allowed.getAsBoolean())throw new InterruptedIOException("Permission");throw new SourceAbsent();}
+  if(!Files.isDirectory(root.toPath(),LinkOption.NOFOLLOW_LINKS))throw new SourceUnverifiable();
+  File target=new File(root,hash+".json");
+  if(Files.notExists(target.toPath(),LinkOption.NOFOLLOW_LINKS)){if(!allowed.getAsBoolean())throw new InterruptedIOException("Permission");throw new SourceAbsent();}
+  if(!Files.isRegularFile(target.toPath(),LinkOption.NOFOLLOW_LINKS))throw new SourceUnverifiable();
+  try{return proveRetained(root,hash,allowed);}
+  catch(InterruptedIOException e){throw e;}
+  catch(Exception e){if(!allowed.getAsBoolean())throw new InterruptedIOException("Permission");throw new SourceUnverifiable();}
+ }
  /** Read back canonical remote bundles, one bounded row at a time. */
  static JSONObject proveRetained(File root,String hash,BooleanSupplier allowed)throws Exception{
   if(!allowed.getAsBoolean())throw new InterruptedIOException("Permission");
