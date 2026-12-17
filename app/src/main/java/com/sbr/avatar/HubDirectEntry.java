@@ -6,6 +6,7 @@ import org.json.JSONObject;
 
 /** Direct entry for an authenticated, capability-negotiated lease; uses native ACK, not legacy completion. */
 final class HubDirectEntry{
+ static JSONObject run(Context context,JSONObject health,JSONObject credential,JSONObject lease,HubPreviewContract.Cache previews,BooleanSupplier permitted,boolean reconcile)throws Exception{return run(context,health,credential,lease,previews,permitted,reconcile,null,null);}
  static JSONObject run(Context context,JSONObject health,JSONObject credential,JSONObject lease,HubPreviewContract.Cache previews,BooleanSupplier permitted,boolean reconcile,java.util.function.Consumer<String> display,HubDirectUploadJob.Progress progress)throws Exception{
   if(context==null||health==null||credential==null||lease==null||permitted==null)throw new IOException("Direct input");
   HubCredentials.validate(credential);String installation=credential.getString("installation_id");

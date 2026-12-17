@@ -21,6 +21,9 @@ public final class HubDirectPngResponseTest {
   }
   HubDirectPngResponse.Range r=HubDirectPngResponse.plan(1048576,524288,524288);
   ok("bytes=524288-1048575".equals(r.requestHeader())&&r.length()==524288);
+  java.util.ArrayList<Long> observed=new java.util.ArrayList<>();
+  ok(HubDirectPngResponse.read(r,new ByteArrayInputStream(new byte[524288]),()->true,observed::add).length==524288);
+  ok(observed.get(0)==589824L&&observed.get(observed.size()-1)==1048576L);
   String cr="bytes 524288-1048575/1048576",len="524288";
   headers(r,206,"image/png","identity",len,cr,TAG);checks++;
   reject(()->headers(r,200,"image/png",null,len,cr,TAG));

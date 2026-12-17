@@ -32,6 +32,7 @@ final class HubTaskNotice {
  void site(JSONObject reply,JSONObject health,String installation,String scope){
   synchronized(HubTaskNotice.class){if(current!=this)return;
    if(health==null||!HubTaskProgress.PROTOCOL.equals(health.optString("avatar_task_progress_protocol"))){progress.clearRemote();render(true);return;}
+   if(reply.has("task_progress")&&reply.isNull("task_progress")&&"sbr-avatar-queue/1".equals(reply.optString("protocol"))&&installation.equals(reply.optString("installation_id"))&&scope.equals(reply.optString("scope"))){progress.clearRemote();render(true);return;}
    HubTaskProgress.Remote r=HubTaskProgress.parse(reply,health,installation,scope,now());
    if(progress.remote(r))render(true);
   }
@@ -45,8 +46,11 @@ final class HubTaskNotice {
    long elapsed=SystemClock.elapsedRealtime();if(!force&&elapsed-lastRender<500)return;lastRender=elapsed;
    nm.createNotificationChannel(new NotificationChannel(CHANNEL,"ความคืบหน้า Connect",NotificationManager.IMPORTANCE_LOW));
    PendingIntent open=PendingIntent.getActivity(context,ID,new Intent(context,HubConnectActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+   PendingIntent manage=PendingIntent.getActivity(context,ID+1,new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(HubBootstrap.ORIGIN)),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
    String clock=new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(new java.util.Date(v.updated*1000));
-   Notification.Builder n=new Notification.Builder(context,CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle(v.title).setContentText(v.detail.replace('\n',' ')).setStyle(new Notification.BigTextStyle().bigText(v.detail+"\nอัปเดต "+clock)).setContentIntent(open).setOnlyAlertOnce(true).setSilent(true).setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(true).setWhen(v.updated*1000).setOngoing(false).setAutoCancel(!v.active).setTimeoutAfter(v.active?600000:60000);
+   Notification.Builder n=new Notification.Builder(context,CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle(v.title).setContentText(v.detail.replace('\n',' ')).setStyle(new Notification.BigTextStyle().bigText(v.detail+"\nอัปเดต "+clock)).setContentIntent(open).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(true).setWhen(v.updated*1000).setOngoing(v.active).setAutoCancel(!v.active).setTimeoutAfter(v.active?600000:60000);
+   n.addAction(new Notification.Action.Builder(null,"ดูรายละเอียด",open).build());
+   n.addAction(new Notification.Action.Builder(null,"จัดการบน Hub",manage).build());
    if(v.active)n.setProgress(100,v.percent(),!v.determinate());
    nm.notify(ID,n.build());posted=true;
   }catch(RuntimeException ignored){/* Display must not alter any execution or receipt. */}

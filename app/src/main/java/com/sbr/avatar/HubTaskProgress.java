@@ -15,8 +15,8 @@ final class HubTaskProgress {
  }
  static boolean terminal(String state){return "completed".equals(state)||"cancelled".equals(state)||"failed".equals(state);}
  static final class Remote {
-  final String job,stage,state;final long revision,updated,done,total,bytes,byteTotal;
-  Remote(String j,String p,String s,long r,long u,long d,long t,long b,long bt){job=j;stage=p;state=s;revision=r;updated=u;done=d;total=t;bytes=b;byteTotal=bt;}
+  final String job,stage,state,fileName,reason;final long revision,updated,done,total,bytes,byteTotal;
+  Remote(String j,String p,String s,long r,long u,long d,long t,long b,long bt,String file,String why){job=j;stage=p;state=s;revision=r;updated=u;done=d;total=t;bytes=b;byteTotal=bt;fileName=file;reason=why;}
   boolean active(){return !terminal(state)&&!"blocked".equals(state)&&!"waiting_user".equals(state);}
   boolean fresh(long now){return updated<=now+60&&now-updated<=MAX_AGE;}
  }
@@ -24,13 +24,17 @@ final class HubTaskProgress {
   try{
    if(health==null||!PROTOCOL.equals(health.optString("avatar_task_progress_protocol"))||!installation.equals(health.optString("installation_id"))||
       !"sbr-avatar-queue/1".equals(reply.optString("protocol"))||!installation.equals(reply.optString("installation_id"))||!scope.equals(reply.optString("scope")))return null;
-   JSONObject o=reply.optJSONObject("task_progress");if(o==null||o.length()!=14||!PROTOCOL.equals(o.optString("protocol"))||!installation.equals(o.optString("installation_id"))||!scope.equals(o.optString("scope")))return null;
+   JSONObject o=reply.optJSONObject("task_progress");if(o==null||(o.length()<14||o.length()>16)||!PROTOCOL.equals(o.optString("protocol"))||!installation.equals(o.optString("installation_id"))||!scope.equals(o.optString("scope")))return null;
    if(number(o,"permission_epoch")!=number(health,"permission_epoch")||number(o,"module_epoch")!=number(health,"module_epoch"))return null;
    String job=o.getString("job_id"),stage=o.getString("stage"),state=o.getString("state");
    if(!job.matches("[A-Za-z0-9_-]{1,80}")||!oneOf(stage,STAGES)||!oneOf(state,STATES))return null;
    long rev=number(o,"revision"),updated=number(o,"updated_at"),done=number(o,"completed_layers"),total=number(o,"total_layers"),bytes=number(o,"transferred_bytes"),bt=number(o,"total_bytes");
    if(total>32||done>total||bt>MAX_BYTES||bytes>bt)return null;
-   Remote value=new Remote(job,stage,state,rev,updated,done,total,bytes,bt);return value.fresh(now)?value:null;
+   String file=o.optString("file_name",""),reason=o.optString("blocked_reason","");
+   if(!file.matches("[\\p{L}\\p{N}_. -]{1,100}")||file.contains(".."))file="";
+   if(!oneOf(reason,new String[]{"network","capacity","permission","receipt","offline","waiting_user","unknown"}))reason="";
+   int expected=14+(o.has("file_name")?1:0)+(o.has("blocked_reason")?1:0);if(o.length()!=expected)return null;
+   Remote value=new Remote(job,stage,state,rev,updated,done,total,bytes,bt,file,reason);return value.fresh(now)?value:null;
   }catch(Exception ignored){return null;}
  }
  static final class View {
@@ -61,13 +65,16 @@ final class HubTaskProgress {
   if(!localVisible&&!rv)return new View("","",false,false,0,0,0);
   String title=rv?"งานจาก Hub · "+stageLabel(r.stage):operationLabel(operation);
   String detail=rv?stateLabel(r.state)+(r.total>0?" · "+r.done+"/"+r.total+" Layer ที่ยืนยันแล้ว":"")+(r.byteTotal>0?" · "+r.bytes+"/"+r.byteTotal+" ไบต์ที่ยืนยันแล้ว":""):"";
+  if(rv&&!r.fileName.isEmpty())detail+="\nไฟล์: "+r.fileName;
+  if(rv&&!r.reason.isEmpty()&&("blocked".equals(r.state)||"waiting_user".equals(r.state)))detail+=" · "+reasonLabel(r.reason);
   if(localVisible){if(!detail.isEmpty())detail+="\n";detail+="บนอุปกรณ์: "+operationLabel(operation)+" · "+phase;if(total>0)detail+=" · "+done+"/"+total+("steps".equals(unit)?" ขั้นตอน (ยังไม่ยืนยันผล)":"stored".equals(unit)?" ไบต์ใน Inbox":" ไบต์ผ่านสตรีม (ยังไม่ยืนยันผล)");}
   long d=0,t=0;
   if(active&&total>0){d=done;t=total;}else if(!active&&rv){if(r.byteTotal>0&&"transferring".equals(r.state)){d=r.bytes;t=r.byteTotal;}else if(r.total>0&&"transfer".equals(r.stage)){d=r.done;t=r.total;}}
   return new View(title,detail,true,active||(rv&&r.active()),d,t,Math.max(localVisible?updated:0,rv?r.updated:0));
  }
+ static String reasonLabel(String s){switch(s){case "network":return "รอเครือข่าย";case "capacity":return "พื้นที่ไม่พอ";case "permission":return "ตรวจสิทธิ์";case "receipt":return "ตรวจหลักฐานผลเดิม";case "offline":return "รออุปกรณ์";case "waiting_user":return "ต้องการการยืนยัน";default:return "ตรวจรายละเอียดบน Hub";}}
  static String operationLabel(String op){switch(op){
-  case "iki.agent_list":return "ตรวจพื้นที่และคลังโมเดล";case "iki.prepare_layers":return "Prepare Layers";case "iki.source_verify":return "ตรวจภาพต้นฉบับ";case "iki.create":return "สร้างโมเดล";case "iki.edit":return "ปรับ Rig";case "iki.agent_plan":return "วางแผน Rig";case "iki.agent_review":return "ตรวจ Rig";case "iki.preview":return "สร้าง Preview";case "iki.preview_read":return "อ่าน Preview";case "asset.append":return "รับภาพ";case "asset.status":return "ตรวจ Inbox";default:return op;}}
+  case "iki.agent_list":return "ตรวจพื้นที่และคลังโมเดล";case "iki.prepare_layers":return "Prepare Layers";case "iki.source_verify":return "ตรวจภาพต้นฉบับ";case "iki.create":return "สร้างโมเดล";case "iki.edit":return "ปรับ Rig";case "iki.agent_plan":return "วางแผน Rig";case "iki.agent_review":return "ตรวจ Rig";case "iki.preview":return "สร้าง Preview";case "iki.preview_read":return "อ่าน Preview";case "iki.preview_upload":return "ส่ง Preview";case "asset.direct_get":return "รับภาพ";case "asset.append":return "รับภาพ";case "asset.status":return "ตรวจ Inbox";default:return op;}}
  static String stageLabel(String s){switch(s){case "initial_capacity":return "ตรวจพื้นที่";case "preflight":return "ตรวจความพร้อม";case "transfer":return "รับส่งภาพ";case "prepare_layers":return "Prepare Layers";case "source_verify":return "ตรวจภาพต้นฉบับ";case "create":return "สร้างโมเดล";case "rig":return "Auto Rig";case "motion":return "Motion";case "preview":return "Preview";case "complete":return "เสร็จสิ้น";case "cancelled":return "ยกเลิก";default:return "รอดำเนินการ";}}
  static String stateLabel(String s){switch(s){case "queued":return "รอคิว";case "processing":return "กำลังประมวลผล";case "transferring":return "กำลังรับส่ง";case "waiting_native":return "รอ Native ACK";case "waiting_user":return "รอผู้ใช้";case "blocked":return "งานติดขัด";case "completed":return "งานเสร็จแล้ว";case "cancelled":return "ยกเลิกแล้ว";case "failed":return "งานล้มเหลว";default:return "รอสถานะ";}}
 }
