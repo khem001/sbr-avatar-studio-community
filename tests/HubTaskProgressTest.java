@@ -1,0 +1,21 @@
+package com.sbr.avatar;
+import org.json.JSONObject;
+public final class HubTaskProgressTest {
+ static void check(boolean b){if(!b)throw new AssertionError();}
+ public static void main(String[] args)throws Exception{
+  HubTaskProgress p=new HubTaskProgress();check(!p.view(100).visible);
+  long t=p.begin("iki.prepare_layers",100);check(p.view(100).active&&!p.view(100).determinate());
+  check(p.progress(t,50,100,"bytes",101));check(p.view(101).percent()==50);check(!p.progress(t,49,100,"bytes",101));check(!p.progress(t,101,100,"bytes",101));
+  check(p.phase(t,"รอ ACK",102));check(!p.view(102).determinate());check(p.finish(t,"Hub รับผลคำสั่ง",103));check(!p.view(103).active);check(!p.progress(t,100,100,"bytes",104));check(!p.view(164).visible);
+  long next=p.begin("iki.create",165);check(!p.phase(t,"old",165));check(p.interrupt(166));check(!p.view(166).active);check(!p.finish(next,"late",167));
+  JSONObject h=new JSONObject().put("avatar_task_progress_protocol",HubTaskProgress.PROTOCOL).put("installation_id","device").put("permission_epoch",3).put("module_epoch",0);
+  JSONObject x=new JSONObject().put("protocol",HubTaskProgress.PROTOCOL).put("installation_id","device").put("scope","avatar.creator").put("permission_epoch",3).put("module_epoch",0).put("job_id","job1").put("stage","transfer").put("state","transferring").put("revision",1).put("updated_at",200).put("completed_layers",2).put("total_layers",6).put("transferred_bytes",20).put("total_bytes",100);
+  JSONObject reply=new JSONObject().put("protocol","sbr-avatar-queue/1").put("installation_id","device").put("scope","avatar.creator").put("task_progress",x);
+  HubTaskProgress.Remote remote=HubTaskProgress.parse(reply,h,"device","avatar.creator",200);check(remote!=null&&p.remote(remote));check(p.view(200).active&&p.view(200).percent()==20);
+  check(!p.remote(remote));check(HubTaskProgress.parse(reply,h,"other","avatar.creator",200)==null);check(HubTaskProgress.parse(reply,h,"device","avatar.read",200)==null);check(HubTaskProgress.parse(reply,h,"device","avatar.creator",801)==null);
+  x.put("permission_epoch",4);check(HubTaskProgress.parse(reply,h,"device","avatar.creator",200)==null);x.put("permission_epoch",3);
+  x.put("completed_layers",7);check(HubTaskProgress.parse(reply,h,"device","avatar.creator",200)==null);x.put("completed_layers",6).put("transferred_bytes",100).put("revision",2).put("state","completed").put("stage","complete");
+  check(p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",200)));check(!p.view(200).active);check(!p.remote(remote));p.clearRemote();check(!p.view(800).visible);
+  System.out.println("HubTaskProgressTest passed");
+ }
+}

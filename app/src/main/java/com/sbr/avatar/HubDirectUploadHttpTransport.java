@@ -13,7 +13,10 @@ final class HubDirectUploadHttpTransport implements HubDirectUploadJob.Transport
  private final JSONObject credential;
  private final String session;private final long expiry;
  private final HubDirectUploadJob.Binding expected;
- HubDirectUploadHttpTransport(JSONObject credentials,String capability,String session,long expiry,HubDirectUploadJob.Binding expected)throws Exception{
+ private final HubDirectUploadJob.Progress progress;
+ HubDirectUploadHttpTransport(JSONObject credentials,String capability,String session,long expiry,HubDirectUploadJob.Binding expected)throws Exception{this(credentials,capability,session,expiry,expected,null);}
+ HubDirectUploadHttpTransport(JSONObject credentials,String capability,String session,long expiry,HubDirectUploadJob.Binding expected,HubDirectUploadJob.Progress progress)throws Exception{
+  this.progress=progress;
   HubCredentials.validate(credentials);long now=System.currentTimeMillis()/1000;
   if(!PROTOCOL.equals(capability)||!HubBootstrap.token(session)||expiry<=now||expiry-now>HubLocalCommands.MAX_TTL||expected==null||!HubDirectUploadJob.PNG.equals(expected.type))throw new IOException("Upload not negotiated");
   this.credential=new JSONObject(credentials.toString());this.session=session;this.expiry=Math.min(expiry,this.credential.getLong("expires_at"));this.expected=expected;
@@ -42,7 +45,7 @@ final class HubDirectUploadHttpTransport implements HubDirectUploadJob.Transport
    c.setRequestProperty(HubDirectHttpTransport.SESSION_HEADER,session);c.setRequestProperty("X-SBR-Content-SHA256",binding.hash);
    try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.PUT_BODY)){
    HubDirectUploadJob.check(active);try(OutputStream out=c.getOutputStream()){
-    for(int offset=0;offset<payload.length;){HubDirectUploadJob.check(active);int n=Math.min(65536,payload.length-offset);out.write(payload,offset,n);offset+=n;HubDirectUploadJob.check(active);}
+    for(int offset=0;offset<payload.length;){HubDirectUploadJob.check(active);int n=Math.min(65536,payload.length-offset);out.write(payload,offset,n);offset+=n;HubDirectUploadJob.check(active);if(progress!=null)progress.bytes(offset,binding.bytes);}
    }
    span.bytes(payload.length);span.ok();}
    stage="Direct PUT response";

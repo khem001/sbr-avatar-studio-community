@@ -31,11 +31,12 @@ final class HubDirectPngResponse {
   if(!permitted.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Direct cancelled");
  }
  /** Buffer only one validated response, at most 2 MiB; never hand a short/long body to storage. */
- static byte[] read(Range range,InputStream in,BooleanSupplier permitted)throws IOException{
+ static byte[] read(Range range,InputStream in,BooleanSupplier permitted)throws IOException{return read(range,in,permitted,null);}
+ static byte[] read(Range range,InputStream in,BooleanSupplier permitted,java.util.function.LongConsumer progress)throws IOException{
   if(range==null||in==null||permitted==null)throw new IOException("Direct input");
   try(InputStream raw=in){
    check(permitted);byte[] bytes=new byte[range.length()];int pos=0;
-   while(pos<bytes.length){check(permitted);int n=raw.read(bytes,pos,Math.min(65536,bytes.length-pos));check(permitted);if(n<=0)throw new EOFException("Direct short or stalled body");pos+=n;}
+   while(pos<bytes.length){check(permitted);int n=raw.read(bytes,pos,Math.min(65536,bytes.length-pos));check(permitted);if(n<=0)throw new EOFException("Direct short or stalled body");pos+=n;if(progress!=null)progress.accept((long)range.start+pos);}
    check(permitted);if(raw.read()!=-1)throw new IOException("Direct long body");check(permitted);return bytes;
   }
  }

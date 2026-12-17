@@ -13,6 +13,7 @@ final class HubDirectHttpTransport implements HubDirectInboxTransfer.Transport {
  private final JSONObject credential;
  private final String session;
  private final long expiresSeconds;
+ private final HubDirectUploadJob.Progress progress;
  static final class Binding {
   final HubDirectTransferJob.Asset asset;final String etag;
   Binding(HubDirectTransferJob.Asset asset,String etag)throws IOException{
@@ -22,7 +23,9 @@ final class HubDirectHttpTransport implements HubDirectInboxTransfer.Transport {
  private final Map<String,Binding> bindings;
  private final long credentialExpiry;
  /** Called only from future authenticated capability/lease negotiation, never from arbitrary JSON or UI input. */
- HubDirectHttpTransport(JSONObject credential,String capability,String session,long expiresSeconds,List<Binding> expected)throws Exception{
+ HubDirectHttpTransport(JSONObject credential,String capability,String session,long expiresSeconds,List<Binding> expected)throws Exception{this(credential,capability,session,expiresSeconds,expected,null);}
+ HubDirectHttpTransport(JSONObject credential,String capability,String session,long expiresSeconds,List<Binding> expected,HubDirectUploadJob.Progress progress)throws Exception{
+  this.progress=progress;
   HubCredentials.validate(credential);
   long now=System.currentTimeMillis()/1000;
   if(!PROTOCOL.equals(capability)||!HubBootstrap.token(session)||expiresSeconds<=now||expiresSeconds-now>HubLocalCommands.MAX_TTL||expected==null||expected.isEmpty()||expected.size()!=1)throw new IOException("Direct session");
@@ -68,7 +71,7 @@ final class HubDirectHttpTransport implements HubDirectInboxTransfer.Transport {
    HubDirectPngResponse.validate(range,status,type,encoding,length,cr,received,etag);span.ok();}
    check(active);
    stage="Direct GET body";
-   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.GET_BODY)){byte[] bytes=HubDirectPngResponse.read(range,c.getInputStream(),active);span.bytes(bytes.length);span.ok();return bytes;}
+   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.GET_BODY)){byte[] bytes=HubDirectPngResponse.read(range,c.getInputStream(),active,progress==null?null:pos->{if(active.getAsBoolean())progress.bytes(pos,range.total);});span.bytes(bytes.length);span.ok();return bytes;}
   }catch(InterruptedIOException e){throw e;}
   catch(IOException e){if(e.getMessage()!=null&&e.getMessage().matches("Direct GET HTTP [1-5][0-9]{2}"))throw e;throw new IOException(stage,e);}
   finally{c.disconnect();}

@@ -326,6 +326,8 @@ jobs:
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/LiveMeshGeometry.java app/src/main/java/com/sbr/avatar/LiveRigGraph.java tests/LiveMeshGeometryTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.LiveMeshGeometryTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubQueueContractTest
+          javac -cp "$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/HubTaskProgress.java tests/HubTaskProgressTest.java
+          java -cp "/tmp/sbr-contract:$JSON_JAR" com.sbr.avatar.HubTaskProgressTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/HubWakePolicy.java tests/HubWakePolicyTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubWakePolicyTest
       - name: Record dependency inventory

@@ -39,10 +39,10 @@ final class LiveCreatorPanel extends LinearLayout {
  }}
  private void showTab(){set(history,tab==0?eventText:tab==1?planText:reviewText);reportHeading.setVisibility(tab==0?GONE:VISIBLE);}
  void render(LiveCreatorJournal.Snapshot s,String connection,boolean allowed,LiveCreatorReview report,LiveRevisionRef ref,boolean creator){
-  set(state,allowed?connection:"ยังไม่ได้อนุญาตสิทธิ์อ่าน");working.setVisibility(allowed&&s.active?VISIBLE:GONE);
+  HubTaskProgress.View task=HubTaskNotice.snapshot();set(state,allowed?connection:"ยังไม่ได้อนุญาตสิทธิ์อ่าน");working.setVisibility(allowed&&(task.visible?task.active:s.active)?VISIBLE:GONE);working.setIndeterminate(!task.determinate());if(task.determinate())working.setProgress(task.percent());
   long seconds=s.elapsed(System.currentTimeMillis())/1000;
   set(summary,!allowed?"":(s.operation.isEmpty()?"ยังไม่มีงานในเซสชันนี้":(s.active?"เวลาที่ผ่านไป ":"ระยะเวลางานล่าสุด ")+seconds+" วินาที")+"\nในประวัติที่แสดง: Hub รับผล "+s.acknowledged+" · ยังไม่ยืนยัน "+s.unconfirmed+" · Local error "+s.localErrors);
-  set(current,allowed&&!s.operation.isEmpty()?s.operation+" · "+label(s.phase)+(s.detail.isEmpty()?"":"\n"+s.detail):"รอคำสั่งจาก Hub");
+  set(current,allowed&&task.visible?task.title+"\n"+task.detail:allowed&&!s.operation.isEmpty()?s.operation+" · "+label(s.phase)+(s.detail.isEmpty()?"":"\n"+s.detail):"รอคำสั่งจาก Hub");
   StringBuilder rows=new StringBuilder();
   if(allowed)for(int i=s.events.size()-1;i>=0;i--){LiveCreatorJournal.Event e=s.events.get(i);rows.append(clock.format(new Date(e.time))).append("  ").append(e.operation).append("\n").append(label(e.phase)).append(e.detail.isEmpty()?"":"\n"+e.detail).append("\n\n");}
   eventText=rows.length()==0?"ยังไม่มีเหตุการณ์ในเซสชันนี้":rows.toString();

@@ -41,6 +41,7 @@ public final class HubConnectActivity extends Activity {
   });
  }
  private void unobserveSelectedProject(){if(observingProject){observingProject=false;++selectionEpoch;CreatorProjectStore.unobserveCommits(projectCommit);selectedRef=null;}}
+ private TextView taskState;private ProgressBar taskBar;private Switch taskNotifications;
  private TextView queueState;private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
  private final Runnable tick=new Runnable(){public void run(){if(!closed){refresh();ui.postDelayed(this,1000);}}};
  private volatile boolean closed=false;private boolean busy=false;
@@ -75,6 +76,7 @@ public final class HubConnectActivity extends Activity {
   section("การเชื่อมต่อ");
   status=label("",17);StudioStyle.status(status);status.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
   permissionState=label("",14);deliveryState=label("",14);queueState=label("",15);
+  taskState=label("",14);taskBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);taskBar.setProgressTintList(android.content.res.ColorStateList.valueOf(StudioLayout.PURPLE));taskBar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(StudioLayout.PURPLE));page.addView(taskBar,new LinearLayout.LayoutParams(-1,dp(8)));
   connect=setting("เชื่อมต่อ ChatGPT",this::toggleSession);
   monitorButton=btn("เปิด Live Monitor",()->showMonitor(true));StudioStyle.button(monitorButton,true);
   btn("จัดการอุปกรณ์บน Hub",()->browser("/devices"));
@@ -92,6 +94,7 @@ public final class HubConnectActivity extends Activity {
   permissionHint=label("",13);
   page=permissionsCard;
   section("เครื่องมือ");
+  taskNotifications=setting("แจ้งเตือนความคืบหน้า Connect",()->{boolean enabled=taskNotifications.isChecked();HubTaskNotice.setEnabled(this,enabled);if(enabled&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},83);});
   LinearLayout advancedCard=page;
   Button advancedToggle=btn("รายละเอียดและการกู้คืน +",()->{});
   advancedPanel=new LinearLayout(this);advancedPanel.setOrientation(LinearLayout.VERTICAL);advancedPanel.setVisibility(android.view.View.GONE);advancedCard.addView(advancedPanel,new LinearLayout.LayoutParams(-1,-2));page=advancedPanel;
@@ -149,6 +152,7 @@ public final class HubConnectActivity extends Activity {
   changed(request,fresh?"สร้างคำขอใหม่":"สร้างไฟล์คำขอจับคู่");
   request.setEnabled(!busy&&!paired);accept.setEnabled(!busy&&!paired&&fresh);
   visible(connect,paired);visible(receive,paired&&running);if(recoverReceipt!=null)visible(recoverReceipt,paired&&running&&creator);visible(monitorButton,paired);
+  HubTaskProgress.View task=HubTaskNotice.snapshot();boolean showTask=allowed&&running&&task.visible;visible(taskState,showTask);visible(taskBar,showTask&&task.active);if(showTask){changed(taskState,task.title+"\n"+task.detail);taskBar.setIndeterminate(!task.determinate());if(task.determinate())taskBar.setProgress(task.percent());}checked(taskNotifications,HubTaskNotice.enabled(this));
   checked(connect,running);connect.setEnabled(!busy&&(running||(allowed&&idle())));receive.setEnabled(!busy&&running&&idle());monitorButton.setEnabled(!busy);
   health.setEnabled(!busy&&paired);forget.setEnabled(!busy&&!running&&(paired||pending!=null));
   visible(permissionsCard,paired);visible(permissionPanel,paired);
@@ -234,6 +238,7 @@ public final class HubConnectActivity extends Activity {
    final String msg=message;runOnUiThread(()->{if(!closed)setBusy(false,msg);});});
  }
  private void forgetDialog(){new AlertDialog.Builder(this).setTitle("ลืมการจับคู่ในเครื่อง?").setMessage("ล้างไฟล์รับส่งชั่วคราว ไม่ลบโมเดลหรือ Draft ไม่ revoke อุปกรณ์บนเว็บโดยอัตโนมัติ กรุณา revoke installation เดิมจาก Device Manager ด้วย").setNegativeButton("ยกเลิก",null).setPositiveButton("ลืม",(d,w)->{pending=null;HubQueueService.stop(this);try{credentials.forget();HubReconnectNotice.clear(this);HubQueueService.clearMonitor();setBusy(true,"กำลังล้างไฟล์รับส่งชั่วคราว");worker.execute(()->{String msg;try{HubAssetInbox.clearAll(new File(getFilesDir(),"connect-assets-v1"));msg="ล้างการจับคู่และไฟล์รับส่งแล้ว";}catch(Exception e){msg="ล้างการจับคู่แล้ว แต่ไฟล์ชั่วคราวล้างไม่ครบ";}final String result=msg;runOnUiThread(()->{if(!closed)setBusy(false,result);});});}catch(Exception e){show("ล้างข้อมูลไม่สำเร็จ");}}).show();}
+ @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results){super.onRequestPermissionsResult(requestCode,permissions,results);if(requestCode==83&&results.length>0&&results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)HubTaskNotice.setEnabled(this,true);}
  @Override public void onBackPressed(){if(busy)return;if(monitorMode){showMonitor(false);return;}super.onBackPressed();}
  @Override protected void onDestroy(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.close();closed=true;pending=null;ui.removeCallbacks(tick);worker.shutdown();super.onDestroy();}
 }

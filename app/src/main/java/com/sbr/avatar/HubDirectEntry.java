@@ -6,7 +6,7 @@ import org.json.JSONObject;
 
 /** Direct entry for an authenticated, capability-negotiated lease; uses native ACK, not legacy completion. */
 final class HubDirectEntry{
- static JSONObject run(Context context,JSONObject health,JSONObject credential,JSONObject lease,HubPreviewContract.Cache previews,BooleanSupplier permitted,boolean reconcile)throws Exception{
+ static JSONObject run(Context context,JSONObject health,JSONObject credential,JSONObject lease,HubPreviewContract.Cache previews,BooleanSupplier permitted,boolean reconcile,java.util.function.Consumer<String> display,HubDirectUploadJob.Progress progress)throws Exception{
   if(context==null||health==null||credential==null||lease==null||permitted==null)throw new IOException("Direct input");
   HubCredentials.validate(credential);String installation=credential.getString("installation_id");
   if(!HubDirectSession.directAllowed(health,installation,HubQueueContract.CREATOR)||!HubQueueContract.CAPABILITY.equals(lease.optString("protocol"))||!installation.equals(lease.optString("installation_id"))||!HubQueueContract.CREATOR.equals(lease.optString("scope"))||!"leased".equals(lease.optString("state")))throw new IOException("Direct lease");
@@ -23,14 +23,16 @@ final class HubDirectEntry{
   java.util.function.Consumer<HubDirectDispatch.Stage> trace=stage->{
    if(currentStage[0]!=null)log.event(currentStage[0],DiagnosticLog.Outcome.OK);
    currentStage[0]=event(stage);log.event(currentStage[0],DiagnosticLog.Outcome.START);
+   if(display!=null)display.accept(stageLabel(stage));
   };
   try{
-   JSONObject result=HubDirectDispatch.run(health,credential,request,control,new HubAssetInbox(new File(context.getFilesDir(),"connect-assets-v1"),installation),previews,context.getCacheDir(),new HubDirectJournal(new File(context.getNoBackupFilesDir(),"hub-direct-receipts-v1")),active,trace,reconcile);
+   JSONObject result=HubDirectDispatch.run(health,credential,request,control,new HubAssetInbox(new File(context.getFilesDir(),"connect-assets-v1"),installation),previews,context.getCacheDir(),new HubDirectJournal(new File(context.getNoBackupFilesDir(),"hub-direct-receipts-v1")),active,trace,reconcile,progress);
    if(currentStage[0]!=null)log.event(currentStage[0],DiagnosticLog.Outcome.OK);
    return result;
   }catch(Exception e){if(currentStage[0]!=null)log.hubError(currentStage[0],e);throw e;}
   catch(OutOfMemoryError e){if(currentStage[0]!=null)log.event(currentStage[0],DiagnosticLog.Outcome.OOM);throw e;}
  }
+ private static String stageLabel(HubDirectDispatch.Stage stage){switch(stage){case GET:return "กำลังรับไฟล์";case PUT:return "กำลังส่งไฟล์";case VERIFY:return "ตรวจความถูกต้องของไฟล์";case ACK:return "รอ Hub ยืนยัน";case NEGOTIATE:return "ตรวจสิทธิ์การรับส่ง";case STATUS:return "ตรวจสถานะเดิม";default:return "บันทึกหลักฐานการรับส่ง";}}
  private static DiagnosticLog.Event event(HubDirectDispatch.Stage stage){
   switch(stage){case NEGOTIATE:return DiagnosticLog.Event.HUB_DIRECT_NEGOTIATE;case STATUS:return DiagnosticLog.Event.HUB_DIRECT_STATUS;case GET:return DiagnosticLog.Event.HUB_DIRECT_GET;case VERIFY:return DiagnosticLog.Event.HUB_DIRECT_VERIFY;case PUT:return DiagnosticLog.Event.HUB_DIRECT_PUT;case JOURNAL:return DiagnosticLog.Event.HUB_DIRECT_JOURNAL;case ACK:return DiagnosticLog.Event.HUB_DIRECT_ACK;default:throw new IllegalArgumentException("Direct stage");}
  }

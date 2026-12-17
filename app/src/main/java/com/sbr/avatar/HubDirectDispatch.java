@@ -22,6 +22,9 @@ final class HubDirectDispatch {
   return run(health,credential,request,control,inbox,previews,cache,journal,permitted,trace,false);
  }
  static synchronized JSONObject run(JSONObject health,JSONObject credential,HubDirectSession.Request request,Control control,HubAssetInbox inbox,HubPreviewContract.Cache previews,File cache,HubDirectJournal journal,BooleanSupplier permitted,java.util.function.Consumer<Stage> trace,boolean reconcile)throws Exception{
+  return run(health,credential,request,control,inbox,previews,cache,journal,permitted,trace,reconcile,null);
+ }
+ static synchronized JSONObject run(JSONObject health,JSONObject credential,HubDirectSession.Request request,Control control,HubAssetInbox inbox,HubPreviewContract.Cache previews,File cache,HubDirectJournal journal,BooleanSupplier permitted,java.util.function.Consumer<Stage> trace,boolean reconcile,HubDirectUploadJob.Progress progress)throws Exception{
   if(request==null||control==null||journal==null||permitted==null||!HubDirectSession.requestAllowed(health,request))throw new IOException("Direct not negotiated");
   if(reconcile&&(!HubDirectSession.PUT.equals(request.direction)||!HubDirectSession.receiptEnabled(health,request.installation)))throw new IOException("Direct receipt reconciliation unavailable");
   HubCredentials.validate(credential);
@@ -47,7 +50,7 @@ final class HubDirectDispatch {
     trace.accept(Stage.JOURNAL);
     journal.beginDownload(session);
     HubDirectTransferJob.Asset asset=new HubDirectTransferJob.Asset(request.id,request.hash,request.bytes);
-    HubDirectHttpTransport transport=new HubDirectHttpTransport(credential,HubDirectHttpTransport.PROTOCOL,session.token,session.expiry,Collections.singletonList(new HubDirectHttpTransport.Binding(asset,"\""+request.hash+"\"")));
+    HubDirectHttpTransport transport=new HubDirectHttpTransport(credential,HubDirectHttpTransport.PROTOCOL,session.token,session.expiry,Collections.singletonList(new HubDirectHttpTransport.Binding(asset,"\""+request.hash+"\"")),progress);
     trace.accept(Stage.GET);
     HubDirectInboxTransfer.run(inbox,Collections.singletonList(asset),HubDirectPngResponse.MAX_BYTES,transport,null,active);
    }
@@ -76,7 +79,7 @@ final class HubDirectDispatch {
     byte[] bytes=previews.directPng(request.project,request.revision,request.hash,System.currentTimeMillis()/1000,active);
     if(bytes.length!=request.bytes)throw new IOException("Direct preview size mismatch");
     HubDirectUploadJob.Binding b=new HubDirectUploadJob.Binding(request.id,request.hash,HubDirectUploadJob.PNG,request.bytes);
-    HubDirectUploadHttpTransport transport=new HubDirectUploadHttpTransport(credential,HubDirectUploadHttpTransport.PROTOCOL,session.token,session.expiry,b);
+    HubDirectUploadHttpTransport transport=new HubDirectUploadHttpTransport(credential,HubDirectUploadHttpTransport.PROTOCOL,session.token,session.expiry,b,progress);
     // Record intent before any possible network PUT, even if preparation later fails.
     trace.accept(Stage.JOURNAL);
     journal.beginUpload(session);

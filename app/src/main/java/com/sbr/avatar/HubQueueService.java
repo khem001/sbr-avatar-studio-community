@@ -26,9 +26,10 @@ public final class HubQueueService extends ContextWrapper {
  static volatile HubWakePolicy.Delivery delivery=HubWakePolicy.Delivery.OFF;
  static volatile boolean receivedFcm=false;
  private final String generation;
+ private final HubTaskNotice taskNotice;
  private volatile boolean stopped;
  private volatile java.util.function.BooleanSupplier jobAllowed=()->false;
- private HubQueueService(Context c,String generation){super(c.getApplicationContext());this.generation=generation;credentials=new HubCredentials(this);replay=new HubReplayCache(new File(getNoBackupFilesDir(),"hub-mutation-receipts-v1"));visibleJournal=journal;}
+ private HubQueueService(Context c,String generation){super(c.getApplicationContext());this.generation=generation;credentials=new HubCredentials(this);replay=new HubReplayCache(new File(getNoBackupFilesDir(),"hub-mutation-receipts-v1"));visibleJournal=journal;taskNotice=HubTaskNotice.activate(this);}
  private static void state(){running=active!=null||jobs>0;}
  static synchronized void initialize(Context context){
   application=context.getApplicationContext();
@@ -49,7 +50,7 @@ public final class HubQueueService extends ContextWrapper {
   // Deny all work in this process immediately, even if disk revocation fails.
   active=null;state();delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;clearRevision();status="Connect ปิดอยู่";
   try{new HubCredentials(c).disableConnect();}finally{
-   HubReconnectNotice.clear(c);
+   HubReconnectNotice.clear(c);HubTaskNotice.clear(c);
    JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null)js.cancel(JOB_ID);
   }
  }
@@ -85,7 +86,7 @@ public final class HubQueueService extends ContextWrapper {
    long delay;
    do{
     if(!permitted())return;
-    try{delay=cycle(recoveryOnly);}finally{HubDiagnosticTrace.clear();journal.interrupt(System.currentTimeMillis());}
+    try{delay=cycle(recoveryOnly);}finally{HubDiagnosticTrace.clear();journal.interrupt(System.currentTimeMillis());taskNotice.interrupt();}
     if(delay>=0&&permitted())Thread.sleep(delay*1000L);
    }while(delay>=0&&permitted());
   }finally{
@@ -153,7 +154,7 @@ public final class HubQueueService extends ContextWrapper {
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
-    if(!id.equals(installation)){registeredToken="";previewCache.clear();ikiPreviewCache.clear();journal.clear();clearRevision();directRecovery.clear();remoteDiagnostics.clear();}
+    if(!id.equals(installation)){registeredToken="";previewCache.clear();ikiPreviewCache.clear();journal.clear();clearRevision();directRecovery.clear();remoteDiagnostics.clear();taskNotice.resetRemote();}
     directHealth=health;
     DiagnosticLog.get(this).directCapability(true,HubDirectSession.enabled(health,id),HubQueueContract.CREATOR.equals(scope),HubDirectSession.directAllowed(health,id,scope));
     installation=id;pushSupported=HubWakePolicy.supported(health);creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
@@ -194,6 +195,7 @@ public final class HubQueueService extends ContextWrapper {
    boolean remote=HubRemoteDiagnostics.supported(directHealth),sharing=remote&&diagnostic.enabled()&&!grant.isEmpty();
    if(!sharing)remoteDiagnostics.clear();
    JSONObject reply=remote?HubTransport.diagnosticsPoll(credential,scope,direct,reconcile,sharing):direct?HubTransport.directPoll(credential,scope,reconcile):HubTransport.poll(credential,scope);
+   if(permitted())taskNotice.site(reply,directHealth,id,scope);
    if("empty".equals(reply.optString("state"))&&HubDirectSession.recoveryRequired(reply)){
     HubQueueContract.lease(reply,id,System.currentTimeMillis()/1000,scope);
     long delay=reconcile?HubWakePolicy.WAIT:directRecovery.pendingDelay(System.currentTimeMillis()/1000);DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.SERVER_REQUIRED,delay);update("Direct Transfer · ต้องตรวจผลเดิมที่ Hub · ไม่ส่งไฟล์ซ้ำ");return delay;
@@ -217,12 +219,13 @@ public final class HubQueueService extends ContextWrapper {
     long hold=directRecovery.blockedDelay(directId,now);
     if(!reconcile&&hold>=0){DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.LOCAL_HOLD,hold);update("Direct Transfer · รอตรวจผลเดิม · ไม่ส่งไฟล์ซ้ำ");return hold;}
     long ticket=journal.begin(directRequest.getString("operation"),System.currentTimeMillis());
+    long taskTicket=taskNotice.begin(directRequest.getString("operation"));
     journal.running(ticket,false,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.START);
     try{
-     HubDirectEntry.run(this,directHealth,credential,reply,ikiUpload?ikiPreviewCache:previewCache,()->permitted()&&credentials.creatorGranted()&&idle(),reconcile);
-     journal.local(ticket,true,System.currentTimeMillis());journal.acknowledged(ticket,System.currentTimeMillis());diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OK);
+     HubDirectEntry.run(this,directHealth,credential,reply,ikiUpload?ikiPreviewCache:previewCache,()->permitted()&&credentials.creatorGranted()&&idle(),reconcile,stageName->taskNotice.phase(taskTicket,stageName),(done,total)->taskNotice.bytes(taskTicket,done,total));
+     journal.local(ticket,true,System.currentTimeMillis());journal.acknowledged(ticket,System.currentTimeMillis());taskNotice.finish(taskTicket,"Hub ยืนยันรับผลแล้ว");diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OK);
      directRecovery.clear();failures=0;long next=HubWakePolicy.afterDirect(reconcile,permitted());DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.DIRECT_COMPLETE,next);update("Direct Transfer · ส่งผลยืนยันแล้ว");return next;
-    }catch(Exception|OutOfMemoryError e){journal.local(ticket,false,System.currentTimeMillis());if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_DIRECT_QA,(Exception)e);else diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OOM);directRecovery.failed(directId,directExpiry,System.currentTimeMillis()/1000);long next=HubWakePolicy.afterDirect(reconcile,permitted());DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.DIRECT_FAILED,next);DiagnosticLog.get(this).resourceSnapshot(id);update("Direct Transfer · ตรวจ Receipt/Lease เดิม · ไม่ส่งไฟล์ซ้ำ");return next;}
+    }catch(Exception|OutOfMemoryError e){journal.local(ticket,false,System.currentTimeMillis());taskNotice.finish(taskTicket,"รับส่งไม่สำเร็จ · รอตรวจ Receipt เดิม");if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_DIRECT_QA,(Exception)e);else diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OOM);directRecovery.failed(directId,directExpiry,System.currentTimeMillis()/1000);long next=HubWakePolicy.afterDirect(reconcile,permitted());DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.DIRECT_FAILED,next);DiagnosticLog.get(this).resourceSnapshot(id);update("Direct Transfer · ตรวจ Receipt/Lease เดิม · ไม่ส่งไฟล์ซ้ำ");return next;}
    }
    HubQueueContract.Lease lease=HubQueueContract.lease(reply,id,System.currentTimeMillis()/1000,scope);
    if(!permitted())return HubWakePolicy.WAIT;
@@ -249,6 +252,7 @@ public final class HubQueueService extends ContextWrapper {
     diag(DiagnosticLog.Event.HUB_DIAGNOSTICS_READ,DiagnosticLog.Outcome.OK);failures=0;return 2;
    }
    long monitorTicket=journal.begin(lease.request.op,System.currentTimeMillis());
+   long taskTicket=taskNotice.begin(lease.request.op);
    JSONObject result;
    try{
     try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_EXECUTE)){
@@ -268,11 +272,12 @@ public final class HubQueueService extends ContextWrapper {
      result=replay.begin(id,scope,lease.request,System.currentTimeMillis()/1000);
     }
     journal.running(monitorTicket,result!=null,System.currentTimeMillis());
+    taskNotice.phase(taskTicket,result!=null?"ใช้ผลเดิม":"กำลังประมวลผล");
     if(result==null){
     CreatorProjectStore images=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
     CreatorProjectStore rigs=new CreatorProjectStore(new File(getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
     result=HubLocalCommands.execute(lease.request,System.currentTimeMillis()/1000,images,rigs,new HubLocalCommands.Models(){
-     public void patchStep(String type,String layer,int index,int total,boolean finished){if(permitted()&&credentials.creatorGranted())journal.step(monitorTicket,type,layer,index,total,finished,System.currentTimeMillis());}
+     public void patchStep(String type,String layer,int index,int total,boolean finished){if(permitted()&&credentials.creatorGranted()){journal.step(monitorTicket,type,layer,index,total,finished,System.currentTimeMillis());taskNotice.measure(taskTicket,finished?index:index-1,total,"steps");}}
      public java.util.List<String> ids(){return ModelLibrary.localMeshIds(HubQueueService.this);}
      public JSONObject iki(String op,JSONObject args,java.util.function.BooleanSupplier allow)throws Exception{
       if(!BuildConfig.IKI_CREATOR_ENABLED||!allow.getAsBoolean())throw new IOException("Iki creator unavailable");
@@ -415,7 +420,7 @@ public final class HubQueueService extends ContextWrapper {
      public String image(String project,long revision,String entry,java.util.function.BooleanSupplier permitted)throws Exception{return HubCreatorPixels.image(images,project,revision,entry,permitted);}
      public String mask(String png,float[] xy,boolean invert,int feather,java.util.function.BooleanSupplier permitted)throws Exception{return HubCreatorPixels.polygon(png,xy,invert,feather,permitted);}
      public String asset(String hash,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.verifiedAsset(new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id).png(hash,permit));}
-     public JSONObject assetTransfer(String op,JSONObject args,java.util.function.BooleanSupplier permit)throws Exception{HubAssetInbox inbox=new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id);String hash=args.getString("sha256");if(op.equals("asset.release"))return inbox.release(hash,permit);int total=args.getInt("total_bytes");if(!op.equals("asset.append"))return inbox.status(hash,total);try{JSONObject progress=inbox.append(hash,total,args.getInt("offset"),args.getString("base64"),permit);diag(DiagnosticLog.Event.HUB_LEGACY_ASSET,DiagnosticLog.Outcome.OK);return progress;}catch(Exception ex){DiagnosticLog.get(HubQueueService.this).hubError(DiagnosticLog.Event.HUB_LEGACY_ASSET,ex);throw ex;}}
+     public JSONObject assetTransfer(String op,JSONObject args,java.util.function.BooleanSupplier permit)throws Exception{HubAssetInbox inbox=new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id);String hash=args.getString("sha256");if(op.equals("asset.release"))return inbox.release(hash,permit);int total=args.getInt("total_bytes");if(!op.equals("asset.append"))return inbox.status(hash,total);try{JSONObject progress=inbox.append(hash,total,args.getInt("offset"),args.getString("base64"),permit);taskNotice.measure(taskTicket,progress.getInt("next_offset"),total,"stored");diag(DiagnosticLog.Event.HUB_LEGACY_ASSET,DiagnosticLog.Outcome.OK);return progress;}catch(Exception ex){DiagnosticLog.get(HubQueueService.this).hubError(DiagnosticLog.Event.HUB_LEGACY_ASSET,ex);throw ex;}}
      public String brush(String png,String original,float[] points,int radius,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.brush(png,original,points,radius,permit);}
      public JSONObject publish(String project,long revision,String mesh,String name,java.util.function.BooleanSupplier permit)throws Exception{
       throw new IOException("Legacy draft publication retired; use negotiated iki.create or iki.edit");
@@ -443,6 +448,7 @@ public final class HubQueueService extends ContextWrapper {
    }
    diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,"ok".equals(result.optString("status"))?DiagnosticLog.Outcome.OK:DiagnosticLog.Outcome.ERROR);
    journal.local(monitorTicket,"ok".equals(result.optString("status")),System.currentTimeMillis());
+   taskNotice.phase(taskTicket,"ok".equals(result.optString("status"))?"ประมวลผลแล้ว · รอ Hub ยืนยัน":"ประมวลผลไม่สำเร็จ · รอ Hub ยืนยัน");
    if(!permitted())return HubWakePolicy.WAIT;
    if(System.currentTimeMillis()/1000>=lease.request.expires&&!completionAllowed(lease,result)){update("คำสั่งหมดอายุ · ไม่ส่งผล");return 2;}
    if(!id.equals(credentials.read().getString("installation_id"))){end("การจับคู่เปลี่ยนแล้ว");return HubWakePolicy.WAIT;}
@@ -457,6 +463,7 @@ public final class HubQueueService extends ContextWrapper {
    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");
    diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
+   taskNotice.finish(taskTicket,"ok".equals(result.optString("status"))?"Hub ยืนยันรับผลคำสั่งแล้ว":"คำสั่งล้มเหลว · Hub รับผลแล้ว");
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Continue an active drain only until the queue is empty.
   }catch(Exception e){
    if(!permitted())return HubWakePolicy.WAIT;
