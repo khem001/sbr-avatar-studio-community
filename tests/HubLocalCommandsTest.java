@@ -48,10 +48,14 @@ public class HubLocalCommandsTest {
    check(!HubLocalCommands.ikiSourceProofSupported(health,"qa"));
    health.put("avatar_iki_source_proof_protocol",HubLocalCommands.SOURCE_PROOF_PROTOCOL);
    check(HubLocalCommands.ikiSourceProofSupported(health,"qa")&&!HubLocalCommands.ikiSourceProofSupported(health,"other"));
+   JSONObject independent=new JSONObject(health.toString());independent.remove("avatar_iki_capacity_protocol");
+   check(HubLocalCommands.ikiSourceProofSupported(independent,"qa")&&!HubLocalCommands.ikiCapacitySupported(independent,"qa"));
    check(!HubLocalCommands.ikiFramedSupported(health,"qa"));
    health.put("avatar_iki_framed_layers_protocol","wrong");check(!HubLocalCommands.ikiFramedSupported(health,"qa"));
    health.put("avatar_iki_framed_layers_protocol",HubLocalCommands.FRAMED_PROTOCOL);
    check(HubLocalCommands.ikiFramedSupported(health,"qa")&&!HubLocalCommands.ikiFramedSupported(health,"other"));
+   JSONObject prepareOnly=new JSONObject(health.toString());prepareOnly.remove("avatar_iki_agent_write_protocol");
+   check(HubLocalCommands.ikiFramedSupported(prepareOnly,"qa")&&!HubLocalCommands.ikiAgentWriteSupported(prepareOnly,"qa"));
    check(HubLocalCommands.ikiEditTypes().length()==11);
    check(!HubLocalCommands.ikiAdvancedSupported(health,"qa"));
    health.put("avatar_iki_agent_rig_protocol","wrong");check(!HubLocalCommands.ikiAdvancedSupported(health,"qa"));
@@ -104,6 +108,11 @@ public class HubLocalCommandsTest {
    check(!HubLocalCommands.ikiAgentCheckpointSupported(health,"qa"));
    health.put("avatar_iki_agent_checkpoint_protocol",HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
    check(HubLocalCommands.ikiAgentCheckpointSupported(health,"qa"));check(!HubLocalCommands.ikiAgentCheckpointSupported(health,"other"));
+   JSONObject v2=new JSONObject(health.toString()).put("avatar_iki_agent_checkpoint_protocol",HubQueueContract.CHECKPOINT_V2);
+   check(!HubLocalCommands.ikiAgentCheckpointSupported(v2,"qa"));
+   v2.put("avatar_iki_mutation_begin_protocol",HubQueueContract.MUTATION_BEGIN);
+   check(HubLocalCommands.ikiAgentCheckpointSupported(v2,"qa")&&!HubLocalCommands.ikiAgentCheckpointSupported(v2,"other"));
+   check(HubLocalCommands.ikiRigLevel(new JSONObject(health.toString()).put("avatar_iki_agent_rig_protocol","sbr-iki-agent-rig/99"),"qa")==0);
    check(HubReplayCache.tracked("iki.create")&&HubReplayCache.tracked("iki.edit"));
    health.put("avatar_iki_agent_protocol","wrong");check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));health.put("avatar_iki_agent_protocol",HubLocalCommands.AGENT_PROTOCOL);
    health.put("avatar_iki_protocol","wrong");check(!HubLocalCommands.ikiAgentSupported(health,"qa"));check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));

@@ -20,6 +20,9 @@ public final class HubWakePolicyTest{
   check(HubWakePolicy.retry(1)==10);check(HubWakePolicy.retry(3)==30);check(HubWakePolicy.retry(4)==-1);check(HubWakePolicy.retry(100)==-1);
   Map<String,String> data=new HashMap<>();data.put("protocol",HubWakePolicy.PROTOCOL);data.put("event","queue.changed");data.put("app_id","avatar");check(HubWakePolicy.wake(data));data.put("app_id","novelvault");check(!HubWakePolicy.wake(data));
   JSONObject health=new JSONObject();check(!HubWakePolicy.supported(health));health.put("avatar_push_protocol",HubWakePolicy.PROTOCOL);check(HubWakePolicy.supported(health));
+  check(HubWakePolicy.needsRegistration("","","avatar.creator"));
+  check(!HubWakePolicy.needsRegistration("abc123_abcdefghijk:012345","avatar.creator","avatar.creator"));
+  check(HubWakePolicy.needsRegistration("abc123_abcdefghijk:012345","avatar.read","avatar.creator"));
   JSONObject registration=HubWakePolicy.registration("device-qa","abc123_abcdefghijk:012345");check(registration.getString("scope").equals("avatar.read"));check(!HubWakePolicy.validToken("bad"));check(!HubWakePolicy.validToken("invalid token with spaces"));
   JSONObject ack=new JSONObject().put("push_protocol",HubWakePolicy.PROTOCOL).put("installation_id","device-qa").put("state","registered");check(HubWakePolicy.registered(ack,"device-qa"));check(!HubWakePolicy.registered(ack,"other"));
   HubWakePolicy.NetworkRecovery recovery=new HubWakePolicy.NetworkRecovery();

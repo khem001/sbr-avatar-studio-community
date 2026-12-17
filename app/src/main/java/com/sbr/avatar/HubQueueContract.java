@@ -8,6 +8,10 @@ final class HubQueueContract {
  static boolean mutationBeginSupported(JSONObject health,String installation){
   return health!=null&&supported(health,installation)&&MUTATION_BEGIN.equals(health.optString("avatar_iki_mutation_begin_protocol"));
  }
+ static final String LATE_PREPARE_RECEIPT="sbr-iki-late-prepare-receipt/1";
+ static boolean latePrepareReceiptAllowed(JSONObject health,String installation,Lease lease,JSONObject result,long now){
+  return mutationBeginSupported(health,installation)&&LATE_PREPARE_RECEIPT.equals(health.optString("avatar_iki_late_prepare_receipt_protocol"))&&CREATOR.equals(lease.scope)&&"iki.prepare_layers".equals(lease.request.op)&&lease.request.args.has("canvas")&&"ok".equals(result.optString("status"))&&lease.request.id.equals(result.optString("request_id"))&&lease.request.op.equals(result.optString("operation"))&&"android-local".equals(result.optString("source"))&&HubLocalCommands.PROTOCOL.equals(result.optString("protocol"))&&now>=lease.request.expires&&now-lease.request.expires<HubReplayCache.DURABLE_GRACE;
+ }
  static long epoch(JSONObject value,String field)throws Exception{
   Object v=value.get(field);if(!(v instanceof Integer)&&!(v instanceof Long))throw new IOException("Mutation epoch");
   long n=((Number)v).longValue();if(n<0||n>9007199254740991L)throw new IOException("Mutation epoch");return n;

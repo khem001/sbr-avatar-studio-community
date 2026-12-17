@@ -8,6 +8,13 @@ import org.json.JSONObject;
 /** Fixed-origin authenticated HTTPS. Queue routes require negotiated capability at caller. No redirects or token logging. */
 final class HubTransport {
  static final int MAX_REPLY=64*1024;
+ // A short poll may lose a committed lease on a slow network. Permit bounded
+ // response time for transport only; command expiry is never extended.
+ static int readTimeout(String route){
+  if("/api/connect/avatar/poll".equals(route)||"/api/connect/avatar/complete".equals(route))return 30000;
+  if("/api/connect/health".equals(route)||"/api/connect/avatar/push/register".equals(route))return 20000;
+  return 15000;
+ }
  static JSONObject pair(JSONObject bootstrap,String deviceName)throws Exception{
   JSONObject body=new JSONObject().put("app_id",HubBootstrap.APP).put("code",bootstrap.getString("pairing_code")).put("name",deviceName);
   JSONObject result=post("/api/connect/pair",bootstrap.getString("service_token"),null,body);
@@ -71,7 +78,7 @@ final class HubTransport {
   byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);if(bytes.length>(queue?HubLocalCommands.MAX_RESULT+4096:4096))throw new IOException("Request too large");
   HttpsURLConnection c=(HttpsURLConnection)new URL(HubBootstrap.ORIGIN+route).openConnection();
   try{
-   c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(15000);c.setUseCaches(false);c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(bytes.length);
+   c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(readTimeout(route));c.setUseCaches(false);c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(bytes.length);
    c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Accept","application/json");c.setRequestProperty("OAI-Sites-Authorization","Bearer "+service);
    if(installation!=null)c.setRequestProperty("Authorization","Bearer "+installation);
    HubRemoteDiagnostics.check(permit);try(OutputStream out=c.getOutputStream()){for(int offset=0;offset<bytes.length;){HubRemoteDiagnostics.check(permit);int n=Math.min(4096,bytes.length-offset);out.write(bytes,offset,n);offset+=n;}HubRemoteDiagnostics.check(permit);}

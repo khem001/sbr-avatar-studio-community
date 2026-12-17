@@ -31,6 +31,17 @@ public class HubQueueContractTest{
   check(!HubQueueContract.beginAcknowledged(new JSONObject(begin.toString()).put("state","started").put("lease_id","wrong"),id,ml,binding));
   check(!HubQueueContract.beginAcknowledged(new JSONObject(begin.toString()).put("state","started").put("permission_epoch",4),id,ml,binding));
   boolean mismatch=false;try{HubQueueContract.mutationBinding(new JSONObject(offered.toString()).put("request_sha256","b".repeat(64)),health,id,ml);}catch(Exception e){mismatch=true;}check(mismatch);
+  JSONObject argsPrepare=new JSONObject().put("canvas",new JSONObject().put("width",16).put("height",16)).put("layers",new JSONArray().put(new JSONObject().put("name","face.png").put("sha256","a".repeat(64)).put("x",0).put("y",0).put("width",16).put("height",16)));
+  JSONObject prep=new JSONObject(mutation.toString()).put("operation","iki.prepare_layers").put("request_id","prepare-late").put("args",argsPrepare);
+  HubQueueContract.Lease pl=HubQueueContract.lease(HubQueueContract.pollBody(id,HubQueueContract.CREATOR).put("state","leased").put("lease_id",token).put("request",prep),id,1000,HubQueueContract.CREATOR);
+  JSONObject success=new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("source","android-local").put("request_id",pl.request.id).put("operation",pl.request.op).put("status","ok").put("result",new JSONObject());
+  check(!HubQueueContract.latePrepareReceiptAllowed(health,id,pl,success,1101));
+  health.put("avatar_iki_late_prepare_receipt_protocol",HubQueueContract.LATE_PREPARE_RECEIPT);
+  check(HubQueueContract.latePrepareReceiptAllowed(health,id,pl,success,1101));
+  check(!HubQueueContract.latePrepareReceiptAllowed(health,"other",pl,success,1101));
+  check(!HubQueueContract.latePrepareReceiptAllowed(health,id,pl,success,1100+HubReplayCache.DURABLE_GRACE));
+  check(!HubQueueContract.latePrepareReceiptAllowed(health,id,pl,new JSONObject(success.toString()).put("status","error"),1101));
+  check(!HubQueueContract.latePrepareReceiptAllowed(health,id,ml,success,1101));
   System.out.println("Avatar queue negotiation, scope, lease and receipt guards passed");
  }
 }

@@ -72,6 +72,19 @@ public final class HubReplayCacheTest {
    try{IkiLayerBundle.proveRetainedDetailed(source,hash,()->true);throw new AssertionError();}catch(IkiLayerBundle.SourceAbsent expected){checks++;}
    check(source.mkdir());Files.write(new File(source,hash+".json").toPath(),new byte[]{1});
    try{IkiLayerBundle.proveRetainedDetailed(source,hash,()->true);throw new AssertionError();}catch(IkiLayerBundle.SourceUnverifiable expected){checks++;}
+   // Small completed receipts must not consume a full pending reservation.
+   File compactRoot=new File(root,"compact");HubReplayCache compact=new HubReplayCache(compactRoot);
+   for(int i=0;i<HubReplayCache.MAX+8;i++){
+    HubLocalCommands.Request rr=request("compact"+i,"QA",now);
+    check(compact.begin("device",scope,rr,now)==null);
+    compact.complete("device",scope,rr,receipt(rr));
+   }
+   check(compactRoot.list().length>HubReplayCache.MAX);
+   HubLocalCommands.Request larger=request("larger","QA",now);
+   check(compact.begin("device",scope,larger,now)==null);
+   JSONObject largeReceipt=receipt(larger);largeReceipt.getJSONObject("result").put("detail","x".repeat(5000));
+   compact.complete("device",scope,larger,largeReceipt);
+   check(new HubReplayCache(compactRoot).checkpoint("device",scope,larger,now+1).getJSONObject("native_receipt").toString().equals(largeReceipt.toString()));
    System.out.println("Restart-safe mutation ledger: "+checks+" checks passed");
   }finally{try(java.util.stream.Stream<Path> paths=Files.walk(root.toPath())){for(Path f:paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(f);}}
  }

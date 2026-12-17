@@ -54,12 +54,26 @@ final class HubLocalCommands {
  static boolean physicsEdit(String type){return "physics.tune_batch".equals(type);}
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose);if(advanced&&detailed&&transfer&&template&&pose&&physics)out.put("physics.tune_batch");return out;}
  static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type)||poseEdit(type)||physicsEdit(type);}
- static boolean ikiPhysicsSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&AGENT_PHYSICS_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"));}
- static boolean ikiPoseSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_POSE_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiPhysicsSupported(health,installation));}
- static boolean ikiTemplateSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_TEMPLATE_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiPoseSupported(health,installation));}
- static boolean ikiTransferSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_TRANSFER_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiTemplateSupported(health,installation));}
- static boolean ikiDetailedSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_DETAILED_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiTransferSupported(health,installation));}
- static boolean ikiAdvancedSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&(AGENT_ADVANCED_PROTOCOL.equals(health.optString("avatar_iki_agent_rig_protocol"))||ikiDetailedSupported(health,installation));}
+ // Known wire versions are cumulative only where the published contract says so.
+ // Unknown future versions never become supported merely because their number is higher.
+ static int ikiRigLevel(JSONObject health,String installation){
+  if(!ikiAgentWriteSupported(health,installation))return 0;
+  switch(health.optString("avatar_iki_agent_rig_protocol")){
+   case AGENT_ADVANCED_PROTOCOL:return 1;
+   case AGENT_DETAILED_PROTOCOL:return 2;
+   case AGENT_TRANSFER_PROTOCOL:return 3;
+   case AGENT_TEMPLATE_PROTOCOL:return 4;
+   case AGENT_POSE_PROTOCOL:return 5;
+   case AGENT_PHYSICS_PROTOCOL:return 6;
+   default:return 0;
+  }
+ }
+ static boolean ikiPhysicsSupported(JSONObject health,String installation){return ikiRigLevel(health,installation)>=6;}
+ static boolean ikiPoseSupported(JSONObject health,String installation){return ikiRigLevel(health,installation)>=5;}
+ static boolean ikiTemplateSupported(JSONObject health,String installation){return ikiRigLevel(health,installation)>=4;}
+ static boolean ikiTransferSupported(JSONObject health,String installation){return ikiRigLevel(health,installation)>=3;}
+ static boolean ikiDetailedSupported(JSONObject health,String installation){return ikiRigLevel(health,installation)>=2;}
+ static boolean ikiAdvancedSupported(JSONObject health,String installation){return ikiRigLevel(health,installation)>=1;}
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated)throws Exception{
   requireAdvancedCapability(edits,negotiated,false);
  }
@@ -106,15 +120,19 @@ final class HubLocalCommands {
   return ikiAgentSupported(health,installation)&&MOTION_PREVIEW_PROTOCOL.equals(health.optString("avatar_iki_motion_preview_protocol"));
  }
  static boolean ikiSourceProofSupported(JSONObject health,String installation){
-  return ikiCapacitySupported(health,installation)&&SOURCE_PROOF_PROTOCOL.equals(health.optString("avatar_iki_source_proof_protocol"));
+  return ikiAgentSupported(health,installation)&&SOURCE_PROOF_PROTOCOL.equals(health.optString("avatar_iki_source_proof_protocol"));
  }
  static boolean ikiCapacitySupported(JSONObject health,String installation){
   return ikiAgentSupported(health,installation)&&CAPACITY_PROTOCOL.equals(health.optString("avatar_iki_capacity_protocol"));
  }
  static boolean ikiFramedSupported(JSONObject health,String installation){
-  return ikiAgentWriteSupported(health,installation)&&FRAMED_PROTOCOL.equals(health.optString("avatar_iki_framed_layers_protocol"));
+  return ikiAgentSupported(health,installation)&&FRAMED_PROTOCOL.equals(health.optString("avatar_iki_framed_layers_protocol"));
  }
- static boolean ikiAgentCheckpointSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&AGENT_CHECKPOINT_PROTOCOL.equals(health.optString("avatar_iki_agent_checkpoint_protocol"));}
+ static boolean ikiAgentCheckpointSupported(JSONObject health,String installation){
+  if(!ikiAgentSupported(health,installation))return false;
+  String protocol=health.optString("avatar_iki_agent_checkpoint_protocol");
+  return AGENT_CHECKPOINT_PROTOCOL.equals(protocol)||HubQueueContract.CHECKPOINT_V2.equals(protocol)&&HubQueueContract.mutationBeginSupported(health,installation);
+ }
  static boolean ikiAgentOperation(String op){return "iki.agent_checkpoint".equals(op)||"iki.agent_list".equals(op)||"iki.agent_plan".equals(op)||"iki.agent_review".equals(op);}
  static boolean ikiAgentSupported(JSONObject health,String installation){return health!=null&&HubQueueContract.supported(health,installation)&&"sbr-iki-editor/1".equals(health.optString("avatar_iki_protocol"))&&AGENT_PROTOCOL.equals(health.optString("avatar_iki_agent_protocol"));}
  static boolean ikiOperation(String op){return ikiAgentOperation(op)||"iki.list".equals(op)||"iki.inspect".equals(op)||"iki.prepare_layers".equals(op)||ikiWritesModel(op)||"iki.preview".equals(op)||"iki.preview_read".equals(op)||"iki.motion_preview".equals(op)||"iki.motion_review".equals(op)||"iki.source_verify".equals(op);}

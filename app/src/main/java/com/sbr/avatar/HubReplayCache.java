@@ -10,7 +10,9 @@ import org.json.*;
  * Single Android process; server remains authoritative beyond the bounded retention period.
  */
 final class HubReplayCache {
- static final int MAX=256, MAX_RECEIPT=4096, MAX_RECORD=8192;
+ static final int MAX_RECORD=8192, MAX_RECEIPT=7168, MAX_ENTRIES=2048;
+ static final long MAX_BYTES=2L*1024*1024;
+ static final int MAX=(int)(MAX_BYTES/MAX_RECORD); // Maximum fully reserved pending records, not a count cap.
  static final long GRACE=600, DURABLE_GRACE=7L*24*60*60;
  static boolean durableOperation(String op){return "iki.prepare_layers".equals(op)||"iki.create".equals(op)||"iki.edit".equals(op);}
  private static final Set<String> MUTATIONS=new HashSet<>(Arrays.asList("draft.create","draft.create_image","draft.create_asset","draft.patch","draft.restore","draft.publish","asset.release","iki.prepare_layers","iki.create","iki.edit"));
@@ -57,9 +59,9 @@ final class HubReplayCache {
    Files.move(tmp.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
   }finally{Files.deleteIfExists(tmp.toPath());}
  }
- private int prune(long now)throws Exception{
-  File[] files=root.listFiles();if(files==null||files.length>MAX*2+8)throw new IOException("Mutation journal capacity");
-  int count=0;
+ private long prune(long now)throws Exception{
+  File[] files=root.listFiles();if(files==null||files.length>MAX_ENTRIES*2+8)throw new IOException("Mutation journal capacity");
+  int count=0;long reserved=0;
   for(File file:files){
    String name=file.getName();
    if(name.matches("[a-f0-9]{64}\\.json\\.tmp")){
@@ -67,9 +69,12 @@ final class HubReplayCache {
    }
    if(!name.matches("[a-f0-9]{64}\\.json"))throw new IOException("Mutation journal path");
    JSONObject j=read(file);long expires=j.getLong("expires");
-   if(now>=expires&&now-expires>=(j.has("binding")?DURABLE_GRACE:GRACE)){Files.deleteIfExists(file.toPath());continue;}count++;
+   if(now>=expires&&now-expires>=(j.has("binding")?DURABLE_GRACE:GRACE)){Files.deleteIfExists(file.toPath());continue;}
+   count++;reserved+="done".equals(j.getString("state"))?file.length():MAX_RECORD;
   }
-  return count;
+  // Reserve the full possible receipt before permitting a new write. Completed
+  // records use their actual bytes. Never evict live evidence to admit work.
+  return count>=MAX_ENTRIES?MAX_BYTES:reserved;
  }
  /** Return the exact previous successful result or persist an intent before permitting execution.
   * Pending (including process restart) and conflicts must not execute or fabricate a receipt.
@@ -78,13 +83,13 @@ final class HubReplayCache {
   if(!tracked(r.op))return null;
   synchronized(HubReplayCache.class){
    if(now<0||r.expires<=now||r.expires-now>HubLocalCommands.MAX_TTL)throw new IOException("Mutation expired");
-   prepare();int count=prune(now);File f=path(installation,r);String fp=fingerprint(scope,r);
+   prepare();File f=path(installation,r);String fp=fingerprint(scope,r);
    if(f.exists()){
     JSONObject j=read(f);if(!fp.equals(j.getString("fingerprint"))||j.has("binding"))throw new IOException("Mutation identity conflict");
     if(!"done".equals(j.getString("state")))throw new Uncertain();
     JSONObject result=j.getJSONObject("result");validateResult(r,result);return result;
    }
-   if(count>=MAX)throw new IOException("Mutation journal capacity");
+   if(prune(now)>MAX_BYTES-MAX_RECORD)throw new IOException("Mutation journal capacity");
    write(f,new JSONObject().put("fingerprint",fp).put("expires",r.expires).put("state","pending"));
    return null;
   }
@@ -116,7 +121,7 @@ final class HubReplayCache {
   synchronized(HubReplayCache.class){
    String fp=fingerprint(lease.scope,r);HubQueueContract.validateMutationBinding(binding,fp);
    if(!lease.id.equals(binding.getString("lease_id")))throw new IOException("Mutation lease conflict");
-   prepare();int count=prune(now);File f=path(installation,r);
+   prepare();File f=path(installation,r);
    if(f.exists()){
     JSONObject j=read(f);
     if(!fp.equals(j.getString("fingerprint"))||!j.has("binding")||!canonical(binding).equals(canonical(j.getJSONObject("binding"))))throw new IOException("Mutation binding conflict");
@@ -124,7 +129,7 @@ final class HubReplayCache {
     if(!"offered".equals(j.getString("state")))throw new Uncertain();
     return null;
    }
-   if(count>=MAX)throw new IOException("Mutation journal capacity");
+   if(prune(now)>MAX_BYTES-MAX_RECORD)throw new IOException("Mutation journal capacity");
    write(f,new JSONObject().put("fingerprint",fp).put("expires",r.expires).put("binding",binding).put("state","offered"));
    return null;
   }

@@ -131,6 +131,10 @@ public final class HubQueueService extends ContextWrapper {
    (!HubQueueContract.CREATOR.equals(lease.scope)||credentials.creatorGranted())&&
    (!successful||!("draft.publish".equals(lease.request.op)||HubLocalCommands.ikiWritesModel(lease.request.op))||credentials.publishGranted());
  }
+ private boolean completionAllowed(HubQueueContract.Lease lease,JSONObject result){
+  if(receiptAllowed(lease,"ok".equals(result.optString("status"))))return true;
+  return permitted()&&credentials.creatorGranted()&&HubQueueContract.latePrepareReceiptAllowed(directHealth,installation,lease,result,System.currentTimeMillis()/1000);
+ }
  private void update(String message){if(!stopped&&active==this)status=message;}
  private long cycle(boolean reconcile){
   if(!permitted())return HubWakePolicy.WAIT; // OS cancellation is not owner revocation.
@@ -159,9 +163,11 @@ public final class HubQueueService extends ContextWrapper {
    delivery=pushSupported?HubWakePolicy.Delivery.REGISTERING:HubWakePolicy.Delivery.HUB_NOT_READY;
    if(pushSupported&&BuildConfig.FIREBASE_ENABLED){
     try{
-     String token=Tasks.await(FirebaseMessaging.getInstance().getToken(),20,TimeUnit.SECONDS);
-     if(!permitted())return HubWakePolicy.WAIT;
-     if(!token.equals(registeredToken)||!scope.equals(registeredScope)){
+     // Registration remains valid across queue events. Token rotation invokes
+     // onNewToken -> refreshConnection; manual refresh also invalidates it.
+     if(HubWakePolicy.needsRegistration(registeredToken,registeredScope,scope)){
+      String token=Tasks.await(FirebaseMessaging.getInstance().getToken(),20,TimeUnit.SECONDS);
+      if(!permitted())return HubWakePolicy.WAIT;
       diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.START);
       JSONObject ack=HubTransport.registerPush(credential,token,scope);
       if(!HubWakePolicy.registered(ack,id))throw new IOException("Invalid push receipt");
@@ -272,12 +278,8 @@ public final class HubQueueService extends ContextWrapper {
       if(!BuildConfig.IKI_CREATOR_ENABLED||!allow.getAsBoolean())throw new IOException("Iki creator unavailable");
       boolean agent=HubLocalCommands.ikiAgentSupported(directHealth,id);
       boolean agentWrite=HubLocalCommands.ikiAgentWriteSupported(directHealth,id);
-      boolean advanced=HubLocalCommands.ikiAdvancedSupported(directHealth,id);
-      boolean detailed=HubLocalCommands.ikiDetailedSupported(directHealth,id);
-      boolean transfer=HubLocalCommands.ikiTransferSupported(directHealth,id);
-      boolean template=HubLocalCommands.ikiTemplateSupported(directHealth,id);
-      boolean pose=HubLocalCommands.ikiPoseSupported(directHealth,id);
-      boolean physics=HubLocalCommands.ikiPhysicsSupported(directHealth,id);
+      int rigLevel=HubLocalCommands.ikiRigLevel(directHealth,id);
+      boolean advanced=rigLevel>=1,detailed=rigLevel>=2,transfer=rigLevel>=3,template=rigLevel>=4,pose=rigLevel>=5,physics=rigLevel>=6;
       boolean checkpoint=HubLocalCommands.ikiAgentCheckpointSupported(directHealth,id);
       if(HubLocalCommands.ikiAgentOperation(op)){
        if(!agent)throw new IOException("Iki agent capability not negotiated");
@@ -442,7 +444,7 @@ public final class HubQueueService extends ContextWrapper {
    diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,"ok".equals(result.optString("status"))?DiagnosticLog.Outcome.OK:DiagnosticLog.Outcome.ERROR);
    journal.local(monitorTicket,"ok".equals(result.optString("status")),System.currentTimeMillis());
    if(!permitted())return HubWakePolicy.WAIT;
-   if(System.currentTimeMillis()/1000>=lease.request.expires){update("คำสั่งหมดอายุ · ไม่ส่งผล");return 2;}
+   if(System.currentTimeMillis()/1000>=lease.request.expires&&!completionAllowed(lease,result)){update("คำสั่งหมดอายุ · ไม่ส่งผล");return 2;}
    if(!id.equals(credentials.read().getString("installation_id"))){end("การจับคู่เปลี่ยนแล้ว");return HubWakePolicy.WAIT;}
    if(!permitted())return HubWakePolicy.WAIT;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
@@ -450,8 +452,8 @@ public final class HubQueueService extends ContextWrapper {
    if(HubQueueContract.CREATOR.equals(scope)){trackRevision(lease.request,result);if(permitted()&&credentials.creatorGranted()&&active==this)visibleReview=LiveCreatorReview.accept(visibleReview,lease.request.op,lease.request.args,result);if(!permitted()||!credentials.creatorGranted())clearRevision();}
    stage=DiagnosticLog.Event.HUB_RECEIPT;
    diag(stage,DiagnosticLog.Outcome.START);
-   final boolean successful="ok".equals(result.optString("status"));
-   JSONObject receipt;try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_RECEIPT)){receipt=HubTransport.complete(credential,lease,result,()->receiptAllowed(lease,successful));if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");span.ok();}
+   final JSONObject completedResult=result;
+   JSONObject receipt;try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_RECEIPT)){receipt=HubTransport.complete(credential,lease,completedResult,()->completionAllowed(lease,completedResult));if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");span.ok();}
    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");
    diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
