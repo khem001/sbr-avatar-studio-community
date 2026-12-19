@@ -136,6 +136,10 @@ public final class HubQueueService extends ContextWrapper {
    (!successful||!("draft.publish".equals(lease.request.op)||HubLocalCommands.ikiWritesModel(lease.request.op))||credentials.publishGranted());
  }
  private boolean completionAllowed(HubQueueContract.Lease lease,JSONObject result){
+  if("ok".equals(result.optString("status"))&&"iki.agent_checkpoint".equals(lease.request.op)){
+   try{if(HubLocalCommands.ikiWritesModel(HubLocalCommands.checkpointOriginal(lease.request.args).op)&&!credentials.publishGranted())return false;}
+   catch(Exception invalid){return false;}
+  }
   if(receiptAllowed(lease,"ok".equals(result.optString("status"))))return true;
   return permitted()&&credentials.creatorGranted()&&HubQueueContract.latePrepareReceiptAllowed(directHealth,installation,lease,result,System.currentTimeMillis()/1000);
  }
@@ -305,7 +309,8 @@ public final class HubQueueService extends ContextWrapper {
         HubLocalCommands.Request original=HubLocalCommands.checkpointOriginal(args);
         if(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted())throw new IOException("Publication permission required");
         boolean durableCheckpoint=HubQueueContract.mutationBeginSupported(directHealth,id);
-        JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch"),(candidate,marker)->verifyMutationCommit(original,candidate,marker,()->allow.getAsBoolean()&&(!HubLocalCommands.ikiWritesModel(original.op)||credentials.publishGranted())),HubQueueContract.scopedAbortSupported(directHealth,id)?slot->{if(!allow.getAsBoolean()||!credentials.publishGranted())return false;try{ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,slot);return allow.getAsBoolean()&&credentials.publishGranted();}catch(Exception unavailable){return false;}}:null):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
+        HubQueueContract.AbortAuthorization abort=HubQueueContract.abortAuthorization(reply,directHealth,id,lease,original,System.currentTimeMillis()/1000);
+        JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch"),(candidate,marker)->verifyMutationCommit(original,candidate,marker,()->allow.getAsBoolean()&&(!HubLocalCommands.ikiWritesModel(original.op)||credentials.publishGranted())),abort,abort!=null?slot->{if(!allow.getAsBoolean()||!credentials.publishGranted())return false;try{ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,slot);return allow.getAsBoolean()&&credentials.publishGranted();}catch(Exception unavailable){return false;}}:null):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
         if(!allow.getAsBoolean()||(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted()))throw new IOException("Checkpoint permission revoked");
         return report.put("checkpoint_protocol",durableCheckpoint?HubQueueContract.CHECKPOINT_V2:HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
        }

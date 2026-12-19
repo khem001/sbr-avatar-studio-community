@@ -145,7 +145,7 @@ final class HubLocalCommands {
   Object v=args.get("offset");if(!(v instanceof Integer)||((Integer)v)<0||((Integer)v)>10000)throw new IOException("Offset");return (Integer)v;
  }
  static Request checkpointOriginal(JSONObject args)throws Exception{
-  keys(args,"original");JSONObject original=args.getJSONObject("original");
+  if(args.has("abort")){keys(args,"original","abort");if(!Boolean.TRUE.equals(args.get("abort")))throw new IOException("Invalid abort intent");}else keys(args,"original");JSONObject original=args.getJSONObject("original");
   String op=string(original,"operation",40);
   if(!"iki.prepare_layers".equals(op)&&!ikiWritesModel(op))throw new IOException("Checkpoint operation");
   Object expiry=original.get("expires_at");
@@ -153,7 +153,7 @@ final class HubLocalCommands {
   long exp=((Number)expiry).longValue();if(exp<1)throw new IOException("Checkpoint expiry");
   // Validate original identity and exact args, without granting permission to
   // execute an expired request. Actual retention is checked in the ledger.
-  return parse(original.toString(),exp-1);
+  Request r=parse(original.toString(),exp-1);if(args.has("abort")&&(!ikiWritesModel(r.op)||!r.args.has("model_slot")))throw new IOException("Abort requires scoped model mutation");return r;
  }
  private static void validateMotion(String op,JSONObject args)throws Exception{
   boolean frame="iki.motion_preview".equals(op);

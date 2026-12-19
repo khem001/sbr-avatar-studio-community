@@ -5,11 +5,35 @@ import org.json.*;
 final class HubQueueContract {
  static final String CAPABILITY="sbr-avatar-queue/1",SCOPE="avatar.read",CREATOR="avatar.creator";
  static final String MUTATION_BEGIN="sbr-iki-mutation-begin/1",CHECKPOINT_V2="sbr-iki-agent-checkpoint/2";
- static final String SCOPED_ABORT="sbr-iki-scoped-abort/1";
+ static final String SCOPED_ABORT="sbr-iki-scoped-abort/2";
  static final String DISK_CAPACITY="sbr-iki-disk-capacity/1",NATIVE_READINESS="sbr-iki-native-readiness/1";
  static boolean diskCapacitySupported(JSONObject health,String installation){return HubLocalCommands.ikiCapacitySupported(health,installation)&&DISK_CAPACITY.equals(health.optString("avatar_iki_disk_capacity_protocol"));}
  static boolean nativeReadinessSupported(JSONObject health,String installation){return HubLocalCommands.ikiAgentSupported(health,installation)&&NATIVE_READINESS.equals(health.optString("avatar_iki_native_readiness_protocol"));}
  static boolean scopedAbortSupported(JSONObject health,String installation){return mutationBeginSupported(health,installation)&&HubModelSlot.PROTOCOL.equals(health.optString("avatar_iki_model_slot_protocol"))&&SCOPED_ABORT.equals(health.optString("avatar_iki_scoped_abort_protocol"));}
+ /** Health is support only; the exact authenticated queue lease must carry owner-reviewed authorization. */
+ static final class AbortAuthorization {
+  final String installation,originalId,originalLease,fingerprint,slot,checkpointId,checkpointLease,review;
+  final long permission,module,expires;
+  private AbortAuthorization(JSONObject a)throws Exception{
+   installation=a.getString("installation_id");originalId=a.getString("original_request_id");originalLease=a.getString("original_lease_id");fingerprint=a.getString("request_sha256");slot=a.getString("model_slot");
+   checkpointId=a.getString("checkpoint_request_id");checkpointLease=a.getString("checkpoint_lease_id");review=a.getString("review_sha256");
+   permission=epoch(a,"permission_epoch");module=epoch(a,"module_epoch");expires=epoch(a,"expires_at");
+  }
+  boolean matches(String device,String scope,HubLocalCommands.Request original,JSONObject binding,long now)throws Exception{
+   return installation.equals(device)&&CREATOR.equals(scope)&&originalId.equals(original.id)&&now>=original.expires&&now<expires&&permission==epoch(binding,"permission_epoch")&&module==epoch(binding,"module_epoch")&&originalLease.equals(binding.getString("lease_id"))&&fingerprint.equals(binding.getString("request_sha256"))&&slot.equals(original.args.optString("model_slot"))&&slot.equals(HubModelSlot.derive(device,original.id));
+  }
+  JSONObject evidence()throws Exception{return new JSONObject().put("checkpoint_request_id",checkpointId).put("checkpoint_lease_id",checkpointLease).put("review_sha256",review);}
+ }
+ static AbortAuthorization abortAuthorization(JSONObject reply,JSONObject health,String installation,Lease checkpoint,HubLocalCommands.Request original,long now)throws Exception{
+  boolean requested=Boolean.TRUE.equals(checkpoint.request.args.opt("abort"));
+  if(!requested){if(reply.has("scoped_abort_authorization"))throw new IOException("Unexpected abort authorization");return null;}
+  if(!scopedAbortSupported(health,installation)||!CHECKPOINT_V2.equals(health.optString("avatar_iki_agent_checkpoint_protocol"))||!CREATOR.equals(checkpoint.scope)||!"iki.agent_checkpoint".equals(checkpoint.request.op)||!HubLocalCommands.ikiWritesModel(original.op)||!original.args.has("model_slot"))throw new IOException("Scoped abort not negotiated");
+  JSONObject a=reply.getJSONObject("scoped_abort_authorization");
+  HubLocalCommands.keys(a,"protocol","installation_id","scope","checkpoint_request_id","checkpoint_lease_id","original_request_id","original_lease_id","request_sha256","permission_epoch","module_epoch","model_slot","expires_at","review_sha256");
+  AbortAuthorization auth=new AbortAuthorization(a);
+  if(!SCOPED_ABORT.equals(a.getString("protocol"))||!installation.equals(auth.installation)||!CREATOR.equals(a.getString("scope"))||!checkpoint.request.id.equals(auth.checkpointId)||!checkpoint.id.equals(auth.checkpointLease)||!original.id.equals(auth.originalId)||original.id.equals(auth.checkpointId)||!auth.originalLease.matches("[A-Za-z0-9_-]{20,128}")||auth.originalLease.equals(auth.checkpointLease)||!HubReplayCache.fingerprint(checkpoint.scope,original).equals(auth.fingerprint)||!HubModelSlot.derive(installation,original.id).equals(auth.slot)||!auth.slot.equals(original.args.getString("model_slot"))||auth.slot.equals(original.args.optString("model_id"))||!MeshRevision.validHash(auth.review)||auth.permission!=epoch(health,"permission_epoch")||auth.module!=epoch(health,"module_epoch")||auth.expires!=checkpoint.request.expires||now<original.expires||now>=auth.expires||now-original.expires>=HubReplayCache.DURABLE_GRACE)throw new IOException("Scoped abort binding");
+  return auth;
+ }
  static boolean mutationBeginSupported(JSONObject health,String installation){
   return health!=null&&supported(health,installation)&&MUTATION_BEGIN.equals(health.optString("avatar_iki_mutation_begin_protocol"));
  }

@@ -49,7 +49,10 @@ final class HubReplayCache {
    boolean candidate=durable&&"pending".equals(state)&&j.opt("candidate") instanceof JSONObject;
    if(j.length()!=3+extra+(candidate?1:0))throw new IOException("Mutation journal invalid");
   }
-  else if(durable&&"aborted".equals(state)){if(j.length()!=4||j.has("candidate"))throw new IOException("Mutation journal invalid");}
+  else if(durable&&"aborted".equals(state)){
+   if(j.length()!=4+(j.has("abort")?1:0)||j.has("candidate"))throw new IOException("Mutation journal invalid");
+   if(j.has("abort")){JSONObject a=j.getJSONObject("abort");HubLocalCommands.keys(a,"checkpoint_request_id","checkpoint_lease_id","review_sha256");if(!a.getString("checkpoint_request_id").matches("[A-Za-z0-9_-]{1,80}")||!a.getString("checkpoint_lease_id").matches("[A-Za-z0-9_-]{20,128}")||!MeshRevision.validHash(a.getString("review_sha256")))throw new IOException("Abort journal invalid");}
+  }
   else if("done".equals(state)){if(j.length()!=4+extra||!(j.get("result") instanceof JSONObject))throw new IOException("Mutation journal invalid");}
   else throw new IOException("Mutation journal invalid");
   return j;
@@ -176,12 +179,12 @@ final class HubReplayCache {
  }
  @FunctionalInterface interface SlotProof {boolean unused(String slot)throws Exception;}
  JSONObject checkpointDurable(String installation,String scope,HubLocalCommands.Request r,long now,long permissionEpoch,long moduleEpoch,CommitProof proof)throws Exception{
-  return checkpointDurable(installation,scope,r,now,permissionEpoch,moduleEpoch,proof,null);
+  return checkpointDurable(installation,scope,r,now,permissionEpoch,moduleEpoch,proof,null,null);
  }
  // Only the scoped write-ahead contract permits negative commit proof. The
  // journal must be present, exact, expired, and have no candidate; the reserved
  // output and metadata must be absent. Caller serializes with native writes.
- JSONObject checkpointDurable(String installation,String scope,HubLocalCommands.Request r,long now,long permissionEpoch,long moduleEpoch,CommitProof proof,SlotProof unused)throws Exception{
+ JSONObject checkpointDurable(String installation,String scope,HubLocalCommands.Request r,long now,long permissionEpoch,long moduleEpoch,CommitProof proof,HubQueueContract.AbortAuthorization abort,SlotProof unused)throws Exception{
   if(!durableOperation(r.op)||now<0||permissionEpoch<0||moduleEpoch<0)throw new IOException("Checkpoint identity");
   synchronized(HubReplayCache.class){
    JSONObject report=new JSONObject().put("original_request_id",r.id).put("operation",r.op).put("original_expires_at",r.expires).put("retry_authorized",false);
@@ -195,17 +198,18 @@ final class HubReplayCache {
    if(!j.has("binding")||now>=r.expires&&now-r.expires>=DURABLE_GRACE)return report.put("state","unknown");
    JSONObject binding=j.getJSONObject("binding");
    if(binding.getLong("permission_epoch")!=permissionEpoch||binding.getLong("module_epoch")!=moduleEpoch)return report.put("state","unknown");
+   if(abort!=null&&!abort.matches(installation,scope,r,binding,now))throw new IOException("Abort journal binding mismatch");
    report.put("binding",binding);
    String state=j.getString("state");
    if("offered".equals(state))return report.put("state","never_started");
-   if("aborted".equals(state))return unused==null?report.put("state","started"):report.put("state","failed_before_commit").put("model_slot",r.args.getString("model_slot")).put("proof_protocol",HubQueueContract.SCOPED_ABORT);
+   if("aborted".equals(state))return j.has("abort")?report.put("state","failed_before_commit").put("model_slot",r.args.getString("model_slot")).put("proof_protocol",HubQueueContract.SCOPED_ABORT).put("abort_evidence",j.getJSONObject("abort")):report.put("state","started");
    if("pending".equals(state)){
     if(!j.has("candidate")){
-     if(unused!=null&&now>=r.expires&&HubQueueContract.CREATOR.equals(scope)&&HubLocalCommands.ikiWritesModel(r.op)&&r.args.has("model_slot")){
+     if(abort!=null&&unused!=null&&now>=r.expires&&HubQueueContract.CREATOR.equals(scope)&&HubLocalCommands.ikiWritesModel(r.op)&&r.args.has("model_slot")){
       String slot=HubModelSlot.derive(installation,r.id);
       if(slot.equals(r.args.getString("model_slot"))&&!slot.equals(r.args.optString("model_id"))&&unused.unused(slot)){
-       j.put("state","aborted");write(f,j);
-       return report.put("state","failed_before_commit").put("model_slot",slot).put("proof_protocol",HubQueueContract.SCOPED_ABORT);
+       j.put("state","aborted").put("abort",abort.evidence());write(f,j);
+       return report.put("state","failed_before_commit").put("model_slot",slot).put("proof_protocol",HubQueueContract.SCOPED_ABORT).put("abort_evidence",j.getJSONObject("abort"));
       }
      }
      return report.put("state","started");

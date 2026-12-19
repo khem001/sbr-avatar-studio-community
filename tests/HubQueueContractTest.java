@@ -46,6 +46,30 @@ public class HubQueueContractTest{
   boolean wrongSlot=false;try{HubQueueContract.modelSlot(health,id,wrongLease);}catch(java.io.IOException e){wrongSlot=true;}check(wrongSlot);
   JSONObject checkpoint=new JSONObject().put("original",mutation);check(HubLocalCommands.checkpointOriginal(checkpoint).id.equals("qa-iki"));
   check(HubLocalCommands.checkpointOriginal(new JSONObject().put("original",slotted)).args.getString("model_slot").equals(slot));
+  health.put("avatar_iki_agent_checkpoint_protocol",HubQueueContract.CHECKPOINT_V2).put("avatar_iki_scoped_abort_protocol","sbr-iki-scoped-abort/1");
+  check(!HubQueueContract.scopedAbortSupported(health,id));
+  health.put("avatar_iki_scoped_abort_protocol",HubQueueContract.SCOPED_ABORT);
+  JSONObject readReq=new JSONObject(mutation.toString()).put("request_id","checkpoint-read").put("operation","iki.agent_checkpoint").put("expires_at",1300).put("args",new JSONObject().put("original",slotted));
+  JSONObject readReply=HubQueueContract.pollBody(id,HubQueueContract.CREATOR).put("state","leased").put("lease_id","lease_checkpoint_123456").put("request",readReq);
+  HubQueueContract.Lease readLease=HubQueueContract.lease(readReply,id,1150,HubQueueContract.CREATOR);
+  check(HubQueueContract.abortAuthorization(readReply,health,id,readLease,scoped.request,1150)==null);
+  JSONObject abortReq=new JSONObject(readReq.toString()).put("request_id","checkpoint-abort");abortReq.getJSONObject("args").put("abort",true);
+  JSONObject abortReply=new JSONObject(readReply.toString()).put("request",abortReq);
+  HubQueueContract.Lease abortLease=HubQueueContract.lease(abortReply,id,1150,HubQueueContract.CREATOR);
+  JSONObject auth=new JSONObject().put("protocol",HubQueueContract.SCOPED_ABORT).put("installation_id",id).put("scope",HubQueueContract.CREATOR).put("checkpoint_request_id",abortLease.request.id).put("checkpoint_lease_id",abortLease.id).put("original_request_id",scoped.request.id).put("original_lease_id",scoped.id).put("request_sha256",HubReplayCache.fingerprint(scoped.scope,scoped.request)).put("permission_epoch",3).put("module_epoch",0).put("model_slot",slot).put("expires_at",1300).put("review_sha256","c".repeat(64));
+  abortReply.put("scoped_abort_authorization",auth);
+  check(HubQueueContract.abortAuthorization(abortReply,health,id,abortLease,scoped.request,1150)!=null);
+  for(String field:new String[]{"installation_id","scope","checkpoint_request_id","checkpoint_lease_id","original_request_id","original_lease_id","request_sha256","model_slot","review_sha256","protocol"}){
+   JSONObject bad=new JSONObject(abortReply.toString());bad.getJSONObject("scoped_abort_authorization").put(field,"wrong");
+   boolean rejected=false;try{HubQueueContract.abortAuthorization(bad,health,id,abortLease,scoped.request,1150);}catch(Exception e){rejected=true;}check(rejected);
+  }
+  for(String field:new String[]{"permission_epoch","module_epoch","expires_at"}){
+   JSONObject bad=new JSONObject(abortReply.toString());bad.getJSONObject("scoped_abort_authorization").put(field,99);
+   boolean rejected=false;try{HubQueueContract.abortAuthorization(bad,health,id,abortLease,scoped.request,1150);}catch(Exception e){rejected=true;}check(rejected);
+  }
+  boolean absent=false;try{HubQueueContract.abortAuthorization(readReply,health,id,abortLease,scoped.request,1150);}catch(Exception e){absent=true;}check(absent);
+  boolean unexpected=false;try{HubQueueContract.abortAuthorization(abortReply,health,id,readLease,scoped.request,1150);}catch(Exception e){unexpected=true;}check(unexpected);
+  boolean expired=false;try{HubQueueContract.abortAuthorization(abortReply,health,id,abortLease,scoped.request,1300);}catch(Exception e){expired=true;}check(expired);
   JSONObject argsPrepare=new JSONObject().put("canvas",new JSONObject().put("width",16).put("height",16)).put("layers",new JSONArray().put(new JSONObject().put("name","face.png").put("sha256","a".repeat(64)).put("x",0).put("y",0).put("width",16).put("height",16)));
   JSONObject prep=new JSONObject(mutation.toString()).put("operation","iki.prepare_layers").put("request_id","prepare-late").put("args",argsPrepare);
   HubQueueContract.Lease pl=HubQueueContract.lease(HubQueueContract.pollBody(id,HubQueueContract.CREATOR).put("state","leased").put("lease_id",token).put("request",prep),id,1000,HubQueueContract.CREATOR);
