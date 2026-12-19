@@ -20,6 +20,8 @@ public final class HubWakePolicyTest{
   check(HubWakePolicy.retry(1)==10);check(HubWakePolicy.retry(3)==30);check(HubWakePolicy.retry(4)==-1);check(HubWakePolicy.retry(100)==-1);
   Map<String,String> data=new HashMap<>();data.put("protocol",HubWakePolicy.PROTOCOL);data.put("event","queue.changed");data.put("app_id","avatar");check(HubWakePolicy.wake(data));data.put("app_id","novelvault");check(!HubWakePolicy.wake(data));
   JSONObject health=new JSONObject();check(!HubWakePolicy.supported(health));health.put("avatar_push_protocol",HubWakePolicy.PROTOCOL);check(HubWakePolicy.supported(health));
+  check(HubWakePolicy.scopeCurrent("avatar.creator",true)&&HubWakePolicy.scopeCurrent("avatar.read",false));
+  check(!HubWakePolicy.scopeCurrent("avatar.creator",false)&&!HubWakePolicy.scopeCurrent("avatar.read",true)&&!HubWakePolicy.scopeCurrent(null,true));
   check(HubWakePolicy.needsRegistration("","","avatar.creator"));
   check(!HubWakePolicy.needsRegistration("abc123_abcdefghijk:012345","avatar.creator","avatar.creator"));
   check(HubWakePolicy.needsRegistration("abc123_abcdefghijk:012345","avatar.read","avatar.creator"));

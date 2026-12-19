@@ -23,9 +23,10 @@ final class HubTransport {
     .put("service_token",bootstrap.getString("service_token")).put("expires_at",result.getLong("expires_at"));
   HubCredentials.validate(credential);return credential;
  }
- static JSONObject health(JSONObject credential)throws Exception{
+ static JSONObject health(JSONObject credential)throws Exception{return health(credential,()->true);}
+ static JSONObject health(JSONObject credential,java.util.function.BooleanSupplier permit)throws Exception{
   HubCredentials.validate(credential);
-  JSONObject reply=post("/api/connect/health",credential.getString("service_token"),credential.getString("installation_token"),new JSONObject());
+  JSONObject reply=post("/api/connect/health",credential.getString("service_token"),credential.getString("installation_token"),new JSONObject(),permit);
   if(reply.has("app_id")&&!HubBootstrap.APP.equals(reply.getString("app_id")))throw new IOException("Wrong app");
   if(reply.has("installation_id")&&!credential.getString("installation_id").equals(reply.getString("installation_id")))throw new IOException("Wrong installation");
   if(reply.has("protocol")&&!HubBootstrap.PROTOCOL.equals(reply.getString("protocol")))throw new IOException("Wrong protocol");
@@ -37,18 +38,21 @@ final class HubTransport {
    byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(n>max-out.size())throw new IOException("Input too large");out.write(b,0,n);}return out.toByteArray();
   }
  }
- static JSONObject poll(JSONObject credential,String scope)throws Exception{
+ static JSONObject poll(JSONObject credential,String scope)throws Exception{return poll(credential,scope,()->true);}
+ static JSONObject poll(JSONObject credential,String scope,java.util.function.BooleanSupplier permit)throws Exception{
   HubCredentials.validate(credential);
-  return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.pollBody(credential.getString("installation_id"),scope));
+  return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.pollBody(credential.getString("installation_id"),scope),permit);
  }
- static JSONObject directPoll(JSONObject credential,String scope,boolean recovery)throws Exception{
+ static JSONObject directPoll(JSONObject credential,String scope,boolean recovery)throws Exception{return directPoll(credential,scope,recovery,()->true);}
+ static JSONObject directPoll(JSONObject credential,String scope,boolean recovery,java.util.function.BooleanSupplier permit)throws Exception{
   HubCredentials.validate(credential);
-  return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.directPollBody(credential.getString("installation_id"),scope,recovery));
+  return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.directPollBody(credential.getString("installation_id"),scope,recovery),permit);
  }
- static JSONObject diagnosticsPoll(JSONObject credential,String scope,boolean direct,boolean recovery,boolean granted)throws Exception{
+ static JSONObject diagnosticsPoll(JSONObject credential,String scope,boolean direct,boolean recovery,boolean granted)throws Exception{return diagnosticsPoll(credential,scope,direct,recovery,granted,()->true);}
+ static JSONObject diagnosticsPoll(JSONObject credential,String scope,boolean direct,boolean recovery,boolean granted,java.util.function.BooleanSupplier permit)throws Exception{
   HubCredentials.validate(credential);
   JSONObject body=direct?HubQueueContract.directPollBody(credential.getString("installation_id"),scope,recovery):HubQueueContract.pollBody(credential.getString("installation_id"),scope);
-  return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubRemoteDiagnostics.advertise(body,granted));
+  return post("/api/connect/avatar/poll",credential.getString("service_token"),credential.getString("installation_token"),HubRemoteDiagnostics.advertise(body,granted),permit);
  }
  static JSONObject beginMutation(JSONObject credential,HubQueueContract.Lease lease,JSONObject binding,java.util.function.BooleanSupplier permit)throws Exception{
   HubCredentials.validate(credential);
@@ -63,9 +67,10 @@ final class HubTransport {
   HubCredentials.validate(credential);
   return post("/api/connect/avatar/complete",credential.getString("service_token"),credential.getString("installation_token"),HubQueueContract.completion(credential.getString("installation_id"),lease,result),permit);
  }
- static JSONObject registerPush(JSONObject credential,String token,String scope)throws Exception{
+ static JSONObject registerPush(JSONObject credential,String token,String scope)throws Exception{return registerPush(credential,token,scope,()->true);}
+ static JSONObject registerPush(JSONObject credential,String token,String scope,java.util.function.BooleanSupplier permit)throws Exception{
   HubCredentials.validate(credential);
-  return post("/api/connect/avatar/push/register",credential.getString("service_token"),credential.getString("installation_token"),HubWakePolicy.registration(credential.getString("installation_id"),token,scope));
+  return post("/api/connect/avatar/push/register",credential.getString("service_token"),credential.getString("installation_token"),HubWakePolicy.registration(credential.getString("installation_id"),token,scope),permit);
  }
  private static JSONObject post(String route,String service,String installation,JSONObject body)throws Exception{return post(route,service,installation,body,()->true);}
  private static JSONObject post(String route,String service,String installation,JSONObject body,java.util.function.BooleanSupplier permit)throws Exception{

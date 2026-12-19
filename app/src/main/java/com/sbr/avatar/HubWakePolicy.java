@@ -26,6 +26,7 @@ final class HubWakePolicy {
   if(!validToken(token))throw new IOException("Invalid FCM token");
   return HubQueueContract.pollBody(installation,scope).put("push_protocol",PROTOCOL).put("fcm_token",token);
  }
+ static boolean scopeCurrent(String scope,boolean creator){return (creator?HubQueueContract.CREATOR:HubQueueContract.SCOPE).equals(scope);}
  static boolean needsRegistration(String registeredToken,String registeredScope,String scope){return !validToken(registeredToken)||!scope.equals(registeredScope);}
  static boolean registered(JSONObject reply,String installation){return PROTOCOL.equals(reply.optString("push_protocol"))&&installation.equals(reply.optString("installation_id"))&&"registered".equals(reply.optString("state"));}
  /** Tracks validated default-network edges; first observation is handled by startup wake. */

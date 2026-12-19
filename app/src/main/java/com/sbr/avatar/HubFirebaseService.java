@@ -9,9 +9,10 @@ public final class HubFirebaseService extends FirebaseMessagingService {
   if(!HubWakePolicy.wake(message.getData())){log.event(DiagnosticLog.Event.HUB_FCM_REJECTED,DiagnosticLog.Outcome.ERROR);return;}
   log.event(DiagnosticLog.Event.HUB_FCM_HINT,DiagnosticLog.Outcome.OK);
   if(!HubQueueService.pushSignal()){
-    boolean recovery=HubQueueService.enabled()||new HubCredentials(this).timedOut();
+    boolean timedOut=new HubCredentials(this).timedOut();
+    boolean recovery=HubQueueService.enabled()||timedOut;
     log.event(DiagnosticLog.Event.HUB_FCM_NO_SESSION,recovery?DiagnosticLog.Outcome.ERROR:DiagnosticLog.Outcome.SAMPLE);
-    if(new HubCredentials(this).timedOut())HubReconnectNotice.show(this);
+    if(timedOut)HubReconnectNotice.show(this);
    }
  }
  @Override public void onNewToken(String token){if(BuildConfig.FIREBASE_ENABLED&&HubBootstrap.enabled()){DiagnosticLog.get(this).event(DiagnosticLog.Event.HUB_FCM_TOKEN_CHANGED,DiagnosticLog.Outcome.SAMPLE);HubQueueService.refreshConnection();}}

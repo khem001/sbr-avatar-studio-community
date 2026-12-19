@@ -80,6 +80,8 @@ public final class HubQueueService extends ContextWrapper {
   String kind=hint.getStringExtra("kind");jobAllowed=allowed;
   try{
    if(!permitted())return;
+   // Finite retry budget belongs to this actual wake, not an earlier failed drain.
+   failures=0;
    if(HubEventWake.refresh(kind))refreshHealth.set(true);
    if(HubEventWake.refreshRegistration(kind))registeredToken="";
    // Immutable for this work item, including retries after HTTP failure.
@@ -147,11 +149,13 @@ public final class HubQueueService extends ContextWrapper {
   DiagnosticLog.Event stage=DiagnosticLog.Event.HUB_HEALTH;
   try{
    String id=credential.getString("installation_id");String scope=credentials.creatorGranted()?HubQueueContract.CREATOR:HubQueueContract.SCOPE;
+   java.util.function.BooleanSupplier scopePermit=()->permitted()&&HubWakePolicy.scopeCurrent(scope,credentials.creatorGranted());
+   java.util.function.BooleanSupplier pollPermit=()->scopePermit.getAsBoolean()&&idle();
    boolean refreshRequested=refreshHealth.getAndSet(false);
    if(refreshRequested||!negotiated||!id.equals(installation)){
     delivery=HubWakePolicy.Delivery.CHECKING;
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.START);
-    JSONObject health=HubTransport.health(credential);
+    JSONObject health=HubTransport.health(credential,this::permitted);
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
@@ -159,8 +163,9 @@ public final class HubQueueService extends ContextWrapper {
     if(directHealth!=null&&(directHealth.optLong("permission_epoch",-1)!=health.optLong("permission_epoch",-1)||directHealth.optLong("module_epoch",-1)!=health.optLong("module_epoch",-1)))taskNotice.resetRemote();
     directHealth=health;
     DiagnosticLog.get(this).directCapability(true,HubDirectSession.enabled(health,id),HubQueueContract.CREATOR.equals(scope),HubDirectSession.directAllowed(health,id,scope));
-    installation=id;pushSupported=HubWakePolicy.supported(health);creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
+    installation=id;pushSupported=HubWakePolicy.supported(health);if(!pushSupported)registeredToken="";creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
    }
+   if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
    if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported){end("Hub ยังไม่รองรับ Creator scope · ปิดสิทธิ์ Creator เพื่อใช้โหมดอ่าน");return HubWakePolicy.WAIT;}
    boolean pushReady=false;
    delivery=pushSupported?HubWakePolicy.Delivery.REGISTERING:HubWakePolicy.Delivery.HUB_NOT_READY;
@@ -170,21 +175,22 @@ public final class HubQueueService extends ContextWrapper {
      // onNewToken -> refreshConnection; manual refresh also invalidates it.
      if(HubWakePolicy.needsRegistration(registeredToken,registeredScope,scope)){
       String token=Tasks.await(FirebaseMessaging.getInstance().getToken(),20,TimeUnit.SECONDS);
-      if(!permitted())return HubWakePolicy.WAIT;
+      if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
       diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.START);
-      JSONObject ack=HubTransport.registerPush(credential,token,scope);
+      JSONObject ack=HubTransport.registerPush(credential,token,scope,scopePermit);
+      if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
       if(!HubWakePolicy.registered(ack,id))throw new IOException("Invalid push receipt");
       registeredToken=token;registeredScope=scope;diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.OK);
      }
      pushReady=true;delivery=HubWakePolicy.Delivery.REGISTERED;
-    }catch(Exception e){if(!permitted())return HubWakePolicy.WAIT;DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_FCM_REGISTER,e);delivery=HubWakePolicy.Delivery.ERROR;registeredToken="";String error=e.getMessage();
+    }catch(Exception e){if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_FCM_REGISTER,e);delivery=HubWakePolicy.Delivery.ERROR;registeredToken="";String error=e.getMessage();
      // A push failure must not block an explicit queue wake. Authentication failures remain terminal.
      if("Hub HTTP 401".equals(error)||"Hub HTTP 403".equals(error))throw e;
     }
    }
    // A user-started session may drain on explicit wake even without FCM.
    // An empty queue waits for a new wake, not a periodic poll.
-   if(!permitted())return HubWakePolicy.WAIT;
+   if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
    if(!idle())return 15;
    stage=HubQueueContract.CREATOR.equals(scope)?DiagnosticLog.Event.HUB_QUEUE_CREATOR_SCOPE:DiagnosticLog.Event.HUB_QUEUE_READ_SCOPE;
    diag(stage,DiagnosticLog.Outcome.START);
@@ -196,8 +202,11 @@ public final class HubQueueService extends ContextWrapper {
    String grant=credentials.diagnosticsGrant();
    boolean remote=HubRemoteDiagnostics.supported(directHealth),sharing=remote&&diagnostic.enabled()&&!grant.isEmpty();
    if(!sharing)remoteDiagnostics.clear();
-   JSONObject reply=remote?HubTransport.diagnosticsPoll(credential,scope,direct,reconcile,sharing):direct?HubTransport.directPoll(credential,scope,reconcile):HubTransport.poll(credential,scope);
-   if(permitted())taskNotice.site(reply,directHealth,id,scope);
+   JSONObject reply;
+   try{reply=remote?HubTransport.diagnosticsPoll(credential,scope,direct,reconcile,sharing,pollPermit):direct?HubTransport.directPoll(credential,scope,reconcile,pollPermit):HubTransport.poll(credential,scope,pollPermit);}
+   catch(Exception e){if(!permitted())return HubWakePolicy.WAIT;if(!scopePermit.getAsBoolean())return 2;if(!idle())return 15;throw e;}
+   if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
+   taskNotice.site(reply,directHealth,id,scope);
    if("empty".equals(reply.optString("state"))&&HubDirectSession.recoveryRequired(reply)){
     HubQueueContract.lease(reply,id,System.currentTimeMillis()/1000,scope);
     long delay=reconcile?HubWakePolicy.WAIT:directRecovery.pendingDelay(System.currentTimeMillis()/1000);DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.SERVER_REQUIRED,delay);update("Direct Transfer · ต้องตรวจผลเดิมที่ Hub · ไม่ส่งไฟล์ซ้ำ");return delay;
