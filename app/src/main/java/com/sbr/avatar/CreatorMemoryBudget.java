@@ -34,6 +34,15 @@ final class CreatorMemoryBudget {
  static boolean permitEditor(long available,long threshold,boolean low,long pixels,boolean restore){
   return !low&&threshold>=0&&available>=threshold&&pixels>=1&&pixels<=16L*1024*1024&&available-threshold>=editorReserve(pixels,restore);
  }
+ // Iki uses sequential decoded crops and at most 64M texture pixels in the
+ // high split profile. Reserve four RGBA copies plus 512 MiB for renderer/
+ // geometry overhead. This is an admission estimate, not a device benchmark.
+ // Use current system headroom, not installed RAM size or Android memoryClass.
+ static long ikiHighReserve(){return 64_000_000L*4*4+512*MIB;}
+ static boolean permitIkiHigh(long available,long threshold,boolean low){return !low&&threshold>=0&&available>=threshold&&available-threshold>=ikiHighReserve();}
+ // Native PSD decoding also holds the bounded compressed source and Java
+ // pixel arrays. A separate measured heap check is only needed for that path.
+ static boolean permitIkiPsdHigh(long available,long threshold,boolean low,long heapHeadroom){return permitIkiHigh(available,threshold,low)&&heapHeadroom>=192*MIB;}
  // Memory admission only. No application thermal policy or wait loop.
  static boolean permitImport(long available,long threshold,boolean lowMemory){
   return !lowMemory&&threshold>=0&&available>=threshold&&available-threshold>=512*MIB;

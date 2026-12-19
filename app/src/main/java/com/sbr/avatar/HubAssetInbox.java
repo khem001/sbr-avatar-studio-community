@@ -9,8 +9,10 @@ final class HubAssetInbox {
  static final int CHUNK=4500, MAX_FILES=128, MAX_BYTES=PngLayer.MAX_BYTES;
  static final long RESERVE=128L*1024*1024,GLOBAL_MAX=256L*1024*1024;
  private static final Object LOCK=new Object();
- private final File root;
- HubAssetInbox(File parent,String installation)throws Exception{
+ private final File root;private final boolean diskCapacity;
+ HubAssetInbox(File parent,String installation)throws Exception{this(parent,installation,false);}
+ HubAssetInbox(File parent,String installation,boolean diskCapacity)throws Exception{
+  this.diskCapacity=diskCapacity;
   if(!HubBootstrap.identifier(installation))throw new IOException("Installation");
   root=new File(parent,MeshRevision.hash(installation));if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Asset inbox");
  }
@@ -58,12 +60,20 @@ final class HubAssetInbox {
  private JSONObject appendBytes(String hash,int total,int offset,byte[] bytes,BooleanSupplier permitted,PngDecoder decoder)throws Exception{
   File dest=file(hash,".png"),stage=file(hash,".part");
   if(ready(dest,hash,total)){if(decoder!=null)decoder.validate(read(dest));check(permitted);return progress(hash,total,total,true);}
-  // Expire abandoned transfers; never evict finished assets silently.
-  File[] parts=root.listFiles((dir,n)->n.endsWith(".part"));if(parts!=null)for(File old:parts)if(System.currentTimeMillis()-old.lastModified()>86400000L)Files.deleteIfExists(old.toPath());
-  File[] files=root.listFiles((dir,n)->n.endsWith(".png")||n.endsWith(".part"));
-  if(!stage.exists()&&files!=null&&files.length>=MAX_FILES)throw new IOException("Asset inbox full");
+  // Recheck the specific partial, not the entire directory on each chunk.
+  // Expired unverified partials may be removed; verified PNGs never auto-evict.
+  if(stage.isFile()&&System.currentTimeMillis()-stage.lastModified()>86400000L){check(permitted);Files.deleteIfExists(stage.toPath());}
+  if(!diskCapacity&&!stage.exists()){
+   int count=0;try(DirectoryStream<Path> files=Files.newDirectoryStream(root.toPath())){for(Path path:files){
+    String n=path.getFileName().toString();if(!n.matches("[a-f0-9]{64}\\.(png|part)"))continue;
+    if(n.endsWith(".part")&&System.currentTimeMillis()-Files.getLastModifiedTime(path,LinkOption.NOFOLLOW_LINKS).toMillis()>86400000L){check(permitted);Files.deleteIfExists(path);continue;}
+    count++;
+   }}
+   if(count>=MAX_FILES)throw new IOException("Asset inbox full");
+  }
   if(offset>stage.length())throw new IOException("Chunk gap");
-  long extra=Math.max(0L,offset+bytes.length-stage.length());if(extra>0&&(root.getUsableSpace()<RESERVE+extra||used(root.getParentFile())>GLOBAL_MAX-extra))throw new IOException("Asset storage budget");
+  long extra=Math.max(0L,offset+bytes.length-stage.length());
+  if(extra>0&&(root.getUsableSpace()<RESERVE+extra||!diskCapacity&&used(root.getParentFile())>GLOBAL_MAX-extra))throw new IOException("Asset storage budget");
   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.INBOX_WRITE)){
   try(RandomAccessFile out=new RandomAccessFile(stage,"rw")){
    long before=out.length();if(before>total)throw new IOException("Size conflict");
@@ -86,18 +96,22 @@ final class HubAssetInbox {
   return progress(hash,total,current,false);
  }
  private static long used(File parent)throws IOException{
-  long total=0;File[] dirs=parent.listFiles();if(dirs==null)return 0;for(File dir:dirs)if(dir.isDirectory()&&MeshRevision.validHash(dir.getName())&&dir.getCanonicalFile().getParentFile().equals(parent.getCanonicalFile())){File[] files=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)"));if(files!=null)for(File f:files)if(f.isFile())total+=f.length();}return total;
+  long total=0;try(DirectoryStream<Path> dirs=Files.newDirectoryStream(parent.toPath())){for(Path dir:dirs){
+   if(!MeshRevision.validHash(dir.getFileName().toString())||!Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS))continue;
+   try(DirectoryStream<Path> files=Files.newDirectoryStream(dir)){for(Path f:files)if(f.getFileName().toString().matches("[a-f0-9]{64}\\.(png|part)")&&Files.isRegularFile(f,LinkOption.NOFOLLOW_LINKS))total+=Files.size(f);}
+  }}return total;
  }
  /** Read-only usage of the actual current inbox; no listing of user filenames. */
  JSONObject inventory(BooleanSupplier permitted)throws Exception{synchronized(LOCK){
-  check(permitted);File[] files=root.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)"));
-  if(files==null)throw new IOException("Inbox inventory unavailable");
-  int ready=0,partial=0;long bytes=0;
-  for(File f:files){check(permitted);if(f.isFile()){if(f.getName().endsWith(".png"))ready++;else partial++;bytes+=f.length();}}
-  long total=used(root.getParentFile());check(permitted);
-  return new JSONObject().put("ready_files",ready).put("partial_files",partial).put("file_limit",MAX_FILES).put("installation_bytes",bytes)
-    .put("global_bytes",total).put("global_limit_bytes",GLOBAL_MAX).put("free_bytes",root.getUsableSpace()).put("reserve_bytes",RESERVE);
+  check(permitted);int ready=0,partial=0;long bytes=0;
+  try(DirectoryStream<Path> files=Files.newDirectoryStream(root.toPath())){for(Path f:files){check(permitted);String name=f.getFileName().toString();if(name.matches("[a-f0-9]{64}\\.(png|part)")&&Files.isRegularFile(f,LinkOption.NOFOLLOW_LINKS)){if(name.endsWith(".png"))ready++;else partial++;bytes+=Files.size(f);}}}
+  long total=used(root.getParentFile()),free=root.getUsableSpace();check(permitted);
+  return new JSONObject().put("ready_files",ready).put("partial_files",partial).put("file_limit",diskCapacity?Integer.MAX_VALUE:MAX_FILES).put("installation_bytes",bytes)
+    .put("global_bytes",total).put("global_limit_bytes",diskCapacity?diskLimit(total,free):GLOBAL_MAX).put("free_bytes",free).put("reserve_bytes",RESERVE);
  }}
+ // Capacity is a point-in-time upper bound on additional bytes in the same
+ // filesystem. Both inbox and source share free space; never add the limits.
+ static long diskLimit(long used,long free){return Math.min(9007199254740991L,used+Math.max(0L,free-RESERVE));}
  JSONObject release(String hash,BooleanSupplier permitted)throws Exception{synchronized(LOCK){check(permitted);boolean removed=Files.deleteIfExists(file(hash,".part").toPath());check(permitted);removed=Files.deleteIfExists(file(hash,".png").toPath())||removed;return new JSONObject().put("sha256",hash).put("released",true).put("removed",removed);}}
  static void clearAll(File parent)throws IOException{synchronized(LOCK){File[] dirs=parent.listFiles();if(dirs==null)return;for(File dir:dirs)if(dir.isDirectory()&&MeshRevision.validHash(dir.getName())&&dir.getCanonicalFile().getParentFile().equals(parent.getCanonicalFile())){File[] files=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)"));if(files!=null)for(File file:files)Files.deleteIfExists(file.toPath());dir.delete();}}}
  static JSONObject progress(String hash,int total,int next,boolean ready)throws Exception{return new JSONObject().put("sha256",hash).put("total_bytes",total).put("next_offset",next).put("ready",ready);}

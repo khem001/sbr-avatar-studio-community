@@ -20,6 +20,9 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
  for(const side of ["L","R"])for(const name of ["iris","pupil","highlight"])pairs.push([name+"_"+side,"eye_"+side]);
  pairs.push(["mouth_tongue","mouth_inner"],["mouth_teeth","mouth_inner"]);
  const needed=new Set(pairs.flat());
+ // The measurer and seam/alpha helpers retain derived values, not RGBA.
+ // Reuse one aligned work buffer rather than allocating one per cropped layer.
+ let aligned:Uint8ClampedArray|undefined;
  for(const file of files){
   status("วัด Layer: "+file.name);
   const bitmap=await createImageBitmap(file,options);
@@ -33,7 +36,7 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
    if(frame){
     // Preserve the original coordinate system for existing rig, alpha and seam checks.
     // The expanded buffer is transient; no full-canvas PNG or GPU texture is produced.
-    const aligned=new Uint8ClampedArray(w*h*4), stride=frame.width*4;
+    aligned??=new Uint8ClampedArray(w*h*4);aligned.fill(0);const stride=frame.width*4;
     for(let y=0;y<frame.height;y++)
       aligned.set(rgba.subarray(y*stride,(y+1)*stride),((frame.y+y)*w+frame.x)*4);
     rgba=aligned;

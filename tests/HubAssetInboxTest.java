@@ -71,6 +71,10 @@ public final class HubAssetInboxTest{
   check(rejected&&Arrays.equals(framedBytes,Files.readAllBytes(framedFile.toPath())));
   rejected=false;try{box.writeIkiFramedBundle(framedFile,IkiLayerBundle.framedManifest(framed),()->false);}catch(Exception e){rejected=true;}
   check(rejected&&Arrays.equals(framedBytes,Files.readAllBytes(framedFile.toPath())));
+  HubAssetInbox expanded=new HubAssetInbox(root,"qa-device",true);
+  org.json.JSONObject expandedUsage=expanded.inventory(()->true);
+  check(expandedUsage.getInt("file_limit")==Integer.MAX_VALUE&&expandedUsage.getLong("global_limit_bytes")==HubAssetInbox.diskLimit(expandedUsage.getLong("global_bytes"),expandedUsage.getLong("free_bytes")));
+  check(HubAssetInbox.diskLimit(100,HubAssetInbox.RESERVE+50)==150&&HubAssetInbox.diskLimit(100,0)==100);
   org.json.JSONObject usage=box.inventory(()->true);
   check(usage.getInt("ready_files")==1&&usage.getInt("partial_files")==0&&usage.getLong("installation_bytes")==png.length);
   check(other.inventory(()->true).getInt("ready_files")==0);

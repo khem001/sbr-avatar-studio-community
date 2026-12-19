@@ -14,6 +14,9 @@ public final class HubDiagnosticTraceTest{
   try(HubDiagnosticTrace.Span s=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.ACK)){s.ok();}
   check(rows.size()==4&&HubDiagnosticTrace.correlation().isEmpty());
   HubDiagnosticTrace.bind("invalid/id",rows::add);check(HubDiagnosticTrace.correlation().isEmpty());
+  check("iki_source_alignment".equals(HubDiagnosticTrace.importFailure("Error: Source alignment: private layer")));
+  check("iki_mesh_quality".equals(HubDiagnosticTrace.ikiError("Iki layer import rejected: iki_mesh_quality")));
+  check("iki_import_rejected".equals(HubDiagnosticTrace.ikiError("Iki layer import rejected: private data")));
   System.out.println("Diagnostic trace hash, propagated stages, errors and closed-context rejection passed");
  }
 }

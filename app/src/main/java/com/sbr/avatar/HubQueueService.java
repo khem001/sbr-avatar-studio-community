@@ -81,6 +81,7 @@ public final class HubQueueService extends ContextWrapper {
   try{
    if(!permitted())return;
    if(HubEventWake.refresh(kind))refreshHealth.set(true);
+   if(HubEventWake.refreshRegistration(kind))registeredToken="";
    // Immutable for this work item, including retries after HTTP failure.
    final boolean recoveryOnly=HubEventWake.recoveryOnly(kind);
    long delay;
@@ -148,7 +149,7 @@ public final class HubQueueService extends ContextWrapper {
    String id=credential.getString("installation_id");String scope=credentials.creatorGranted()?HubQueueContract.CREATOR:HubQueueContract.SCOPE;
    boolean refreshRequested=refreshHealth.getAndSet(false);
    if(refreshRequested||!negotiated||!id.equals(installation)){
-    delivery=HubWakePolicy.Delivery.CHECKING;if(refreshRequested)registeredToken="";
+    delivery=HubWakePolicy.Delivery.CHECKING;
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.START);
     JSONObject health=HubTransport.health(credential);
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
@@ -309,10 +310,11 @@ public final class HubQueueService extends ContextWrapper {
          rows.put(new JSONObject().put("model_id",model).put("sha256",ModelLibrary.runtimeRightsHash(HubQueueService.this,model)).put("bytes",file.length()).put("storage",split?"split":"embedded").put("hash_verified",false).put("edit_candidate",credentials.publishGranted()&&(!split||agentWrite)));
         }
         JSONObject result=new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL).put("image_inference","not_verified").put("split_edit",agentWrite&&credentials.publishGranted()?"candidate":"not_available").put("device_qa","not_verified");
+        if(HubQueueContract.nativeReadinessSupported(directHealth,id))result.put("native_readiness",new JSONObject().put("protocol",HubQueueContract.NATIVE_READINESS).put("package",getPackageName()).put("version",BuildConfig.VERSION_NAME).put("version_code",BuildConfig.VERSION_CODE).put("creator_granted",credentials.creatorGranted()).put("publish_granted",credentials.publishGranted()).put("write_protocol_negotiated",agentWrite).put("rig_level",rigLevel).put("scoped_abort_negotiated",HubQueueContract.scopedAbortSupported(directHealth,id)));
         if(offset==0&&HubLocalCommands.ikiCapacitySupported(directHealth,id)){
          JSONObject capacity=new JSONObject().put("protocol",HubLocalCommands.CAPACITY_PROTOCOL)
-           .put("inbox",new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id).inventory(allow))
-           .put("source_archive",IkiLayerBundle.inventory(new File(getFilesDir(),"iki-source-v1"),allow))
+           .put("inbox",new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id)).inventory(allow))
+           .put("source_archive",IkiLayerBundle.inventory(new File(getFilesDir(),"iki-source-v1"),allow,HubQueueContract.diskCapacitySupported(directHealth,id)))
            .put("high_resource_profile",IkiCreatorActivity.highResources(HubQueueService.this))
            .put("request_bytes",HubLocalCommands.MAX_REQUEST).put("max_edits",16)
            .put("crop_pixels",IkiLayerBundle.PIXELS).put("virtual_work_pixels",IkiLayerBundle.FRAMED_WORK_PIXELS);
@@ -354,7 +356,7 @@ public final class HubQueueService extends ContextWrapper {
        Map<String,String> manifest=new TreeMap<>();JSONArray list=args.getJSONArray("layers");for(int i=0;i<list.length();i++){JSONObject row=list.getJSONObject(i);manifest.put(row.getString("name"),row.getString("sha256"));}
        File temp=File.createTempFile("iki-remote-",".json",getCacheDir());
        try{
-        HubAssetInbox inbox=new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id);
+        HubAssetInbox inbox=new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id));
         if(framed)inbox.writeIkiFramedBundle(temp,frames,allow);
         else inbox.writeIkiBundle(temp,manifest,allow);
         if(!allow.getAsBoolean())throw new IOException("Permission");
@@ -362,7 +364,7 @@ public final class HubQueueService extends ContextWrapper {
         JSONObject result=new JSONObject().put("source_sha256",hash).put("layers",manifest.size()).put("bytes",temp.length()).put("rig_created",false);
         if(framed)result.put("format","sbrlayers/2").put("canvas",new JSONObject().put("width",frames.width).put("height",frames.height)).put("framed_layers_protocol",HubLocalCommands.FRAMED_PROTOCOL);
         if(durable)replay.stageCommit(id,scope,lease.request,mutationEnvelope(lease.request,result));
-        if(!allow.getAsBoolean()||!hash.equals(IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),temp))||!allow.getAsBoolean())throw new IOException("Source commit or permission");
+        if(!allow.getAsBoolean()||!hash.equals(IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),temp,HubQueueContract.diskCapacitySupported(directHealth,id)))||!allow.getAsBoolean())throw new IOException("Source commit or permission");
         return result;
        }finally{temp.delete();}
       }
@@ -428,8 +430,8 @@ public final class HubQueueService extends ContextWrapper {
      public MeshImportReview inspect(String id)throws Exception{return MeshImportReview.prepare(id,ModelLibrary.editableMesh(HubQueueService.this,id));}
      public String image(String project,long revision,String entry,java.util.function.BooleanSupplier permitted)throws Exception{return HubCreatorPixels.image(images,project,revision,entry,permitted);}
      public String mask(String png,float[] xy,boolean invert,int feather,java.util.function.BooleanSupplier permitted)throws Exception{return HubCreatorPixels.polygon(png,xy,invert,feather,permitted);}
-     public String asset(String hash,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.verifiedAsset(new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id).png(hash,permit));}
-     public JSONObject assetTransfer(String op,JSONObject args,java.util.function.BooleanSupplier permit)throws Exception{HubAssetInbox inbox=new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id);String hash=args.getString("sha256");if(op.equals("asset.release"))return inbox.release(hash,permit);int total=args.getInt("total_bytes");if(!op.equals("asset.append"))return inbox.status(hash,total);try{JSONObject progress=inbox.append(hash,total,args.getInt("offset"),args.getString("base64"),permit);taskNotice.measure(taskTicket,progress.getInt("next_offset"),total,"stored");diag(DiagnosticLog.Event.HUB_LEGACY_ASSET,DiagnosticLog.Outcome.OK);return progress;}catch(Exception ex){DiagnosticLog.get(HubQueueService.this).hubError(DiagnosticLog.Event.HUB_LEGACY_ASSET,ex);throw ex;}}
+     public String asset(String hash,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.verifiedAsset(new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id)).png(hash,permit));}
+     public JSONObject assetTransfer(String op,JSONObject args,java.util.function.BooleanSupplier permit)throws Exception{HubAssetInbox inbox=new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id));String hash=args.getString("sha256");if(op.equals("asset.release"))return inbox.release(hash,permit);int total=args.getInt("total_bytes");if(!op.equals("asset.append"))return inbox.status(hash,total);try{JSONObject progress=inbox.append(hash,total,args.getInt("offset"),args.getString("base64"),permit);taskNotice.measure(taskTicket,progress.getInt("next_offset"),total,"stored");diag(DiagnosticLog.Event.HUB_LEGACY_ASSET,DiagnosticLog.Outcome.OK);return progress;}catch(Exception ex){DiagnosticLog.get(HubQueueService.this).hubError(DiagnosticLog.Event.HUB_LEGACY_ASSET,ex);throw ex;}}
      public String brush(String png,String original,float[] points,int radius,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.brush(png,original,points,radius,permit);}
      public JSONObject publish(String project,long revision,String mesh,String name,java.util.function.BooleanSupplier permit)throws Exception{
       throw new IOException("Legacy draft publication retired; use negotiated iki.create or iki.edit");

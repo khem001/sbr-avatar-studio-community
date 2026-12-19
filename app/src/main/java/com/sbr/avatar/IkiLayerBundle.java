@@ -136,21 +136,21 @@ final class IkiLayerBundle {
  }
  /** Store original converted layer bytes by content hash; deduplicate revisions. */
  static final long ARCHIVE_MAX=2L*1024*1024*1024;
- static synchronized JSONObject inventory(File root,BooleanSupplier allowed)throws Exception{
+ static synchronized JSONObject inventory(File root,BooleanSupplier allowed)throws Exception{return inventory(root,allowed,false);}
+ static synchronized JSONObject inventory(File root,BooleanSupplier allowed,boolean diskCapacity)throws Exception{
   if(!allowed.getAsBoolean())throw new InterruptedIOException("Permission");
-  File[] files=root.exists()?root.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.json")):new File[0];
-  if(files==null)throw new IOException("Source inventory unavailable");
   long bytes=0;int count=0;
-  for(File f:files){if(!allowed.getAsBoolean())throw new InterruptedIOException("Permission");if(f.isFile()){count++;bytes+=f.length();}}
-  return new JSONObject().put("files",count).put("bytes",bytes).put("limit_bytes",ARCHIVE_MAX);
+  if(root.exists())try(DirectoryStream<Path> files=Files.newDirectoryStream(root.toPath())){for(Path f:files){if(!allowed.getAsBoolean())throw new InterruptedIOException("Permission");if(f.getFileName().toString().matches("[a-f0-9]{64}\\.json")&&Files.isRegularFile(f,LinkOption.NOFOLLOW_LINKS)){count++;bytes+=Files.size(f);}}}
+  File disk=root.exists()?root:root.getAbsoluteFile().getParentFile();
+  return new JSONObject().put("files",count).put("bytes",bytes).put("limit_bytes",diskCapacity?HubAssetInbox.diskLimit(bytes,disk.getUsableSpace()):ARCHIVE_MAX);
  }
- static synchronized String retain(File root,File source)throws Exception{
+ static synchronized String retain(File root,File source)throws Exception{return retain(root,source,true);}
+ static synchronized String retain(File root,File source,boolean diskCapacity)throws Exception{
   if(!source.isFile()||source.length()<1||source.length()>MAX)throw new IOException("Source bundle size");
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Source archive unavailable");
   String hash=MeshRevision.hashIkiSource(new FileInputStream(source));File dest=new File(root,hash+".json");
   if(dest.isFile()){if(!hash.equals(MeshRevision.hashIkiSource(new FileInputStream(dest))))throw new IOException("Stored source corrupt");return hash;}
-  long used=0;File[] files=root.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.json"));if(files!=null)for(File f:files)used+=f.length();
-  if(used+source.length()>ARCHIVE_MAX||root.getUsableSpace()<CreatorProjectStore.RESERVE+source.length())throw new IOException("Source archive budget");
+  if(root.getUsableSpace()<HubAssetInbox.RESERVE+source.length()||!diskCapacity&&inventory(root,()->true,false).getLong("bytes")>ARCHIVE_MAX-source.length())throw new IOException("Source archive budget");
   File temp=File.createTempFile("iki-source-",".tmp",root);
   try{
    Files.copy(source.toPath(),temp.toPath(),StandardCopyOption.REPLACE_EXISTING);

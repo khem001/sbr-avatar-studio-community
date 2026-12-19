@@ -21,7 +21,14 @@ public final class IkiCreatorActivity extends Activity {
   android.app.ActivityManager manager=context.getSystemService(android.app.ActivityManager.class);
   if(manager==null)return false;
   android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(mem);
-  return !mem.lowMemory&&mem.totalMem>=8L*1024*1024*1024&&mem.availMem>=3L*1024*1024*1024&&manager.getMemoryClass()>=256;
+  return CreatorMemoryBudget.permitIkiHigh(mem.availMem,mem.threshold,mem.lowMemory);
+ }
+ private boolean psdHighResources(){
+  android.app.ActivityManager manager=getSystemService(android.app.ActivityManager.class);
+  if(manager==null)return false;
+  android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(mem);
+  Runtime rt=Runtime.getRuntime();
+  return CreatorMemoryBudget.permitIkiPsdHigh(mem.availMem,mem.threshold,mem.lowMemory,rt.maxMemory()-(rt.totalMemory()-rt.freeMemory()));
  }
  /** Android handles thermal throttling. Only check memory and cancellation. */
  private boolean psdMemoryReady(){
@@ -120,7 +127,7 @@ public final class IkiCreatorActivity extends Activity {
   new Thread(()->{File dest=null;String failure=null,id=null,newHash=null;IkiSplitExport.Result snapshot=null;
    try{
     File dir=directory();dest=new File(dir,"iki-save-"+UUID.randomUUID()+".tmp");
-    snapshot=IkiSplitExport.receive(source,dest,()->!closed&&!cancelled,home.contains("ramTier=high")&&highResources(this));
+    snapshot=IkiSplitExport.receive(source,dest,()->!closed&&!cancelled,home.contains("ramTier=high"));
     String sourceHash=null;
     if(snapshot.source!=null){synchronized(consumedBundles){File bundle=consumedBundles.get(snapshot.source);if(bundle==null)throw new IOException("Source bundle lost");sourceHash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),bundle);}}
     else if(snapshot.parent)sourceHash=recoveredSource!=null?recoveredSource:parent==null?null:ModelLibrary.ikiSourceHash(this,parent);
@@ -163,7 +170,7 @@ public final class IkiCreatorActivity extends Activity {
    File dest=null;String failure=null;
    try{
     IkiDraftStore store=drafts();dest=store.stage();
-    IkiSplitExport.Result snapshot=IkiSplitExport.receive(view,dest,()->!closed&&!cancelled,home.contains("ramTier=high")&&highResources(this));
+    IkiSplitExport.Result snapshot=IkiSplitExport.receive(view,dest,()->!closed&&!cancelled,home.contains("ramTier=high"));
     String sourceHash=null;
     if(snapshot.source!=null){synchronized(consumedBundles){File bundle=consumedBundles.get(snapshot.source);if(bundle==null)throw new IOException("Source bundle lost");sourceHash=IkiLayerBundle.retain(sourceDirectory(),bundle);}}
     else if(snapshot.parent)sourceHash=restored!=null?restored:parent==null?null:ModelLibrary.ikiSourceHash(this,parent);
@@ -205,7 +212,7 @@ public final class IkiCreatorActivity extends Activity {
    try(InputStream source=getContentResolver().openInputStream(uri)){
     if(source==null)throw new IOException("อ่านไฟล์ไม่ได้");
     try(BufferedInputStream in=new BufferedInputStream(source)){
-     if(IkiLayerBundle.isPsd(in))IkiPsdImport.convert(in,tmp,stopped,home.contains("ramTier=high")&&highResources(this));
+     if(IkiLayerBundle.isPsd(in))IkiPsdImport.convert(in,tmp,stopped,home.contains("ramTier=high")&&psdHighResources());
      else{
       LibraryStorage.require(getCacheDir(),IkiLayerBundle.MAX);
       IkiLayerBundle.stagePrepared(in,tmp,()->!stopped.getAsBoolean());

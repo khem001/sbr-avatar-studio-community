@@ -6,6 +6,9 @@ final class HubQueueContract {
  static final String CAPABILITY="sbr-avatar-queue/1",SCOPE="avatar.read",CREATOR="avatar.creator";
  static final String MUTATION_BEGIN="sbr-iki-mutation-begin/1",CHECKPOINT_V2="sbr-iki-agent-checkpoint/2";
  static final String SCOPED_ABORT="sbr-iki-scoped-abort/1";
+ static final String DISK_CAPACITY="sbr-iki-disk-capacity/1",NATIVE_READINESS="sbr-iki-native-readiness/1";
+ static boolean diskCapacitySupported(JSONObject health,String installation){return HubLocalCommands.ikiCapacitySupported(health,installation)&&DISK_CAPACITY.equals(health.optString("avatar_iki_disk_capacity_protocol"));}
+ static boolean nativeReadinessSupported(JSONObject health,String installation){return HubLocalCommands.ikiAgentSupported(health,installation)&&NATIVE_READINESS.equals(health.optString("avatar_iki_native_readiness_protocol"));}
  static boolean scopedAbortSupported(JSONObject health,String installation){return mutationBeginSupported(health,installation)&&HubModelSlot.PROTOCOL.equals(health.optString("avatar_iki_model_slot_protocol"))&&SCOPED_ABORT.equals(health.optString("avatar_iki_scoped_abort_protocol"));}
  static boolean mutationBeginSupported(JSONObject health,String installation){
   return health!=null&&supported(health,installation)&&MUTATION_BEGIN.equals(health.optString("avatar_iki_mutation_begin_protocol"));

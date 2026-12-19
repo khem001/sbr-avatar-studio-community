@@ -37,6 +37,12 @@ public final class CreatorMemoryBudgetTest{
   ok(!CreatorMemoryBudget.permitEditor(system+editor-1,system,false,high,false));
   ok(!CreatorMemoryBudget.permitEditor(system+restore,system,true,high,true));
   ok(!CreatorMemoryBudget.permitEditor(Long.MAX_VALUE,system,false,high+1,true));
+  long iki=CreatorMemoryBudget.ikiHighReserve();
+  ok(CreatorMemoryBudget.permitIkiHigh(system+iki,system,false));
+  ok(!CreatorMemoryBudget.permitIkiHigh(system+iki-1,system,false));
+  ok(!CreatorMemoryBudget.permitIkiHigh(system+iki,system,true));
+  ok(!CreatorMemoryBudget.permitIkiPsdHigh(system+iki,system,false,192*m-1));
+  ok(CreatorMemoryBudget.permitIkiPsdHigh(system+iki,system,false,192*m));
   CreatorMemoryBudget.Gate gate=new CreatorMemoryBudget.Gate();
   ok(gate.due(100)&&!gate.allowed());
   gate.sample(100,false);ok(!gate.due(15099)&&gate.due(15100)&&!gate.allowed());

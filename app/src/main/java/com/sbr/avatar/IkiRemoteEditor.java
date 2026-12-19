@@ -26,13 +26,13 @@ final class IkiRemoteEditor {
  private final Context context;private final File input;private final boolean create,allowSplitRead,splitOutput;private final BooleanSupplier permit;
  private volatile IkiSplitModel archive;
  private String home=HOME;
- private final long deadline=SystemClock.elapsedRealtime()+180_000;
+ // The authenticated queue permit already carries the command expiry.
  private final CompletableFuture<Void> loaded=new CompletableFuture<>();
  private ImageReader reader;private VirtualDisplay display;private Presentation presentation;private WebView web;
  private volatile boolean closed;
  private IkiRemoteEditor(Context c,File input,boolean create,boolean allowSplitRead,boolean splitOutput,BooleanSupplier permit){context=c.getApplicationContext();this.input=input;this.create=create;this.allowSplitRead=allowSplitRead;this.splitOutput=splitOutput;this.permit=permit;}
  private boolean allowed(){
-  return !closed&&permit.getAsBoolean()&&SystemClock.elapsedRealtime()<deadline;
+  return !closed&&permit.getAsBoolean();
  }
  private void check()throws IOException{if(!allowed()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Iki cancelled or timeout");}
  private <T>T await(CompletableFuture<T> value)throws Exception{
@@ -106,7 +106,7 @@ final class IkiRemoteEditor {
   if(!create&&IkiSplitModel.isArchive(input)){
    if(!allowSplitRead)throw new IOException("Split model requires negotiated read capability");
    IkiSplitModel candidate=IkiSplitModel.open(input,()->!allowed());
-   try{candidate.requireDeviceBudget(high&&IkiCreatorActivity.highResources(context));check();archive=candidate;}
+   try{candidate.requireDeviceBudget(high);check();archive=candidate;}
    catch(Exception|OutOfMemoryError error){candidate.close();throw error;}
   }
   if(archive!=null||splitOutput)home=HOME+"&storage=split"+(high?"&ramTier=high":"");
@@ -145,7 +145,7 @@ final class IkiRemoteEditor {
    check();
    if(dest.exists()&&(!dest.isFile()||dest.length()!=0||!dest.delete()))throw new IOException("Split staging destination");
    WebView target=web;if(target==null)throw new IOException("Split editor unavailable");
-   IkiSplitExport.Result result=IkiSplitExport.receive(target,dest,()->allowed(),home.contains("ramTier=high")&&IkiCreatorActivity.highResources(context));
+   IkiSplitExport.Result result=IkiSplitExport.receive(target,dest,()->allowed(),home.contains("ramTier=high"));
    // An edited copy must retain the opened document lineage; source imports
    // must not claim an unrelated parent.
    if(result.parent==create)throw new IOException("Split lineage mismatch");

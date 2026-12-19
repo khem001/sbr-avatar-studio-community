@@ -27,7 +27,7 @@ final class HubDirectEntry{
    if(display!=null)display.accept(stageLabel(stage));
   };
   try{
-   JSONObject result=HubDirectDispatch.run(health,credential,request,control,new HubAssetInbox(new File(context.getFilesDir(),"connect-assets-v1"),installation),previews,context.getCacheDir(),new HubDirectJournal(new File(context.getNoBackupFilesDir(),"hub-direct-receipts-v1")),active,trace,reconcile,progress);
+   JSONObject result=HubDirectDispatch.run(health,credential,request,control,new HubAssetInbox(new File(context.getFilesDir(),"connect-assets-v1"),installation,HubQueueContract.diskCapacitySupported(health,installation)),previews,context.getCacheDir(),new HubDirectJournal(new File(context.getNoBackupFilesDir(),"hub-direct-receipts-v1")),active,trace,reconcile,progress);
    if(currentStage[0]!=null)log.event(currentStage[0],DiagnosticLog.Outcome.OK);
    return result;
   }catch(Exception e){if(currentStage[0]!=null)log.hubError(currentStage[0],e);throw e;}

@@ -42,7 +42,7 @@ final class HubDiagnosticTrace {
   if(message==null)return null;
   String m=message.startsWith("Error: ")?message.substring(7):message;
   if(m.startsWith("Split refused: "))return "iki_export_rejected";
-  if(m.startsWith("Iki layer import rejected: ")){String code=m.substring(27);switch(code){case "iki_input_budget":case "iki_import_payload":case "iki_import_conflict":case "iki_rig_rejected":return code;default:return "iki_import_rejected";}}
+  if(m.startsWith("Iki layer import rejected: ")){String code=m.substring("Iki layer import rejected: ".length());switch(code){case "iki_input_budget":case "iki_import_payload":case "iki_import_conflict":case "iki_rig_rejected":case "iki_source_alignment":case "iki_mesh_quality":case "iki_layer_roles":case "iki_atlas":return code;default:return "iki_import_rejected";}}
   switch(m){case "Iki private renderer unavailable":case "Private display unavailable":case "Private window unavailable":case "Iki renderer unavailable":case "Iki renderer closed":case "Iki command adapter missing":return "iki_renderer";case "Iki layer import rejected":case "Iki import refused":return "iki_import_rejected";case "Iki cancelled or timeout":return "iki_cancelled_or_timeout";case "Split staging destination":case "Split editor unavailable":case "Split editor response timeout":case "Creator not ready":case "Split lineage mismatch":case "Unexpected output or publication permission":return "iki_export_rejected";case "Model slot occupied or unavailable":return "iki_slot_conflict";case "Source archive unavailable or corrupt":return "iki_source_invalid";case "Mutation commit readback":case "Mutation commit permission or marker":case "Mutation render identity or permission":return "iki_commit";default:return null;}
  }
  static String importFailure(String message){
@@ -50,6 +50,10 @@ final class HubDiagnosticTrace {
   if(m.contains("budget")||m.contains("exceeds")||m.contains("limit"))return "iki_input_budget";
   if(m.startsWith("Invalid layer")||m.startsWith("Invalid PNG")||m.startsWith("Local layer bundle unavailable")||m.startsWith("Layer frame")||m.startsWith("Layer canvas")||m.startsWith("Mixed framed"))return "iki_import_payload";
   if(m.equals("Document changed during import"))return "iki_import_conflict";
+  if(m.startsWith("Source alignment:")||m.startsWith("Eye outside face")||m.startsWith("Eye sides reversed")||m.startsWith("Hip pivot outside"))return "iki_source_alignment";
+  if(m.startsWith("Mesh quality gate:")||m.startsWith("Limb seam")||m.startsWith("Limb motion")||m.startsWith("Limb rest"))return "iki_mesh_quality";
+  if(m.startsWith("auto-rig:")||m.startsWith("Leg needs")||m.startsWith("Hand needs")||m.startsWith("Finger needs"))return "iki_layer_roles";
+  if(m.startsWith("Atlas ")||m.startsWith("Multi-page assembly"))return "iki_atlas";
   if(m.equals("Rig was not committed"))return "iki_rig_rejected";
   return "iki_import_rejected";
  }

@@ -157,9 +157,9 @@ public final class HubConnectActivity extends Activity {
   health.setEnabled(!busy&&paired);forget.setEnabled(!busy&&!running&&(paired||pending!=null));
   visible(permissionsCard,paired);visible(permissionPanel,paired);
   checked(grant,allowed);checked(creatorGrant,creator);checked(publishGrant,credentials.publishGranted());checked(diagnosticsGrant,!credentials.diagnosticsGrant().isEmpty());diagnosticsGrant.setEnabled(!busy&&allowed);
-  grant.setEnabled(!busy&&paired);creatorGrant.setEnabled(!busy&&allowed&&!running);publishGrant.setEnabled(!busy&&creator&&!running);
+  grant.setEnabled(!busy&&paired);creatorGrant.setEnabled(!busy&&allowed&&(!running||creator));publishGrant.setEnabled(!busy&&creator&&(!running||credentials.publishGranted()));
   visible(permissionHint,running||!allowed||!creator);
-  changed(permissionHint,running?"ปิด Connect ก่อนแก้สิทธิ์สร้าง/เพิ่ม · ปิดสิทธิ์อ่านได้ทันที":!allowed?"เปิดสิทธิ์อ่านก่อนเชื่อมต่อ":!creator?"เปิดสิทธิ์ Creator เพื่อแก้โมเดล":"");
+  changed(permissionHint,running?"เพิกถอนสิทธิ์ได้ทันที · ปิด Connect ก่อนเพิ่มสิทธิ์":!allowed?"เปิดสิทธิ์อ่านก่อนเชื่อมต่อ":!creator?"เปิดสิทธิ์ Creator เพื่อแก้โมเดล":"");
   if(!allowed)HubQueueService.clearMonitor();if(!creator)HubQueueService.clearRevision();
   LiveRevisionRef actual=HubQueueService.monitorRevision(),shown=selectedProject==null?actual:selectedRef;
   LiveCreatorReview review=HubQueueService.monitorReview();
@@ -167,7 +167,7 @@ public final class HubConnectActivity extends Activity {
   if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed,review,shown,creator&&running);
   if(revisionWorkspace!=null)revisionWorkspace.update(shown,creator&&running,previewHost.getVisibility()==android.view.View.VISIBLE);
  }
- @Override protected void onResume(){super.onResume();observeSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.refreshConnection();}
+ @Override protected void onResume(){super.onResume();observeSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.signal();}
  @Override protected void onPause(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.pause();ui.removeCallbacks(tick);super.onPause();}
  private void toggleDiagnostics(){
   if(!credentials.diagnosticsGrant().isEmpty()){try{credentials.grantDiagnostics(false);HubQueueService.refreshConnection();show("เพิกถอนสิทธิ์อ่าน Log แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
@@ -176,8 +176,9 @@ public final class HubConnectActivity extends Activity {
    .setNegativeButton("ยกเลิก",null).setPositiveButton("อนุญาต",(d,w)->{try{credentials.grantDiagnostics(true);HubQueueService.refreshConnection();show("บันทึกสิทธิ์อ่าน Log แล้ว · ต้องใช้ Hub ที่รองรับ");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}}).show();
  }
  private void togglePublish(){
-  if(HubQueueService.running||!credentials.creatorGranted())return;
-  if(credentials.publishGranted()){try{credentials.grantPublish(null);show("ยกเลิกสิทธิ์เพิ่มโมเดลแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
+  if(!credentials.creatorGranted())return;
+  if(credentials.publishGranted()){try{credentials.grantPublish(null);HubQueueService.signal();show("ยกเลิกสิทธิ์เพิ่มโมเดลแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
+  if(HubQueueService.running)return;
   LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(16),0,dp(16),0);
   EditText rights=new EditText(this);rights.setHint("เช่น ภาพที่สร้างเอง หรือภาพที่ได้รับอนุญาตให้ดัดแปลง");rights.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1500)});form.addView(rights);
   CheckBox confirm=new CheckBox(this);confirm.setText("ยืนยันว่ามีสิทธิ์ใช้และดัดแปลงภาพในขอบเขตที่ระบุ รวมถึงการนำเข้าคลังผ่าน ChatGPT");form.addView(confirm);
@@ -185,9 +186,9 @@ public final class HubConnectActivity extends Activity {
   dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(b->{if(!confirm.isChecked()){rights.setError("กรุณายืนยันสิทธิ์");return;}try{credentials.grantPublish(rights.getText().toString());dialog.dismiss();show("บันทึกสิทธิ์เพิ่มโมเดลแล้ว");}catch(Exception e){rights.setError("ระบุที่มาและขอบเขตสิทธิ์อย่างน้อย 5 ตัวอักษร");}}));dialog.show();
  }
  private void toggleCreator(){
+  if(credentials.creatorGranted()){try{credentials.grantCreator(false);HubQueueService.signal();show("ยกเลิกสิทธิ์ Creator แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
   if(HubQueueService.running)return;
-  if(credentials.creatorGranted()){try{credentials.grantCreator(false);show("ยกเลิกสิทธิ์ Creator แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
-  new AlertDialog.Builder(this).setTitle("ให้สิทธิ์สร้างและแก้ไขโมเดล").setMessage("ให้ ChatGPT ผ่าน Hub ที่จับคู่ไว้รับและส่งภาพ PNG สร้างและแก้ Rig Draft ในเครื่อง ส่งภาพเลเยอร์และข้อมูล Mesh ออกตามคำสั่ง และย้อนรุ่นที่ยังเก็บไว้ได้ ไม่แก้ทับโมเดลที่เล่นอยู่ ไม่มีการลบโปรเจกต์ ยกเลิกได้หลังปิด Connect").setNegativeButton("ยกเลิก",null).setPositiveButton("อนุญาต",(x,y)->{try{credentials.grantCreator(true);show("อนุญาต Creator แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}}).show();
+  new AlertDialog.Builder(this).setTitle("ให้สิทธิ์สร้างและแก้ไขโมเดล").setMessage("ให้ ChatGPT ผ่าน Hub ที่จับคู่ไว้รับและส่งภาพ PNG สร้างและแก้ Rig Draft ในเครื่อง ส่งภาพเลเยอร์และข้อมูล Mesh ออกตามคำสั่ง และย้อนรุ่นที่ยังเก็บไว้ได้ ไม่แก้ทับโมเดลที่เล่นอยู่ ไม่มีการลบโปรเจกต์ ยกเลิกได้ทันที").setNegativeButton("ยกเลิก",null).setPositiveButton("อนุญาต",(x,y)->{try{credentials.grantCreator(true);show("อนุญาต Creator แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}}).show();
  }
  private void toggleGrant(){
   if(credentials.readGranted()){try{credentials.grantRead(false);HubReconnectNotice.clear(this);HubQueueService.clearMonitor();HubQueueService.stop(this);show("ยกเลิกสิทธิ์อ่านแล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
