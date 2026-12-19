@@ -64,6 +64,13 @@ public final class DiagnosticStoreTest{
    ok(out.toString("UTF-8").equals("{\"batch\":1}\n{\"batch\":2}\n"));
    try{store.appendBatch(d,java.util.Arrays.asList("{}","bad\nline"),false);throw new AssertionError();}catch(IOException expected){}
    out.reset();ok(store.write(d,out)==2);
+   // A trim may remove the current segment; appending must use the retained rows.
+   store.clear();store.configure(new DiagnosticStore.Policy(8192,7,15,31),d);
+   String big="x".repeat(4000);
+   ok(store.append(d,big,false));ok(store.append(d,big,false));ok(store.append(d,big,false));
+   out.reset();ok(store.write(d,out)==2&&out.size()==8002&&store.size(d)==8002);
+   store.clear();store.configure(new DiagnosticStore.Policy(50*DiagnosticStore.MIB,30,15,31),d);
+   ok(store.append(d,"{}",false));
    // Remote scan must not consume the expanded local budget.
    byte[] block=("{\"padding\":\""+filler+"\"}\n").getBytes(StandardCharsets.UTF_8);
    try(FileOutputStream fill=new FileOutputStream(new File(dir,"d-100-s1.jsonl"))){for(int j=0;j<4000;j++)fill.write(block);}

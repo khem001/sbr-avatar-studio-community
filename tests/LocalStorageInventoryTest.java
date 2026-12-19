@@ -21,6 +21,13 @@ public final class LocalStorageInventoryTest {
    s=LocalStorageInventory.scan(root.toFile(),()->false);ok(s.bytes[0]==21&&!s.complete[0]);
    try{LocalStorageInventory.scan(root.toFile(),()->true);throw new AssertionError();}catch(InterruptedIOException expected){}
    ok(Files.size(root.resolve("private/credential"))==80);
+   // A large first root must not truncate its own total or later roots.
+   Files.delete(root.resolve("models/link"));
+   for(int i=0;i<20001;i++)Files.write(root.resolve("models/m-"+i),new byte[]{1});
+   s=LocalStorageInventory.scan(root.toFile(),()->false);
+   ok(s.bytes[0]==20022&&s.complete[0]&&s.bytes[1]==31&&s.complete[1]&&s.complete[s.complete.length-1]&&s.visited>20000);
+   java.util.concurrent.atomic.AtomicInteger checks=new java.util.concurrent.atomic.AtomicInteger();
+   try{LocalStorageInventory.scan(root.toFile(),()->checks.incrementAndGet()>100);throw new AssertionError("scan did not cancel");}catch(InterruptedIOException expected){}
    System.out.println("LocalStorageInventoryTest passed");
   }finally{try(java.util.stream.Stream<Path> files=Files.walk(root)){for(Path x:(Iterable<Path>)files.sorted(Comparator.reverseOrder())::iterator)Files.delete(x);}}
  }

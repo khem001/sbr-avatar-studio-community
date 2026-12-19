@@ -8,12 +8,13 @@ import java.util.function.BooleanSupplier;
 /** Read-only local byte inventory. No file content, names, credentials or network access. */
 final class LocalStorageInventory {
  static final String[] ROOTS={"models","creator-projects-v1","rig-drafts-v1","connect-assets-v1","diagnostics-v1","rig-texture-projects-v2","iki-source-v1","iki-rig-draft-v1","layer-batch-recovery-v1","layer-extension-recovery-v1"};
- static final int MAX_ENTRIES=20000, MAX_DEPTH=12;
+ // Explicit, cancellable inventory: no global entry quota across roots.
+ static final int MAX_DEPTH=12;
  static final class Snapshot {
   final long[] bytes=new long[ROOTS.length];
   final boolean[] complete=new boolean[ROOTS.length];
   final long free;
-  int visited;
+  long visited;
   Snapshot(long free){this.free=free;}
  }
  static Snapshot scan(File files,BooleanSupplier stop)throws IOException{
@@ -41,7 +42,6 @@ final class LocalStorageInventory {
   try(DirectoryStream<Path> children=Files.newDirectoryStream(dir)){
    for(Path child:children){
     check(stop);
-    if(s.visited>=MAX_ENTRIES)return false;
     s.visited++;
     try{
      BasicFileAttributes a=Files.readAttributes(child,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);

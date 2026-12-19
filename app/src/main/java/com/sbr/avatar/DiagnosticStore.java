@@ -47,7 +47,7 @@ final class DiagnosticStore {
  DiagnosticStore(File root){this.root=root;}
  synchronized Policy policy(){return policy;}
  synchronized void setPolicy(Policy p){policy=p;}
- synchronized void configure(Policy p,long now)throws IOException{policy=p;prune(now);trim(0,null);}
+ synchronized void configure(Policy p,long now)throws IOException{policy=p;List<Part> rows=pruned(now);trim(rows,0,null);}
  synchronized long evicted(){return evicted;}
  private static final java.util.regex.Pattern NAME=java.util.regex.Pattern.compile("d-([0-9]{1,9})(-critical)?(?:-s([0-9]{1,9}))?\\.jsonl");
  private static final class Part {
@@ -62,17 +62,20 @@ final class DiagnosticStore {
  }
  private long total(List<Part> parts){long n=0;for(Part p:parts)n+=p.length;return n;}
  private void delete(Part p)throws IOException{if(Files.deleteIfExists(p.file.toPath()))evicted+=p.length;}
- synchronized void prune(long now)throws IOException{
-  long today=now/DAY;for(Part p:parts())if(p.day<today-policy.days+1||p.day>today)delete(p);
+ synchronized void prune(long now)throws IOException{pruned(now);}
+ private List<Part> pruned(long now)throws IOException{
+  List<Part> rows=parts();long today=now/DAY;
+  for(Iterator<Part> it=rows.iterator();it.hasNext();){Part p=it.next();if(p.day<today-policy.days+1||p.day>today){delete(p);it.remove();}}
+  return rows;
  }
  /** Evict ordinary segments before critical ones. Ordinary writes cannot
   * displace critical evidence; a critical-only full store rejects them. */
- private boolean trim(long incoming,Boolean critical)throws IOException{
-  List<Part> all=parts();long used=total(all);
+ private boolean trim(List<Part> all,long incoming,Boolean critical)throws IOException{
+  long used=total(all);
   if(incoming>policy.bytes)return false;
   for(boolean important:new boolean[]{false,true}){
    if(important&&Boolean.FALSE.equals(critical))break;
-   for(Part p:all)if(used+incoming>policy.bytes&&p.critical==important){delete(p);used-=p.length;}
+   for(Iterator<Part> it=all.iterator();it.hasNext()&&used+incoming>policy.bytes;){Part p=it.next();if(p.critical==important){delete(p);used-=p.length;it.remove();}}
   }
   return used+incoming<=policy.bytes;
  }
@@ -91,11 +94,11 @@ final class DiagnosticStore {
   }
   byte[] b=batch.toByteArray();
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Cannot open diagnostics directory");
-  prune(now);
+  List<Part> rows=pruned(now);
   // Retain space for the app, not a preallocated log file. Never remove unrelated data.
   if(root.getUsableSpace()<128*MIB+b.length)return false;
-  if(!trim(b.length,critical))return false;
-  long day=now/DAY;Part last=null;for(Part p:parts())if(p.day==day&&p.critical==critical)last=p;
+  if(!trim(rows,b.length,critical))return false;
+  long day=now/DAY;Part last=null;for(Part p:rows)if(p.day==day&&p.critical==critical)last=p;
   long segment=Math.min(SEGMENT,Math.max(MAX_LINE,policy.bytes/8));
   File file=last==null?new File(root,"d-"+day+(critical?"-critical":"")+".jsonl"):last.file;
   if(last!=null&&last.length+b.length>segment){
@@ -114,8 +117,8 @@ final class DiagnosticStore {
    out.seek(end);out.write(b);return true;
   }
  }
- synchronized long size(long now)throws IOException{prune(now);trim(0,null);return total(parts());}
- private synchronized List<Part> snapshot(long now)throws IOException{prune(now);trim(0,null);return parts();}
+ synchronized long size(long now)throws IOException{return total(snapshot(now));}
+ private synchronized List<Part> snapshot(long now)throws IOException{List<Part> rows=pruned(now);trim(rows,0,null);return rows;}
  // Read a bounded snapshot without blocking the writer on a slow export
  // destination. Concurrent deletion is an explicit export failure, not success.
  private int copy(Part part,OutputStream out)throws IOException{

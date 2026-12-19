@@ -28,3 +28,7 @@ Use disk-capacity project-store construction for the Connect monitor and live re
 ## Backup streaming consistency
 
 Freeze file lengths and modification times before writing, revalidate each entry before and after copying and recheck all entries before the manifest. Abort when an admitted file changes instead of silently accepting a new length; this detects ordinary concurrent edits, not a filesystem-level atomic snapshot or adversarial same-size/same-timestamp replacement. Verify manifest growth in UTF-8 bytes, including non-ASCII filenames. Add tests for a changed source at the first copy and during a later entry. No aggregate payload quota, new wire format, APK build or Site change.
+
+## Inventory and diagnostic I/O follow-up
+
+Manual storage inventory streams all allowed roots without a global 20,000-entry cutoff; cancellation, no-follow, depth and partial-result reporting remain. Diagnostic append, configure and export snapshot reuse one sorted segment inventory, removing expired/evicted entries from that same list before selecting a write target. Retention, ordinary-before-critical eviction, low-disk reserve, remote scan envelope and active-only event recording remain unchanged. Tests cover large inventory, cancellation and rotation after eviction. No protocol or APK changes.
