@@ -79,10 +79,10 @@ public final class HubReplayCacheTest {
    reject(()->sc.complete("device",scope,ik,receipt(ik).put("result",new JSONObject().put("revision",2))));
    HubReplayCache restarted=new HubReplayCache(stagedRoot);
    check(restarted.checkpointDurable("device",scope,ik,now+2,3,0).getString("state").equals("started"));
-   check(restarted.checkpointDurable("device",scope,ik,now+2,4,0,(r,m)->{throw new AssertionError("wrong epoch called proof");}).getString("state").equals("unknown"));
-   check(restarted.checkpointDurable("device",scope,ik,now+2,3,0,(r,m)->false).getString("state").equals("started"));
+   check(restarted.checkpointDurable("device",scope,ik,now+2,4,0,(proofResult,m)->{throw new AssertionError("wrong epoch called proof");}).getString("state").equals("unknown"));
+   check(restarted.checkpointDurable("device",scope,ik,now+2,3,0,(proofResult,m)->false).getString("state").equals("started"));
    reject(()->restarted.offer("device",lease,binding,now+2));
-   JSONObject recovered=restarted.checkpointDurable("device",scope,ik,now+121,3,0,(r,m)->m.equals(marker)&&r.toString().equals(candidate.toString()));
+   JSONObject recovered=restarted.checkpointDurable("device",scope,ik,now+121,3,0,(proofResult,m)->m.equals(marker)&&proofResult.toString().equals(candidate.toString()));
    check(recovered.getString("state").equals("completed")&&!recovered.getBoolean("retry_authorized")&&recovered.getJSONObject("native_receipt").toString().equals(candidate.toString()));
    check(new HubReplayCache(stagedRoot).checkpointDurable("device",scope,ik,now+122,3,0).getString("state").equals("completed"));
    check(restarted.offer("device",lease,binding,now+3).toString().equals(candidate.toString()));
@@ -90,7 +90,7 @@ public final class HubReplayCacheTest {
    HubReplayCache legacyPending=new HubReplayCache(legacyPendingRoot);
    check(legacyPending.offer("device",lease,binding,now)==null);
    legacyPending.startOffered("device",lease,binding,now+1);
-   check(new HubReplayCache(legacyPendingRoot).checkpointDurable("device",scope,ik,now+121,3,0,(r,m)->{throw new AssertionError("legacy journal has no candidate");}).getString("state").equals("started"));
+   check(new HubReplayCache(legacyPendingRoot).checkpointDurable("device",scope,ik,now+121,3,0,(proofResult,m)->{throw new AssertionError("legacy journal has no candidate");}).getString("state").equals("started"));
    // Point-in-time absence and corruption must be distinguishable without retry authority.
    File source=new File(root,"sources");String hash="a".repeat(64);
    try{IkiLayerBundle.proveRetainedDetailed(source,hash,()->true);throw new AssertionError();}catch(IkiLayerBundle.SourceAbsent expected){checks++;}
