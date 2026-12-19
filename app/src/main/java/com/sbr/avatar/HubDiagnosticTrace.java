@@ -6,7 +6,7 @@ import java.util.function.Consumer;
 
 /** Bounded local diagnostics only. No credentials, payloads or network. */
 final class HubDiagnosticTrace {
- enum Phase {GET_HEADERS,GET_FRAMING,GET_BODY,INBOX_WRITE,INBOX_HASH,PNG_DECODE,INBOX_COMMIT,PUT_BODY,PUT_HEADERS,PUT_FRAMING,PUT_RECEIPT,CONTROL,ACK,QUEUE_EXECUTE,QUEUE_RECEIPT}
+ enum Phase {GET_HEADERS,GET_FRAMING,GET_BODY,INBOX_WRITE,INBOX_HASH,PNG_DECODE,INBOX_COMMIT,PUT_BODY,PUT_HEADERS,PUT_FRAMING,PUT_RECEIPT,CONTROL,ACK,QUEUE_EXECUTE,QUEUE_RECEIPT,IKI_SOURCE,IKI_BEGIN,IKI_RENDERER,IKI_IMPORT,IKI_RIG,IKI_EXPORT,IKI_STORE}
  static final class Record {
   final String correlation;final Phase phase;final boolean start,ok;final long millis;final int bytes,http;
   Record(String c,Phase p,boolean s,boolean o,long m,int b,int h){correlation=c;phase=p;start=s;ok=o;millis=m;bytes=b;http=h;}
@@ -37,4 +37,20 @@ final class HubDiagnosticTrace {
   public void close(){if(c!=null)c.emit(new Record(c.correlation,p,false,success,Math.max(0,(System.nanoTime()-started)/1_000_000),bytes,http));}
  }
  static Span begin(Phase p){return new Span(capture(),p);}
+ // Fixed categories, never return raw exception text, filenames, paths or JS errors.
+ static String ikiError(String message){
+  if(message==null)return null;
+  String m=message.startsWith("Error: ")?message.substring(7):message;
+  if(m.startsWith("Split refused: "))return "iki_export_rejected";
+  if(m.startsWith("Iki layer import rejected: ")){String code=m.substring(27);switch(code){case "iki_input_budget":case "iki_import_payload":case "iki_import_conflict":case "iki_rig_rejected":return code;default:return "iki_import_rejected";}}
+  switch(m){case "Iki private renderer unavailable":case "Private display unavailable":case "Private window unavailable":case "Iki renderer unavailable":case "Iki renderer closed":case "Iki command adapter missing":return "iki_renderer";case "Iki layer import rejected":case "Iki import refused":return "iki_import_rejected";case "Iki cancelled or timeout":return "iki_cancelled_or_timeout";case "Split staging destination":case "Split editor unavailable":case "Split editor response timeout":case "Creator not ready":case "Split lineage mismatch":case "Unexpected output or publication permission":return "iki_export_rejected";case "Model slot occupied or unavailable":return "iki_slot_conflict";case "Source archive unavailable or corrupt":return "iki_source_invalid";case "Mutation commit readback":case "Mutation commit permission or marker":case "Mutation render identity or permission":return "iki_commit";default:return null;}
+ }
+ static String importFailure(String message){
+  if(message==null)return "iki_import_rejected";String m=message.startsWith("Error: ")?message.substring(7):message;
+  if(m.contains("budget")||m.contains("exceeds")||m.contains("limit"))return "iki_input_budget";
+  if(m.startsWith("Invalid layer")||m.startsWith("Invalid PNG")||m.startsWith("Local layer bundle unavailable")||m.startsWith("Layer frame")||m.startsWith("Layer canvas")||m.startsWith("Mixed framed"))return "iki_import_payload";
+  if(m.equals("Document changed during import"))return "iki_import_conflict";
+  if(m.equals("Rig was not committed"))return "iki_rig_rejected";
+  return "iki_import_rejected";
+ }
 }

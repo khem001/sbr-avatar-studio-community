@@ -5,6 +5,8 @@ import org.json.*;
 final class HubQueueContract {
  static final String CAPABILITY="sbr-avatar-queue/1",SCOPE="avatar.read",CREATOR="avatar.creator";
  static final String MUTATION_BEGIN="sbr-iki-mutation-begin/1",CHECKPOINT_V2="sbr-iki-agent-checkpoint/2";
+ static final String SCOPED_ABORT="sbr-iki-scoped-abort/1";
+ static boolean scopedAbortSupported(JSONObject health,String installation){return mutationBeginSupported(health,installation)&&HubModelSlot.PROTOCOL.equals(health.optString("avatar_iki_model_slot_protocol"))&&SCOPED_ABORT.equals(health.optString("avatar_iki_scoped_abort_protocol"));}
  static boolean mutationBeginSupported(JSONObject health,String installation){
   return health!=null&&supported(health,installation)&&MUTATION_BEGIN.equals(health.optString("avatar_iki_mutation_begin_protocol"));
  }

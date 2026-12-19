@@ -265,9 +265,9 @@ public final class HubQueueService extends ContextWrapper {
      if(!startAllowed.getAsBoolean())throw new IOException("Mutation permission");
      result=replay.offer(id,lease,binding,System.currentTimeMillis()/1000);
      if(result==null){
-      JSONObject started=HubTransport.beginMutation(credential,lease,binding,startAllowed);
+      try(HubDiagnosticTrace.Span begin=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_BEGIN)){JSONObject started=HubTransport.beginMutation(credential,lease,binding,startAllowed);
       if(!HubQueueContract.beginAcknowledged(started,id,lease,binding)||!startAllowed.getAsBoolean())throw new IOException("Mutation begin not acknowledged");
-      replay.startOffered(id,lease,binding,System.currentTimeMillis()/1000);
+      replay.startOffered(id,lease,binding,System.currentTimeMillis()/1000);begin.ok();}
      }
     }else{
      if(reply.has("mutation_begin_protocol"))throw new IOException("Unnegotiated mutation begin");
@@ -295,7 +295,7 @@ public final class HubQueueService extends ContextWrapper {
         HubLocalCommands.Request original=HubLocalCommands.checkpointOriginal(args);
         if(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted())throw new IOException("Publication permission required");
         boolean durableCheckpoint=HubQueueContract.mutationBeginSupported(directHealth,id);
-        JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch"),(candidate,marker)->verifyMutationCommit(original,candidate,marker,()->allow.getAsBoolean()&&(!HubLocalCommands.ikiWritesModel(original.op)||credentials.publishGranted()))):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
+        JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch"),(candidate,marker)->verifyMutationCommit(original,candidate,marker,()->allow.getAsBoolean()&&(!HubLocalCommands.ikiWritesModel(original.op)||credentials.publishGranted())),HubQueueContract.scopedAbortSupported(directHealth,id)?slot->{if(!allow.getAsBoolean()||!credentials.publishGranted())return false;try{ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,slot);return allow.getAsBoolean()&&credentials.publishGranted();}catch(Exception unavailable){return false;}}:null):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
         if(!allow.getAsBoolean()||(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted()))throw new IOException("Checkpoint permission revoked");
         return report.put("checkpoint_protocol",durableCheckpoint?HubQueueContract.CHECKPOINT_V2:HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
        }
@@ -402,13 +402,15 @@ public final class HubQueueService extends ContextWrapper {
        JSONArray edits=create?new JSONArray():args.getJSONArray("edits");
        HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics);
        String source=create?args.getString("source_sha256"):ModelLibrary.ikiSourceHash(HubQueueService.this,parent);
-       File input=create?IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source):ModelLibrary.ikiFile(HubQueueService.this,parent);
+       File input;taskNotice.phase(taskTicket,"ตรวจ Source / Model");
+       try(HubDiagnosticTrace.Span inputTrace=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_SOURCE)){input=create?IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source):ModelLibrary.ikiFile(HubQueueService.this,parent);inputTrace.ok();}
        if(!create&&IkiSplitModel.isArchive(input)&&!agentWrite)throw new IOException("Split model requires negotiated write protocol");
        if(!create&&(!parentHash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,parent))||!parentHash.equals(MeshRevision.hashIkiFile(input))))throw new IOException("Iki revision conflict");
        if(modelSlot!=null)ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,modelSlot);
        File dir=new File(getFilesDir(),"models");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Model directory");
        File temp=File.createTempFile("iki-remote-",".tmp",dir);
        try{
+        taskNotice.phase(taskTicket,"นำเข้า Layer / สร้างและส่งออกโมเดล");
         IkiRemoteEditor.render(HubQueueService.this,input,create,edits,temp,agentWrite,advanced,detailed,transfer,template,pose,physics,publish);
         if(IkiSplitModel.isArchive(temp)!=agentWrite||!publish.getAsBoolean())throw new IOException("Unexpected output or publication permission");
         String hash=MeshRevision.hashIkiFile(temp);
@@ -416,7 +418,8 @@ public final class HubQueueService extends ContextWrapper {
          if(!hash.equals(actualHash)||!publish.getAsBoolean())throw new IOException("Mutation render identity or permission");
          return replay.stageCommit(id,scope,lease.request,mutationEnvelope(lease.request,ikiMutationBody(model,hash,source,parent,parentHash,agentWrite)));
         }:null;
-        String model=ModelLibrary.storeIki(HubQueueService.this,temp,credentials.publishRights(),parent,parentHash,source,publish,intent,modelSlot);
+        String model;taskNotice.phase(taskTicket,"ตรวจและบันทึกโมเดล");
+        try(HubDiagnosticTrace.Span storeTrace=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_STORE)){model=ModelLibrary.storeIki(HubQueueService.this,temp,credentials.publishRights(),parent,parentHash,source,publish,intent,modelSlot);storeTrace.ok();}
         return ikiMutationBody(model,hash,source,parent,parentHash,agentWrite);
        }finally{temp.delete();}
       }
@@ -440,11 +443,9 @@ public final class HubQueueService extends ContextWrapper {
     }
     if("ok".equals(result.optString("status")))span.ok();}
    }catch(Exception|OutOfMemoryError e){
-    if(HubReplayCache.tracked(lease.request.op)){diag(DiagnosticLog.Event.HUB_MUTATION_UNCERTAIN,DiagnosticLog.Outcome.ERROR);journal.local(monitorTicket,false,System.currentTimeMillis());update("Connect รอตรวจสอบคำสั่งแก้ไข · ไม่ทำซ้ำหรือส่งผลยืนยันที่ไม่แน่นอน");return HubWakePolicy.WAIT;}
-    if("draft.preview".equals(lease.request.op)||"draft.preview_suite".equals(lease.request.op)){
-     if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,(Exception)e);
-     else diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,DiagnosticLog.Outcome.OOM);
-    }
+    if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,(Exception)e);
+    else diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,DiagnosticLog.Outcome.OOM);
+    if(HubReplayCache.tracked(lease.request.op)){diag(DiagnosticLog.Event.HUB_MUTATION_UNCERTAIN,DiagnosticLog.Outcome.ERROR);journal.local(monitorTicket,false,System.currentTimeMillis());taskNotice.finish(taskTicket,"คำสั่งผิดพลาด · รอตรวจหลักฐานเดิม");update("Connect รอตรวจสอบคำสั่งแก้ไข · ไม่ทำซ้ำหรือส่งผลยืนยันที่ไม่แน่นอน");return HubWakePolicy.WAIT;}
     String code="local_command_failed";
     if("iki.source_verify".equals(lease.request.op)&&HubQueueContract.mutationBeginSupported(directHealth,id)&&receiptAllowed(lease,false)){
      if(e instanceof IkiLayerBundle.SourceAbsent)code="iki_source_absent";

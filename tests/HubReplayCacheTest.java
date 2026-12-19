@@ -91,6 +91,22 @@ public final class HubReplayCacheTest {
    check(legacyPending.offer("device",lease,binding,now)==null);
    legacyPending.startOffered("device",lease,binding,now+1);
    check(new HubReplayCache(legacyPendingRoot).checkpointDurable("device",scope,ik,now+121,3,0,(proofResult,m)->{throw new AssertionError("legacy journal has no candidate");}).getString("state").equals("started"));
+   // Scoped abort: exact expired write-ahead record plus unused slot only.
+   String slot=HubModelSlot.derive("device","scoped-qa");
+   HubLocalCommands.Request scoped=HubLocalCommands.parse(new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","scoped-qa").put("operation","iki.create").put("expires_at",now+120).put("args",new JSONObject().put("source_sha256","a".repeat(64)).put("model_slot",slot)).toString(),now);
+   HubQueueContract.Lease sl=new HubQueueContract.Lease("lease_scoped_abcdefgh",scoped,scope);
+   JSONObject sb=new JSONObject().put("lease_id",sl.id).put("permission_epoch",3).put("module_epoch",0).put("request_sha256",HubReplayCache.fingerprint(scope,scoped));
+   HubReplayCache ab=new HubReplayCache(new File(root,"scoped-abort"));
+   check(ab.offer("device",sl,sb,now)==null);ab.startOffered("device",sl,sb,now+1);
+   check(ab.checkpointDurable("device",scope,scoped,now+2,3,0,null,s->true).getString("state").equals("started"));
+   check(ab.checkpointDurable("device",scope,scoped,now+121,3,0,null,s->false).getString("state").equals("started"));
+   check(ab.checkpointDurable("device",scope,scoped,now+121,4,0,null,s->true).getString("state").equals("unknown"));
+   JSONObject aborted=ab.checkpointDurable("device",scope,scoped,now+121,3,0,null,s->s.equals(slot));
+   check(aborted.getString("state").equals("failed_before_commit")&&!aborted.getBoolean("retry_authorized")&&aborted.getString("model_slot").equals(slot));
+   reject(()->ab.offer("device",sl,sb,now+3));
+   check(ab.checkpointDurable("device",scope,scoped,now+122,3,0).getString("state").equals("started"));
+   check(new HubReplayCache(new File(root,"scoped-abort")).checkpointDurable("device",scope,scoped,now+122,3,0,null,s->false).getString("state").equals("failed_before_commit"));
+   check(legacyPending.checkpointDurable("device",scope,ik,now+121,3,0,null,s->true).getString("state").equals("started"));
    // Point-in-time absence and corruption must be distinguishable without retry authority.
    File source=new File(root,"sources");String hash="a".repeat(64);
    try{IkiLayerBundle.proveRetainedDetailed(source,hash,()->true);throw new AssertionError();}catch(IkiLayerBundle.SourceAbsent expected){checks++;}

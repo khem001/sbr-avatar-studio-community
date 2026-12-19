@@ -20,6 +20,10 @@ public final class HubRemoteDiagnosticsTest{
    ok(r.read(store,new JSONObject().put("filter","performance"),"g",now,()->true).getJSONArray("records").length()==0);
    ok(!HubRemoteDiagnostics.supported(new JSONObject()));ok(HubRemoteDiagnostics.supported(new JSONObject().put("avatar_diagnostics_protocol",HubRemoteDiagnostics.PROTOCOL)));
    reject(()->r.read(store,new JSONObject().put("from_ms",now-HubRemoteDiagnostics.MAX_AGE-1),"g",now,()->true));
+   JSONObject detail=new JSONObject().put("schema",1).put("time_ms",now).put("elapsed_ms",1).put("app_version","4.9.5-rc.11").put("event","HUB_TRACE_STAGE").put("outcome","ERROR").put("phase","IKI_IMPORT").put("error_kind","iki_input_budget").put("message","private raw error");
+   JSONObject clean=HubRemoteDiagnostics.sanitize(detail,now-1,now,"connect","");
+   ok(clean.getString("phase").equals("IKI_IMPORT")&&clean.getString("error_kind").equals("iki_input_budget")&&!clean.has("message"));
+   ok(!HubRemoteDiagnostics.sanitize(detail.put("error_kind","private raw error"),now-1,now,"connect","").has("error_kind"));
    System.out.println("Remote diagnostics consent, redaction, bounded pages, cursor and capability tests passed");
   }finally{store.clear();root.delete();}
  }

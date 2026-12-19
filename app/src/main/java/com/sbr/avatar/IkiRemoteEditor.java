@@ -95,7 +95,7 @@ final class IkiRemoteEditor {
    if(value instanceof JSONObject){JSONObject s=(JSONObject)value;if(s.optBoolean("ok")&&s.optBoolean("ready")&&s.optLong("revision",-1)>after&&s.getJSONArray("parts").length()>0)return s;}
    if(create){
     Object status=eval("window.sbrIkiNativeImportStatus?window.sbrIkiNativeImportStatus():null");
-    if(status instanceof JSONObject&&"rejected".equals(((JSONObject)status).optString("state")))throw new IOException("Iki layer import rejected");
+    if(status instanceof JSONObject&&"rejected".equals(((JSONObject)status).optString("state")))throw new IOException("Iki layer import rejected: "+HubDiagnosticTrace.importFailure(((JSONObject)status).optString("error")));
    }
    Thread.sleep(250);
   }
@@ -110,17 +110,19 @@ final class IkiRemoteEditor {
    catch(Exception|OutOfMemoryError error){candidate.close();throw error;}
   }
   if(archive!=null||splitOutput)home=HOME+"&storage=split"+(high?"&ramTier=high":"");
-  MAIN.post(this::start);await(loaded);
+  try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_RENDERER)){MAIN.post(this::start);await(loaded);span.ok();}
+  try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_IMPORT)){
   Object initial=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
   if(!(initial instanceof JSONObject))throw new IOException("Iki command adapter missing");
   long base=((JSONObject)initial).getLong("revision");
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
-  ready(base);
+  ready(base);span.ok();}
  }
  private void run(File dest,JSONArray edits,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics)throws Exception{
   HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics);
   if(allowSplitRead&&!splitOutput)throw new IOException("Read-only agent renderer");
   open();JSONObject current=ready(-1);
+  try(HubDiagnosticTrace.Span rig=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_RIG)){
   for(int i=0;i<edits.length();i++){
    check();JSONObject edit=edits.getJSONObject(i);
    String type=edit.getString("type");
@@ -137,6 +139,8 @@ final class IkiRemoteEditor {
    current=ready(current.getLong("revision"));
    if(result.getLong("revision")!=current.getLong("revision")||!result.getString("session").equals(current.getString("session")))throw new IOException("Iki rendered revision mismatch");
   }
+  rig.ok();}
+  try(HubDiagnosticTrace.Span export=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_EXPORT)){
   if(splitOutput){
    check();
    if(dest.exists()&&(!dest.isFile()||dest.length()!=0||!dest.delete()))throw new IOException("Split staging destination");
@@ -145,7 +149,7 @@ final class IkiRemoteEditor {
    // An edited copy must retain the opened document lineage; source imports
    // must not claim an unrelated parent.
    if(result.parent==create)throw new IOException("Split lineage mismatch");
-   check();return;
+   check();export.ok();return;
   }
   Object size=eval("window.sbrIkiExportBegin?window.sbrIkiExportBegin():0");
   if(!(size instanceof Number))throw new IOException("Iki export size");
@@ -154,7 +158,7 @@ final class IkiRemoteEditor {
    for(int offset=0;offset<n;){check();int count=Math.min(24576,n-offset);Object raw=eval("window.sbrIkiExportChunk("+offset+","+count+")");if(!(raw instanceof String))throw new IOException("Iki export interrupted");byte[] bytes=Base64.getDecoder().decode((String)raw);if(bytes.length!=count)throw new IOException("Iki chunk length");out.write(bytes);offset+=count;}
    out.getFD().sync();
   }
-  eval("window.sbrIkiExportEnd();true");check();IkiBackupGuard.validate(dest);
+  eval("window.sbrIkiExportEnd();true");check();IkiBackupGuard.validate(dest);export.ok();}
  }
  private byte[] capture(JSONObject pose)throws Exception{
   open();

@@ -113,8 +113,10 @@ final class DiagnosticLog {
    JSONObject j=base(event,Outcome.ERROR);String message=error.getMessage();
    Throwable cause=error instanceof java.util.concurrent.ExecutionException?error.getCause():error;
    String preview=event==Event.HUB_COMMAND_EXECUTE&&cause instanceof java.io.IOException?previewFailure(cause.getMessage()):null;
-   String direct=directFailure(message);
-   if(preview!=null)j.put("error_kind",preview);
+   String direct=directFailure(message),iki=HubDiagnosticTrace.ikiError(message);
+   if(iki==null&&cause!=null&&cause!=error)iki=HubDiagnosticTrace.ikiError(cause.getMessage());
+   if(iki!=null)j.put("error_kind",iki);
+   else if(preview!=null)j.put("error_kind",preview);
    else if(direct!=null)j.put("error_kind",direct);
    else if(message!=null&&message.matches("(?:Hub HTTP|Direct control HTTP|Direct GET HTTP|Direct PUT HTTP) [1-5][0-9]{2}"))j.put("http_status",Integer.parseInt(message.substring(message.length()-3))).put("error_kind","http");
    else if(error instanceof java.net.SocketTimeoutException||error instanceof java.util.concurrent.TimeoutException)j.put("error_kind","timeout");
