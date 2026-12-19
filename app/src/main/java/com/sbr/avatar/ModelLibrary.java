@@ -293,7 +293,7 @@ final class ModelLibrary {
     }
     private static void loadOptions(Context c,WebView view,String id,String options)throws Exception{
         if(!iki(id)||!ids(c).contains(id))throw new IOException("เลือกโมเดล SBR Mesh V3 ก่อน");
-        IkiRuntimeRenderer.release(view);view.getSettings().setBlockNetworkLoads(true);
+        view.getSettings().setBlockNetworkLoads(true); // IkiRuntimeRenderer.start owns session replacement.
         IkiRuntimeRenderer.load(c,view,id,ikiFile(c,id),options);
     }
 }

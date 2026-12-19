@@ -60,7 +60,9 @@ final class LargeRuntimeRenderer {
  }
  static void release(WebView v){
   Session s;synchronized(LargeRuntimeRenderer.class){s=SESSIONS.remove(v);}
-  if(s==null)return;s.live.set(false);MAIN.removeCallbacks(s.watch);if(s.future!=null)s.future.cancel(true);s.drop();
+  if(s==null)return;s.live.set(false);MAIN.removeCallbacks(s.watch);
+  if(s.future!=null){s.future.cancel(true);if(s.future instanceof Runnable)WORK.remove((Runnable)s.future);}
+  s.drop();
  }
  private static final class Session{
   final Context context;final WebView view;final AtomicBoolean live=new AtomicBoolean(true);

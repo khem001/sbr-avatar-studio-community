@@ -29,6 +29,24 @@ public final class RendererTextureSourceTest {
    src.close();ok(src.open("GET",url,false,grant::get)==null);
    try{b.stream.read();throw new AssertionError();}catch(InterruptedIOException expected){checks++;}
    try(java.util.stream.Stream<Path> children=Files.list(root)){ok(children.count()==0);}
+   // More abandoned sessions than the old directory quota cannot block recovery.
+   for(int i=0;i<12;i++){
+    Path stale=Files.createDirectory(root.resolve("session-"+i));
+    Files.write(stale.resolve(hash+".png"),png);
+    Files.setLastModifiedTime(stale,java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()-RendererTextureSource.STALE_MS-60000));
+   }
+   Path unrelated=Files.write(root.resolve("keep.txt"),new byte[]{7});
+   Path fresh=Files.createDirectory(root.resolve("session-999"));
+   ArrayList<RendererTextureSource> active=new ArrayList<>();
+   try{
+    for(int i=0;i<RendererTextureSource.MAX_SESSIONS;i++)active.add(new RendererTextureSource(cache.toFile()));
+    for(int i=0;i<12;i++)ok(!Files.exists(root.resolve("session-"+i)));
+    ok(Files.exists(unrelated)&&Files.isDirectory(fresh));
+    try{RendererTextureSource unexpected=new RendererTextureSource(cache.toFile());unexpected.close();throw new AssertionError("active limit accepted");}catch(IOException expected){checks++;}
+    active.get(0).close();
+    RendererTextureSource replacement=new RendererTextureSource(cache.toFile());replacement.close();
+   }finally{for(RendererTextureSource a:active)a.close();}
+   ok(Files.exists(unrelated)&&Files.isDirectory(fresh));
    System.out.println("RendererTextureSourceTest: "+checks+" checks passed");
   }finally{src.close();try(java.util.stream.Stream<Path> walk=Files.walk(cache)){for(Path f:walk.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(f);}}
  }

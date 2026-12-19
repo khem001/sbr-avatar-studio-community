@@ -32,3 +32,7 @@ Freeze file lengths and modification times before writing, revalidate each entry
 ## Inventory and diagnostic I/O follow-up
 
 Manual storage inventory streams all allowed roots without a global 20,000-entry cutoff; cancellation, no-follow, depth and partial-result reporting remain. Diagnostic append, configure and export snapshot reuse one sorted segment inventory, removing expired/evicted entries from that same list before selecting a write target. Retention, ordinary-before-critical eviction, low-disk reserve, remote scan envelope and active-only event recording remain unchanged. Tests cover large inventory, cancellation and rotation after eviction. No protocol or APK changes.
+
+## Renderer cache and cancellation follow-up
+
+The renderer texture cache admits by live in-process session count and actual disk reserve, not by counting stale/unrelated directory entries. Scan known stale temporary paths without the prior early entry-count abort; preserve fresh and unrelated paths, no-follow cleanup, per-session texture/hash/stream bounds and existing active-session limit. Tests cover more than the former directory quota, stale cleanup, active limit and reuse. Remove cancelled V2 queued futures promptly and let IkiRuntimeRenderer.start alone replace its session. No renderer profile, legacy format, GPU arbitration or wire contract change. Physical GPU/RAM and renderer process lifecycle remain to be verified.

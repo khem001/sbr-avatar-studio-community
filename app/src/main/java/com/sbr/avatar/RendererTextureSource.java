@@ -21,14 +21,18 @@ final class RendererTextureSource {
   synchronized(ROOT_LOCK){
    Path root=cache.getCanonicalFile().toPath().resolve("renderer-textures-v1");
    Files.createDirectories(root);if(!Files.isDirectory(root,LinkOption.NOFOLLOW_LINKS))throw new IOException("Texture cache root");
-   int count=0;
+   // Limit live cache sessions, not abandoned or unrelated directory entries.
+   // Cleanup is bounded to known stale temporary directories and never follows links.
+   long now=System.currentTimeMillis();
    try(DirectoryStream<Path> children=Files.newDirectoryStream(root)){
     for(Path child:children){
-     if(++count>MAX_SESSIONS+1)throw new IOException("Texture cache entry budget");
-     if(!ACTIVE.contains(child)&&child.getFileName().toString().matches("session-[0-9]+")&&Files.isDirectory(child,LinkOption.NOFOLLOW_LINKS)&&System.currentTimeMillis()-Files.getLastModifiedTime(child,LinkOption.NOFOLLOW_LINKS).toMillis()>STALE_MS)deleteSession(child);
+     if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Texture cache cancelled");
+     if(!ACTIVE.contains(child)&&child.getFileName().toString().matches("session-[0-9]+")&&Files.isDirectory(child,LinkOption.NOFOLLOW_LINKS)){
+      try{if(now-Files.getLastModifiedTime(child,LinkOption.NOFOLLOW_LINKS).toMillis()>STALE_MS)deleteSession(child);}catch(NoSuchFileException ignored){}
+     }
     }
    }
-   count=0;try(DirectoryStream<Path> children=Files.newDirectoryStream(root)){for(Path ignored:children)if(++count>=MAX_SESSIONS)throw new IOException("Texture cache full");}
+   if(ACTIVE.size()>=MAX_SESSIONS)throw new IOException("Texture cache active sessions full");
    if(root.toFile().getUsableSpace()<RESERVE+byteLimit())throw new IOException("Texture disk space");
    directory=Files.createTempDirectory(root,"session-");ACTIVE.add(directory);
   }
