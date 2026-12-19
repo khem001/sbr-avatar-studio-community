@@ -28,11 +28,25 @@ public final class HubQueueJob extends JobService {
   void run(HubQueueService engine){
    if(!begin())return;
    try{
+    JobWorkItem next=null;
     while(allowed()){
-     JobWorkItem item=params.dequeueWork();if(item==null)return;
-     engine.drain(item.getIntent(),this::allowed);
+     JobWorkItem item=next!=null?next:params.dequeueWork();next=null;if(item==null)return;
+     android.content.Intent hint=item.getIntent();
+     java.util.ArrayList<JobWorkItem> duplicates=new java.util.ArrayList<>();
+     if(hint!=null&&HubEventWake.PUSH.equals(hint.getStringExtra("kind"))){
+      // Bound temporary references, not queued work; preserve explicit wake order.
+      while(allowed()&&duplicates.size()<31){
+       JobWorkItem candidate=params.dequeueWork();if(candidate==null)break;
+       android.content.Intent other=candidate.getIntent();
+       if(other==null||!HubEventWake.coalesce(hint.getStringExtra("generation"),hint.getStringExtra("kind"),other.getStringExtra("generation"),other.getStringExtra("kind"))){next=candidate;break;}
+       duplicates.add(candidate);
+      }
+     }
+     if(!allowed())return;
+     engine.drain(hint,this::allowed);
      if(!allowed())return;
      params.completeWork(item);
+     for(JobWorkItem duplicate:duplicates){if(!allowed())return;params.completeWork(duplicate);}
     }
    }catch(InterruptedException e){Thread.currentThread().interrupt();}
    catch(RuntimeException e){/* OS may invalidate JobParameters on cancellation. No duplicate execution. */}

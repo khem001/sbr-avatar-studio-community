@@ -15,8 +15,7 @@ final class IkiStorageCleanup {
  }
  private static void files(File dir,String pattern,boolean split)throws IOException{
   if(!directory(dir))return;
-  File[] entries=dir.listFiles();if(entries==null)return;
-  for(File f:entries){
+  try(DirectoryStream<Path> entries=Files.newDirectoryStream(dir.toPath())){for(Path path:entries){File f=path.toFile();
    String name=f.getName();
    if(name.matches(pattern)&&regular(f))Files.deleteIfExists(f.toPath());
    else if(split&&name.matches("iki-split-stage-[0-9]+")&&directory(f)){
@@ -25,7 +24,7 @@ final class IkiStorageCleanup {
     for(File c:children)if(!regular(c)||!c.getName().matches("model\\.json|[a-f0-9]{64}\\.png")){owned=false;break;}
     if(owned){for(File c:children)Files.deleteIfExists(c.toPath());Files.deleteIfExists(f.toPath());}
    }
-  }
+  }}
  }
  static void coldStart(File files,File cache)throws IOException{
   File root=files.getCanonicalFile(),cacheRoot=cache.getCanonicalFile();
@@ -37,8 +36,7 @@ final class IkiStorageCleanup {
   files(cacheRoot,"iki-import-[0-9]+\\.tmp|iki-guided-stage-[0-9]+\\.tmp|iki-handoff-[0-9]+\\.tmp|iki-bundle-[0-9]+\\.tmp",false);
   files(new File(root,"layer-batch-recovery-v1"),"stage-[0-9]+\\.tmp",false);
   files(new File(root,"layer-extension-recovery-v1"),"stage-[0-9]+\\.tmp",false);
-  File[] cutouts=cacheRoot.listFiles();
-  if(cutouts!=null)for(File dir:cutouts)if(dir.getName().matches("cutout-"+UUID))
-   files(dir,"iki-bundle-[0-9]+\\.tmp",false);
+  try(DirectoryStream<Path> cutouts=Files.newDirectoryStream(cacheRoot.toPath())){for(Path path:cutouts){File dir=path.toFile();if(dir.getName().matches("cutout-"+UUID))
+   files(dir,"iki-bundle-[0-9]+\\.tmp",false);}}
  }
 }

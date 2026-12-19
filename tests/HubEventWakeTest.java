@@ -9,6 +9,11 @@ public final class HubEventWakeTest {
   ok(HubEventWake.manual(HubEventWake.RECOVER)==2&&HubEventWake.manual(HubEventWake.PUSH)==0);
   ok(HubEventWake.refresh(HubEventWake.PUSH)&&HubEventWake.refresh(HubEventWake.REFRESH));
   ok(!HubEventWake.refreshRegistration(HubEventWake.PUSH)&&!HubEventWake.refreshRegistration(HubEventWake.MANUAL)&&HubEventWake.refreshRegistration(HubEventWake.REFRESH));
+  ok(HubEventWake.coalesce("session",HubEventWake.PUSH,"session",HubEventWake.PUSH));
+  ok(!HubEventWake.coalesce("session",HubEventWake.PUSH,"old",HubEventWake.PUSH));
+  ok(!HubEventWake.coalesce("session",HubEventWake.PUSH,"session",HubEventWake.RECOVER));
+  ok(!HubEventWake.coalesce("session",HubEventWake.REFRESH,"session",HubEventWake.PUSH));
+  ok(!HubEventWake.coalesce("",HubEventWake.PUSH,"",HubEventWake.PUSH));
   ok(HubEventWake.recoveryOnly(HubEventWake.RECOVER));
   for(String k:new String[]{HubEventWake.START,HubEventWake.PUSH,HubEventWake.MANUAL,HubEventWake.REFRESH,null})ok(!HubEventWake.recoveryOnly(k));
   System.out.println("Event wake generation, revoke, kind allowlist and explicit recovery passed");

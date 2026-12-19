@@ -48,3 +48,7 @@ Reset finite transient-failure retry count on each actual work item rather than 
 ## Compact Connect / Live Monitor UI
 
 Single toolbar for Live Monitor: back to Connect settings, compact panel switch when both panels are available, panel settings and Canvas focus. Remove unused hidden pose host from Connect layout; the committed revision canvas remains in use. Reduce repeated headings/status copy; group optional layer controls behind one expandable row, with the existing controls retained. Keep scope/permission confirmations, FLAG_SECURE, receipt recovery, FCM and all saved layout preferences. Reuse the common MainActivity preview failure path. No physical UI screenshot or device test yet; verify compact portrait, landscape tablet and focus restore in RC12. No new APK/Site publish.
+
+## Long-term wake and staging follow-up
+
+Merge only consecutive same-generation FCM push hints dequeued before a drain; complete each OS work item only after the authenticated drain and preserve explicit refresh/recovery ordering. Bound temporary references rather than total queued work. Stream cold-start directory enumeration, retaining known-file patterns and no-follow checks. Physical Android JobScheduler requeue tests still required. No protocol, permission, APK or Site change.
