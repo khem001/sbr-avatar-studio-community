@@ -39,9 +39,12 @@ public final class HubReplayCacheTest {
    HubLocalCommands.Request fresh=request("fresh","QA",now+721);
    check(cache.begin("device",scope,fresh,now+721)==null);
    check(root.list().length==1);
-   // Capacity must fail closed, never evict an unresolved or completed live record.
-   for(int i=1;i<HubReplayCache.MAX;i++)check(cache.begin("device",scope,request("id"+i,"QA",now+721),now+721)==null);
-   reject(()->cache.begin("device",scope,request("overflow","QA",now+721),now+721));
+   // Exceed the old 256 pending-record limit without evicting live records.
+   for(int i=1;i<=264;i++)check(cache.begin("device",scope,request("id"+i,"QA",now+721),now+721)==null);
+   check(cache.begin("device",scope,request("overflow","QA",now+721),now+721)==null);
+   HubReplayCache full=new HubReplayCache(root,()->LibraryStorage.RESERVE);
+   reject(()->full.begin("device",scope,request("low-disk","QA",now+721),now+721));
+   check(full.checkpoint("device",scope,fresh,now+722).getString("state").equals("uncertain"));
    reject(()->new HubReplayCache(root).begin("device",scope,fresh,now+722));
    File durableRoot=new File(root,"durable");
    HubReplayCache dc=new HubReplayCache(durableRoot);
@@ -107,19 +110,25 @@ public final class HubReplayCacheTest {
    check(ab.checkpointDurable("device",scope,scoped,now+122,3,0).getString("state").equals("started"));
    check(new HubReplayCache(new File(root,"scoped-abort")).checkpointDurable("device",scope,scoped,now+122,3,0,null,s->false).getString("state").equals("failed_before_commit"));
    check(legacyPending.checkpointDurable("device",scope,ik,now+121,3,0,null,s->true).getString("state").equals("started"));
+   // Expired durable pending evidence remains on disk; proof window is unchanged.
+   long later=now+120+HubReplayCache.DURABLE_GRACE;
+   HubLocalCommands.Request next=request("later","QA",later);
+   check(legacyPending.begin("device",scope,next,later)==null);
+   check(legacyPendingRoot.list().length==2);
+   check(legacyPending.checkpointDurable("device",scope,ik,later,3,0).getString("state").equals("unknown"));
    // Point-in-time absence and corruption must be distinguishable without retry authority.
    File source=new File(root,"sources");String hash="a".repeat(64);
    try{IkiLayerBundle.proveRetainedDetailed(source,hash,()->true);throw new AssertionError();}catch(IkiLayerBundle.SourceAbsent expected){checks++;}
    check(source.mkdir());Files.write(new File(source,hash+".json").toPath(),new byte[]{1});
    try{IkiLayerBundle.proveRetainedDetailed(source,hash,()->true);throw new AssertionError();}catch(IkiLayerBundle.SourceUnverifiable expected){checks++;}
-   // Small completed receipts must not consume a full pending reservation.
+   // Completed receipts and pending records have no fixed aggregate quota.
    File compactRoot=new File(root,"compact");HubReplayCache compact=new HubReplayCache(compactRoot);
-   for(int i=0;i<HubReplayCache.MAX+8;i++){
+   for(int i=0;i<264;i++){
     HubLocalCommands.Request rr=request("compact"+i,"QA",now);
     check(compact.begin("device",scope,rr,now)==null);
     compact.complete("device",scope,rr,receipt(rr));
    }
-   check(compactRoot.list().length>HubReplayCache.MAX);
+   check(compactRoot.list().length>256);
    HubLocalCommands.Request larger=request("larger","QA",now);
    check(compact.begin("device",scope,larger,now)==null);
    JSONObject largeReceipt=receipt(larger);largeReceipt.getJSONObject("result").put("detail","x".repeat(5000));

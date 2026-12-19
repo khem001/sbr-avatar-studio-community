@@ -8,11 +8,11 @@ import org.json.JSONObject;
  * Same session/lease only. PUT intent survives restart; uncertain outcome cannot resend.
  */
 final class HubDirectJournal {
- static final int MAX=64,MAX_ARCHIVED=4096,MAX_BYTES=8192;
+ static final int MAX_BYTES=8192;
  private final File root;
- private final java.util.function.LongSupplier seconds;
- HubDirectJournal(File root){this(root,()->System.currentTimeMillis()/1000);}
- HubDirectJournal(File root,java.util.function.LongSupplier seconds){this.root=root;this.seconds=seconds;}
+ private final java.util.function.LongSupplier freeBytes;
+ HubDirectJournal(File root){this(root,root::getUsableSpace);}
+ HubDirectJournal(File root,java.util.function.LongSupplier freeBytes){this.root=root;this.freeBytes=freeBytes;}
  private static void need(boolean b)throws IOException{if(!b)throw new IOException("Direct journal conflict or unavailable");}
  private File path(HubDirectSession.Session s)throws Exception{
   need(root!=null);
@@ -54,26 +54,10 @@ final class HubDirectJournal {
   else need(j.length()==3);
   return j;
  }
+ // No fixed active/archive count. Read old acknowledged archives in place;
+ // new records stay in the same keyed journal, without scanning other jobs.
  private void capacity(File target)throws Exception{
-  if(target.exists())return;
-  File[] list=root.listFiles((dir,name)->name.matches("[a-f0-9]{64}\\.json"));need(list!=null);
-  if(list.length<MAX)return;
-  File archive=new File(root,"acknowledged");
-  if(!archive.exists())need(archive.mkdir());
-  need(Files.isDirectory(archive.toPath(),LinkOption.NOFOLLOW_LINKS));
-  File[] archived=archive.listFiles();need(archived!=null&&archived.length<=MAX_ARCHIVED);
-  int active=list.length,stored=archived.length;long now=seconds.getAsLong();
-  for(File old:list){
-   if(active<MAX||stored>=MAX_ARCHIVED)break;
-   JSONObject entry=read(old);
-   // Keep all unresolved and unexpired records in the active journal. Archive intact
-   // completed records only; path() still checks their original identity across leases.
-   if(!"acknowledged".equals(entry.getString("state"))||entry.getLong("expires_at")>=now)continue;
-   File to=new File(archive,old.getName());need(!Files.exists(to.toPath(),LinkOption.NOFOLLOW_LINKS));
-   Files.move(old.toPath(),to.toPath(),StandardCopyOption.ATOMIC_MOVE);
-   active--;stored++;
-  }
-  need(active<MAX);
+  if(!target.exists())need(LibraryStorage.enough(freeBytes.getAsLong(),2L*MAX_BYTES));
  }
  String state(HubDirectSession.Session s)throws Exception{synchronized(HubDirectJournal.class){JSONObject j=load(s);return j==null?"absent":j.getString("state");}}
  void beginUpload(HubDirectSession.Session s)throws Exception{synchronized(HubDirectJournal.class){

@@ -10,14 +10,14 @@ import org.json.*;
  * Single Android process; server remains authoritative beyond the bounded retention period.
  */
 final class HubReplayCache {
- static final int MAX_RECORD=8192, MAX_RECEIPT=7168, MAX_ENTRIES=2048;
- static final long MAX_BYTES=2L*1024*1024;
- static final int MAX=(int)(MAX_BYTES/MAX_RECORD); // Maximum fully reserved pending records, not a count cap.
+ static final int MAX_RECORD=8192, MAX_RECEIPT=7168;
  static final long GRACE=600, DURABLE_GRACE=7L*24*60*60;
  static boolean durableOperation(String op){return "iki.prepare_layers".equals(op)||"iki.create".equals(op)||"iki.edit".equals(op);}
  private static final Set<String> MUTATIONS=new HashSet<>(Arrays.asList("draft.create","draft.create_image","draft.create_asset","draft.patch","draft.restore","draft.publish","asset.release","iki.prepare_layers","iki.create","iki.edit"));
- private final File root;
- HubReplayCache(File root){this.root=root;}
+ private final File root;private final java.util.function.LongSupplier freeBytes;
+ private long lastMaintenance=-1;
+ HubReplayCache(File root){this(root,root::getUsableSpace);}
+ HubReplayCache(File root,java.util.function.LongSupplier freeBytes){this.root=root;this.freeBytes=freeBytes;}
  static boolean tracked(String op){return MUTATIONS.contains(op);}
  static final class Uncertain extends IOException{Uncertain(){super("Mutation outcome uncertain");}}
  private static String canonical(Object value)throws Exception{
@@ -63,22 +63,26 @@ final class HubReplayCache {
    Files.move(tmp.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
   }finally{Files.deleteIfExists(tmp.toPath());}
  }
- private long prune(long now)throws Exception{
-  File[] files=root.listFiles();if(files==null||files.length>MAX_ENTRIES*2+8)throw new IOException("Mutation journal capacity");
-  int count=0;long reserved=0;
-  for(File file:files){
-   String name=file.getName();
-   if(name.matches("[a-f0-9]{64}\\.json\\.tmp")){
-    if(!Files.isRegularFile(file.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IOException("Mutation journal path");Files.deleteIfExists(file.toPath());continue;
-   }
-   if(!name.matches("[a-f0-9]{64}\\.json"))throw new IOException("Mutation journal path");
-   JSONObject j=read(file);long expires=j.getLong("expires");
-   if(now>=expires&&now-expires>=(j.has("binding")?DURABLE_GRACE:GRACE)){Files.deleteIfExists(file.toPath());continue;}
-   count++;reserved+=("done".equals(j.getString("state"))||"aborted".equals(j.getString("state")))?file.length():MAX_RECORD;
+ // Maintenance runs only on real new work. It is not an admission quota.
+ // A corrupt unrelated record is retained; only its own request fails closed.
+ // Durable unsettled evidence must survive even after the current proof window.
+ private void admit(long now)throws Exception{
+  if(lastMaintenance<0||now<lastMaintenance||now-lastMaintenance>=60){
+   try(DirectoryStream<Path> files=Files.newDirectoryStream(root.toPath())){for(Path path:files){
+    String name=path.getFileName().toString();
+    if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS))continue;
+    if(name.matches("[a-f0-9]{64}\\.json\\.tmp")){Files.deleteIfExists(path);continue;}
+    if(!name.matches("[a-f0-9]{64}\\.json"))continue;
+    JSONObject row;try{row=read(path.toFile());}catch(Exception unreadable){continue;}
+    long expires=row.getLong("expires");
+    boolean durable=row.has("binding"),settled="done".equals(row.getString("state"))||"aborted".equals(row.getString("state"));
+    if((!durable||settled)&&now>=expires&&now-expires>=(durable?DURABLE_GRACE:GRACE))Files.deleteIfExists(path);
+   }}
+   lastMaintenance=now;
   }
-  // Reserve the full possible receipt before permitting a new write. Completed
-  // records use their actual bytes. Never evict live evidence to admit work.
-  return count>=MAX_ENTRIES?MAX_BYTES:reserved;
+  // Reserve a full record and the atomic replacement scratch space from
+  // real free disk. Existing evidence can still be finalized under pressure.
+  if(!LibraryStorage.enough(freeBytes.getAsLong(),2L*MAX_RECORD))throw new IOException("Mutation journal storage");
  }
  /** Return the exact previous successful result or persist an intent before permitting execution.
   * Pending (including process restart) and conflicts must not execute or fabricate a receipt.
@@ -93,7 +97,7 @@ final class HubReplayCache {
     if(!"done".equals(j.getString("state")))throw new Uncertain();
     JSONObject result=j.getJSONObject("result");validateResult(r,result);return result;
    }
-   if(prune(now)>MAX_BYTES-MAX_RECORD)throw new IOException("Mutation journal capacity");
+   admit(now);
    write(f,new JSONObject().put("fingerprint",fp).put("expires",r.expires).put("state","pending"));
    return null;
   }
@@ -133,7 +137,7 @@ final class HubReplayCache {
     if(!"offered".equals(j.getString("state")))throw new Uncertain();
     return null;
    }
-   if(prune(now)>MAX_BYTES-MAX_RECORD)throw new IOException("Mutation journal capacity");
+   admit(now);
    write(f,new JSONObject().put("fingerprint",fp).put("expires",r.expires).put("binding",binding).put("state","offered"));
    return null;
   }

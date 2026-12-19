@@ -18,7 +18,7 @@ public final class HubDirectJournalTest{
   File root=Files.createTempDirectory("direct-journal").toFile();
   try{
    String lease="l".repeat(20),token="s".repeat(20);
-   HubDirectSession.Session s=session("upload",lease,token,2,false);HubDirectJournal j=new HubDirectJournal(root,()->1000);
+   HubDirectSession.Session s=session("upload",lease,token,2,false);HubDirectJournal j=new HubDirectJournal(root);
    ok("absent".equals(j.state(s)));j.beginUpload(s);
    ok("intent".equals(new HubDirectJournal(root).state(s)));
    reject(()->new HubDirectJournal(root).beginUpload(s));reject(()->j.acknowledged(s));
@@ -34,13 +34,18 @@ public final class HubDirectJournalTest{
    j.verifiedDownload(g);ok("verified".equals(new HubDirectJournal(root).state(g)));j.acknowledged(g);
    ok("acknowledged".equals(new HubDirectJournal(root).state(g)));reject(()->j.beginUpload(g));
    for(File file:root.listFiles())ok(!Files.readString(file.toPath()).contains(token));
-   for(int i=2;i<HubDirectJournal.MAX;i++)j.verifiedDownload(session("get"+i,lease,token,2,true));
-   reject(()->j.verifiedDownload(session("overflow",lease,token,2,true)));
-   // Expired ACKs may move into a bounded archive, but remain discoverable and
-   // retain the old binding. Uncertain intent is never pruned.
-   HubDirectJournal later=new HubDirectJournal(root,()->1081);
+   for(int i=2;i<72;i++)j.verifiedDownload(session("get"+i,lease,token,2,true));
+   j.verifiedDownload(session("overflow",lease,token,2,true));
+   HubDirectJournal full=new HubDirectJournal(root,()->LibraryStorage.RESERVE);
+   reject(()->full.beginDownload(session("low-disk",lease,token,2,true)));
+   // Migrate nothing automatically. A legacy acknowledged archive still
+   // remains discoverable and keeps its original binding.
+   File archive=new File(root,"acknowledged");ok(archive.mkdir());
+   String archived=MeshRevision.hash(s.request.installation+"\n"+s.request.id)+".json";
+   Files.move(new File(root,archived).toPath(),new File(archive,archived).toPath());
+   HubDirectJournal later=new HubDirectJournal(root);
    later.beginDownload(session("next",lease,token,2,true));
-   ok(new File(root,"acknowledged").isDirectory());
+   ok(new File(archive,archived).isFile());
    ok("acknowledged".equals(later.state(s)));ok("acknowledged".equals(later.state(g)));
    reject(()->later.beginUpload(s));
    reject(()->later.state(session("upload","x".repeat(20),token,2,false)));
