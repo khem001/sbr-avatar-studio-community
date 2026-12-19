@@ -471,6 +471,7 @@ public final class HubQueueService extends ContextWrapper {
    JSONObject receipt;try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_RECEIPT)){receipt=HubTransport.complete(credential,lease,completedResult,()->completionAllowed(lease,completedResult));if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");span.ok();}
    diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
+   if("iki.preview_read".equals(lease.request.op)&&"ok".equals(completedResult.optString("status"))){JSONObject body=completedResult.optJSONObject("result");if(body!=null&&body.optBoolean("done"))ikiPreviewCache.delivered(body.optString("project_id"),body.optLong("revision"),body.optString("sha256"));}
    taskNotice.finish(taskTicket,"ok".equals(result.optString("status"))?"Hub ยืนยันรับผลคำสั่งแล้ว":"คำสั่งล้มเหลว · Hub รับผลแล้ว");
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Continue an active drain only until the queue is empty.
   }catch(Exception e){

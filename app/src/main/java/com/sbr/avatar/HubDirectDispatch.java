@@ -97,6 +97,7 @@ final class HubDirectDispatch {
   if(!"completed".equals(HubDirectSession.status(session,ack,System.currentTimeMillis()/1000)))throw new IOException("Direct native ACK not committed");
   trace.accept(Stage.JOURNAL);
   journal.acknowledged(session);
+  if(HubDirectSession.PUT.equals(request.direction)&&previews!=null)previews.delivered(request.project,request.revision,request.hash);
   return evidence;
  }
 }

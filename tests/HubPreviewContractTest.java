@@ -23,6 +23,12 @@ public final class HubPreviewContractTest {
   iki.read("qa",4,h,0,399);
   denied=false;try{iki.read("qa",4,h,0,400);}catch(Exception e){denied=true;}check(denied);
   iki.clear();
+  // More than three small previews, across model revisions, retain exact identity.
+  String[] newer=new String[5];for(int i=0;i<5;i++)newer[i]=iki.put("qa"+i,4,BenchmarkFixture.png(i+1),500+i).getString("sha256");
+  for(int i=0;i<5;i++)check(iki.read("qa"+i,4,newer[i],0,506).getString("sha256").equals(newer[i]));
+  denied=false;try{iki.read("qa0",5,newer[0],0,507);}catch(Exception e){denied=true;}check(denied);
+  iki.delivered("qa0",4,newer[0]);check(iki.read("qa0",4,newer[0],0,508).getString("sha256").equals(newer[0]));
+  iki.clear();
   cache.clear();System.out.println("Pose validation, actual renderer units, revision-bound PNG chunks and expiry");
  }
 }
