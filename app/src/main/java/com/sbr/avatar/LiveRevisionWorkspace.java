@@ -34,12 +34,15 @@ final class LiveRevisionWorkspace {
   title=text("Layers · รอ Revision",16);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);layerPanel.addView(title);
   layerSearch=new EditText(a);layerSearch.setSingleLine(true);layerSearch.setTextSize(13);layerSearch.setTextColor(StudioLayout.DARK_TEXT);layerSearch.setHintTextColor(StudioLayout.DARK_MUTED);layerSearch.setHint("ค้นหาเลเยอร์ / กลุ่ม");layerSearch.setBackground(StudioStyle.shape(a,StudioLayout.DARK_BG,8,StudioLayout.DARK_LINE));layerSearch.setPadding(dp(8),dp(6),dp(8),dp(6));layerPanel.addView(layerSearch);
   notice=text("รอ Draft",12);layerPanel.addView(notice);
-  Button graphButton=new Button(a);graphButton.setText("โครง Rig · จุดควบคุม");StudioStyle.darkButton(graphButton,false);graphButton.setOnClickListener(v->showRig());layerPanel.addView(graphButton);
-  quality=new Spinner(a);quality.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"ประหยัด · Layers / Mesh เท่านั้น","สมดุล · Canvas 15 FPS","ละเอียด · Canvas 30 FPS"}));quality.setSelection(1);layerPanel.addView(quality);
+  Button more=new Button(a);more.setText("เครื่องมือ Layers +");StudioStyle.darkButton(more,false);layerPanel.addView(more);
+  LinearLayout options=new LinearLayout(a);options.setOrientation(LinearLayout.VERTICAL);options.setVisibility(View.GONE);layerPanel.addView(options);
+  more.setOnClickListener(v->{boolean open=options.getVisibility()!=View.VISIBLE;options.setVisibility(open?View.VISIBLE:View.GONE);more.setText(open?"เครื่องมือ Layers −":"เครื่องมือ Layers +");});
+  Button graphButton=new Button(a);graphButton.setText("โครง Rig · จุดควบคุม");StudioStyle.darkButton(graphButton,false);graphButton.setOnClickListener(v->showRig());options.addView(graphButton);
+  quality=new Spinner(a);quality.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"ประหยัด · Layers / Mesh เท่านั้น","สมดุล · Canvas 15 FPS","ละเอียด · Canvas 30 FPS"}));quality.setSelection(1);options.addView(quality);
 
-  recordHistory=new CheckBox(a);recordHistory.setText("เก็บประวัติภาพ Revision");recordHistory.setTextColor(StudioLayout.DARK_TEXT);layerPanel.addView(recordHistory);historyStatus=text("ปิด · เก็บเฉพาะภาพที่เรนเดอร์จริงเมื่อเปิดใช้งาน",11);layerPanel.addView(historyStatus);
+  recordHistory=new CheckBox(a);recordHistory.setText("เก็บประวัติภาพ Revision");recordHistory.setTextColor(StudioLayout.DARK_TEXT);options.addView(recordHistory);historyStatus=text("ปิด · เก็บเฉพาะภาพที่เรนเดอร์จริงเมื่อเปิดใช้งาน",11);options.addView(historyStatus);
   recordHistory.setOnCheckedChangeListener((button,on)->{recordEnabled=on;recordEpoch++;activeCapture=0;recording=false;historyStatus.setText(on?"เปิด · สูงสุด 24 ภาพต่อโปรเจกต์":"ปิดการเก็บภาพใหม่");if(on&&web!=null){captured=null;main.post(probe);}});
-  splitPreview=new CheckBox(a);splitPreview.setText("ทดลอง Texture จากดิสก์");splitPreview.setTextColor(StudioLayout.DARK_TEXT);layerPanel.addView(splitPreview);
+  splitPreview=new CheckBox(a);splitPreview.setText("ทดลอง Texture จากดิสก์");splitPreview.setTextColor(StudioLayout.DARK_TEXT);options.addView(splitPreview);
   splitPreview.setOnCheckedChangeListener((v,on)->{splitEnabled=on;destroyWeb();loaded=null;clearData();page=0;drawRows();if(!paused&&!busy&&wanted!=null)load();});
   ScrollView scroll=new ScrollView(a);rows=new LinearLayout(a);rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);layerPanel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout buttons=new LinearLayout(a);prev=new Button(a);next=new Button(a);prev.setText("‹");next.setText("›");prev.setContentDescription("เลเยอร์หน้าก่อน");next.setContentDescription("เลเยอร์หน้าถัดไป");StudioStyle.darkButton(prev,false);StudioStyle.darkButton(next,false);buttons.addView(prev,new LinearLayout.LayoutParams(0,-2,1));buttons.addView(next,new LinearLayout.LayoutParams(0,-2,1));layerPanel.addView(buttons);

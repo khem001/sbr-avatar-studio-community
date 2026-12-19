@@ -319,7 +319,7 @@ public class MainActivity extends Activity {
         previewStarted=android.os.SystemClock.uptimeMillis();preview=RendererHost.create(this);preview.setBackgroundColor(0xffeae7f0);preview.setContentDescription("ตัวอย่างตัวละคร");preview.setWebViewClient(new RendererResourceGuard.Client(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,android.webkit.WebResourceRequest request){return true;}
             @Override public void onPageFinished(WebView v,String url){if(v!=preview)return;pollPreview(v);}
-            @Override public boolean onRenderProcessGone(WebView v,android.webkit.RenderProcessGoneDetail detail){if(v==preview){DiagnosticLog.get(MainActivity.this).event(DiagnosticLog.Event.PREVIEW_RENDER_EXIT,DiagnosticLog.Outcome.ERROR);disposePreview();if(previewStatus!=null)previewStatus.setText("ตัวอย่างหยุดทำงาน · กดลองเปิดใหม่");if(previewHost!=null)action(previewHost,"ลองเปิด Preview ใหม่",true,()->{if(resumed)refreshPreview();});}return true;}});
+            @Override public boolean onRenderProcessGone(WebView v,android.webkit.RenderProcessGoneDetail detail){if(v==preview){DiagnosticLog.get(MainActivity.this).event(DiagnosticLog.Event.PREVIEW_RENDER_EXIT,DiagnosticLog.Outcome.ERROR);previewFailure("ตัวอย่างหยุดทำงาน");}return true;}});
         int height=StudioLayout.previewHeight(getResources().getConfiguration().screenHeightDp,wideRail);
         scene.addView(preview,fixedStudio?new LinearLayout.LayoutParams(-1,0,1):new LinearLayout.LayoutParams(-1,dp(height)));
         ModelGestures gesture=new ModelGestures(this,preview,selectedModel());preview.setOnTouchListener((view,event)->previewReady&&gesture.onTouch(view,event));

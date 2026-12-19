@@ -13,9 +13,8 @@ final class LiveCreatorPanel extends LinearLayout {
  private final ProgressBar working;
  private final SimpleDateFormat clock=new SimpleDateFormat("HH:mm:ss",Locale.getDefault());
  LiveCreatorPanel(Context c,Runnable settings,Runnable stop,Runnable replay){
-  super(c);setOrientation(VERTICAL);setPadding(dp(14),dp(12),dp(14),dp(12));setBackground(StudioStyle.shape(c,StudioLayout.DARK_PANEL,14,StudioLayout.DARK_LINE));
+  super(c);setOrientation(VERTICAL);setPadding(dp(10),dp(6),dp(10),dp(6));setBackground(StudioStyle.shape(c,StudioLayout.DARK_PANEL,14,StudioLayout.DARK_LINE));
   ScrollView scroll=new ScrollView(c);scroll.setFillViewport(true);LinearLayout body=new LinearLayout(c);body.setOrientation(VERTICAL);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));addView(scroll,new LayoutParams(-1,0,1));
-  TextView title=text("Live Creator · ChatGPT",20,StudioLayout.DARK_TEXT);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(title);
   state=text("",14,StudioLayout.DARK_MUTED);body.addView(state);current=text("",17,StudioLayout.DARK_TEXT);current.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(current);
   summary=text("",12,StudioLayout.DARK_MUTED);body.addView(summary);
   working=new ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal);working.setIndeterminate(true);working.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffa66df7));body.addView(working,new LayoutParams(-1,dp(8)));working.setVisibility(GONE);
@@ -30,7 +29,7 @@ final class LiveCreatorPanel extends LinearLayout {
   Button stopButton=new Button(c);stopButton.setText("หยุด Connect");StudioStyle.dangerButton(stopButton);stopButton.setOnClickListener(v->stop.run());footer.addView(stopButton,new LayoutParams(0,-2,1));
  }
  private int dp(int n){return StudioStyle.dp(getContext(),n);}
- private TextView text(String value,int size,int color){TextView t=new TextView(getContext());t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(6),0,dp(6));return t;}
+ private TextView text(String value,int size,int color){TextView t=new TextView(getContext());t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(3),0,dp(3));return t;}
  private static void set(TextView view,String value){if(!value.contentEquals(view.getText()))view.setText(value);}
  static String label(String phase){switch(phase){
   case "received":return "รับคำสั่ง";case "running":return "กำลังประมวลผลในเครื่อง";case "cached":return "ใช้ผลเดิมจาก Replay Cache";
@@ -41,7 +40,8 @@ final class LiveCreatorPanel extends LinearLayout {
  void render(LiveCreatorJournal.Snapshot s,String connection,boolean allowed,LiveCreatorReview report,LiveRevisionRef ref,boolean creator){
   HubTaskProgress.View task=HubTaskNotice.snapshot();set(state,allowed?connection:"ยังไม่ได้อนุญาตสิทธิ์อ่าน");working.setVisibility(allowed&&(task.visible?task.active:s.active)?VISIBLE:GONE);working.setIndeterminate(!task.determinate());if(task.determinate())working.setProgress(task.percent());
   long seconds=s.elapsed(System.currentTimeMillis())/1000;
-  set(summary,!allowed?"":(s.operation.isEmpty()?"ยังไม่มีงานในเซสชันนี้":(s.active?"เวลาที่ผ่านไป ":"ระยะเวลางานล่าสุด ")+seconds+" วินาที")+"\nในประวัติที่แสดง: Hub รับผล "+s.acknowledged+" · ยังไม่ยืนยัน "+s.unconfirmed+" · Local error "+s.localErrors);
+  summary.setVisibility(allowed&&!s.operation.isEmpty()?VISIBLE:GONE);
+  set(summary,!allowed||s.operation.isEmpty()?"":seconds+" วิ · ยืนยัน "+s.acknowledged+" · ค้าง "+s.unconfirmed+" · ผิดพลาด "+s.localErrors);
   set(current,allowed&&task.visible?task.title+"\n"+task.detail:allowed&&!s.operation.isEmpty()?s.operation+" · "+label(s.phase)+(s.detail.isEmpty()?"":"\n"+s.detail):"รอคำสั่งจาก Hub");
   StringBuilder rows=new StringBuilder();
   if(allowed)for(int i=s.events.size()-1;i>=0;i--){LiveCreatorJournal.Event e=s.events.get(i);rows.append(clock.format(new Date(e.time))).append("  ").append(e.operation).append("\n").append(label(e.phase)).append(e.detail.isEmpty()?"":"\n"+e.detail).append("\n\n");}

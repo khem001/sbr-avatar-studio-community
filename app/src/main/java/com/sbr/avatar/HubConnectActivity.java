@@ -23,7 +23,7 @@ public final class HubConnectActivity extends Activity {
  private TextView permissionState,deliveryState,pairingHint;
  private LinearLayout connectColumns,primaryColumn,secondaryColumn;
  private TextView permissionHint;
- private LinearLayout root;private ScrollView settingsScroll;private FrameLayout previewHost;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;private LiveCreatorShell monitorShell;
+ private LinearLayout root;private ScrollView settingsScroll;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveRevisionWorkspace revisionWorkspace;private LiveCreatorShell monitorShell;
  private String selectedProject;private File selectedRoot;private LiveRevisionRef selectedRef;private boolean observingProject;private long selectionEpoch;
  private void acceptSelectedRevision(long revision){
   if(selectedProject!=null&&revision>0&&(selectedRef==null||revision>selectedRef.revision))selectedRef=LiveRevisionRef.local(selectedProject,revision);
@@ -63,17 +63,17 @@ public final class HubConnectActivity extends Activity {
   if(!HubBootstrap.enabled()){finish();return;}
   credentials=new HubCredentials(this);if(!idle()){finish();return;}
   String chosen=getIntent().getStringExtra("live_project_id");if(chosen!=null){if(!ProjectSelection.valid(chosen)||!HubQueueService.running||!credentials.creatorGranted()){finish();return;}selectedProject=chosen;selectedRoot=new File(getFilesDir(),"rig-drafts-v1");}
-  ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(14),dp(18),dp(16));page.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);previewHost=new FrameLayout(this);previewHost.setVisibility(android.view.View.GONE);LinearLayout.LayoutParams previewSize=new LinearLayout.LayoutParams(dp(280),dp(355));previewSize.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,previewSize);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+  ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(12),dp(6),dp(12),dp(12));page.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
   // Keep the permission and transport logic intact; only group the existing controls.
   LinearLayout header=page;
   LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
-  Button back=new Button(this);back.setText("‹ กลับ");StudioStyle.button(back,false);back.setOnClickListener(v->onBackPressed());titleRow.addView(back,new LinearLayout.LayoutParams(-2,-2));
+  Button back=new Button(this);back.setText("‹");back.setContentDescription("กลับ");StudioStyle.button(back,false);back.setOnClickListener(v->onBackPressed());titleRow.addView(back,new LinearLayout.LayoutParams(-2,-2));
   TextView title=new TextView(this);title.setText("Connect Hub");StudioStyle.title(title);titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(titleRow);
   connectColumns=new LinearLayout(this);header.addView(connectColumns,new LinearLayout.LayoutParams(-1,-2));
   primaryColumn=new LinearLayout(this);primaryColumn.setOrientation(LinearLayout.VERTICAL);connectColumns.addView(primaryColumn);
   secondaryColumn=new LinearLayout(this);secondaryColumn.setOrientation(LinearLayout.VERTICAL);connectColumns.addView(secondaryColumn);layoutConnect(getResources().getConfiguration());
   sections=primaryColumn;
-  section("การเชื่อมต่อ");
+  section("Connect");
   status=label("",17);StudioStyle.status(status);status.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
   permissionState=label("",14);deliveryState=label("",14);queueState=label("",15);
   taskState=label("",14);taskState.setOnClickListener(v->browser("/"));taskBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);taskBar.setProgressTintList(android.content.res.ColorStateList.valueOf(StudioLayout.PURPLE));taskBar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(StudioLayout.PURPLE));page.addView(taskBar,new LinearLayout.LayoutParams(-1,dp(8)));
@@ -103,9 +103,7 @@ public final class HubConnectActivity extends Activity {
   recoverReceipt=btn("กู้ Receipt เดิม (ไม่ส่งไฟล์ซ้ำ)",()->{HubQueueService.signalReceiptRecovery();show("ขอตรวจ Receipt ของคำสั่งเดิมแล้ว");});
   health=btn("ตรวจสอบ Hub / FCM ใหม่",this::checkHealth);
   btn("ตรวจประสิทธิภาพและปัญหา",()->startActivity(new Intent(this,DiagnosticsActivity.class)));
-  label("ป้องกันการจับภาพหน้าจอใน Connect",13);
   label("APK "+BuildConfig.VERSION_NAME+" · "+HubQueueContract.CAPABILITY,12).setTextColor(StudioLayout.MUTED);
-  label("หาก FCM ไม่พร้อม ให้รับคำสั่งด้วยตนเอง",13);
   forget=btn("ลืมการจับคู่ในแอป",this::forgetDialog);StudioStyle.destructiveButton(forget);
   page=advancedCard;
   refresh();if(selectedProject!=null||getIntent().getBooleanExtra("live_monitor",false))showMonitor(true);
@@ -121,10 +119,10 @@ public final class HubConnectActivity extends Activity {
  }
  private void showMonitor(boolean show){
   if(monitorMode==show)return;monitorMode=show;monitorShell=null;if(revisionWorkspace!=null){revisionWorkspace.close();revisionWorkspace=null;}
-  android.view.ViewGroup parent=(android.view.ViewGroup)previewHost.getParent();if(parent!=null)parent.removeView(previewHost);root.removeAllViews();
+  root.removeAllViews();
   root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(show?StudioLayout.DARK_BG:StudioLayout.BG);
-  if(!show){monitorPanel=null;LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(280),dp(355));size.gravity=android.view.Gravity.CENTER_HORIZONTAL;root.addView(previewHost,size);root.addView(settingsScroll,new LinearLayout.LayoutParams(-1,0,1));refresh();return;}
-  monitorShell=new LiveCreatorShell(this,previewHost,()->showMonitor(false),()->{HubQueueService.stop(this);show("ปิด Connect แล้ว");},()->{if(HubQueueService.running||!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();return;}startActivity(new Intent(this,ReplayActivity.class));});
+  if(!show){monitorPanel=null;root.addView(settingsScroll,new LinearLayout.LayoutParams(-1,0,1));refresh();return;}
+  monitorShell=new LiveCreatorShell(this,()->showMonitor(false),()->{HubQueueService.stop(this);show("ปิด Connect แล้ว");},()->{if(HubQueueService.running||!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();return;}startActivity(new Intent(this,ReplayActivity.class));});
   revisionWorkspace=monitorShell.revision;if(selectedProject!=null){revisionWorkspace.selectProject(selectedProject);monitorShell.selectedProject();}monitorPanel=monitorShell.panel;root.addView(monitorShell,new LinearLayout.LayoutParams(-1,0,1));refresh();
  }
  @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);layoutConnect(c);if(monitorShell!=null)monitorShell.layout(c);}
@@ -147,6 +145,7 @@ public final class HubConnectActivity extends Activity {
   changed(permissionState,paired?(creator?"สิทธิ์ในแอป: สร้างและแก้ไข Draft"+(credentials.publishGranted()?" · เพิ่มโมเดลเข้าคลังได้":""):allowed?"สิทธิ์ในแอป: อ่านข้อมูล":"สิทธิ์ในแอป: ยังไม่ได้อนุญาต"):"ต้องจับคู่ก่อนอนุญาตสิทธิ์");
   changed(deliveryState,HubWakePolicy.deliveryLabel(BuildConfig.FIREBASE_ENABLED,running,HubQueueService.delivery,HubQueueService.receivedFcm));
   changed(queueState,!running&&credentials.timedOut()?"Android พัก Connect · เปิดใหม่ได้โดยใช้สิทธิ์เดิม":HubQueueService.status);
+  visible(queueState,running||credentials.timedOut());visible(deliveryState,paired);visible(permissionState,paired);
   changed(pairingHint,fresh?"1. เปิด Hub และนำเข้าไฟล์คำขอ\n2. บันทึกไฟล์ตอบกลับที่เข้ารหัส แล้วนำเข้าที่นี่":"เริ่มสร้างไฟล์คำขอจับคู่ แล้วเปิด Hub เพื่อยืนยันอุปกรณ์");
   visible(pairingPanel,!paired);visible(accept,!paired&&fresh);
   changed(request,fresh?"สร้างคำขอใหม่":"สร้างไฟล์คำขอจับคู่");
@@ -165,7 +164,7 @@ public final class HubConnectActivity extends Activity {
   LiveCreatorReview review=HubQueueService.monitorReview();
   if(selectedProject!=null&&(shown==null||!review.matches(shown.project,shown.revision)))review=LiveCreatorReview.empty();
   if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed,review,shown,creator&&running);
-  if(revisionWorkspace!=null)revisionWorkspace.update(shown,creator&&running,previewHost.getVisibility()==android.view.View.VISIBLE);
+  if(revisionWorkspace!=null)revisionWorkspace.update(shown,creator&&running,false);
  }
  @Override protected void onResume(){super.onResume();observeSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.signal();}
  @Override protected void onPause(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.pause();ui.removeCallbacks(tick);super.onPause();}
