@@ -20,6 +20,16 @@ public final class WorkspaceBackupTest {
   reject(()->WorkspaceBackup.verify(new ByteArrayInputStream(tampered.toByteArray()),()->false));
   File root=java.nio.file.Files.createTempDirectory("sbr-restore-test").toFile().getCanonicalFile();
   try{
+   File changing=new File(root,"changing.svg");java.nio.file.Files.write(changing.toPath(),payload);
+   List<WorkspaceBackup.Item> changingItems=List.of(new WorkspaceBackup.Item("models/changing.svg",changing));
+   java.util.concurrent.atomic.AtomicBoolean changed=new java.util.concurrent.atomic.AtomicBoolean();
+   reject(()->WorkspaceBackup.write(new ByteArrayOutputStream(),changingItems,()->{if(changed.compareAndSet(false,true)){try{java.nio.file.Files.write(changing.toPath(),new byte[]{1});}catch(IOException e){throw new java.io.UncheckedIOException(e);}}return false;}));
+   ok(changed.get());
+   java.nio.file.Files.write(changing.toPath(),payload);
+   List<WorkspaceBackup.Item> stable=List.of(new WorkspaceBackup.Item("models/changing.svg",changing),items.get(1));
+   java.util.concurrent.atomic.AtomicInteger calls=new java.util.concurrent.atomic.AtomicInteger();
+   reject(()->WorkspaceBackup.write(new ByteArrayOutputStream(),stable,()->{if(calls.incrementAndGet()==3){try{java.nio.file.Files.write(changing.toPath(),new byte[]{1,2});}catch(IOException e){throw new java.io.UncheckedIOException(e);}}return false;}));
+   ok(calls.get()>=3);
    File stage=new File(root,"stage");ok(stage.mkdir());
    ok(WorkspaceBackup.stage(new ByteArrayInputStream(out.toByteArray()),stage,()->false)==2);
    ok(Arrays.equals(payload,java.nio.file.Files.readAllBytes(new File(stage,"models/test.svg").toPath())));

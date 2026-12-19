@@ -66,13 +66,21 @@ final class WorkspaceBackup {
  private static void check(BooleanSupplier stop)throws IOException{if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");}
  private static String record(String name,long n,String hash){return hash+"\t"+n+"\t"+name+"\n";}
  static long write(OutputStream raw,List<Item> items,BooleanSupplier stop)throws IOException{
+  // Freeze admitted lengths before callbacks or opening the ZIP. Never admit a
+  // changed file using a second, unvalidated length read.
+  items=new ArrayList<>(items);long[] expectedSizes=new long[items.size()],modified=new long[items.size()];
+  for(int i=0;i<items.size();i++){Item item=items.get(i);expectedSizes[i]=item.size();modified[i]=item.file==null?0:item.file.lastModified();}
   estimate(items);StringBuilder manifest=new StringBuilder(header(items.stream().map(i->i.name).collect(java.util.stream.Collectors.toList())));long total=0;
   try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(raw))){
    zip.setLevel(1);byte[] buf=new byte[65536];
-   for(Item item:items){check(stop);long expected=item.size(),n=0;MessageDigest sha=digest();zip.putNextEntry(new ZipEntry(item.name));
+   for(int index=0;index<items.size();index++){Item item=items.get(index);check(stop);long expected=expectedSizes[index],n=0;
+    if(expected<1||expected>fileLimit(item.name)||item.size()!=expected||item.file!=null&&item.file.lastModified()!=modified[index])throw new IOException("Backup changed or too large");
+    MessageDigest sha=digest();zip.putNextEntry(new ZipEntry(item.name));
     try(InputStream in=item.open()){int count;while((count=in.read(buf))!=-1){check(stop);if(count>expected-n||count>Long.MAX_VALUE-total)throw new IOException("Backup changed or too large");zip.write(buf,0,count);sha.update(buf,0,count);n+=count;total+=count;}}
-    if(n!=expected)throw new IOException("Backup changed");zip.closeEntry();manifest.append(record(item.name,n,hex(sha.digest())));
+    if(n!=expected||item.size()!=expected||item.file!=null&&item.file.lastModified()!=modified[index])throw new IOException("Backup changed");zip.closeEntry();manifest.append(record(item.name,n,hex(sha.digest())));
    }
+   // Detect earlier entries changed while later entries were being copied.
+   for(int i=0;i<items.size();i++){check(stop);Item item=items.get(i);if(item.size()!=expectedSizes[i]||item.file!=null&&item.file.lastModified()!=modified[i])throw new IOException("Backup changed");}
    byte[] bytes=manifest.toString().getBytes(StandardCharsets.UTF_8);if(bytes.length>MAX_MANIFEST)throw new IOException("Manifest limit");
    check(stop);zip.putNextEntry(new ZipEntry(MANIFEST));zip.write(bytes);zip.closeEntry();zip.finish();
   }
@@ -85,7 +93,7 @@ final class WorkspaceBackup {
   return inspect(raw,target,stop);
  }
  private static int inspect(InputStream raw,File target,BooleanSupplier stop)throws IOException{
-  StringBuilder actual=new StringBuilder();Set<String> seen=new HashSet<>();long total=0;boolean manifest=false;
+  StringBuilder actual=new StringBuilder();Set<String> seen=new HashSet<>();long total=0;int manifestBytes=0;boolean manifest=false;
   try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(raw))){byte[] buf=new byte[65536];ZipEntry e;
    while((e=zip.getNextEntry())!=null){check(stop);String name=e.getName();if(manifest||e.isDirectory()||!seen.add(name))throw new IOException("Unexpected entry");
     if(MANIFEST.equals(name)){ByteArrayOutputStream out=new ByteArrayOutputStream();int count;while((count=zip.read(buf))!=-1){check(stop);if(count>MAX_MANIFEST-out.size())throw new IOException("Manifest limit");out.write(buf,0,count);}if(!Arrays.equals(out.toByteArray(),(header(seen)+actual).getBytes(StandardCharsets.UTF_8)))throw new IOException("Backup integrity mismatch");manifest=true;}
@@ -95,8 +103,8 @@ final class WorkspaceBackup {
       while((count=zip.read(buf))!=-1){check(stop);if(count>fileLimit(name)-n||count>Long.MAX_VALUE-total)throw new IOException("Backup size limit");
        if(out!=null){if(!LibraryStorage.enough(target.getUsableSpace(),count))throw new IOException("Insufficient staging space");out.write(buf,0,count);}
        sha.update(buf,0,count);n+=count;total+=count;}
-     }if(n==0)throw new IOException("Empty file");actual.append(record(name,n,hex(sha.digest())));}
-    if(actual.length()>MAX_MANIFEST)throw new IOException("Manifest limit");
+     }if(n==0)throw new IOException("Empty file");String row=record(name,n,hex(sha.digest()));
+     manifestBytes+=row.getBytes(StandardCharsets.UTF_8).length;if(manifestBytes>MAX_MANIFEST)throw new IOException("Manifest limit");actual.append(row);}
     zip.closeEntry();
    }
   }

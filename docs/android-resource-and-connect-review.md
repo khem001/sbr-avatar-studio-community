@@ -24,3 +24,7 @@ Iki preview cache keys are bound to model-derived project/revision/hash. Use the
 ## History UI consistency
 
 Use disk-capacity project-store construction for the Connect monitor and live revision viewer as well as the writer. Remove stale three-revision success text. Image Creator has a user-confirmed single historical revision removal action in its existing project menu; latest, current open revision, recovery and exported models are protected, and the store verifies the expected latest revision under its existing lock before deleting. No automatic retention policy or cross-Hub history pruning. Other editor histories remain unchanged. Preserve conservative GPU/live-stream arbitration and legacy wire compatibility until device QA and Site migration can prove replacements.
+
+## Backup streaming consistency
+
+Freeze file lengths and modification times before writing, revalidate each entry before and after copying and recheck all entries before the manifest. Abort when an admitted file changes instead of silently accepting a new length; this detects ordinary concurrent edits, not a filesystem-level atomic snapshot or adversarial same-size/same-timestamp replacement. Verify manifest growth in UTF-8 bytes, including non-ASCII filenames. Add tests for a changed source at the first copy and during a later entry. No aggregate payload quota, new wire format, APK build or Site change.
