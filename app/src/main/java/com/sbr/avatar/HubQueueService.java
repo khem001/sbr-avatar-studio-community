@@ -257,6 +257,7 @@ public final class HubQueueService extends ContextWrapper {
    JSONObject result;
    try{
     try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_EXECUTE)){
+    final String modelSlot=HubQueueContract.modelSlot(directHealth,id,lease);
     boolean durable=HubReplayCache.durableOperation(lease.request.op)&&HubQueueContract.mutationBeginSupported(directHealth,id);
     if(durable){
      JSONObject binding=HubQueueContract.mutationBinding(reply,directHealth,id,lease);
@@ -404,6 +405,7 @@ public final class HubQueueService extends ContextWrapper {
        File input=create?IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source):ModelLibrary.ikiFile(HubQueueService.this,parent);
        if(!create&&IkiSplitModel.isArchive(input)&&!agentWrite)throw new IOException("Split model requires negotiated write protocol");
        if(!create&&(!parentHash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,parent))||!parentHash.equals(MeshRevision.hashIkiFile(input))))throw new IOException("Iki revision conflict");
+       if(modelSlot!=null)ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,modelSlot);
        File dir=new File(getFilesDir(),"models");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Model directory");
        File temp=File.createTempFile("iki-remote-",".tmp",dir);
        try{
@@ -414,7 +416,7 @@ public final class HubQueueService extends ContextWrapper {
          if(!hash.equals(actualHash)||!publish.getAsBoolean())throw new IOException("Mutation render identity or permission");
          return replay.stageCommit(id,scope,lease.request,mutationEnvelope(lease.request,ikiMutationBody(model,hash,source,parent,parentHash,agentWrite)));
         }:null;
-        String model=ModelLibrary.storeIki(HubQueueService.this,temp,credentials.publishRights(),parent,parentHash,source,publish,intent);
+        String model=ModelLibrary.storeIki(HubQueueService.this,temp,credentials.publishRights(),parent,parentHash,source,publish,intent,modelSlot);
         return ikiMutationBody(model,hash,source,parent,parentHash,agentWrite);
        }finally{temp.delete();}
       }
@@ -501,6 +503,7 @@ public final class HubQueueService extends ContextWrapper {
     return java.nio.file.Files.isRegularFile(file.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)&&file.length()==body.getLong("bytes")&&original.args.getJSONArray("layers").length()==body.getInt("layers")&&allowed.getAsBoolean();
    }
    if(!HubLocalCommands.ikiWritesModel(original.op))return false;
+   if(original.args.has("model_slot")&&(!HubModelSlot.derive(installation,original.id).equals(original.args.getString("model_slot"))||!original.args.getString("model_slot").equals(body.optString("model_id"))))return false;
    boolean create="iki.create".equals(original.op),split="split".equals(body.optString("storage"));
    String parent=create?null:original.args.getString("model_id"),parentHash=create?null:original.args.getString("sha256");
    String source=body.isNull("source_sha256")?null:body.getString("source_sha256");

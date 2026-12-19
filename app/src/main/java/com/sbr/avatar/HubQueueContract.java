@@ -8,6 +8,17 @@ final class HubQueueContract {
  static boolean mutationBeginSupported(JSONObject health,String installation){
   return health!=null&&supported(health,installation)&&MUTATION_BEGIN.equals(health.optString("avatar_iki_mutation_begin_protocol"));
  }
+ /** Slot is part of exact native args, hence the existing durable fingerprint.
+  * Old unscoped checkpoints remain readable; never downgrade a scoped write. */
+ static String modelSlot(JSONObject health,String installation,Lease lease)throws Exception{
+  if(!HubLocalCommands.ikiWritesModel(lease.request.op))return null;
+  boolean negotiated=mutationBeginSupported(health,installation)&&HubModelSlot.PROTOCOL.equals(health.optString("avatar_iki_model_slot_protocol"));
+  if(!lease.request.args.has("model_slot")){if(negotiated)throw new IOException("Negotiated model slot required");return null;}
+  if(!negotiated||!CREATOR.equals(lease.scope))throw new IOException("Model slot not negotiated");
+  String expected=HubModelSlot.derive(installation,lease.request.id);
+  if(!expected.equals(lease.request.args.getString("model_slot"))||expected.equals(lease.request.args.optString("model_id")))throw new IOException("Model slot binding mismatch");
+  return expected;
+ }
  static final String LATE_PREPARE_RECEIPT="sbr-iki-late-prepare-receipt/1";
  static boolean latePrepareReceiptAllowed(JSONObject health,String installation,Lease lease,JSONObject result,long now){
   return mutationBeginSupported(health,installation)&&LATE_PREPARE_RECEIPT.equals(health.optString("avatar_iki_late_prepare_receipt_protocol"))&&CREATOR.equals(lease.scope)&&"iki.prepare_layers".equals(lease.request.op)&&lease.request.args.has("canvas")&&"ok".equals(result.optString("status"))&&lease.request.id.equals(result.optString("request_id"))&&lease.request.op.equals(result.optString("operation"))&&"android-local".equals(result.optString("source"))&&HubLocalCommands.PROTOCOL.equals(result.optString("protocol"))&&now>=lease.request.expires&&now-lease.request.expires<HubReplayCache.DURABLE_GRACE;
@@ -22,6 +33,7 @@ final class HubQueueContract {
  }
  static JSONObject mutationBinding(JSONObject reply,JSONObject health,String installation,Lease lease)throws Exception{
   if(!mutationBeginSupported(health,installation)||!HubReplayCache.durableOperation(lease.request.op)||!CREATOR.equals(lease.scope)||!MUTATION_BEGIN.equals(reply.optString("mutation_begin_protocol")))throw new IOException("Mutation begin not negotiated");
+  modelSlot(health,installation,lease);
   long permission=epoch(reply,"permission_epoch"),module=epoch(reply,"module_epoch");
   if(permission!=epoch(health,"permission_epoch")||module!=epoch(health,"module_epoch"))throw new IOException("Mutation epoch changed");
   JSONObject binding=new JSONObject().put("lease_id",lease.id).put("permission_epoch",permission).put("module_epoch",module).put("request_sha256",reply.getString("request_sha256"));

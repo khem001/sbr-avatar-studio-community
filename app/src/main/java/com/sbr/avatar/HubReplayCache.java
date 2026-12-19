@@ -200,6 +200,7 @@ final class HubReplayCache {
  }
  private static void validateResult(HubLocalCommands.Request r,JSONObject result)throws Exception{
   if(result==null||!HubLocalCommands.PROTOCOL.equals(result.optString("protocol"))||!r.id.equals(result.optString("request_id"))||!r.op.equals(result.optString("operation"))||!"android-local".equals(result.optString("source"))||!"ok".equals(result.optString("status"))||!(result.opt("result") instanceof JSONObject)||result.toString().getBytes(StandardCharsets.UTF_8).length>MAX_RECEIPT)throw new IOException("Mutation receipt invalid");
+  if(r.args.has("model_slot")&&!r.args.getString("model_slot").equals(result.getJSONObject("result").optString("model_id")))throw new IOException("Mutation model slot mismatch");
  }
  void complete(String installation,String scope,HubLocalCommands.Request r,JSONObject result)throws Exception{
   if(!tracked(r.op))return;
