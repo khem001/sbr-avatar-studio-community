@@ -104,6 +104,19 @@ final class CreatorProjectStore {
    notifyCommit(id,next);return new Revision(id,next,dest);
   }finally{if(!committed){stage.delete();if(before.isEmpty())d.delete();}}
  }}
+ /** Owner-selected removal of one historical editable revision. Never remove
+  * the current head or recovery. Revalidate the head after the UI confirmation.
+  * Derived visual history remains independently managed; no automatic deletion.
+  */
+ void deleteHistorical(String id,long expectedLatest,long revision)throws IOException{synchronized(LOCK){
+  List<Revision> rows=revisionsUnlocked(id);
+  if(rows.isEmpty()||rows.get(0).number!=expectedLatest||revision<1||revision>=expectedLatest)throw new IOException("Revision conflict");
+  for(Revision row:rows)if(row.number==revision){
+   if(!Files.isRegularFile(row.file.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IOException("Revision unavailable");
+   Files.delete(row.file.toPath());return;
+  }
+  throw new IOException("Revision unavailable");
+ }}
  /** Derived preview PNGs, separate from immutable editable archives. */
  private static File[] visualFiles(File d){File[] files=d.listFiles((parent,name)->name.matches("visual-[0-9]{1,18}\\.png"));return files==null?new File[0]:files;}
  private static long visualNumber(File f){return Long.parseLong(f.getName().substring(7,f.getName().length()-4));}

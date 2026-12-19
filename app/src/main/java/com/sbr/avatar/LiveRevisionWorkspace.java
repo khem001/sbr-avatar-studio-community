@@ -73,7 +73,7 @@ final class LiveRevisionWorkspace {
   });
  }
  private Data read(LiveRevisionRef ref,boolean useSplit)throws Exception{
-  CreatorProjectStore store=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
+  CreatorProjectStore store=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE);
   RigDraftArchive.Data archive=store.withRevision(ref.project,ref.revision,row->RigDraftArchive.load(row.file));
   String mesh=MeshPack.validateDraft(archive.mesh);JSONObject model=new JSONObject(mesh),meta=new JSONObject(archive.meta);JSONArray list=model.getJSONArray("layers");JSONObject org=meta.optJSONObject("organization");
   Data d=new Data();d.name=meta.optString("name","Draft");d.graph=LiveRigGraph.read(model);boolean success=false;
@@ -176,7 +176,7 @@ final class LiveRevisionWorkspace {
    worker.execute(()->{boolean saved=false;try{
     Object obj=new JSONTokener(value).nextValue();if(!(obj instanceof String))throw new IOException("Capture invalid");String png=(String)obj;if(!png.startsWith(PngLayer.PREFIX))throw new IOException("Capture failed");
     byte[] bytes=java.util.Base64.getDecoder().decode(png.substring(PngLayer.PREFIX.length()));byte[] small=RevisionVisualHistory.reduce(bytes);
-    CreatorProjectStore store=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
+    CreatorProjectStore store=new CreatorProjectStore(new File(activity.getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE);
     saved=store.saveVisual(ref.project,ref.revision,small,()->captureAllowed(ref,ticket));
    }catch(Exception|OutOfMemoryError ignored){}final boolean ok=saved;
    main.post(()->{if(activeCapture!=ticket)return;recording=false;if(!closed&&recordEpoch==ticket&&loaded==ref){historyStatus.setText(ok?"เก็บภาพ R"+ref.revision+" แล้ว":"ไม่เก็บภาพ · Revision เปลี่ยนหรือเกินขอบเขต");}if(!closed&&web!=null)main.post(probe);});});

@@ -145,7 +145,7 @@ public final class ImageCutoutActivity extends Activity {
   job(DiagnosticLog.Event.PROJECT_SAVE,"กำลังบันทึกโปรเจกต์",()->{
    CreatorProjectStore.Revision rev=projectStore.save(id,f->ImageProjectArchive.save(f,s,current,()->closed||cancelled));
    runOnUiThread(()->{if(!closed){projectId=id;projectName=name;projectRevision=rev.number;updateProjectLabel();}});
-   return "บันทึกเวอร์ชัน "+rev.number+" แล้ว · เก็บย้อนหลังสูงสุด 3 เวอร์ชัน";
+   return "บันทึกเวอร์ชัน "+rev.number+" แล้ว";
   });
  }
  private void openProjects(){
@@ -158,9 +158,30 @@ public final class ImageCutoutActivity extends Activity {
   });
  }
  private void projectActions(String id,String name){
-  if(!idle())return;new AlertDialog.Builder(this).setTitle(name).setItems(new String[]{"เปิดเวอร์ชันที่บันทึก","ลบโปรเจกต์และประวัติ"},(d,i)->{if(i==0)chooseRevision(id);else new AlertDialog.Builder(this).setTitle("ลบโปรเจกต์ทั้งหมด?").setMessage("ลบทุกเวอร์ชันในเครื่อง · ไม่ลบโมเดลที่ส่งออกแล้ว").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(a,b)->{
+  if(!idle())return;new AlertDialog.Builder(this).setTitle(name).setItems(new String[]{"เปิดเวอร์ชันที่บันทึก","ลบเวอร์ชันเก่า","ลบโปรเจกต์และประวัติ"},(d,i)->{if(i==0)chooseRevision(id);else if(i==1)chooseHistoricalDelete(id);else new AlertDialog.Builder(this).setTitle("ลบโปรเจกต์ทั้งหมด?").setMessage("ลบทุกเวอร์ชันในเครื่อง · ไม่ลบโมเดลที่ส่งออกแล้ว").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(a,b)->{
    if(idle())job(DiagnosticLog.Event.PROJECT_DELETE,"กำลังลบโปรเจกต์",()->{projectStore.delete(id);runOnUiThread(()->{if(!closed&&id.equals(projectId)){projectId=projectName=null;projectRevision=0;updateProjectLabel();}});return "ลบโปรเจกต์แล้ว";});
   }).show();}).setNegativeButton("ปิด",null).show();
+ }
+ private void chooseHistoricalDelete(String id){
+  if(!idle())return;
+  job(DiagnosticLog.Event.PROJECT_OPEN,"กำลังอ่านประวัติ",()->{
+   List<CreatorProjectStore.Revision> rows=projectStore.revisions(id);
+   if(rows.size()<2)return "ไม่มีเวอร์ชันเก่าที่ลบได้";
+   long latest=rows.get(0).number;ArrayList<CreatorProjectStore.Revision> candidates=new ArrayList<>();
+   ArrayList<String> labels=new ArrayList<>();
+   for(int i=1;i<rows.size();i++){check();CreatorProjectStore.Revision row=rows.get(i);candidates.add(row);
+    labels.add("เวอร์ชัน "+row.number+" · "+String.format(Locale.ROOT,"%.2f MiB",row.file.length()/1048576.0));}
+   runOnUiThread(()->{if(closed||cancelled)return;
+    new AlertDialog.Builder(this).setTitle("เลือกเวอร์ชันเก่าที่จะลบ").setItems(labels.toArray(new String[0]),(d,i)->{
+     CreatorProjectStore.Revision row=candidates.get(i);
+     if(!idle())return;if(id.equals(projectId)&&row.number==projectRevision){status.setText("ปิดหรือเปลี่ยนเวอร์ชันที่กำลังเปิดก่อน");return;}
+     new AlertDialog.Builder(this).setTitle("ลบเวอร์ชัน "+row.number+"?").setMessage("ลบเฉพาะเวอร์ชันนี้ · คงเวอร์ชันล่าสุดและโมเดลที่ส่งออกไว้").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(a,b)->{
+      if(!idle()||id.equals(projectId)&&row.number==projectRevision)return;
+      job(DiagnosticLog.Event.PROJECT_DELETE,"กำลังลบเวอร์ชัน",()->{check();projectStore.deleteHistorical(id,latest,row.number);return "ลบเวอร์ชัน "+row.number+" แล้ว";});
+     }).show();
+    }).setNegativeButton("ปิด",null).show();
+   });return "เลือกเวอร์ชันเก่าที่จะลบ";
+  });
  }
  private void chooseRevision(String id){
   if(!idle())return;

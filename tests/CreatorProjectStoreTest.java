@@ -20,7 +20,13 @@ public final class CreatorProjectStoreTest{
    ok(s.revisions(id).size()==30&&s.visualRevisions(id).size()==24&&s.visualRevisions(id).get(23)==7L);
    ok(s.readVisual(id,7)[0]==8&&s.readVisual(id,6)==null);s.clearVisual(id);ok(s.visualRevisions(id).isEmpty()&&s.revisions(id).size()==30);
    ArrayList<String> additional=new ArrayList<>();for(int i=0;i<9;i++){String extra=CreatorProjectStore.newId();s.save(extra,f->Files.write(f.toPath(),new byte[]{1}));additional.add(extra);}ok(s.projects().size()==10);for(String extra:additional)s.delete(extra);
-   ok(s.saveVisual(id,30,new byte[]{1},()->true));s.delete(id);ok(s.projects().isEmpty()&&s.used()==0&&s.visualRevisions(id).isEmpty());
+   ok(s.saveVisual(id,30,new byte[]{1},()->true));
+   s.saveRecovery(id,30,f->Files.write(f.toPath(),new byte[]{9}));
+   try{s.deleteHistorical(id,29,2);throw new AssertionError("stale head accepted");}catch(IOException expected){}
+   try{s.deleteHistorical(id,30,30);throw new AssertionError("latest deleted");}catch(IOException expected){}
+   s.deleteHistorical(id,30,2);ok(s.revisions(id).size()==29&&s.revisions(id).get(0).number==30&&s.recovery(id)!=null);
+   try{s.deleteHistorical(id,30,2);throw new AssertionError("missing revision accepted");}catch(IOException expected){}
+   s.delete(id);ok(s.projects().isEmpty()&&s.used()==0&&s.visualRevisions(id).isEmpty());
   }finally{if(!s.projects().isEmpty())s.delete(id);root.delete();}
   File budgetRoot=Files.createTempDirectory("sbr-recovery-budget").toFile();
   CreatorProjectStore limited=new CreatorProjectStore(budgetRoot,8,16);String project=CreatorProjectStore.newId();

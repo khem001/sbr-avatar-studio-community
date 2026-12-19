@@ -34,7 +34,7 @@ public final class HubConnectActivity extends Activity {
   CreatorProjectStore.observeCommits(projectCommit);
   final String id=selectedProject;final File path=selectedRoot;
   worker.execute(()->{long revision=0;try{
-   CreatorProjectStore store=new CreatorProjectStore(path,RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
+   CreatorProjectStore store=new CreatorProjectStore(path,RigDraftArchive.MAX_ARCHIVE);
    java.util.List<CreatorProjectStore.Revision> rows=store.revisions(id);if(!rows.isEmpty())revision=rows.get(0).number;
   }catch(Exception ignored){}final long found=revision;
    ui.post(()->{if(closed||!observingProject||selectionEpoch!=epoch)return;acceptSelectedRevision(found);refresh();});
