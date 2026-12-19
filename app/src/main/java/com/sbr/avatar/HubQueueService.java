@@ -33,12 +33,12 @@ public final class HubQueueService extends ContextWrapper {
  private static void state(){running=active!=null||jobs>0;}
  static synchronized void initialize(Context context){
   application=context.getApplicationContext();
-  if(!HubBootstrap.enabled()||active!=null)return;
+  if(SbrApplication.recoveryBlocked()||!HubBootstrap.enabled()||active!=null)return;
   String token=new HubCredentials(application).connectSession();
   if(!token.isEmpty()){active=new HubQueueService(application,token);delivery=HubWakePolicy.Delivery.CHECKING;status="Connect พร้อม · รอเหตุการณ์";state();}
  }
  static synchronized boolean start(Context context)throws IOException{
-  initialize(context);if(running||!HubBootstrap.enabled())return false;
+  initialize(context);if(SbrApplication.recoveryBlocked()||running||!HubBootstrap.enabled())return false;
   HubCredentials credentials=new HubCredentials(application);String token=credentials.enableConnect();
   active=new HubQueueService(application,token);clearRevision();delivery=HubWakePolicy.Delivery.CHECKING;receivedFcm=false;status="Connect · รอ Android เริ่มงาน";state();
   if(enqueue(HubEventWake.START))return true;
@@ -55,7 +55,7 @@ public final class HubQueueService extends ContextWrapper {
   }
  }
  private static synchronized boolean enqueue(String kind){
-  HubQueueService s=active;if(s==null||s.stopped||!HubEventWake.allowed(s.credentials.connectSession(),s.generation,kind))return false;
+  HubQueueService s=active;if(SbrApplication.recoveryBlocked()||s==null||s.stopped||!HubEventWake.allowed(s.credentials.connectSession(),s.generation,kind))return false;
   try{
    JobScheduler js=application.getSystemService(JobScheduler.class);
    JobInfo info=new JobInfo.Builder(JOB_ID,new ComponentName(application,HubQueueJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setBackoffCriteria(10000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build();
@@ -68,7 +68,7 @@ public final class HubQueueService extends ContextWrapper {
  static void signalReceiptRecovery(){enqueue(HubEventWake.RECOVER);}
  static void refreshConnection(){enqueue(HubEventWake.REFRESH);}
  static boolean pushSignal(){boolean accepted=enqueue(HubEventWake.PUSH);if(accepted)receivedFcm=true;return accepted;}
- static synchronized boolean enabled(){HubQueueService s=active;return s!=null&&!s.stopped&&s.generation.equals(s.credentials.connectSession());}
+ static synchronized boolean enabled(){HubQueueService s=active;return !SbrApplication.recoveryBlocked()&&s!=null&&!s.stopped&&s.generation.equals(s.credentials.connectSession());}
  static synchronized boolean execute(HubQueueJob.Task task){
   HubQueueService s=active;if(s==null||!enabled())return false;
   jobs++;state();
@@ -128,7 +128,7 @@ public final class HubQueueService extends ContextWrapper {
  private String installation="",registeredToken="";
  private int failures=0;
  private void diag(DiagnosticLog.Event event,DiagnosticLog.Outcome outcome){DiagnosticLog.get(this).event(event,outcome);}
- private boolean permitted(){return !stopped&&active==this&&jobAllowed.getAsBoolean()&&!Thread.currentThread().isInterrupted()&&generation.equals(credentials.connectSession());}
+ private boolean permitted(){return !SbrApplication.recoveryBlocked()&&!stopped&&active==this&&jobAllowed.getAsBoolean()&&!Thread.currentThread().isInterrupted()&&generation.equals(credentials.connectSession());}
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
  private boolean receiptAllowed(HubQueueContract.Lease lease,boolean successful){
   return permitted()&&System.currentTimeMillis()/1000<lease.request.expires&&

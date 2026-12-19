@@ -19,7 +19,7 @@ public final class WorkspaceBackupActivity extends Activity {
  private int dp(int n){return StudioStyle.dp(this,n);}
  private void text(LinearLayout l,String value,int size){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(StudioLayout.INK);if(size>=23)StudioStyle.title(t);t.setPadding(0,dp(6),0,dp(12));l.addView(t);}
  private Button button(LinearLayout l,String label,boolean primary,Runnable action){Button b=new Button(this);b.setText(label);StudioStyle.button(b,primary);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);l.addView(b,lp);b.setOnClickListener(v->action.run());return b;}
- @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+ @Override public void onCreate(Bundle b){super.onCreate(b);if(SbrApplication.redirectIfRecovery(this))return;getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
   ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(14),dp(18),dp(18));root.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);
   text(root,"Storage & Backup",24);
   text(root,"พื้นที่ไฟล์ในเครื่อง",14);
@@ -78,14 +78,14 @@ public final class WorkspaceBackupActivity extends Activity {
   result.add(new WorkspaceBackup.Item("model-metadata.json",metadata.toString().getBytes(StandardCharsets.UTF_8)));
   result.add(new WorkspaceBackup.Item("workspace-settings.json",new JSONObject().put("version",BuildConfig.VERSION_NAME).put("avatar",settings).put("panels",panels).toString().getBytes(StandardCharsets.UTF_8)));return result;
  }
- @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(busy||result!=RESULT_OK||data==null||data.getData()==null||(req!=EXPORT&&req!=VERIFY&&req!=RESTORE))return;if(req!=VERIFY&&!idle()){status.setText("หยุดเซสชันก่อนสำรองหรือกู้คืน");return;}Uri uri=data.getData();busy=true;cancelled=false;refreshStorage.setEnabled(false);export.setEnabled(false);verify.setEnabled(false);restore.setEnabled(false);cancel.setEnabled(true);status.setText(req==EXPORT?"กำลังสำรองข้อมูล":req==RESTORE?"กำลังกู้คืน Workspace":"กำลังตรวจสอบ SHA-256");
+ @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(SbrApplication.recoveryBlocked()||isFinishing())return;if(busy||result!=RESULT_OK||data==null||data.getData()==null||(req!=EXPORT&&req!=VERIFY&&req!=RESTORE))return;if(req!=VERIFY&&!idle()){status.setText("หยุดเซสชันก่อนสำรองหรือกู้คืน");return;}Uri uri=data.getData();busy=true;cancelled=false;refreshStorage.setEnabled(false);export.setEnabled(false);verify.setEnabled(false);restore.setEnabled(false);cancel.setEnabled(true);status.setText(req==EXPORT?"กำลังสำรองข้อมูล":req==RESTORE?"กำลังกู้คืน Workspace":"กำลังตรวจสอบ SHA-256");
   worker.execute(()->{String message;try{
    if(req==EXPORT){ArrayList<WorkspaceBackup.Item> list=items();long size=WorkspaceBackup.estimate(list);try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();WorkspaceBackup.write(out,list,()->closed||cancelled||!idle());}
     message="สำรองแล้ว "+list.size()+" รายการ · "+(size/1048576)+" MiB ก่อนบีบอัด · กดตรวจสอบไฟล์สำรองอีกครั้ง";
    }else if(req==RESTORE){try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException();WorkspaceRestore.Result restored=WorkspaceRestore.restore(this,in,()->closed||cancelled||!idle());message="กู้คืนโมเดล "+restored.models+" · โปรเจกต์ "+restored.projects+" · Iki Rig Draft "+restored.drafts+" · ข้ามรายการซ้ำ "+restored.skipped+" · ไม่กู้คืนการตั้งค่าหรือการจับคู่";}}
    else{try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException();int n=WorkspaceBackup.verify(in,()->closed||cancelled);message="ตรวจ SHA-256 ผ่าน "+n+" รายการ · ยังไม่ใช่การทดสอบกู้คืน";}}
   }catch(Exception e){message=cancelled?"ยกเลิกแล้ว · หากเป็นไฟล์ส่งออกอาจไม่สมบูรณ์":"ไม่สำเร็จ · ตรวจพื้นที่และไฟล์อีกครั้ง · อย่าใช้ไฟล์ที่ยังไม่ผ่านการตรวจ";}
-  final String msg=message;runOnUiThread(()->{if(!closed){busy=false;export.setEnabled(true);verify.setEnabled(true);restore.setEnabled(true);cancel.setEnabled(false);status.setText(msg);refreshStorage.setEnabled(!scanning);scanStorage();}});});
+  final String msg=message;runOnUiThread(()->{if(!closed){if(SbrApplication.redirectIfRecovery(this))return;busy=false;export.setEnabled(true);verify.setEnabled(true);restore.setEnabled(true);cancel.setEnabled(false);status.setText(msg);refreshStorage.setEnabled(!scanning);scanStorage();}});});
  }
  @Override public void onBackPressed(){if(busy){new AlertDialog.Builder(this).setMessage("ยกเลิกงานปัจจุบัน?").setNegativeButton("ทำต่อ",null).setPositiveButton("ยกเลิก",(d,n)->cancelled=true).show();return;}super.onBackPressed();}
  @Override protected void onDestroy(){closed=true;cancelled=true;worker.shutdownNow();super.onDestroy();}

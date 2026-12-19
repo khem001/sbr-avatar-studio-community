@@ -14,7 +14,7 @@ public final class StreamSceneActivity extends Activity {
  private int[] b,output,content,rect;private int nx,ny,size,corner;private float dx,dy;private boolean down=false,closed=false,loaded=false;
  private int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
  @Override public void onCreate(Bundle state){
-  super.onCreate(state);if(AvatarService.running||AvatarService.streamFinalizing){finish();return;}
+  super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;if(AvatarService.running||AvatarService.streamFinalizing){finish();return;}
   p=getSharedPreferences("avatar",0);String id=getIntent().getStringExtra("model");if(!ModelLibrary.iki(id)||!ModelLibrary.ids(this).contains(id)){Toast.makeText(this,"เลือกโมเดล SBR Mesh V3 ก่อน",Toast.LENGTH_SHORT).show();finish();return;}
   int profile=StreamGeometry.profile(p.getInt("streamQuality",0)),frame=StreamGeometry.clamp(p.getInt("streamFrame",1),0,3);
   Point sc=new Point();getWindowManager().getDefaultDisplay().getRealSize(sc);

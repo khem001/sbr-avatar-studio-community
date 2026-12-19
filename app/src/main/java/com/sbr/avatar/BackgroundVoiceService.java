@@ -42,6 +42,7 @@ public final class BackgroundVoiceService extends Service{
   else{if(OWNER.release(this)){clearLink();busy=false;}stopSelf();}
  }
  @Override public int onStartCommand(Intent intent,int flags,int startId){
+  if(SbrApplication.recoveryBlocked()){stopSession();return START_NOT_STICKY;}
   if(intent==null||"STOP".equals(intent.getAction())){stopSession();return START_NOT_STICKY;}
   if(session!=null)return START_NOT_STICKY;
   if(!OWNER.acquire(this)){stopSelf();return START_NOT_STICKY;}

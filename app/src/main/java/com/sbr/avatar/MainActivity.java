@@ -57,6 +57,17 @@ public class MainActivity extends Activity {
         }
         ui.postDelayed(this,100);
     }};
+    private boolean recoveryScreen;
+    private void showRecovery(){
+        recoveryScreen=true;getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        LinearLayout box=column();box.setPadding(dp(20),dp(20),dp(20),dp(20));box.setBackgroundColor(BG);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(box);setContentView(scroll);
+        add(box,text("กู้คืน Workspace",23,INK,true),12);
+        TextView message=text("พบการกู้คืนที่ยังไม่เสร็จ · เก็บข้อมูลเดิมและไฟล์สำรองไว้ก่อน ระบบจะไม่เปิด Studio หรือ Connect จนกว่าจะกู้คืนได้",15,INK,false);add(box,message,12);
+        Button retry=new Button(this);retry.setText("ลองกู้คืนอีกครั้ง");StudioStyle.button(retry,true);add(box,retry,8);
+        retry.setOnClickListener(v->{retry.setEnabled(false);message.setText("กำลังตรวจและกู้คืนข้อมูลเดิม");files.execute(()->{boolean ok=SbrApplication.retryRecovery(getApplicationContext());ui.post(()->{if(closed)return;if(ok){recreate();}else{message.setText("ยังไม่สำเร็จ · ตรวจพื้นที่ว่าง แล้วลองอีกครั้ง อย่าล้างข้อมูลหรือถอนการติดตั้ง");retry.setEnabled(true);}});});});
+        add(box,button("ปิดแอป",false,this::finish),0);
+    }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private GradientDrawable shape(int c,int radius,int stroke){return StudioStyle.shape(this,c,radius,stroke);}
     private TextView text(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextColor(color);t.setTextSize(size);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
@@ -76,7 +87,7 @@ public class MainActivity extends Activity {
         add(host,reveal,8);add(host,panel,0);return panel;
     }
     @Override public void onCreate(Bundle saved){
-        super.onCreate(saved);prefs=getSharedPreferences("avatar",MODE_PRIVATE);
+        super.onCreate(saved);if(SbrApplication.recoveryBlocked()){showRecovery();return;}prefs=getSharedPreferences("avatar",MODE_PRIVATE);
         if(saved!=null){tab=saved.getInt("tab",StudioLayout.HOME);pendingRights=saved.getString("pendingRights","");libraryQuery=saved.getString("libraryQuery","");libraryFilter=saved.getInt("libraryFilter",0);librarySort=saved.getInt("librarySort",0);}
         root=column();root.setBackgroundColor(BG);
         root.setOnApplyWindowInsetsListener((v,i)->{
@@ -637,7 +648,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("ลบ "+ModelLibrary.label(id)+"?").setMessage("ลบเฉพาะสำเนาในแอป").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->{try{if(!ModelLibrary.delete(this,id))throw new java.io.IOException("ลบไม่ได้");prefs.edit().remove("model").apply();showTab(1);}catch(Exception e){toast(e.getMessage());}}).show();
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
-        super.onActivityResult(req,result,data);
+        super.onActivityResult(req,result,data);if(recoveryScreen||SbrApplication.recoveryBlocked())return;
         if(req==66){showTab(1);return;}if(req==67){return;}
         if(req==63||req==65){if(tab==0)showTab(0);return;}
         if(req==64){boolean published=false;if(result==RESULT_OK&&data!=null){String id=data.getStringExtra("model");if(id!=null&&ModelLibrary.ids(this).contains(id)){prefs.edit().putString("model",id).apply();published=true;}}showTab(published?1:tab);return;}
@@ -652,7 +663,7 @@ public class MainActivity extends Activity {
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private void disposePreview(){ui.removeCallbacks(animation);previewProbePending=false;previewReady=false;demoPose=false;previewBusy=false;renderedPose=null;if(preview!=null){WebView old=preview;preview=null;RendererHost.release(old);}}
     @Override protected void onSaveInstanceState(Bundle b){b.putInt("tab",tab);b.putString("pendingRights",pendingRights);b.putString("libraryQuery",catalog!=null?catalog.query():libraryQuery);b.putInt("libraryFilter",catalog!=null?catalog.selectedFilter():libraryFilter);b.putInt("librarySort",catalog!=null?catalog.selectedSort():librarySort);super.onSaveInstanceState(b);}
-    @Override protected void onResume(){super.onResume();DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_RESUME,DiagnosticLog.Outcome.OK);resumed=true;if(catalog!=null)catalog.resume();if(tab==0&&previewHost!=null&&(previewReleased||studioWithOverlay!=AvatarService.running))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
-    @Override protected void onPause(){DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_PAUSE,DiagnosticLog.Outcome.OK);resumed=false;if(catalog!=null)catalog.pause();if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}
+    @Override protected void onResume(){super.onResume();if(recoveryScreen)return;if(SbrApplication.recoveryBlocked()){showRecovery();return;}DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_RESUME,DiagnosticLog.Outcome.OK);resumed=true;if(catalog!=null)catalog.resume();if(tab==0&&previewHost!=null&&(previewReleased||studioWithOverlay!=AvatarService.running))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
+    @Override protected void onPause(){if(recoveryScreen){super.onPause();return;}DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_PAUSE,DiagnosticLog.Outcome.OK);resumed=false;if(catalog!=null)catalog.pause();if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}
     @Override protected void onDestroy(){closed=true;if(catalog!=null){catalog.close();catalog=null;}ui.removeCallbacksAndMessages(null);disposePreview();files.shutdown();super.onDestroy();}
 }

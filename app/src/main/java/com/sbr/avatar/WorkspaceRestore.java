@@ -21,7 +21,7 @@ final class WorkspaceRestore {
  static final class Move {final File from,to;Move(File a,File b){from=a;to=b;}}
  static synchronized Result restore(Context c,InputStream raw,BooleanSupplier stop)throws Exception{
   File root=c.getFilesDir().getCanonicalFile();
-  recover(c);
+  try{recover(c);}catch(IOException|SecurityException e){SbrApplication.blockRecovery();throw e;}
   File stage=Files.createTempDirectory(root.toPath(),WorkspaceRestoreJournal.PREFIX).toFile();
   ArrayList<Move> plan=new ArrayList<>();
   SharedPreferences rights=c.getSharedPreferences("assetRights",0),revisions=c.getSharedPreferences("meshRevisions",0);
@@ -134,7 +134,7 @@ final class WorkspaceRestore {
    WorkspaceRestoreJournal.finish(root,stage);
    committed=true;return result;
   }finally{
-   if(!committed&&stage.exists())WorkspaceRestoreJournal.rollback(root,stage,modelsToRemove->removeMetadata(c,modelsToRemove));
+   if(!committed&&stage.exists())try{WorkspaceRestoreJournal.rollback(root,stage,modelsToRemove->removeMetadata(c,modelsToRemove));}catch(IOException|SecurityException e){SbrApplication.blockRecovery();throw e;}
   }
  }
  private static void removeMetadata(Context c,List<String> ids)throws IOException{

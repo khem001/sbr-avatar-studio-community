@@ -52,3 +52,7 @@ Single toolbar for Live Monitor: back to Connect settings, compact panel switch 
 ## Long-term wake and staging follow-up
 
 Merge only consecutive same-generation FCM push hints dequeued before a drain; complete each OS work item only after the authenticated drain and preserve explicit refresh/recovery ordering. Bound temporary references rather than total queued work. Stream cold-start directory enumeration, retaining known-file patterns and no-follow checks. Physical Android JobScheduler requeue tests still required. No protocol, permission, APK or Site change.
+
+## Recovery-only launcher
+
+Keep restore failures fail-closed for workspace mutations and Connect, but display a recovery-only launcher screen instead of throwing during application startup. Owner can retry existing rollback without deleting the journal or resetting pairing. Restored secondary activities redirect; service and queue admission are blocked. If rollback fails in-process, enter the same recovery gate. Startup journal recovery remains synchronous; no automatic deletion of unresolved journals. Physical process-death and low-disk recovery required. No APK or Site change.

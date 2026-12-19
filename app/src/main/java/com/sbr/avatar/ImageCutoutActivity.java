@@ -47,7 +47,7 @@ public final class ImageCutoutActivity extends Activity {
  private void showStage(int n){if(stages==null)return;for(int i=0;i<stages.length;i++)stages[i].setVisibility(i==n?View.VISIBLE:View.GONE);if(toolsScroll!=null)toolsScroll.scrollTo(0,0);}
  private void updateZoom(){if(zoomLabel!=null)zoomLabel.setText(String.format(Locale.US,"%.1f×",viewport.zoom));}
  private void resetZoom(){viewport.reset();updateZoom();if(canvas!=null)canvas.invalidate();}
- @Override public void onCreate(Bundle state){super.onCreate(state);if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
+ @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
   projectStore=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
   work=new File(getCacheDir(),"cutout-"+UUID.randomUUID());if(!work.mkdir()){finish();return;}
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(StudioLayout.BG);
@@ -963,7 +963,7 @@ public final class ImageCutoutActivity extends Activity {
    check();ready=true;runOnUiThread(()->{if(closed)return;readyZip=zip;});return "ผ่านการตรวจ Creator/MeshPack · กดส่งออก ZIP เพื่อบันทึก";
   }finally{if(!ready)zip.delete();}
  });}
- @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(SbrApplication.recoveryBlocked()||isFinishing())return;
   if(req==GUIDED_CREATOR){
    final String token=guidedToken,expected=guidedSource;guidedToken=null;guidedSource=null;
    if(token!=null)try{CreatorBatchHandoff.file(getCacheDir(),token).delete();}catch(IOException ignored){}
@@ -1003,7 +1003,7 @@ public final class ImageCutoutActivity extends Activity {
  @Override protected void onStop(){super.onStop();samCache.clear();semanticCache.clear();if(busy)cancelled=true;}
  @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW){samCache.clear();semanticCache.clear();}}
  @Override public void onLowMemory(){super.onLowMemory();samCache.clear();semanticCache.clear();}
- @Override public void onBackPressed(){if(busy){cancelled=true;status.setText("กำลังยกเลิกงาน");return;}new AlertDialog.Builder(this).setTitle("ออกจาก Image Editor?").setMessage("การแก้ไขหลังบันทึกล่าสุดจะหาย · โปรเจกต์ที่บันทึกและไฟล์ส่งออกแล้วไม่ถูกลบ").setNegativeButton("อยู่ต่อ",null).setPositiveButton("ออก",(d,w)->super.onBackPressed()).show();}
+ @Override public void onBackPressed(){if(isFinishing()||SbrApplication.recoveryBlocked()){super.onBackPressed();return;}if(busy){cancelled=true;status.setText("กำลังยกเลิกงาน");return;}new AlertDialog.Builder(this).setTitle("ออกจาก Image Editor?").setMessage("การแก้ไขหลังบันทึกล่าสุดจะหาย · โปรเจกต์ที่บันทึกและไฟล์ส่งออกแล้วไม่ถูกลบ").setNegativeButton("อยู่ต่อ",null).setPositiveButton("ออก",(d,w)->super.onBackPressed()).show();}
  @Override protected void onDestroy(){closed=true;cancelled=true;samCache.clear();semanticCache.clear();final File dir=work;final Bitmap a=source,b=result,c=originalSource;source=result=originalSource=null;mask=backgroundMask=null;worker.execute(()->{if(a!=null)a.recycle();if(b!=null&&b!=a)b.recycle();if(c!=null&&c!=a&&c!=b)c.recycle();if(dir!=null){File[] fs=dir.listFiles();if(fs!=null)for(File f:fs)f.delete();dir.delete();}});worker.shutdown();super.onDestroy();}
  private final class CutView extends View{
   final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);final RectF area=new RectF();float downX,downY,lastX,lastY,lastFocusX,lastFocusY;boolean tap,multi,dragging;

@@ -50,7 +50,7 @@ public final class IkiCreatorActivity extends Activity {
   menu.setOnMenuItemClickListener(item->{if(saving||closed)return false;if(item.getItemId()==1){draftTools();return true;}if(item.getItemId()==2){openSeparationGuide();return true;}return false;});
   menu.show();
  }
- @Override public void onCreate(Bundle state){super.onCreate(state);
+ @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;
   guidedToken=getIntent().getStringExtra(CreatorBatchHandoff.TOKEN);guidedSource=getIntent().getStringExtra(CreatorBatchHandoff.SOURCE);
   if(!BuildConfig.IKI_CREATOR_ENABLED||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){if(getIntent().getBooleanExtra("local_iki_handoff",false))new File(getCacheDir(),"iki-aligned-handoff.json").delete();finish();return;}
   if(guidedToken!=null||guidedSource!=null){
@@ -272,7 +272,7 @@ public final class IkiCreatorActivity extends Activity {
   }
   awaitingLayerImport=false;setSaving(false);
  }
- @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);
+ @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(SbrApplication.recoveryBlocked()||isFinishing())return;
   if(req==PSD&&result==RESULT_OK&&data!=null&&data.getData()!=null){convertPsd(data.getData());return;}
   if(req==PICK&&chooser!=null){
    ValueCallback<Uri[]> cb=chooser;chooser=null;Uri[] uris=null;
