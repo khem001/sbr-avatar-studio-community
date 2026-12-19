@@ -10,6 +10,7 @@ import java.io.File;
 /** Explicit user-started continuous microphone session; never restarts automatically. */
 public final class BackgroundVoiceService extends Service{
  static volatile boolean busy=false;
+ private static final StudioVoiceLink.Owner OWNER=new StudioVoiceLink.Owner();
  private static volatile String linkedToken="";
  private static volatile float mouth=0;
  private static volatile long mouthAt=0;
@@ -33,16 +34,17 @@ public final class BackgroundVoiceService extends Service{
   return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("SBR · เสียง AI").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุดเสียง AI",stop).build()).build();
  }
  private void report(String text){
-  status=text;
-  main.post(()->{if(!destroyed&&manager!=null&&session!=null)try{manager.notify(NOTIFICATION,notification(text));}catch(SecurityException ignored){}});
+  if(!OWNER.owns(this))return;status=text;
+  main.post(()->{if(OWNER.owns(this)&&!destroyed&&manager!=null&&session!=null)try{manager.notify(NOTIFICATION,notification(text));}catch(SecurityException ignored){}});
  }
  private void stopSession(){
   if(session!=null){session.cancelled=true;report("กำลังหยุด · รอ AI คืนทรัพยากร");}
-  else{clearLink();busy=false;stopSelf();}
+  else{if(OWNER.release(this)){clearLink();busy=false;}stopSelf();}
  }
  @Override public int onStartCommand(Intent intent,int flags,int startId){
   if(intent==null||"STOP".equals(intent.getAction())){stopSession();return START_NOT_STICKY;}
   if(session!=null)return START_NOT_STICKY;
+  if(!OWNER.acquire(this)){stopSelf();return START_NOT_STICKY;}
   busy=true;
   try{
    if(!"START".equals(intent.getAction()))throw new IllegalArgumentException("คำสั่งไม่ถูกต้อง");
@@ -62,7 +64,7 @@ public final class BackgroundVoiceService extends Service{
    clearLink();linkedToken=link;
    boolean share=intent.getBooleanExtra("share_capture",false);
    if(share)LiveVoiceEngine.requireShareCapture(this);
-   LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(link.isEmpty()||StudioVoiceLink.matches(link,AvatarService.overlayVoiceToken,AvatarService.running,AvatarService.faceSession)),this::report,()->main.post(this::complete),link.isEmpty()?null:BackgroundVoiceService::meter);
+   LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(link.isEmpty()||StudioVoiceLink.matches(link,AvatarService.overlayVoiceToken,AvatarService.running,AvatarService.faceSession)),this::report,()->main.post(this::complete),link.isEmpty()?null:value->{if(OWNER.owns(this)&&!destroyed)meter(value);});
    session=engine.new LiveSession(pack,Math.max(-12,Math.min(12,intent.getIntExtra("pitch",0))),VoiceMath.profile(intent.getIntExtra("profile",0)),route,share);
    LiveVoiceEngine.LiveSession local=session;
    worker=new Thread(()->{
@@ -86,13 +88,13 @@ public final class BackgroundVoiceService extends Service{
     finally{if(!ran)main.post(this::complete);}
    },"SBR-BackgroundVoice");
    worker.start();
-  }catch(Exception|LinkageError e){status="เริ่มเสียงเบื้องหลังไม่ได้: "+e.getMessage();session=null;clearLink();busy=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
+  }catch(Exception|LinkageError|OutOfMemoryError e){status=e instanceof OutOfMemoryError?"เริ่มเสียงเบื้องหลังไม่ได้ · RAM ไม่พอ":"เริ่มเสียงเบื้องหลังไม่ได้: "+e.getMessage();session=null;worker=null;if(OWNER.release(this)){clearLink();busy=false;}stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
   return START_NOT_STICKY;
  }
  private void complete(){
-  session=null;worker=null;clearLink();busy=false;
+  session=null;worker=null;if(OWNER.release(this)){clearLink();busy=false;}
   if(!destroyed){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
  }
  @Override public void onTaskRemoved(Intent rootIntent){stopSession();super.onTaskRemoved(rootIntent);}
- @Override public void onDestroy(){destroyed=true;clearLink();if(session!=null)session.cancelled=true;else busy=false;stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){destroyed=true;if(OWNER.owns(this)){clearLink();if(session!=null)session.cancelled=true;else if(OWNER.release(this))busy=false;}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

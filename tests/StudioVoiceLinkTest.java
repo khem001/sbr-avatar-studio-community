@@ -7,6 +7,11 @@ public final class StudioVoiceLinkTest {
   check(!StudioVoiceLink.matches("a","a",false,true));
   check(!StudioVoiceLink.matches("a","a",true,false));
   check(!StudioVoiceLink.matches("","",true,true));
+  StudioVoiceLink.Owner owner=new StudioVoiceLink.Owner();Object old=new Object(),next=new Object();
+  check(owner.acquire(old)&&owner.owns(old)&&!owner.acquire(next));
+  check(!owner.release(next)&&owner.owns(old));
+  check(owner.release(old)&&owner.acquire(next)&&!owner.release(old)&&owner.owns(next));
+  check(owner.release(next)&&!owner.owns(next));
   LiveVoiceMeter m=new LiveVoiceMeter();short[] a=new short[1920];java.util.Arrays.fill(a,960,1920,(short)12000);
   m.append(a,0,a.length);
   check(m.level(0,0)==0);check(m.level(960,20)==0);check(m.level(1920,40)>.5f);check(m.level(1920,200)==0);

@@ -49,6 +49,6 @@ final class StreamMic {
     }
    }
   }catch(Exception e){failure=e.getMessage()==null?"ไมค์ไม่พร้อม":e.getMessage();}
-  finally{if(ar!=null){try{ar.stop();}catch(Exception ignored){}ar.release();}if(ns!=null)ns.release();}
+  finally{if(ns!=null)try{ns.release();}catch(Exception ignored){}if(ar!=null){try{ar.stop();}catch(Exception ignored){}try{ar.release();}catch(Exception ignored){}}}
  }
 }

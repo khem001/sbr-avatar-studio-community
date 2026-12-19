@@ -71,7 +71,7 @@ final class StreamOutput {
   MediaProjectionManager pm=context.getSystemService(MediaProjectionManager.class);projection=pm.getMediaProjection(result,data);
   if(projection==null)throw new IllegalStateException("ไม่ได้รับสิทธิ์จับภาพ");
   projection.registerCallback(callback,main);
-  thread.start();gl=new Handler(thread.getLooper());gl.post(()->{try{init();main.post(()->{if(!closing)attach();});}catch(Exception e){error("เริ่ม GPU/Encoder ไม่สำเร็จ: "+e.getMessage());}});
+  thread.start();gl=new Handler(thread.getLooper());gl.post(()->{try{if(closing)return;init();main.post(()->{if(!closing)attach();});}catch(OutOfMemoryError e){error("RAM ไม่พอสำหรับ GPU/Encoder");}catch(Exception|LinkageError e){error("เริ่ม GPU/Encoder ไม่สำเร็จ: "+e.getMessage());}});
  }
  void enable(){enabled=true;}
  private void attach(){
@@ -173,7 +173,7 @@ final class StreamOutput {
   if(presentation!=null){try{presentation.dismiss();}catch(Exception ignored){}presentation=null;}
   if(avatarDisplay!=null){quiet(avatarDisplay::release);avatarDisplay=null;}if(gameDisplay!=null){quiet(gameDisplay::release);gameDisplay=null;}
   if(projection!=null){try{projection.unregisterCallback(callback);projection.stop();}catch(Exception ignored){}projection=null;}
-  if(gl==null){videoTemp.delete();complete(null,"");return;}
+  if(gl==null){if(thread.isAlive())thread.quitSafely();videoTemp.delete();complete(null,"");return;}
   gl.removeCallbacks(tick);gl.post(()->{
    boolean ok=false;try{if(codecStarted&&frames>0){codec.signalEndOfInputStream();drain(true);}if(muxStarted){mux.stop();muxStarted=false;ok=validOutput;}}catch(Exception ignored){}
    if(codec!=null){if(codecStarted)quiet(codec::stop);quiet(codec::release);codec=null;}

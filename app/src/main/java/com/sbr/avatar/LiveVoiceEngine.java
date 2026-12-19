@@ -116,7 +116,7 @@ final class LiveVoiceEngine {
     }
    }catch(OutOfMemoryError e){captureError="ไมค์: RAM ไม่พอ";}
    catch(Exception|LinkageError e){captureError="ไมค์: "+e.getMessage();}
-   finally{cancelled=true;if(ar!=null){try{ar.stop();}catch(Exception ignored){}ar.release();}}
+   finally{cancelled=true;if(ar!=null){try{ar.stop();}catch(Exception ignored){}try{ar.release();}catch(Exception ignored){}}}
   }
   boolean routed(AudioTrack track){AudioDeviceInfo route=track.getRoutedDevice();return headset(route)&&route.getId()==device.getId();}
   void checkRoute(AudioTrack track)throws IOException{if(!routed(track))throw new IOException("เส้นทางหูฟังเปลี่ยนหรือถูกถอด");}
@@ -134,8 +134,9 @@ final class LiveVoiceEngine {
    }return n==length;
   }
   void playback(){
-   AudioTrack track=null;StreamVoiceMath.LiveMixer mixer=new StreamVoiceMath.LiveMixer(coreOut);short[] pcm=new short[coreOut];
+   AudioTrack track=null;
    try{
+    StreamVoiceMath.LiveMixer mixer=new StreamVoiceMath.LiveMixer(coreOut);short[] pcm=new short[coreOut];
     if(!active())return;
     if(shareCapture)requireShareCapture(context);
     int min=AudioTrack.getMinBufferSize(OUT,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
@@ -173,8 +174,8 @@ final class LiveVoiceEngine {
    }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
    catch(Exception|LinkageError e){playbackError="เสียงออก: "+e.getMessage();}
    finally{
-    cancelled=true;if(mouth!=null)mouth.accept(0f);playbackReady.countDown();
-    if(track!=null){try{track.pause();track.flush();track.stop();}catch(Exception ignored){}track.release();}
+    cancelled=true;playbackReady.countDown();
+    try{if(mouth!=null)mouth.accept(0f);}finally{if(track!=null){try{track.pause();}catch(Exception ignored){}try{track.flush();}catch(Exception ignored){}try{track.stop();}catch(Exception ignored){}try{track.release();}catch(Exception ignored){}}}
    }
   }
   void run(){
