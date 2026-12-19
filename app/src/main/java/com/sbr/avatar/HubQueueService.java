@@ -278,7 +278,7 @@ public final class HubQueueService extends ContextWrapper {
     taskNotice.phase(taskTicket,result!=null?"ใช้ผลเดิม":"กำลังประมวลผล");
     if(result==null){
     CreatorProjectStore images=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
-    CreatorProjectStore rigs=new CreatorProjectStore(new File(getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE,128L*1024*1024);
+    CreatorProjectStore rigs=new CreatorProjectStore(new File(getFilesDir(),"rig-drafts-v1"),RigDraftArchive.MAX_ARCHIVE);
     result=HubLocalCommands.execute(lease.request,System.currentTimeMillis()/1000,images,rigs,new HubLocalCommands.Models(){
      public void patchStep(String type,String layer,int index,int total,boolean finished){if(permitted()&&credentials.creatorGranted()){journal.step(monitorTicket,type,layer,index,total,finished,System.currentTimeMillis());taskNotice.measure(taskTicket,finished?index:index-1,total,"steps");}}
      public java.util.List<String> ids(){return ModelLibrary.localMeshIds(HubQueueService.this);}
@@ -469,7 +469,6 @@ public final class HubQueueService extends ContextWrapper {
    diag(stage,DiagnosticLog.Outcome.START);
    final JSONObject completedResult=result;
    JSONObject receipt;try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_RECEIPT)){receipt=HubTransport.complete(credential,lease,completedResult,()->completionAllowed(lease,completedResult));if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");span.ok();}
-   if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");
    diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
    taskNotice.finish(taskTicket,"ok".equals(result.optString("status"))?"Hub ยืนยันรับผลคำสั่งแล้ว":"คำสั่งล้มเหลว · Hub รับผลแล้ว");

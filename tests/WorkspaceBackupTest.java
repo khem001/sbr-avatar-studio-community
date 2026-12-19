@@ -56,8 +56,8 @@ public final class WorkspaceBackupTest {
   ByteArrayOutputStream draftOut=new ByteArrayOutputStream();WorkspaceBackup.write(draftOut,Arrays.asList(new WorkspaceBackup.Item(draft,payload),new WorkspaceBackup.Item(pointer,payload),new WorkspaceBackup.Item(source,payload)),()->false);
   ok(WorkspaceBackup.verify(new ByteArrayInputStream(draftOut.toByteArray()),()->false)==3);
   ok(WorkspaceBackup.header(List.of(draft,pointer,source)).equals(WorkspaceBackup.HEADER_V6));
-  List<WorkspaceBackup.Item> many=new ArrayList<>();for(int n=0;n<64;n++)many.add(new WorkspaceBackup.Item("models/model-"+n+".iki",payload));
-  ByteArrayOutputStream manyOut=new ByteArrayOutputStream();WorkspaceBackup.write(manyOut,many,()->false);ok(WorkspaceBackup.verify(new ByteArrayInputStream(manyOut.toByteArray()),()->false)==64);
+  List<WorkspaceBackup.Item> many=new ArrayList<>();for(int n=0;n<1100;n++)many.add(new WorkspaceBackup.Item("models/model-"+n+".iki",payload));
+  ByteArrayOutputStream manyOut=new ByteArrayOutputStream();WorkspaceBackup.write(manyOut,many,()->false);ok(WorkspaceBackup.verify(new ByteArrayInputStream(manyOut.toByteArray()),()->false)==1100);
   reject(()->WorkspaceBackup.estimate(Collections.singletonList(new WorkspaceBackup.Item("model-metadata.json",new byte[WorkspaceBackup.MAX_MANIFEST+1]))));
   ok(LibraryStorage.enough(LibraryStorage.RESERVE+100,100)&&!LibraryStorage.enough(LibraryStorage.RESERVE+99,100)&&!LibraryStorage.enough(Long.MAX_VALUE,Long.MAX_VALUE));
   ok(LibraryQuery.pageCount(0)==1&&LibraryQuery.pageCount(25)==2&&LibraryQuery.pageCount(64)==3&&LibraryQuery.page(9,64)==2&&LibraryQuery.page(-1,64)==0);

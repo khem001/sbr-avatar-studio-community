@@ -136,11 +136,12 @@ final class DiagnosticStore {
  }
  /** Existing remote protocol remains bounded even with large local storage.
   * Select newest overlapping segments; report truncation if scan cap reached. */
- boolean writeRecent(long now,long from,long to,OutputStream out)throws IOException{
+ boolean writeRecent(long now,long from,long to,OutputStream out)throws IOException{return writeRecent(now,from,to,out,false);}
+ boolean writeRecent(long now,long from,long to,OutputStream out,boolean targeted)throws IOException{
   List<Part> rows=snapshot(now);rows.removeIf(p->p.day<from/DAY||p.day>to/DAY);
   rows.sort(Comparator.comparingLong((Part p)->p.day).thenComparingLong(p->p.file.lastModified()).thenComparingLong(p->p.seq).reversed());
   long bytes=0;boolean truncated=false;
-  for(Part p:rows){if(p.length>REMOTE_SCAN-bytes){truncated=true;continue;}bytes+=p.length;copy(p,out);}
+  for(Part p:rows){if(!targeted&&p.length>REMOTE_SCAN-bytes){truncated=true;continue;}bytes+=p.length;copy(p,out);}
   return truncated;
  }
  synchronized void clear()throws IOException{

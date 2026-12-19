@@ -29,12 +29,12 @@ final class IkiRemoteEditor {
  // The authenticated queue permit already carries the command expiry.
  private final CompletableFuture<Void> loaded=new CompletableFuture<>();
  private ImageReader reader;private VirtualDisplay display;private Presentation presentation;private WebView web;
- private volatile boolean closed;
+ private volatile boolean closed;private volatile IOException rendererFailure;
  private IkiRemoteEditor(Context c,File input,boolean create,boolean allowSplitRead,boolean splitOutput,BooleanSupplier permit){context=c.getApplicationContext();this.input=input;this.create=create;this.allowSplitRead=allowSplitRead;this.splitOutput=splitOutput;this.permit=permit;}
  private boolean allowed(){
   return !closed&&permit.getAsBoolean();
  }
- private void check()throws IOException{if(!allowed()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Iki cancelled or timeout");}
+ private void check()throws IOException{if(!permit.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Iki cancelled or timeout");if(rendererFailure!=null)throw rendererFailure;if(closed)throw new IOException("Iki renderer closed");}
  private <T>T await(CompletableFuture<T> value)throws Exception{
   while(true){check();try{return value.get(200,TimeUnit.MILLISECONDS);}catch(TimeoutException ignored){}}
  }
@@ -54,7 +54,9 @@ final class IkiRemoteEditor {
    web.setWebViewClient(new WebViewClient(){
     @Override public void onPageFinished(WebView v,String url){if(home.equals(url)&&allowed())loaded.complete(null);}
     @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
-    @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){close();return true;}
+    @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){failRenderer(new IOException(detail.didCrash()?"Iki renderer crashed":"Iki renderer process killed"));return true;}
+    @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError error){if(r.isForMainFrame())failRenderer(new IOException("Iki renderer page load failed"));}
+    @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse response){if(r.isForMainFrame())failRenderer(new IOException("Iki renderer page load failed"));}
     @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
      Uri u=r.getUrl();String p=u.getPath();
      if(!allowed())return deny();
@@ -75,9 +77,10 @@ final class IkiRemoteEditor {
     }
    });
    host.addView(web,new FrameLayout.LayoutParams(-1,-1));web.loadUrl(home);
-  }catch(Exception|OutOfMemoryError e){loaded.completeExceptionally(new IOException("Iki private renderer unavailable",e));close();}
+  }catch(Exception|OutOfMemoryError e){failRenderer(new IOException(e instanceof OutOfMemoryError?"Iki renderer memory exhausted":"Iki private renderer unavailable",e));}
  }
  private static WebResourceResponse deny(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
+ private void failRenderer(IOException error){if(closed)return;rendererFailure=error;loaded.completeExceptionally(error);close();}
  private void close(){
   if(closed)return;closed=true;loaded.completeExceptionally(new IOException("Iki renderer closed"));
   RendererHost.release(web);web=null;
@@ -93,7 +96,7 @@ final class IkiRemoteEditor {
  private JSONObject ready(long after)throws Exception{
   while(true){check();Object value=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
    if(value instanceof JSONObject){JSONObject s=(JSONObject)value;if(s.optBoolean("ok")&&s.optBoolean("ready")&&s.optLong("revision",-1)>after&&s.getJSONArray("parts").length()>0)return s;}
-   if(create){
+   {
     Object status=eval("window.sbrIkiNativeImportStatus?window.sbrIkiNativeImportStatus():null");
     if(status instanceof JSONObject&&"rejected".equals(((JSONObject)status).optString("state")))throw new IOException("Iki layer import rejected: "+HubDiagnosticTrace.importFailure(((JSONObject)status).optString("error")));
    }
@@ -113,7 +116,7 @@ final class IkiRemoteEditor {
   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_RENDERER)){MAIN.post(this::start);await(loaded);span.ok();}
   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_IMPORT)){
   Object initial=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
-  if(!(initial instanceof JSONObject))throw new IOException("Iki command adapter missing");
+  if(!(initial instanceof JSONObject)||!((JSONObject)initial).optBoolean("ok")||!((JSONObject)initial).has("revision"))throw new IOException("Iki command adapter missing");
   long base=((JSONObject)initial).getLong("revision");
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
   ready(base);span.ok();}

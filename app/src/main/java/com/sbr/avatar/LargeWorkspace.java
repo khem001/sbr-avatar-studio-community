@@ -8,7 +8,7 @@ final class LargeWorkspace {
  static final String ROOT="rig-texture-projects-v2";
  static final long MAX_TOTAL=792L*1048576;
  private final CreatorProjectStore store;
- LargeWorkspace(File files){store=new CreatorProjectStore(new File(files,ROOT),LargeTextureBudget.MAX_ARCHIVE,MAX_TOTAL);}
+ LargeWorkspace(File files){store=new CreatorProjectStore(new File(files,ROOT),LargeTextureBudget.MAX_ARCHIVE);}
  List<CreatorProjectStore.Revision> projects()throws IOException{return store.projects();}
  List<CreatorProjectStore.Revision> history(String id)throws IOException{return store.revisions(id);}
  CreatorProjectStore.Revision save(String id,long expected,File source,String geometry,BooleanSupplier stop)throws Exception{

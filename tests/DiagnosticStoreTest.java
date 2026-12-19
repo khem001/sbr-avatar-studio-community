@@ -70,6 +70,7 @@ public final class DiagnosticStoreTest{
    try(FileOutputStream fill=new FileOutputStream(new File(dir,"d-100-s2.jsonl"))){for(int j=0;j<4000;j++)fill.write(block);}
    ok(store.size(d)>DiagnosticStore.REMOTE_SCAN);
    out.reset();ok(store.writeRecent(d,d,d,out));ok(out.size()<=DiagnosticStore.REMOTE_SCAN);
+   out.reset();ok(!store.writeRecent(d,d,d,out,true));ok(out.size()>DiagnosticStore.REMOTE_SCAN);
   }finally{store.clear();dir.delete();}
   DiagnosticStore.RuntimeWindow w=new DiagnosticStore.RuntimeWindow();
   ok("start".equals(w.observe(1000,100,2,60,400,0,60,30)));

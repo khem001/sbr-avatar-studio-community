@@ -20,9 +20,11 @@ final class CreatorProjectStore {
   throw new IOException("Revision unavailable");
  }}
 
- final File root;private final long revisionLimit,totalLimit;
- CreatorProjectStore(File root){this(root,MAX_REVISION,MAX_TOTAL);}
- CreatorProjectStore(File root,long revisionLimit,long totalLimit){if(revisionLimit<1||revisionLimit>MAX_REVISION||totalLimit<revisionLimit||totalLimit>MAX_TOTAL)throw new IllegalArgumentException("Invalid project limits");this.root=root;this.revisionLimit=revisionLimit;this.totalLimit=totalLimit;}
+ final File root;private final long revisionLimit,totalLimit;private final boolean diskCapacity;
+ CreatorProjectStore(File root){this(root,MAX_REVISION);}
+ CreatorProjectStore(File root,long revisionLimit){this(root,revisionLimit,Long.MAX_VALUE,true);}
+ CreatorProjectStore(File root,long revisionLimit,long totalLimit){this(root,revisionLimit,totalLimit,false);}
+ private CreatorProjectStore(File root,long revisionLimit,long totalLimit,boolean diskCapacity){if(revisionLimit<1||revisionLimit>MAX_REVISION||totalLimit<revisionLimit||!diskCapacity&&totalLimit>MAX_TOTAL)throw new IllegalArgumentException("Invalid project limits");this.root=root;this.revisionLimit=revisionLimit;this.totalLimit=totalLimit;this.diskCapacity=diskCapacity;}
  interface Writer{void write(File file)throws Exception;}
  interface LatestAction<T>{T apply(Revision revision)throws Exception;}
  <T> T withLatest(String id,long expected,LatestAction<T> action)throws Exception{synchronized(LOCK){List<Revision> rows=revisionsUnlocked(id);if(rows.isEmpty()||rows.get(0).number!=expected)throw new IOException("Revision conflict");return action.apply(rows.get(0));}}
@@ -62,7 +64,7 @@ final class CreatorProjectStore {
   withLatest(id,base,latest->{
    File d=dir(id),dest=recoveryFile(id,base),stage=new File(d,".stage-"+newId());
    long replaced=dest.isFile()?dest.length():0;
-   long retained=used()-replaced;
+   long retained=diskCapacity?0:used()-replaced;
    if(root.getUsableSpace()<revisionLimit+RESERVE||retained>=totalLimit)throw new IOException("Recovery storage budget");
    try{
     writer.write(stage);if(!stage.isFile()||stage.length()<1||stage.length()>revisionLimit||stage.length()>totalLimit-retained||root.getUsableSpace()<RESERVE)throw new IOException("Recovery archive size or space");
@@ -80,13 +82,13 @@ final class CreatorProjectStore {
  Revision save(String id,Writer writer)throws Exception{return saveExpected(id,-1,writer);}
  Revision saveExpected(String id,long expected,Writer writer)throws Exception{synchronized(LOCK){
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("สร้างคลังโปรเจกต์ไม่ได้");
-  File d=dir(id);List<Revision> before=revisionsUnlocked(id);if(expected>=0&&expected!=(before.isEmpty()?0:before.get(0).number))throw new IOException("Revision conflict");if(before.isEmpty()&&projects().size()>=MAX_PROJECTS)throw new IOException("คลังเต็ม 8 โปรเจกต์");
-  long retained=used();
+  File d=dir(id);List<Revision> before=revisionsUnlocked(id);if(expected>=0&&expected!=(before.isEmpty()?0:before.get(0).number))throw new IOException("Revision conflict");if(!diskCapacity&&before.isEmpty()&&projects().size()>=MAX_PROJECTS)throw new IOException("คลังเต็ม 8 โปรเจกต์");
+  long retained=diskCapacity?0:used();
   // A successful revision replaces this project's recovery and retires
   // only revisions beyond the existing KEEP policy. Until then all survive.
   File[] recovery=d.listFiles((parent,name)->name.matches("recovery-[0-9]{1,18}\\.zip"));
-  if(!before.isEmpty()&&recovery!=null)for(File f:recovery)if(f.isFile())retained-=f.length();
-  for(int i=KEEP-1;i<before.size();i++)retained-=before.get(i).file.length();
+  if(!diskCapacity){if(!before.isEmpty()&&recovery!=null)for(File f:recovery)if(f.isFile())retained-=f.length();
+   for(int i=KEEP-1;i<before.size();i++)retained-=before.get(i).file.length();}
   if(root.getUsableSpace()<revisionLimit+RESERVE||retained>=totalLimit)throw new IOException("พื้นที่โปรเจกต์ไม่พอ · ลบโปรเจกต์ที่ไม่ใช้ก่อน");
   if(!d.isDirectory()&&!d.mkdir())throw new IOException("สร้างโปรเจกต์ไม่ได้");
   long next=before.isEmpty()?1:Math.addExact(before.get(0).number,1);File stage=new File(d,".stage-"+newId()),dest=new File(d,"r-"+next+".zip");
@@ -98,7 +100,7 @@ final class CreatorProjectStore {
    try(RandomAccessFile f=new RandomAccessFile(stage,"rw")){f.getFD().sync();}
    Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);committed=true;pruneRecovery(d,-1);
    // Never delete a previous revision before the new one is committed.
-   List<Revision> after=revisionsUnlocked(id);for(int i=KEEP;i<after.size();i++)try{Files.deleteIfExists(after.get(i).file.toPath());}catch(IOException ignored){}
+   if(!diskCapacity){List<Revision> after=revisionsUnlocked(id);for(int i=KEEP;i<after.size();i++)try{Files.deleteIfExists(after.get(i).file.toPath());}catch(IOException ignored){}}
    notifyCommit(id,next);return new Revision(id,next,dest);
   }finally{if(!committed){stage.delete();if(before.isEmpty())d.delete();}}
  }}

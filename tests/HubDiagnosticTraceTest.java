@@ -17,6 +17,9 @@ public final class HubDiagnosticTraceTest{
   check("iki_source_alignment".equals(HubDiagnosticTrace.importFailure("Error: Source alignment: private layer")));
   check("iki_mesh_quality".equals(HubDiagnosticTrace.ikiError("Iki layer import rejected: iki_mesh_quality")));
   check("iki_import_rejected".equals(HubDiagnosticTrace.ikiError("Iki layer import rejected: private data")));
+  check("iki_renderer_crash".equals(HubDiagnosticTrace.ikiError("Iki renderer crashed")));
+  check("iki_renderer_load".equals(HubDiagnosticTrace.ikiError("Iki renderer page load failed")));
+  check("iki_import_conflict".equals(HubDiagnosticTrace.importFailure("Document changed during split import")));
   System.out.println("Diagnostic trace hash, propagated stages, errors and closed-context rejection passed");
  }
 }

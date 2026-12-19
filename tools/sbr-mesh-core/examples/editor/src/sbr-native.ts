@@ -187,7 +187,7 @@ if (androidHost) {
     sbrIkiExportEnd: () => { snapshot = undefined;snapshotDoc=undefined;snapshotHasParent=false;snapshotSourceToken=null; },
     sbrIkiOpenNativeModel:()=>{
       if(nativeImportBusy||snapshot||splitBusy()||useEditorStore.getState().importing)return false;
-      nativeImportBusy=true;
+      nativeImportBusy=true;layerImportResult={state:"pending"};
       const before=useEditorStore.getState();
       void(async()=>{
         try{
@@ -207,7 +207,8 @@ if (androidHost) {
           }else model=validateSbrModel(raw,true);
           adoptSbrModel(model,before,assets);
           parentDoc=useEditorStore.getState().doc;
-        }catch(e){useEditorStore.getState().setExportError(String(e));}
+          layerImportResult={state:"committed"};
+        }catch(e){const message=String(e).slice(0,512);layerImportResult={state:"rejected",error:message};useEditorStore.getState().setExportError(message);}
         finally{nativeImportBusy=false;}
       })();
       return true;

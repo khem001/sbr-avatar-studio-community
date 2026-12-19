@@ -34,7 +34,9 @@ final class WorkspaceRestoreJournal {
   for(String p:paths){if(!allowed(p)||!checked(stage,p).exists()||checked(root,p).exists())throw new IOException("Restore plan conflict");}
   File tmp=checked(stage,PLAN+".tmp"),dest=checked(stage,PLAN);
   if(dest.exists()||!tmp.createNewFile())throw new IOException("Restore journal exists");
-  try(FileOutputStream out=new FileOutputStream(tmp)){out.write(("SBR-RESTORE/1\n"+String.join("\n",paths)+(paths.isEmpty()?"":"\n")).getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
+  byte[] plan=("SBR-RESTORE/1\n"+String.join("\n",paths)+(paths.isEmpty()?"":"\n")).getBytes(StandardCharsets.UTF_8);
+  if(plan.length>WorkspaceBackup.MAX_MANIFEST){Files.deleteIfExists(tmp.toPath());throw new IOException("Restore plan metadata limit");}
+  try(FileOutputStream out=new FileOutputStream(tmp)){out.write(plan);out.getFD().sync();}
   move(tmp,dest);
  }
  private static List<String> read(File stage)throws IOException{

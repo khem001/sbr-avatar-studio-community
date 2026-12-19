@@ -65,12 +65,10 @@ final class WorkspaceRestore {
     if(draft.source!=null)referenced.add(draft.source);
     if(!new IkiDraftStore(draftDest).emptySlot()){result.skipped++;draft=null;}
    }
-   long usedSources=0;for(File old:files(sourceRoot))if(old.getName().matches("[a-f0-9]{64}\\.json")&&old.isFile())usedSources+=old.length();
    for(File source:files(incomingSources)){
     check(stop);String name=source.getName();if(!WorkspaceBackup.ikiSource("iki-source-v1/"+name)||!referenced.contains(name.substring(0,64)))throw new IOException("Unreferenced source");
     String h=name.substring(0,64);IkiLayerBundle.verified(incomingSources,h);File dest=new File(sourceRoot,name);
     if(dest.exists()){IkiLayerBundle.verified(sourceRoot,h);continue;}
-    if((usedSources+=source.length())>2L*1024*1024*1024)throw new IOException("Source storage budget");
     plan.add(new Move(source,dest));
    }
    if(draft!=null){
@@ -93,21 +91,17 @@ final class WorkspaceRestore {
    }
    for(String kind:PROJECTS){
     File parent=new File(root,kind),source=new File(stage,kind);
-    int count=files(parent).length;long used=0;
-    for(File existing:files(parent))for(File item:files(existing))if(item.isFile())used+=item.length();
     for(File project:files(source)){
      check(stop);File dest=new File(parent,project.getName());if(dest.exists()){result.skipped++;continue;}
-     if(++count>CreatorProjectStore.MAX_PROJECTS)throw new IOException("Project capacity");
      int archives=0,recoveries=0,visuals=0;long latest=0,recoveryBase=0;
      for(File item:files(project)){
       check(stop);String name=item.getName();
       if(!WorkspaceBackup.allowed(kind+"/"+project.getName()+"/"+name))throw new IOException("Invalid project file");
-      used+=item.length();if(used>(kind.equals(LargeWorkspace.ROOT)?LargeWorkspace.MAX_TOTAL:CreatorProjectStore.MAX_TOTAL))throw new IOException("Project storage budget");
       if(name.startsWith("visual-")){
        if(++visuals>CreatorProjectStore.VISUAL_KEEP||item.length()>CreatorProjectStore.VISUAL_MAX)throw new IOException("Visual limit");
        PngLayer.inspect(Files.readAllBytes(item.toPath()));continue;
       }
-      if(name.startsWith("r-")){if(++archives>CreatorProjectStore.KEEP)throw new IOException("Revision limit");latest=Math.max(latest,Long.parseLong(name.substring(2,name.length()-4)));}
+      if(name.startsWith("r-")){archives++;latest=Math.max(latest,Long.parseLong(name.substring(2,name.length()-4)));}
       else{if(++recoveries>1)throw new IOException("Recovery limit");recoveryBase=Long.parseLong(name.substring(9,name.length()-4));}
       if(kind.equals(LargeWorkspace.ROOT)){
        LargeRigTexturePack.inspect(item,stop);
@@ -125,7 +119,7 @@ final class WorkspaceRestore {
     }
    }
    // Final check before publishing any files. Existing paths are never replaced.
-   check(stop);
+   check(stop);LibraryStorage.require(root,0);
    for(Move m:plan){File parent=m.to.getParentFile();if(m.to.exists()||!parent.getCanonicalFile().equals(parent.getAbsoluteFile()))throw new IOException("Restore conflict");}
    ArrayList<String> paths=new ArrayList<>();
    for(Move m:plan)paths.add(root.toPath().relativize(m.to.toPath()).toString());
