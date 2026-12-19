@@ -45,7 +45,10 @@ final class HubReplayCache {
   boolean durable=j.has("binding");
   if(durable)HubQueueContract.validateMutationBinding(j.getJSONObject("binding"),j.getString("fingerprint"));
   int extra=durable?1:0;
-  if("pending".equals(state)||durable&&"offered".equals(state)){if(j.length()!=3+extra)throw new IOException("Mutation journal invalid");}
+  if("pending".equals(state)||durable&&"offered".equals(state)){
+   boolean candidate=durable&&"pending".equals(state)&&j.opt("candidate") instanceof JSONObject;
+   if(j.length()!=3+extra+(candidate?1:0))throw new IOException("Mutation journal invalid");
+  }
   else if("done".equals(state)){if(j.length()!=4+extra||!(j.get("result") instanceof JSONObject))throw new IOException("Mutation journal invalid");}
   else throw new IOException("Mutation journal invalid");
   return j;
@@ -148,7 +151,25 @@ final class HubReplayCache {
  /** Missing or expired evidence is unknown, not proof of nonexecution.
   * Legacy rows cannot acquire a new lease binding retroactively.
   */
+ @FunctionalInterface interface CommitProof {boolean verified(JSONObject result,String marker)throws Exception;}
+ private static String commitMarker(String installation,HubLocalCommands.Request r,JSONObject row,JSONObject candidate)throws Exception{
+  return MeshRevision.hash(installation+"\n"+r.id+"\n"+row.getString("fingerprint")+"\n"+canonical(row.getJSONObject("binding"))+"\n"+canonical(candidate));
+ }
+ /** Persist exact native-generated candidate before resource commit. This is
+  * intent, not completion; it never permits another execution. */
+ String stageCommit(String installation,String scope,HubLocalCommands.Request r,JSONObject candidate)throws Exception{
+  if(!durableOperation(r.op))throw new IOException("Unsupported commit intent");
+  synchronized(HubReplayCache.class){
+   validateResult(r,candidate);File f=path(installation,r);JSONObject j=read(f);
+   if(!fingerprint(scope,r).equals(j.getString("fingerprint"))||!j.has("binding")||!"pending".equals(j.getString("state"))||j.has("candidate"))throw new IOException("Mutation commit intent conflict");
+   j.put("candidate",new JSONObject(candidate.toString()));write(f,j);
+   return commitMarker(installation,r,j,candidate);
+  }
+ }
  JSONObject checkpointDurable(String installation,String scope,HubLocalCommands.Request r,long now,long permissionEpoch,long moduleEpoch)throws Exception{
+  return checkpointDurable(installation,scope,r,now,permissionEpoch,moduleEpoch,null);
+ }
+ JSONObject checkpointDurable(String installation,String scope,HubLocalCommands.Request r,long now,long permissionEpoch,long moduleEpoch,CommitProof proof)throws Exception{
   if(!durableOperation(r.op)||now<0||permissionEpoch<0||moduleEpoch<0)throw new IOException("Checkpoint identity");
   synchronized(HubReplayCache.class){
    JSONObject report=new JSONObject().put("original_request_id",r.id).put("operation",r.op).put("original_expires_at",r.expires).put("retry_authorized",false);
@@ -165,7 +186,14 @@ final class HubReplayCache {
    report.put("binding",binding);
    String state=j.getString("state");
    if("offered".equals(state))return report.put("state","never_started");
-   if("pending".equals(state))return report.put("state","started");
+   if("pending".equals(state)){
+    // Legacy and pre-commit failures stay uncertain; absence is not proof.
+    if(!j.has("candidate")||proof==null)return report.put("state","started");
+    JSONObject candidate=j.getJSONObject("candidate");validateResult(r,candidate);
+    if(!proof.verified(new JSONObject(candidate.toString()),commitMarker(installation,r,j,candidate)))return report.put("state","started");
+    // Finalize the ledger after readback, never execute the mutation again.
+    j.remove("candidate");j.put("state","done").put("result",candidate);write(f,j);
+   }
    JSONObject result=j.getJSONObject("result");validateResult(r,result);
    return report.put("state","completed").put("native_receipt",result);
   }
@@ -178,7 +206,8 @@ final class HubReplayCache {
   synchronized(HubReplayCache.class){
    validateResult(r,result);File f=path(installation,r);JSONObject old=read(f);
    if(!fingerprint(scope,r).equals(old.getString("fingerprint"))||!"pending".equals(old.getString("state")))throw new IOException("Mutation journal conflict");
-   old.put("state","done").put("result",result);write(f,old);
+   if(old.has("candidate")&&!canonical(old.getJSONObject("candidate")).equals(canonical(result)))throw new IOException("Mutation result differs from commit intent");
+   old.remove("candidate");old.put("state","done").put("result",result);write(f,old);
   }
  }
 }

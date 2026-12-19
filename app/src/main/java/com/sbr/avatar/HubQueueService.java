@@ -294,7 +294,7 @@ public final class HubQueueService extends ContextWrapper {
         HubLocalCommands.Request original=HubLocalCommands.checkpointOriginal(args);
         if(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted())throw new IOException("Publication permission required");
         boolean durableCheckpoint=HubQueueContract.mutationBeginSupported(directHealth,id);
-        JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch")):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
+        JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch"),(candidate,marker)->verifyMutationCommit(original,candidate,marker,()->allow.getAsBoolean()&&(!HubLocalCommands.ikiWritesModel(original.op)||credentials.publishGranted()))):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
         if(!allow.getAsBoolean()||(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted()))throw new IOException("Checkpoint permission revoked");
         return report.put("checkpoint_protocol",durableCheckpoint?HubQueueContract.CHECKPOINT_V2:HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
        }
@@ -357,10 +357,11 @@ public final class HubQueueService extends ContextWrapper {
         if(framed)inbox.writeIkiFramedBundle(temp,frames,allow);
         else inbox.writeIkiBundle(temp,manifest,allow);
         if(!allow.getAsBoolean())throw new IOException("Permission");
-        String hash=IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),temp);
-        if(!allow.getAsBoolean())throw new IOException("Permission");
+        String hash=MeshRevision.hashIkiSource(new FileInputStream(temp));
         JSONObject result=new JSONObject().put("source_sha256",hash).put("layers",manifest.size()).put("bytes",temp.length()).put("rig_created",false);
         if(framed)result.put("format","sbrlayers/2").put("canvas",new JSONObject().put("width",frames.width).put("height",frames.height)).put("framed_layers_protocol",HubLocalCommands.FRAMED_PROTOCOL);
+        if(durable)replay.stageCommit(id,scope,lease.request,mutationEnvelope(lease.request,result));
+        if(!allow.getAsBoolean()||!hash.equals(IkiLayerBundle.retain(new File(getFilesDir(),"iki-source-v1"),temp))||!allow.getAsBoolean())throw new IOException("Source commit or permission");
         return result;
        }finally{temp.delete();}
       }
@@ -409,10 +410,12 @@ public final class HubQueueService extends ContextWrapper {
         IkiRemoteEditor.render(HubQueueService.this,input,create,edits,temp,agentWrite,advanced,detailed,transfer,template,pose,physics,publish);
         if(IkiSplitModel.isArchive(temp)!=agentWrite||!publish.getAsBoolean())throw new IOException("Unexpected output or publication permission");
         String hash=MeshRevision.hashIkiFile(temp);
-        String model=ModelLibrary.storeIki(HubQueueService.this,temp,credentials.publishRights(),parent,parentHash,source,publish);
-        JSONObject result=new JSONObject().put("model_id",model).put("sha256",hash).put("source_sha256",source==null?JSONObject.NULL:source).put("active_model_changed",false).put("editor","iki").put("render_ready",true);
-        if(agentWrite)result.put("storage","split").put("parent_model_id",parent==null?JSONObject.NULL:parent).put("parent_sha256",parentHash==null?JSONObject.NULL:parentHash).put("visual_review","required");
-        return result;
+        ModelLibrary.IkiCommitIntent intent=durable?(model,actualHash)->{
+         if(!hash.equals(actualHash)||!publish.getAsBoolean())throw new IOException("Mutation render identity or permission");
+         return replay.stageCommit(id,scope,lease.request,mutationEnvelope(lease.request,ikiMutationBody(model,hash,source,parent,parentHash,agentWrite)));
+        }:null;
+        String model=ModelLibrary.storeIki(HubQueueService.this,temp,credentials.publishRights(),parent,parentHash,source,publish,intent);
+        return ikiMutationBody(model,hash,source,parent,parentHash,agentWrite);
        }finally{temp.delete();}
       }
       throw new IOException("Iki operation unavailable");
@@ -477,6 +480,34 @@ public final class HubQueueService extends ContextWrapper {
    update(retry<0?"Connect รอ FCM / เปิดหน้า Connect ใหม่เพื่อเชื่อมต่อ":"Connect รอเครือข่าย / ตรวจ API ใหม่");
    return retry;
   }
+ }
+ private static JSONObject mutationEnvelope(HubLocalCommands.Request r,JSONObject body)throws Exception{
+  return new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id",r.id).put("operation",r.op).put("source","android-local").put("status","ok").put("result",body);
+ }
+ private static JSONObject ikiMutationBody(String model,String hash,String source,String parent,String parentHash,boolean split)throws Exception{
+  JSONObject body=new JSONObject().put("model_id",model).put("sha256",hash).put("source_sha256",source==null?JSONObject.NULL:source).put("active_model_changed",false).put("editor","iki").put("render_ready",true);
+  if(split)body.put("storage","split").put("parent_model_id",parent==null?JSONObject.NULL:parent).put("parent_sha256",parentHash==null?JSONObject.NULL:parentHash).put("visual_review","required");
+  return body;
+ }
+ private boolean verifyMutationCommit(HubLocalCommands.Request original,JSONObject candidate,String marker,java.util.function.BooleanSupplier allowed)throws Exception{
+  if(!allowed.getAsBoolean())return false;
+  JSONObject body=candidate.getJSONObject("result");
+  try{
+   if("iki.prepare_layers".equals(original.op)){
+    // Only an intent recorded from the exact native-generated bundle may
+    // prove its content-addressed commit; a legacy journal cannot use this.
+    String hash=body.getString("source_sha256");
+    File file=IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),hash);
+    return java.nio.file.Files.isRegularFile(file.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)&&file.length()==body.getLong("bytes")&&original.args.getJSONArray("layers").length()==body.getInt("layers")&&allowed.getAsBoolean();
+   }
+   if(!HubLocalCommands.ikiWritesModel(original.op))return false;
+   boolean create="iki.create".equals(original.op),split="split".equals(body.optString("storage"));
+   String parent=create?null:original.args.getString("model_id"),parentHash=create?null:original.args.getString("sha256");
+   String source=body.isNull("source_sha256")?null:body.getString("source_sha256");
+   if(create&&!original.args.getString("source_sha256").equals(source))return false;
+   if(split&&(!java.util.Objects.equals(parent,body.isNull("parent_model_id")?null:body.getString("parent_model_id"))||!java.util.Objects.equals(parentHash,body.isNull("parent_sha256")?null:body.getString("parent_sha256"))))return false;
+   return ModelLibrary.verifiedIkiCommit(this,body.getString("model_id"),body.getString("sha256"),parent,parentHash,source,marker,split,allowed);
+  }catch(IOException invalidOrMissing){return false;}
  }
  private void end(String message){synchronized(HubQueueService.class){if(active!=this||!permitted())return;try{stop(this);}finally{status=message;}}}
 

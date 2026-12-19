@@ -63,6 +63,17 @@ final class ModelLibrary {
     static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash)throws Exception{return storeIki(c,source,declaration,parent,parentHash,null);}
     static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash,String sourceHash)throws Exception{return storeIki(c,source,declaration,parent,parentHash,sourceHash,()->true);}
     static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash,String sourceHash,java.util.function.BooleanSupplier permitted)throws Exception{
+        return storeIki(c,source,declaration,parent,parentHash,sourceHash,permitted,null);
+    }
+    @FunctionalInterface interface IkiCommitIntent {String beforeMove(String id,String hash)throws Exception;}
+    private static String ikiRevisionMetadata(String hash,String parent,String parentHash,String sourceHash,String marker){
+        String info="SBR Mesh V3 · immutable saved copy\nSHA-256: "+hash;
+        if(parent!=null)info+="\nParent: "+parent+"\nParent SHA-256: "+parentHash;
+        if(marker!=null)info+="\nMutation commit marker: "+marker;
+        if(sourceHash!=null)info+="\nSource bundle SHA-256: "+sourceHash;
+        return info;
+    }
+    static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash,String sourceHash,java.util.function.BooleanSupplier permitted,IkiCommitIntent intent)throws Exception{
         if(!BuildConfig.IKI_CREATOR_ENABLED||source.length()<1)throw new IOException("Iki size limit");
         boolean split=IkiSplitModel.isArchive(source);if(source.length()>(split?IkiSplitArchive.MAX_ARCHIVE:IkiBackupGuard.MAX))throw new IOException("Iki size limit");
         LibraryStorage.require(dir(c),0);
@@ -70,10 +81,39 @@ final class ModelLibrary {
         if(parent!=null&&(!MeshRevision.validHash(parentHash)||!parentHash.equals(runtimeRightsHash(c,parent))||!parentHash.equals(MeshRevision.hashIkiFile(ikiFile(c,parent)))))throw new IOException("Iki parent changed");
         if(sourceHash!=null)IkiLayerBundle.verified(new File(c.getFilesDir(),"iki-source-v1"),sourceHash);
         if(split){try(IkiSplitModel checked=IkiSplitModel.open(source,()->!permitted.getAsBoolean())){}}else IkiBackupGuard.validate(source);
-        String id="SBR Avatar.sbrmesh3";int i=2;while(modelFile(c,id).exists())id="SBR Avatar ("+(i++)+").sbrmesh3";
-        File dest=modelFile(c,id);boolean ok=false;
-        try{if(!permitted.getAsBoolean())throw new IOException("Publication permission");java.nio.file.Files.move(source.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);recordRights(c,id,declaration,dest);String info="SBR Mesh V3 · immutable saved copy\nSHA-256: "+runtimeRightsHash(c,id);if(parent!=null)info+="\nParent: "+parent+"\nParent SHA-256: "+parentHash;if(sourceHash!=null)info+="\nSource bundle SHA-256: "+sourceHash;if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,info).commit())throw new IOException("Revision metadata");if(!permitted.getAsBoolean())throw new IOException("Publication permission");ok=true;return id;}
-        finally{if(!ok){dest.delete();c.getSharedPreferences("assetRights",0).edit().remove(id).commit();c.getSharedPreferences("meshRevisions",0).edit().remove(id).commit();}}
+        String id="SBR Avatar.sbrmesh3";int i=2;
+        while(modelFile(c,id).exists()||!rights(c,id).isEmpty()||!revisionInfo(c,id).isEmpty())id="SBR Avatar ("+(i++)+").sbrmesh3";
+        File dest=modelFile(c,id);boolean moved=false,metadataTouched=false,ok=false;
+        try{
+            if(!permitted.getAsBoolean()||dest.exists())throw new IOException("Publication permission or conflict");
+            if(intent!=null){
+                try(RandomAccessFile sync=new RandomAccessFile(source,"rw")){sync.getFD().sync();}
+                String hash=MeshRevision.hashIkiFile(source),marker=intent.beforeMove(id,hash);
+                if(!MeshRevision.validHash(marker)||!permitted.getAsBoolean())throw new IOException("Mutation commit permission or marker");
+                // Metadata first; a process death before atomic move must not
+                // make an incomplete model visible in the library.
+                metadataTouched=true;recordRights(c,id,declaration,source);
+                if(!hash.equals(runtimeRightsHash(c,id))||!permitted.getAsBoolean())throw new IOException("Publication verification");
+                if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,ikiRevisionMetadata(hash,parent,parentHash,sourceHash,marker)).commit())throw new IOException("Revision metadata");
+                if(!permitted.getAsBoolean()||dest.exists())throw new IOException("Publication permission or conflict");
+                java.nio.file.Files.move(source.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);moved=true;
+                if(!verifiedIkiCommit(c,id,hash,parent,parentHash,sourceHash,marker,split,permitted))throw new IOException("Mutation commit readback");
+            }else{
+                java.nio.file.Files.move(source.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);moved=true;metadataTouched=true;
+                recordRights(c,id,declaration,dest);
+                if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,ikiRevisionMetadata(runtimeRightsHash(c,id),parent,parentHash,sourceHash,null)).commit())throw new IOException("Revision metadata");
+            }
+            if(!permitted.getAsBoolean())throw new IOException("Publication permission");
+            ok=true;return id;
+        }finally{
+            if(!ok){if(moved)dest.delete();if(metadataTouched){c.getSharedPreferences("assetRights",0).edit().remove(id).commit();c.getSharedPreferences("meshRevisions",0).edit().remove(id).commit();}}
+        }
+    }
+    static synchronized boolean verifiedIkiCommit(Context c,String id,String hash,String parent,String parentHash,String sourceHash,String marker,boolean split,java.util.function.BooleanSupplier permitted)throws Exception{
+        if(!permitted.getAsBoolean()||!MeshRevision.validHash(hash)||!MeshRevision.validHash(marker)||!iki(id))return false;
+        File f=modelFile(c,id);
+        if(!java.nio.file.Files.isRegularFile(f.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)||!revisionInfo(c,id).equals(ikiRevisionMetadata(hash,parent,parentHash,sourceHash,marker)))return false;
+        return hash.equals(runtimeRightsHash(c,id))&&hash.equals(MeshRevision.hashIkiFile(f))&&IkiSplitModel.isArchive(f)==split&&permitted.getAsBoolean();
     }
     static String ikiSourceHash(Context c,String id)throws IOException{String marker="\nSource bundle SHA-256: ",info=revisionInfo(c,id);int p=info.indexOf(marker);if(p<0)return null;String hash=info.substring(p+marker.length());if(!MeshRevision.validHash(hash))throw new IOException("Invalid source metadata");return hash;}
     static boolean mesh(String id){return MESH.equals(id)||(id!=null&&id.endsWith(".sbrmesh"));}
