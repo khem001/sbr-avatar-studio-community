@@ -23,6 +23,7 @@ public final class SbrApplication extends Application {
  }
  @Override public void onCreate(){
   super.onCreate();HubTaskNotice.clear(this);
+  try{HubDirectJournal.compactAcknowledged(new java.io.File(getNoBackupFilesDir(),"hub-direct-receipts-v1"),System.currentTimeMillis()/1000);}catch(IOException|SecurityException ignored){}
   retryRecovery(this);
  }
 }

@@ -50,6 +50,23 @@ public final class HubDirectJournalTest{
    reject(()->later.beginUpload(s));
    reject(()->later.state(session("upload","x".repeat(20),token,2,false)));
    ok("intent".equals(later.state(session("next",lease,token,2,true))));
+   // Only expired acknowledged records can shrink, and their keys remain blocked.
+   File archivedFile=new File(archive,archived);long before=archivedFile.length();
+   HubDirectJournal.compactAcknowledged(root,1080+HubDirectJournal.ACK_RETENTION_SECONDS-1);
+   ok(archivedFile.length()==before);
+   File unsettled=new File(root,MeshRevision.hash("install\nnext")+".json");
+   String pending=Files.readString(unsettled.toPath());
+   File corrupt=new File(root,"d".repeat(64)+".json");Files.writeString(corrupt.toPath(),"{}");
+   HubDirectJournal.compactAcknowledged(root,1080+HubDirectJournal.ACK_RETENTION_SECONDS);
+   ok(archivedFile.isFile()&&archivedFile.length()<before);
+   ok("retired_ack".equals(new JSONObject(Files.readString(archivedFile.toPath())).getString("state")));
+   ok(Files.readString(unsettled.toPath()).equals(pending)&&Files.readString(corrupt.toPath()).equals("{}"));
+   reject(()->later.state(s));reject(()->later.beginUpload(s));
+   reject(()->later.state(session("upload","x".repeat(20),token,2,false)));
+   reject(()->later.state(g));
+   ok("intent".equals(later.state(session("next",lease,token,2,true))));
+   HubDirectJournal.compactAcknowledged(root,1080+HubDirectJournal.ACK_RETENTION_SECONDS+1);
+   ok(archivedFile.isFile());
    System.out.println("Direct receipt journal: "+checks+" checks passed");
   }finally{try(java.util.stream.Stream<Path> paths=Files.walk(root.toPath())){for(Path f:paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(f);}}
  }

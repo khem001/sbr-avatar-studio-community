@@ -9,6 +9,7 @@ import org.json.JSONObject;
  */
 final class HubDirectJournal {
  static final int MAX_BYTES=8192;
+ static final long ACK_RETENTION_SECONDS=7L*24*60*60;
  private final File root;
  private final java.util.function.LongSupplier freeBytes;
  HubDirectJournal(File root){this(root,root::getUsableSpace);}
@@ -45,7 +46,10 @@ final class HubDirectJournal {
  }
  private JSONObject load(HubDirectSession.Session s)throws Exception{
   File f=path(s);if(!f.exists())return null;
-  JSONObject j=read(f),expected=identity(s),actual=j.getJSONObject("binding");
+  JSONObject j=read(f);
+  // A retired key is never treated as absent, even under a new lease.
+  need(!"retired_ack".equals(j.optString("state")));
+  JSONObject expected=identity(s),actual=j.getJSONObject("binding");
   need(actual.length()==expected.length());HubDirectSession.same(expected,actual);
   need(j.getLong("expires_at")==s.expiry);
   String state=j.getString("state");need(state.equals("intent")||state.equals("verified")||state.equals("acknowledged"));
@@ -53,6 +57,42 @@ final class HubDirectJournal {
   else if(HubDirectSession.PUT.equals(s.request.direction)){need(j.length()==4);HubDirectSession.uploadReceipt(s.request,j.getJSONObject("receipt"));}
   else need(j.length()==3);
   return j;
+ }
+ /** Cold-process maintenance only. Keep full unresolved or recent records.
+  * A compact tombstone remains at the exact existing key, so neither a new
+  * lease nor a restart can make a previously acknowledged transfer absent. */
+ static synchronized void compactAcknowledged(File root,long now)throws IOException{
+  if(now<0||root==null||!Files.isDirectory(root.toPath(),LinkOption.NOFOLLOW_LINKS))return;
+  compactDirectory(root,now);
+  File archive=new File(root,"acknowledged");
+  if(Files.isDirectory(archive.toPath(),LinkOption.NOFOLLOW_LINKS))compactDirectory(archive,now);
+ }
+ private static void compactDirectory(File root,long now)throws IOException{
+  try(DirectoryStream<Path> entries=Files.newDirectoryStream(root.toPath())){
+   for(Path path:entries){
+    if(!path.getFileName().toString().matches("[a-f0-9]{64}\\.json")||!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS))continue;
+    try{
+     JSONObject j=read(path.toFile());
+     if(!"acknowledged".equals(j.optString("state")))continue;
+     long expiry=j.getLong("expires_at");
+     if(expiry<=0||now<expiry||now-expiry<ACK_RETENTION_SECONDS)continue;
+     JSONObject binding=j.getJSONObject("binding");
+     String installation=binding.getString("installation_id"),transfer=binding.getString("transfer_id");
+     if(!installation.matches("[A-Za-z0-9_-]{1,128}")||!transfer.matches("[A-Za-z0-9_-]{1,100}")||
+       !path.getFileName().toString().equals(MeshRevision.hash(installation+"\n"+transfer)+".json")||
+       !HubDirectSession.PROTOCOL.equals(binding.optString("protocol"))||
+       !MeshRevision.validHash(binding.optString("session_sha256"))||binding.getLong("expires_at")!=expiry)continue;
+     String direction=binding.optString("direction");
+     if(HubDirectSession.GET.equals(direction)){if(j.length()!=3)continue;}
+     else if(HubDirectSession.PUT.equals(direction)){
+      JSONObject receipt=j.getJSONObject("receipt");
+      if(j.length()!=4||!Boolean.TRUE.equals(receipt.opt("stored"))||!transfer.equals(receipt.optString("transfer_id"))||
+         !binding.getString("sha256").equals(receipt.optString("sha256"))||binding.getInt("total_bytes")!=receipt.getInt("total_bytes"))continue;
+     }else continue;
+     write(path.toFile(),new JSONObject().put("state","retired_ack").put("expires_at",expiry).put("evidence_sha256",MeshRevision.hash(j.toString())));
+    }catch(Exception unreadable){/* Retain malformed or uncompactable evidence. */}
+   }
+  }
  }
  // No fixed active/archive count. Read old acknowledged archives in place;
  // new records stay in the same keyed journal, without scanning other jobs.
