@@ -41,6 +41,26 @@ final class HubWakePolicy {
  }
  static String idleStatus(boolean pushReady){return pushReady?"Connect รอสัญญาณ FCM":"Connect พร้อม · กดรับคำสั่งเอง";}
  static long empty(){return WAIT;}
+ /** A recent Health snapshot followed by a verified empty queue can avoid
+  * a duplicate push round trip. A leased request still requires fresh Health. */
+ static final class EmptyWakeCache {
+  private static final long WINDOW_MS=15000;
+  private long verified=-1;private String installation="",scope="";
+  void clear(){verified=-1;installation="";scope="";}
+  void record(String id,String currentScope,long healthVerifiedMs){
+   clear();if(id==null||id.isEmpty()||currentScope==null||healthVerifiedMs<0)return;
+   installation=id;scope=currentScope;verified=healthVerifiedMs;
+  }
+  boolean reusable(boolean push,String id,String currentScope,long monotonicMs){
+   return push&&verified>=0&&monotonicMs>=verified&&monotonicMs-verified<WINDOW_MS&&installation.equals(id)&&scope.equals(currentScope);
+  }
+ }
+ /** Registration failures must not repeatedly delay an authenticated drain. */
+ static final class RegistrationAttempt {
+  private String attemptedScope="";
+  void clear(){attemptedScope="";}
+  boolean take(String scope){if(scope==null||scope.isEmpty()||scope.equals(attemptedScope))return false;attemptedScope=scope;return true;}
+ }
  /** A single bounded follow-up after a verified source ACK closes the asynchronous
   * Coordinator handoff race. Never arms on startup, empty queue or failed work. */
  static final class SourceHandoff {
