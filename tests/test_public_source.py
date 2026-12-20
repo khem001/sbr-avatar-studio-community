@@ -61,6 +61,18 @@ class PublicSourceTest(unittest.TestCase):
                       self.inspect({path: "https://owner." + "chatgpt.site"}))
         self.assertIn((path, "non-text content"), self.inspect({path: b"\x00\xff"}))
 
+    def test_review_helpers_exact_paths(self):
+        for name in ("sbr-fold-policy", "sbr-review-framing"):
+            path = "tools/sbr-mesh-core/examples/editor/src/" + name + ".ts"
+            self.assertEqual(self.inspect({path: "export const reviewed = true;"}), [])
+            self.assertIn((path, "hosted-hub-origin"),
+                          self.inspect({path: "https://owner." + "chatgpt.site"}))
+            self.assertIn((path, "non-text content"),
+                          self.inspect({path: b"\x00\xff"}))
+        other = "tools/sbr-mesh-core/examples/editor/src/unreviewed-review.ts"
+        self.assertIn((other, "unsafe or unexpected path"),
+                      self.inspect({other: "export {}"}))
+
     def test_retired_editor_overlay(self):
         self.assertTrue(self.inspect({"tools/iki-upstream/editor-source/src/sbr-native.ts": "export {}"}))
         self.assertTrue(self.inspect({"tools/iki-upstream/local-editor-commands.ts": "export {}"}))

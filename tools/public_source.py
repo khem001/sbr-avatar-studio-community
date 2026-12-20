@@ -22,6 +22,8 @@ SBR_CORE_SOURCE = {
     "tools/sbr-mesh-core/examples/editor/src/rig-quality.d.mts",
     "tools/sbr-mesh-core/examples/editor/src/local-editor-commands.ts",
     "tools/sbr-mesh-core/examples/editor/src/sbr-bounded-rig.ts",
+    "tools/sbr-mesh-core/examples/editor/src/sbr-fold-policy.ts",
+    "tools/sbr-mesh-core/examples/editor/src/sbr-review-framing.ts",
     "tools/sbr-mesh-core/examples/editor/src/sbr-import-policy.ts",
     "tools/sbr-mesh-core/examples/editor/src/sbr-limits.d.mts",
     "tools/sbr-mesh-core/examples/editor/src/sbr-model-import.ts",
