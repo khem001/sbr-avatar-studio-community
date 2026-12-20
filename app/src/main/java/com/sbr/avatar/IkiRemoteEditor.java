@@ -120,7 +120,7 @@ final class IkiRemoteEditor {
    Thread.sleep(250);
   }
  }
- private void open()throws Exception{
+ private JSONObject open()throws Exception{
   check();
   boolean high=(allowSplitRead||splitOutput)&&IkiCreatorActivity.highResources(context);
   if(!create&&IkiSplitModel.isArchive(input)){
@@ -136,12 +136,12 @@ final class IkiRemoteEditor {
   if(!(initial instanceof JSONObject)||!((JSONObject)initial).optBoolean("ok")||!((JSONObject)initial).has("revision"))throw new IOException("Iki command adapter missing");
   long base=((JSONObject)initial).getLong("revision");
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
-  ready(base,create);span.ok();}
+  JSONObject opened=ready(base,create);span.ok();return opened;}
  }
  private void run(File dest,JSONArray edits,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics)throws Exception{
   HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics);
   if(allowSplitRead&&!splitOutput)throw new IOException("Read-only agent renderer");
-  open();JSONObject current=ready(-1);
+  JSONObject current=open();
   try(HubDiagnosticTrace.Span rig=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_RIG)){
   for(int i=0;i<edits.length();i++){
    check();JSONObject edit=edits.getJSONObject(i);
@@ -219,7 +219,7 @@ final class IkiRemoteEditor {
   try{return job.motionFrame(args);}finally{job.dispose();}
  }
  private JSONObject motionReport(JSONObject args)throws Exception{
-  open();JSONObject current=ready(-1);
+  JSONObject current=open();
   JSONObject q=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision"))
     .put("clip",args.getJSONObject("clip")).put("options",args.getJSONObject("options"));
   Object raw=eval("window.sbrIkiMotionReview?window.sbrIkiMotionReview(JSON.parse("+JSONObject.quote(q.toString())+")):null");
@@ -236,7 +236,7 @@ final class IkiRemoteEditor {
   try{return job.motionReport(args);}finally{job.dispose();}
  }
  private JSONObject agent(boolean review)throws Exception{
-  open();JSONObject current=ready(-1);
+  JSONObject current=open();
   JSONObject identity=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision"));
   String q="JSON.parse("+JSONObject.quote(identity.toString())+")";
   Object raw;

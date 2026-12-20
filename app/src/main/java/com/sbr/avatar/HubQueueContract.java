@@ -79,6 +79,16 @@ final class HubQueueContract {
  static boolean supported(JSONObject health,String installation){
   return "active".equals(health.optString("state",health.optString("status","")))&&"avatar".equals(health.optString("app_id"))&&installation.equals(health.optString("installation_id"))&&"sbr-hub/1".equals(health.optString("protocol"))&&CAPABILITY.equals(health.optString("avatar_queue_protocol"));
  }
+ // Creator scope is shared by independently negotiated wire contracts.
+ static boolean legacyCreatorSupported(JSONObject health,String installation){
+  return health!=null&&supported(health,installation)&&HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));
+ }
+ static boolean ikiEditorSupported(JSONObject health,String installation){
+  return health!=null&&supported(health,installation)&&"sbr-iki-editor/1".equals(health.optString("avatar_iki_protocol"));
+ }
+ static boolean creatorSupported(JSONObject health,String installation){
+  return legacyCreatorSupported(health,installation)||ikiEditorSupported(health,installation)||HubDirectSession.enabled(health,installation);
+ }
  static JSONObject pollBody(String installation)throws Exception{return pollBody(installation,SCOPE);}
  static JSONObject pollBody(String installation,String scope)throws Exception{if(!SCOPE.equals(scope)&&!CREATOR.equals(scope))throw new IOException("Invalid scope");return new JSONObject().put("protocol",CAPABILITY).put("installation_id",installation).put("scope",scope);}
  static JSONObject directPollBody(String installation,String scope,boolean recovery)throws Exception{

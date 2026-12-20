@@ -47,12 +47,12 @@ final class HubDirectSession {
   * for Iki model+revision identities. No cross-cache fallback. */
  static boolean ikiPreview(Request request){return request!=null&&PUT.equals(request.direction)&&request.project!=null&&request.project.matches(HASH);}
  static boolean requestAllowed(JSONObject health,Request request){
-  return request!=null&&enabled(health,request.installation)&&(!ikiPreview(request)||ikiPreviewEnabled(health,request.installation));
+  return request!=null&&enabled(health,request.installation)&&(!PUT.equals(request.direction)||(ikiPreview(request)?ikiPreviewEnabled(health,request.installation):HubQueueContract.legacyCreatorSupported(health,request.installation)));
  }
  static boolean directAllowed(JSONObject health,String installation,String scope){return "avatar.creator".equals(scope)&&enabled(health,installation);}
  static boolean candidateLease(JSONObject reply){JSONObject r=reply==null?null:reply.optJSONObject("request");return r!=null&&candidateOperation(r.optString("operation"));}
  static boolean enabled(JSONObject health,String installation){
-  return health!=null&&HubQueueContract.supported(health,installation)&&HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"))&&PROTOCOL.equals(health.optString("avatar_direct_session_protocol"))&&Boolean.TRUE.equals(health.opt("avatar_direct_enabled"));
+  return health!=null&&HubQueueContract.supported(health,installation)&&PROTOCOL.equals(health.optString("avatar_direct_session_protocol"))&&Boolean.TRUE.equals(health.opt("avatar_direct_enabled"));
  }
  static boolean receiptEnabled(JSONObject health,String installation){
   return enabled(health,installation)&&RECEIPT_PROTOCOL.equals(health.opt("avatar_direct_receipt_reconciliation_protocol"));

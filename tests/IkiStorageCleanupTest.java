@@ -14,8 +14,11 @@ public final class IkiStorageCleanupTest{
    Path link=files.resolve("models/iki-save-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.tmp");Files.createSymbolicLink(link,keep);
    Path checkpointTmp=put(files,"layer-batch-recovery-v1/stage-777.tmp"),extensionTmp=put(files,"layer-extension-recovery-v1/stage-888.tmp"),bundleTmp=put(cache,"cutout-"+id+"/iki-bundle-123.tmp"),handoffTmp=put(cache,"iki-handoff-123.tmp");
    Path committedPng=put(files,"layer-batch-recovery-v1/body.png"),marker=put(files,"layer-batch-recovery-v1/body.sha256"),unknownStage=put(files,"layer-batch-recovery-v1/stage-owner.tmp"),work=put(cache,"cutout-"+id+"/review.png");
+   Path remote=put(files,"models/iki-remote-234.tmp"),remoteSource=put(cache,"iki-remote-345.json"),upload=put(cache,"direct-upload-v1/upload-456.tmp");
+   Path keepRemote=put(cache,"iki-remote-owner.json"),keepUpload=put(cache,"direct-upload-v1/owner.txt");
    IkiStorageCleanup.coldStart(files.toFile(),cache.toFile());
-   for(Path f:new Path[]{save,stage,draft,source,imported,checkpointTmp,extensionTmp,bundleTmp,handoffTmp})ok(!Files.exists(f));
+   ok(Files.exists(keepRemote)&&Files.exists(keepUpload));
+   for(Path f:new Path[]{save,stage,draft,source,imported,checkpointTmp,extensionTmp,bundleTmp,handoffTmp,remote,remoteSource,upload})ok(!Files.exists(f));
    for(Path f:new Path[]{committedPng,marker,unknownStage,work})ok(Files.exists(f));
    for(Path f:new Path[]{keep,pointer,archive,original,handoff,unknown,recovery,link})ok(Files.exists(f));
    IkiStorageCleanup.coldStart(files.toFile(),cache.toFile());

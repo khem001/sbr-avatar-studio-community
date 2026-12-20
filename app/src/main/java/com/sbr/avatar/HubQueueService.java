@@ -170,7 +170,7 @@ public final class HubQueueService extends ContextWrapper {
     if(directHealth!=null&&(directHealth.optLong("permission_epoch",-1)!=health.optLong("permission_epoch",-1)||directHealth.optLong("module_epoch",-1)!=health.optLong("module_epoch",-1)))taskNotice.resetRemote();
     directHealth=health;
     DiagnosticLog.get(this).directCapability(true,HubDirectSession.enabled(health,id),HubQueueContract.CREATOR.equals(scope),HubDirectSession.directAllowed(health,id,scope));
-    installation=id;pushSupported=HubWakePolicy.supported(health);if(!pushSupported)registeredToken="";creatorSupported=HubDraftCommands.CAPABILITY.equals(health.optString("avatar_creator_protocol"));negotiated=true;
+    installation=id;pushSupported=HubWakePolicy.supported(health);if(!pushSupported)registeredToken="";creatorSupported=HubQueueContract.creatorSupported(health,id);negotiated=true;
    }
    if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
    if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported){end("Hub ยังไม่รองรับ Creator scope · ปิดสิทธิ์ Creator เพื่อใช้โหมดอ่าน");return HubWakePolicy.WAIT;}
@@ -233,7 +233,7 @@ public final class HubQueueService extends ContextWrapper {
     DiagnosticLog.get(this).bindRequest(directId);
     if(directExpiry<=now){DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.LEASE_EXPIRED,-1);update("Direct Transfer · คำสั่งหมดอายุ · ตรวจผลเดิมที่ Hub");return HubWakePolicy.WAIT;}
     boolean ikiUpload=HubDirectSession.IKI_PREVIEW_OP.equals(directRequest.optString("operation"));
-    if(ikiUpload&&!HubDirectSession.ikiPreviewEnabled(directHealth,id))return HubWakePolicy.WAIT;
+    if(ikiUpload&&!HubDirectSession.ikiPreviewEnabled(directHealth,id)||"draft.preview_upload".equals(directRequest.optString("operation"))&&!HubQueueContract.legacyCreatorSupported(directHealth,id))return HubWakePolicy.WAIT;
     if(reconcile&&!HubDirectSession.uploadOperation(directRequest.optString("operation"))){update("Direct Transfer · ไม่พบ PUT เดิมสำหรับกู้ Receipt");return HubWakePolicy.WAIT;}
     long hold=directRecovery.blockedDelay(directId,now);
     if(!reconcile&&hold>=0){DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.LOCAL_HOLD,hold);update("Direct Transfer · รอตรวจผลเดิม · ไม่ส่งไฟล์ซ้ำ");return hold;}
@@ -280,7 +280,9 @@ public final class HubQueueService extends ContextWrapper {
    JSONObject result;
    try{
     try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_EXECUTE)){
-    final String modelSlot=HubQueueContract.modelSlot(directHealth,id,lease);
+    // Reject only an operation whose own legacy contract is missing, not the whole creator scope.
+     if(HubDraftCommands.allowed(lease.request.op)&&!HubQueueContract.legacyCreatorSupported(directHealth,id))throw new IOException("Legacy creator capability not negotiated");
+     final String modelSlot=HubQueueContract.modelSlot(directHealth,id,lease);
     boolean durable=HubReplayCache.durableOperation(lease.request.op)&&HubQueueContract.mutationBeginSupported(directHealth,id);
     if(durable){
      JSONObject binding=HubQueueContract.mutationBinding(reply,directHealth,id,lease);

@@ -33,6 +33,16 @@ public final class HubDirectUploadJobTest{
    ok(new HubDirectUploadJob.Binding("large",hash,HubDirectUploadJob.V2,24L*1048576).bytes==24L*1048576);
    reject(()->new HubDirectUploadJob.Binding("large",hash,HubDirectUploadJob.V2,24L*1048576+1));
    ok(new File(cache,"direct-upload-v1").list().length==0);
+   // Recent or unrelated files cannot block a new unique snapshot. Only
+   // known stale scratch files are deleted; unknown data remains untouched.
+   Path dir=cache.toPath().resolve("direct-upload-v1");
+   Path recent=Files.write(dir.resolve("upload-123.tmp"),new byte[]{1});
+   Path stale=Files.write(dir.resolve("upload-456.tmp"),new byte[]{1});
+   Files.setLastModifiedTime(stale,java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()-2*86400000L));
+   for(int i=0;i<12;i++)Files.write(dir.resolve("owner-"+i+".txt"),new byte[]{1});
+   HubDirectUploadJob.Receipt next=HubDirectUploadJob.run(cache,b,source,validator,(id,body,permit)->{body.writeTo(new ByteArrayOutputStream());return new HubDirectUploadJob.Receipt(id,true);},null,()->true);
+   ok(next.stored&&Files.exists(recent)&&!Files.exists(stale)&&Files.exists(dir.resolve("owner-11.txt")));
+   ok(dir.toFile().list().length==13);
    System.out.println("HubDirectUploadJobTest: "+checks+" checks passed");
   }finally{try(java.util.stream.Stream<Path> walk=Files.walk(cache.toPath())){for(Path path:walk.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(path);}}
  }

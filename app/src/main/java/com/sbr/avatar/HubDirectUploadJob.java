@@ -59,14 +59,14 @@ final class HubDirectUploadJob {
  private static Path stage(File cache,long bytes)throws IOException{
   Path root=cache.getCanonicalFile().toPath().resolve("direct-upload-v1");Files.createDirectories(root);
   if(!Files.isDirectory(root,LinkOption.NOFOLLOW_LINKS))throw new IOException("Upload cache root");
-  int count=0;long now=System.currentTimeMillis();
+  long now=System.currentTimeMillis();
   try(DirectoryStream<Path> files=Files.newDirectoryStream(root)){
    for(Path f:files){
-    if(++count>8)throw new IOException("Upload cache limit");
     if(f.getFileName().toString().matches("upload-[0-9]+\\.tmp")&&Files.isRegularFile(f,LinkOption.NOFOLLOW_LINKS)&&now-Files.getLastModifiedTime(f,LinkOption.NOFOLLOW_LINKS).toMillis()>STALE)Files.deleteIfExists(f);
    }
   }
-  try(DirectoryStream<Path> files=Files.newDirectoryStream(root)){if(files.iterator().hasNext())throw new IOException("Previous upload staging retained");}
+  // Each attempt owns a unique snapshot. Unrelated or recent remnants do not
+  // prevent new work; actual free space and the active transfer lock still apply.
   if(root.toFile().getUsableSpace()<RESERVE+bytes)throw new IOException("Upload storage reserve");
   return Files.createTempFile(root,"upload-",".tmp");
  }

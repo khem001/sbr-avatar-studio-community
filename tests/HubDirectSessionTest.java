@@ -62,6 +62,11 @@ public final class HubDirectSessionTest{
   health.put("avatar_iki_protocol","sbr-iki-editor/1").put("avatar_iki_agent_protocol",HubLocalCommands.AGENT_PROTOCOL);
   ok(HubDirectSession.requestAllowed(health,iki)&&HubDirectSession.ikiPreviewEnabled(health,"install")&&!HubDirectSession.ikiPreviewEnabled(health,"other"));
   ok(iki.binding().getString("project_id").equals("b".repeat(64))&&iki.binding().getLong("revision")==1);
+  JSONObject independent=new JSONObject(health.toString());independent.remove("avatar_creator_protocol");
+  ok(HubDirectSession.enabled(independent,"install")&&HubDirectSession.requestAllowed(independent,r)&&HubDirectSession.requestAllowed(independent,iki));
+  ok(!HubDirectSession.requestAllowed(independent,u));
+  independent.put("avatar_direct_session_protocol","sbr-avatar-direct-session/99");
+  ok(!HubDirectSession.requestAllowed(independent,r));
   reject(()->HubDirectSession.parse("install","req",lease,HubDirectSession.IKI_PREVIEW_OP,1100,upload,now));
   reject(()->HubDirectSession.parse("install","req",lease,"draft.preview_upload",1100,ikiArgs,now));
   reject(()->HubDirectSession.parse("install","req",lease,HubDirectSession.IKI_PREVIEW_OP,1100,new JSONObject(ikiArgs.toString()).put("revision",2),now));
