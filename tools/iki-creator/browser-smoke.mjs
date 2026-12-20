@@ -1,10 +1,19 @@
 import {chromium} from "playwright";
 import {createServer} from "node:http";
-import {readFile} from "node:fs/promises";
+import {readFile,stat} from "node:fs/promises";
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
 import {createHash} from "node:crypto";
 const dist=resolve("../iki-upstream/dist-android");
+const cli=process.argv.slice(2);
+let privateSource=null;
+if(cli.length){
+ if(cli[0]!=="--source"||!cli[1]||cli.slice(2).some(x=>x!=="--split"&&x!=="--high")||new Set(cli.slice(2)).size!==cli.length-2||cli.includes("--high")&&!cli.includes("--split"))throw Error("Usage: npm run validate:source -- /absolute/source.sbrlayers [--split [--high]]");
+ const path=resolve(cli[1]),info=await stat(path);
+ if(!info.isFile()||info.size<1||info.size>44*1024*1024)throw Error("Source file bounds");
+ privateSource=await readFile(path);
+ if(privateSource.length!==info.size)throw Error("Source changed during read");
+}
 let saved;
 const separateTextures=new Map();let corruptTexture=false;
 const server=createServer(async(req,res)=>{
@@ -33,8 +42,34 @@ try{
  const page=await browser.newPage({viewport:{width:900,height:1000}});
  const errors=[];page.on("pageerror",e=>errors.push(String(e)));
  page.on("console",m=>{if(m.type()==="error")console.log("browser:",m.text());});
- await page.goto(origin+"/index.html?host=android");
+ if(privateSource){
+  // Same packaged Android editor, same native import bridge, no network or publication.
+  await page.route("**/*",route=>{
+   const url=route.request().url();
+   if(url===origin+"/local-layers")return route.fulfill({contentType:"application/json",body:privateSource});
+   if(url.startsWith(origin+"/")||url.startsWith("data:")||url.startsWith("blob:"))return route.continue();
+   return route.abort();
+  });
+ }
+ const mode=privateSource&&cli.includes("--split")?"&storage=split"+(cli.includes("--high")?"&ramTier=high":""):"";
+ await page.goto(origin+"/index.html?host=android"+mode);
  await page.waitForFunction(()=>typeof window.sbrIkiExportBegin==="function");
+ if(privateSource){
+  let failure=null,renderReady=false;
+  try{
+   assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+   await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state!=="pending",{},{timeout:600000});
+   const status=await page.evaluate(()=>window.sbrIkiNativeImportStatus());
+   if(status.state==="committed"){
+    await page.waitForFunction(()=>{const r=window.sbrIkiLocalCommand({op:"inspect",offset:0});return r.ok&&r.ready&&r.parts.length>0;},{},{timeout:60000});
+    renderReady=true;
+   }
+  }catch(e){failure=e instanceof Error?e.name:"ValidationError";}
+  const status=await page.evaluate(()=>window.sbrIkiNativeImportStatus()).catch(()=>({state:"unavailable",trace:[]}));
+  const passed=!failure&&status.state==="committed"&&renderReady&&errors.length===0;
+  console.log(JSON.stringify({source_sha256:createHash("sha256").update(privateSource).digest("hex"),source_bytes:privateSource.length,storage:cli.includes("--split")?"split":"embedded",high:cli.includes("--high"),passed,import_status:status,render_ready:renderReady,browser_errors:errors.length,failure,physical_android_verified:false},null,2));
+  if(!passed)process.exitCode=1;
+ }else{
  // Panel layout keeps the same live canvas mounted while switching.
  const initialCanvas=await page.locator("main canvas").elementHandle();
  const panelNav=page.getByRole("navigation",{name:"Workspace panels"});
@@ -115,7 +150,7 @@ try{
  };
  const decode=chunks=>JSON.parse(Buffer.concat(chunks.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
  const model=decode(await readExport());
- assert.deepEqual(await page.evaluate(()=>window.sbrIkiNativeImportStatus()),{state:"committed",source:sourceToken});
+ {const {state,source,trace}=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.deepEqual({state,source},{state:"committed",source:sourceToken});assert.equal(trace.length,12);assert.ok(trace.every(row=>row.state==="ok"));}
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
  // Local framed /2 handoff: retain original canvas and geometry while PNGs
  // contain only their occupied crop. Same Android import bridge and rig engine.
@@ -566,7 +601,7 @@ try{
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
  await page.waitForFunction(rev=>{const s=window.sbrIkiLocalCommand({op:"inspect",offset:0});return s.ready&&s.revision>rev;},originalState.revision,{timeout:60000});
  assert.deepEqual(decode(await readExport()),model);
- assert.deepEqual(await page.evaluate(()=>window.sbrIkiNativeImportStatus()),{state:"committed",source:sourceToken});
+ {const {state,source,trace}=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.deepEqual({state,source},{state:"committed",source:sourceToken});assert.equal(trace.length,12);assert.ok(trace.every(row=>row.state==="ok"));}
  // Tune one generated sway preset through the real Advanced rig UI.
  const swayId="extra_head_ribbon";
  await page.locator("summary").filter({hasText:"Advanced rig tools"}).click();
@@ -1682,4 +1717,5 @@ try{
  assert.ok(garment.mesh.vertices.every((v,i)=>i%2!==0||garment.mesh.vertices[i+1]<.25||clothWarp.keyforms[2].offsets[i]===0));
  assert.deepEqual(errors,[]);
  console.log("Synthetic aligned layers, embedded and split runtime, sequential texture decode and hash rejection passed");
+ }
 }finally{await browser?.close();await new Promise(r=>server.close(r));}
