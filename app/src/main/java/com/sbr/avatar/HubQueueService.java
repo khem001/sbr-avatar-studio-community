@@ -276,6 +276,7 @@ public final class HubQueueService extends ContextWrapper {
    }
    long monitorTicket=journal.begin(lease.request.op,System.currentTimeMillis());
    long taskTicket=taskNotice.begin(lease.request.op);
+   boolean freshDurableExecution=false;
    JSONObject result;
    try{
     try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_EXECUTE)){
@@ -289,7 +290,7 @@ public final class HubQueueService extends ContextWrapper {
      if(result==null){
       try(HubDiagnosticTrace.Span begin=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_BEGIN)){JSONObject started=HubTransport.beginMutation(credential,lease,binding,startAllowed);
       if(!HubQueueContract.beginAcknowledged(started,id,lease,binding)||!startAllowed.getAsBoolean())throw new IOException("Mutation begin not acknowledged");
-      replay.startOffered(id,lease,binding,System.currentTimeMillis()/1000);begin.ok();}
+      replay.startOffered(id,lease,binding,System.currentTimeMillis()/1000);freshDurableExecution=true;begin.ok();}
      }
     }else{
      if(reply.has("mutation_begin_protocol"))throw new IOException("Unnegotiated mutation begin");
@@ -469,13 +470,21 @@ public final class HubQueueService extends ContextWrapper {
    }catch(Exception|OutOfMemoryError e){
     if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,(Exception)e);
     else diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,DiagnosticLog.Outcome.OOM);
-    if(HubReplayCache.tracked(lease.request.op)){diag(DiagnosticLog.Event.HUB_MUTATION_UNCERTAIN,DiagnosticLog.Outcome.ERROR);journal.local(monitorTicket,false,System.currentTimeMillis());taskNotice.finish(taskTicket,"คำสั่งผิดพลาด · รอตรวจหลักฐานเดิม");update("Connect รอตรวจสอบคำสั่งแก้ไข · ไม่ทำซ้ำหรือส่งผลยืนยันที่ไม่แน่นอน");return HubWakePolicy.WAIT;}
+    JSONObject verifiedFailure=null;
+     if(freshDurableExecution&&HubLocalCommands.ikiWritesModel(lease.request.op)&&receiptAllowed(lease,false)){
+      try{verifiedFailure=replay.failBeforeCommit(id,lease,slot->{
+       if(!receiptAllowed(lease,false)||!idle())return false;
+       ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,slot);
+       return receiptAllowed(lease,false)&&idle();
+      });}catch(Exception|OutOfMemoryError unverified){/* Preserve unresolved write evidence. */}
+     }
+     if(HubReplayCache.tracked(lease.request.op)&&verifiedFailure==null){diag(DiagnosticLog.Event.HUB_MUTATION_UNCERTAIN,DiagnosticLog.Outcome.ERROR);journal.local(monitorTicket,false,System.currentTimeMillis());taskNotice.finish(taskTicket,"คำสั่งผิดพลาด · รอตรวจหลักฐานเดิม");update("Connect รอตรวจสอบคำสั่งแก้ไข · ไม่ทำซ้ำหรือส่งผลยืนยันที่ไม่แน่นอน");return HubWakePolicy.WAIT;}
     String code="local_command_failed";
     if("iki.source_verify".equals(lease.request.op)&&HubQueueContract.mutationBeginSupported(directHealth,id)&&receiptAllowed(lease,false)){
      if(e instanceof IkiLayerBundle.SourceAbsent)code="iki_source_absent";
      else if(e instanceof IkiLayerBundle.SourceUnverifiable)code="iki_source_unverifiable";
     }
-    result=HubQueueContract.failure(lease,code);
+    result=verifiedFailure!=null?verifiedFailure:HubQueueContract.failure(lease,code);
    }
    diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,"ok".equals(result.optString("status"))?DiagnosticLog.Outcome.OK:DiagnosticLog.Outcome.ERROR);
    journal.local(monitorTicket,"ok".equals(result.optString("status")),System.currentTimeMillis());

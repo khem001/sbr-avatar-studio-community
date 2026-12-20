@@ -99,6 +99,21 @@ public final class HubReplayCacheTest {
    HubLocalCommands.Request scoped=HubLocalCommands.parse(new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","scoped-qa").put("operation","iki.create").put("expires_at",now+120).put("args",new JSONObject().put("source_sha256","a".repeat(64)).put("model_slot",slot)).toString(),now);
    HubQueueContract.Lease sl=new HubQueueContract.Lease("lease_scoped_abcdefgh",scoped,scope);
    JSONObject sb=new JSONObject().put("lease_id",sl.id).put("permission_epoch",3).put("module_epoch",0).put("request_sha256",HubReplayCache.fingerprint(scope,scoped));
+   // A verified pre-commit error uses the existing error envelope, not a success.
+   HubReplayCache fc=new HubReplayCache(new File(root,"scoped-failure"));
+   check(fc.offer("device",sl,sb,now)==null);
+   reject(()->fc.failBeforeCommit("device",sl,x->true));
+   fc.startOffered("device",sl,sb,now+1);
+   reject(()->fc.failBeforeCommit("device",sl,x->false));
+   JSONObject error=fc.failBeforeCommit("device",sl,x->x.equals(slot));
+   check("error".equals(error.getString("status"))&&"local_command_failed".equals(error.getString("error")));
+   check(new HubReplayCache(new File(root,"scoped-failure")).offer("device",sl,sb,now+2).toString().equals(error.toString()));
+   check(fc.checkpointDurable("device",scope,scoped,now+2,3,0).getString("state").equals("started"));
+   reject(()->fc.stageCommit("device",scope,scoped,receipt(scoped).put("result",new JSONObject().put("model_id",slot))));
+   HubReplayCache candidateCache=new HubReplayCache(new File(root,"scoped-candidate"));
+   candidateCache.offer("device",sl,sb,now);candidateCache.startOffered("device",sl,sb,now+1);
+   candidateCache.stageCommit("device",scope,scoped,receipt(scoped).put("result",new JSONObject().put("model_id",slot)));
+   reject(()->candidateCache.failBeforeCommit("device",sl,x->true));
    HubReplayCache ab=new HubReplayCache(new File(root,"scoped-abort"));
    check(ab.offer("device",sl,sb,now)==null);ab.startOffered("device",sl,sb,now+1);
    JSONObject abortHealth=HubQueueContract.pollBody("device",scope).put("state","active").put("app_id","avatar").put("protocol","sbr-hub/1").put("avatar_queue_protocol",HubQueueContract.CAPABILITY).put("avatar_iki_mutation_begin_protocol",HubQueueContract.MUTATION_BEGIN).put("avatar_iki_model_slot_protocol",HubModelSlot.PROTOCOL).put("avatar_iki_agent_checkpoint_protocol",HubQueueContract.CHECKPOINT_V2).put("avatar_iki_scoped_abort_protocol",HubQueueContract.SCOPED_ABORT).put("permission_epoch",3).put("module_epoch",0);

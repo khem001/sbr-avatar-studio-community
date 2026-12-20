@@ -53,7 +53,7 @@ final class HubReplayCache {
    if(j.length()!=4+(j.has("abort")?1:0)||j.has("candidate"))throw new IOException("Mutation journal invalid");
    if(j.has("abort")){JSONObject a=j.getJSONObject("abort");HubLocalCommands.keys(a,"checkpoint_request_id","checkpoint_lease_id","review_sha256");if(!a.getString("checkpoint_request_id").matches("[A-Za-z0-9_-]{1,80}")||!a.getString("checkpoint_lease_id").matches("[A-Za-z0-9_-]{20,128}")||!MeshRevision.validHash(a.getString("review_sha256")))throw new IOException("Abort journal invalid");}
   }
-  else if("done".equals(state)){if(j.length()!=4+extra||!(j.get("result") instanceof JSONObject))throw new IOException("Mutation journal invalid");}
+  else if("done".equals(state)||durable&&"failed".equals(state)){if(j.length()!=4+extra||!(j.get("result") instanceof JSONObject))throw new IOException("Mutation journal invalid");}
   else throw new IOException("Mutation journal invalid");
   return j;
  }
@@ -78,7 +78,7 @@ final class HubReplayCache {
     if(!name.matches("[a-f0-9]{64}\\.json"))continue;
     JSONObject row;try{row=read(path.toFile());}catch(Exception unreadable){continue;}
     long expires=row.getLong("expires");
-    boolean durable=row.has("binding"),settled="done".equals(row.getString("state"))||"aborted".equals(row.getString("state"));
+    boolean durable=row.has("binding"),settled="done".equals(row.getString("state"))||"aborted".equals(row.getString("state"))||"failed".equals(row.getString("state"));
     if((!durable||settled)&&now>=expires&&now-expires>=(durable?DURABLE_GRACE:GRACE))Files.deleteIfExists(path);
    }}
    lastMaintenance=now;
@@ -137,6 +137,7 @@ final class HubReplayCache {
     JSONObject j=read(f);
     if(!fp.equals(j.getString("fingerprint"))||!j.has("binding")||!canonical(binding).equals(canonical(j.getJSONObject("binding"))))throw new IOException("Mutation binding conflict");
     if("done".equals(j.getString("state"))){JSONObject result=j.getJSONObject("result");validateResult(r,result);return result;}
+    if("failed".equals(j.getString("state"))){JSONObject result=j.getJSONObject("result");validateFailure(r,result);return result;}
     if(!"offered".equals(j.getString("state")))throw new Uncertain();
     return null;
    }
@@ -203,12 +204,12 @@ final class HubReplayCache {
    String state=j.getString("state");
    if("offered".equals(state))return report.put("state","never_started");
    if("aborted".equals(state))return j.has("abort")?report.put("state","failed_before_commit").put("model_slot",r.args.getString("model_slot")).put("proof_protocol",HubQueueContract.SCOPED_ABORT).put("abort_evidence",j.getJSONObject("abort")):report.put("state","started");
-   if("pending".equals(state)){
+   if("pending".equals(state)||"failed".equals(state)){
     if(!j.has("candidate")){
      if(abort!=null&&unused!=null&&now>=r.expires&&HubQueueContract.CREATOR.equals(scope)&&HubLocalCommands.ikiWritesModel(r.op)&&r.args.has("model_slot")){
       String slot=HubModelSlot.derive(installation,r.id);
       if(slot.equals(r.args.getString("model_slot"))&&!slot.equals(r.args.optString("model_id"))&&unused.unused(slot)){
-       j.put("state","aborted").put("abort",abort.evidence());write(f,j);
+       j.remove("result");j.put("state","aborted").put("abort",abort.evidence());write(f,j);
        return report.put("state","failed_before_commit").put("model_slot",slot).put("proof_protocol",HubQueueContract.SCOPED_ABORT).put("abort_evidence",j.getJSONObject("abort"));
       }
      }
@@ -223,6 +224,24 @@ final class HubReplayCache {
    JSONObject result=j.getJSONObject("result");validateResult(r,result);
    return report.put("state","completed").put("native_receipt",result);
   }
+ }
+ /** Only a fresh serialized scoped execution with no write-ahead candidate
+  * and a verified unused slot can record a local error. Never reinterpret a
+  * restarted pending mutation as a failure. */
+ JSONObject failBeforeCommit(String installation,HubQueueContract.Lease lease,SlotProof unused)throws Exception{
+  HubLocalCommands.Request r=lease.request;
+  if(!HubLocalCommands.ikiWritesModel(r.op)||!HubQueueContract.CREATOR.equals(lease.scope)||unused==null||!r.args.has("model_slot"))throw new Uncertain();
+  synchronized(HubReplayCache.class){
+   File f=path(installation,r);JSONObject j=read(f);
+   String slot=HubModelSlot.derive(installation,r.id);
+   if(!slot.equals(r.args.getString("model_slot"))||slot.equals(r.args.optString("model_id"))||!fingerprint(lease.scope,r).equals(j.getString("fingerprint"))||!j.has("binding")||!lease.id.equals(j.getJSONObject("binding").getString("lease_id"))||!"pending".equals(j.getString("state"))||j.has("candidate")||!unused.unused(slot))throw new Uncertain();
+   JSONObject result=HubQueueContract.failure(lease);validateFailure(r,result);
+   j.put("state","failed").put("result",result);write(f,j);
+   return result;
+  }
+ }
+ private static void validateFailure(HubLocalCommands.Request r,JSONObject result)throws Exception{
+  if(!HubLocalCommands.ikiWritesModel(r.op)||!HubLocalCommands.PROTOCOL.equals(result.optString("protocol"))||!r.id.equals(result.optString("request_id"))||!r.op.equals(result.optString("operation"))||!"android-local".equals(result.optString("source"))||!"error".equals(result.optString("status"))||!"local_command_failed".equals(result.optString("error"))||result.length()!=6)throw new IOException("Mutation failure receipt invalid");
  }
  private static void validateResult(HubLocalCommands.Request r,JSONObject result)throws Exception{
   if(result==null||!HubLocalCommands.PROTOCOL.equals(result.optString("protocol"))||!r.id.equals(result.optString("request_id"))||!r.op.equals(result.optString("operation"))||!"android-local".equals(result.optString("source"))||!"ok".equals(result.optString("status"))||!(result.opt("result") instanceof JSONObject)||result.toString().getBytes(StandardCharsets.UTF_8).length>MAX_RECEIPT)throw new IOException("Mutation receipt invalid");
