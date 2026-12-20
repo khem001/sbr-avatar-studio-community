@@ -184,19 +184,21 @@ public final class HubQueueService extends ContextWrapper {
   try{credential=credentials.read();}catch(Exception e){if(permitted())end("ข้อมูลจับคู่หมดอายุหรือไม่ถูกต้อง");return HubWakePolicy.WAIT;}
   DiagnosticLog.Event stage=DiagnosticLog.Event.HUB_HEALTH;
   try{
-   String id=credential.getString("installation_id");String scope=credentials.creatorGranted()?HubQueueContract.CREATOR:HubQueueContract.SCOPE;
-   java.util.function.BooleanSupplier scopePermit=()->permitted()&&HubWakePolicy.scopeCurrent(scope,credentials.creatorGranted());
-   java.util.function.BooleanSupplier pollPermit=()->scopePermit.getAsBoolean()&&idle();
+   String id=credential.getString("installation_id");final boolean wantsCreator=credentials.creatorGranted();
+   String preferredScope=HubWakePolicy.availableScope(wantsCreator,true);
    boolean refreshRequested=refreshHealth.getAndSet(false);
    boolean firstPush=pushWake;pushWake=false;
-   boolean cachedPush=firstPush&&negotiated&&!refreshRequested&&emptyWakeCache.reusable(true,id,scope,SystemClock.elapsedRealtime())&&
-      !HubWakePolicy.needsRegistration(registeredToken,registeredScope,scope);
+   boolean cachedPush=firstPush&&negotiated&&!refreshRequested&&emptyWakeCache.reusable(true,id,preferredScope,SystemClock.elapsedRealtime())&&
+      !HubWakePolicy.needsRegistration(registeredToken,registeredScope,preferredScope);
    emptyWakeCache.clear();
-   if(refreshRequested||!negotiated||!id.equals(installation)||!scope.equals(healthScope)||firstPush&&!cachedPush){
-    if(!refreshCapabilities(credential,id,scope))return HubWakePolicy.WAIT;
+   if(refreshRequested||!negotiated||!id.equals(installation)||!preferredScope.equals(healthScope)||firstPush&&!cachedPush){
+    if(!refreshCapabilities(credential,id,preferredScope))return HubWakePolicy.WAIT;
    }
+   final String scope=HubWakePolicy.availableScope(wantsCreator,creatorSupported);
+   // Fall back to the existing authenticated read contract without modifying
+   // the owner's Creator grant. Refresh on the next explicit or push wake.
+   java.util.function.BooleanSupplier scopePermit=()->permitted()&&credentials.readGranted()&&credentials.creatorGranted()==wantsCreator&&scope.equals(HubWakePolicy.availableScope(wantsCreator,creatorSupported));
    if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
-   if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported){end("Hub ยังไม่รองรับ Creator scope · ปิดสิทธิ์ Creator เพื่อใช้โหมดอ่าน");return HubWakePolicy.WAIT;}
    boolean pushReady=false;
    delivery=pushSupported?HubWakePolicy.Delivery.REGISTERING:HubWakePolicy.Delivery.HUB_NOT_READY;
    if(pushSupported&&BuildConfig.FIREBASE_ENABLED){
@@ -234,12 +236,28 @@ public final class HubQueueService extends ContextWrapper {
    boolean remote=HubRemoteDiagnostics.supported(directHealth),pollSharing=remote&&diagnostic.enabled()&&!grant.isEmpty();
    if(!pollSharing)remoteDiagnostics.clear();
    JSONObject reply;
-   try{reply=remote?HubTransport.diagnosticsPoll(credential,scope,direct,reconcile,pollSharing,pollPermit):direct?HubTransport.directPoll(credential,scope,reconcile,pollPermit):HubTransport.poll(credential,scope,pollPermit);}
+   try{reply=remote?HubTransport.diagnosticsPoll(credential,scope,direct,reconcile,pollSharing,scopePermit):direct?HubTransport.directPoll(credential,scope,reconcile,scopePermit):HubTransport.poll(credential,scope,scopePermit);}
    catch(Exception e){if(!permitted())return HubWakePolicy.WAIT;if(!scopePermit.getAsBoolean())return 2;if(!idle())return waitResources();throw e;}
    if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
+   // A Studio/Voice start after an authenticated poll must not discard the
+   // returned lease and immediately request another. Wait only within its
+   // original expiry; the server remains authoritative after that deadline.
+   boolean deferred=false;
+   if("leased".equals(reply.optString("state"))&&!idle()){
+    if(!HubQueueContract.CAPABILITY.equals(reply.optString("protocol"))||!id.equals(reply.optString("installation_id"))||!scope.equals(reply.optString("scope")))throw new IOException("Wrong queue binding");
+    JSONObject offered=reply.getJSONObject("request");
+    Object value=offered.get("expires_at");if(!(value instanceof Integer||value instanceof Long))throw new IOException("Expiry");
+    long expiry=((Number)value).longValue();
+    waitResources();
+    if(!RESOURCES.awaitUntil(scopePermit,this::idle,()->HubWakePolicy.leaseRemaining(expiry,System.currentTimeMillis()))){
+     update("Connect · Lease เดิมหมดอายุหรือสิทธิ์เปลี่ยน · รอ Hub ตรวจผล");return HubWakePolicy.WAIT;
+    }
+    deferred=true;
+   }
    // Refresh against the same lease, not a second poll which could lose it.
-   if(cachedPush&&!"empty".equals(reply.optString("state"))){
-    if(!refreshCapabilities(credential,id,scope)||!scopePermit.getAsBoolean())return HubWakePolicy.WAIT;
+   if(deferred||cachedPush&&!"empty".equals(reply.optString("state"))){
+    if(!refreshCapabilities(credential,id,preferredScope)||!scopePermit.getAsBoolean())return HubWakePolicy.WAIT;
+    if(deferred&&HubWakePolicy.leaseRemaining(reply.getJSONObject("request").getLong("expires_at"),System.currentTimeMillis())<=0){update("Connect · Lease เดิมหมดอายุ · รอ Hub ตรวจผล");return HubWakePolicy.WAIT;}
     if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported)return HubWakePolicy.WAIT;
     direct=HubDirectSession.directAllowed(directHealth,id,scope);
     pushReady=pushSupported&&pushReady;
@@ -261,7 +279,7 @@ public final class HubQueueService extends ContextWrapper {
     sourceHandoff.clear();
     if(!direct){diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.ERROR);update("Direct Transfer ยังไม่เปิดสำหรับอุปกรณ์นี้");return HubWakePolicy.WAIT;}
     if(!permitted()||!credentials.creatorGranted())return HubWakePolicy.WAIT;
-    if(!idle())return waitResources();
+    if(!idle()){update("Direct Transfer · พัก Lease เดิม · รอ Hub ตรวจผล");return HubWakePolicy.WAIT;}
     diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.OK);
     JSONObject directRequest=reply.getJSONObject("request");
     String directId=directRequest.getString("request_id");long directExpiry=directRequest.getLong("expires_at"),now=System.currentTimeMillis()/1000;
@@ -285,14 +303,14 @@ public final class HubQueueService extends ContextWrapper {
    if(!permitted())return HubWakePolicy.WAIT;
    if(lease==null){
     diag(DiagnosticLog.Event.HUB_QUEUE_EMPTY,DiagnosticLog.Outcome.OK);
-    failures=0;update(HubWakePolicy.idleStatus(pushReady));
-    if(!reconcile&&pushReady)emptyWakeCache.record(id,scope,healthVerifiedMs);
+    failures=0;update(wantsCreator&&!creatorSupported?"Connect โหมดอ่าน · Hub ยังไม่รองรับ Creator":HubWakePolicy.idleStatus(pushReady));
+    if(!reconcile&&pushReady&&scope.equals(preferredScope))emptyWakeCache.record(id,scope,healthVerifiedMs);
     long recoveryDelay=directRecovery.pendingDelay(System.currentTimeMillis()/1000);
     long handoffDelay=sourceHandoff.empty(reconcile);
     return recoveryDelay>=0?recoveryDelay:handoffDelay;
    }
    sourceHandoff.clear();
-   if(!idle())return waitResources();
+   if(!idle()){update("Connect · พัก Lease เดิม · รอ Hub ตรวจผล");return HubWakePolicy.WAIT;}
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
    DiagnosticLog.get(this).bindRequest(lease.request.id);diag(DiagnosticLog.Event.HUB_QUEUE_LEASE,DiagnosticLog.Outcome.OK);
    if(HubRemoteDiagnostics.OP.equals(lease.request.op)){
@@ -312,7 +330,7 @@ public final class HubQueueService extends ContextWrapper {
    }
    long monitorTicket=journal.begin(lease.request.op,System.currentTimeMillis());
    long taskTicket=taskNotice.begin(lease.request.op);
-   boolean freshDurableExecution=false;
+   boolean freshDurableExecution=false,mutationAdmissionAttempted=false;
    JSONObject result;
    try{
     try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_EXECUTE)){
@@ -324,6 +342,7 @@ public final class HubQueueService extends ContextWrapper {
      JSONObject binding=HubQueueContract.mutationBinding(reply,directHealth,id,lease);
      java.util.function.BooleanSupplier startAllowed=()->receiptAllowed(lease,true)&&idle();
      if(!startAllowed.getAsBoolean())throw new IOException("Mutation permission");
+     mutationAdmissionAttempted=true;
      result=replay.offer(id,lease,binding,System.currentTimeMillis()/1000);
      if(result==null){
       try(HubDiagnosticTrace.Span begin=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_BEGIN)){JSONObject started=HubTransport.beginMutation(credential,lease,binding,startAllowed);
@@ -332,6 +351,7 @@ public final class HubQueueService extends ContextWrapper {
      }
     }else{
      if(reply.has("mutation_begin_protocol"))throw new IOException("Unnegotiated mutation begin");
+     mutationAdmissionAttempted=true;
      result=replay.begin(id,scope,lease.request,System.currentTimeMillis()/1000);
     }
     journal.running(monitorTicket,result!=null,System.currentTimeMillis());
@@ -516,7 +536,11 @@ public final class HubQueueService extends ContextWrapper {
        return receiptAllowed(lease,false)&&idle();
       });}catch(Exception|OutOfMemoryError unverified){/* Preserve unresolved write evidence. */}
      }
-     if(HubReplayCache.tracked(lease.request.op)&&verifiedFailure==null){diag(DiagnosticLog.Event.HUB_MUTATION_UNCERTAIN,DiagnosticLog.Outcome.ERROR);journal.local(monitorTicket,false,System.currentTimeMillis());taskNotice.finish(taskTicket,"คำสั่งผิดพลาด · รอตรวจหลักฐานเดิม");update("Connect รอตรวจสอบคำสั่งแก้ไข · ไม่ทำซ้ำหรือส่งผลยืนยันที่ไม่แน่นอน");return HubWakePolicy.WAIT;}
+     boolean beforeAdmission=false;
+     if(!mutationAdmissionAttempted&&HubReplayCache.tracked(lease.request.op)){
+      try{beforeAdmission=replay.noIntent(id,lease.request);}catch(Exception unavailable){/* Cannot prove absence. */}
+     }
+     if(HubReplayCache.tracked(lease.request.op)&&verifiedFailure==null&&!beforeAdmission){diag(DiagnosticLog.Event.HUB_MUTATION_UNCERTAIN,DiagnosticLog.Outcome.ERROR);journal.local(monitorTicket,false,System.currentTimeMillis());taskNotice.finish(taskTicket,"คำสั่งผิดพลาด · รอตรวจหลักฐานเดิม");update("Connect รอตรวจสอบคำสั่งแก้ไข · ไม่ทำซ้ำหรือส่งผลยืนยันที่ไม่แน่นอน");return HubWakePolicy.WAIT;}
     String code="local_command_failed";
     if("iki.source_verify".equals(lease.request.op)&&HubQueueContract.mutationBeginSupported(directHealth,id)&&receiptAllowed(lease,false)){
      if(e instanceof IkiLayerBundle.SourceAbsent)code="iki_source_absent";
@@ -544,7 +568,8 @@ public final class HubQueueService extends ContextWrapper {
    if("iki.preview_read".equals(lease.request.op)&&"ok".equals(completedResult.optString("status"))){JSONObject body=completedResult.optJSONObject("result");if(body!=null&&body.optBoolean("done"))ikiPreviewCache.delivered(body.optString("project_id"),body.optLong("revision"),body.optString("sha256"));}
    taskNotice.finish(taskTicket,"ok".equals(result.optString("status"))?"Hub ยืนยันรับผลคำสั่งแล้ว":"คำสั่งล้มเหลว · Hub รับผลแล้ว");
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Continue an active drain only until the queue is empty.
-  }catch(Exception e){
+  }catch(InterruptedException e){Thread.currentThread().interrupt();return HubWakePolicy.WAIT;}
+  catch(Exception e){
    if(!permitted())return HubWakePolicy.WAIT;
    DiagnosticLog.get(this).hubError(stage,e);
    diag(DiagnosticLog.Event.HUB_QUEUE_ERROR,DiagnosticLog.Outcome.ERROR);

@@ -15,7 +15,11 @@ public final class HubReplayCacheTest {
   try{
    HubReplayCache cache=new HubReplayCache(root);HubLocalCommands.Request r=request("a","QA",now);
    check(cache.checkpoint("device",scope,r,now).getString("state").equals("missing"));check(root.list().length==0);
+   check(cache.noIntent("device",r));
+   File intentTmp=new File(root,MeshRevision.hash("device\n"+r.id)+".json.tmp");Files.write(intentTmp.toPath(),new byte[]{1});
+   check(!cache.noIntent("device",r));Files.delete(intentTmp.toPath());
    check(cache.begin("device",scope,r,now)==null);
+   check(!cache.noIntent("device",r));
    JSONObject pending=new HubReplayCache(root).checkpoint("device",scope,r,now+1);
    check(pending.getString("state").equals("uncertain")&&!pending.getBoolean("retry_authorized")&&!pending.has("native_receipt"));
    reject(()->cache.checkpoint("device",scope,request("a","Changed",now),now+1));
@@ -24,6 +28,7 @@ public final class HubReplayCacheTest {
    reject(()->new HubReplayCache(root).begin("device",scope,request("a","Changed",now),now+1));
    reject(()->cache.complete("device",scope,r,receipt(r).put("request_id","different")));
    cache.complete("device",scope,r,receipt(r));
+   check(!cache.noIntent("device",r));
    JSONObject done=new HubReplayCache(root).checkpoint("device",scope,r,now+121);
    check(done.getString("state").equals("native_completed")&&done.getJSONObject("native_receipt").toString().equals(receipt(r).toString())&&!done.getBoolean("retry_authorized"));
    check(cache.checkpoint("other",scope,r,now+2).getString("state").equals("missing"));

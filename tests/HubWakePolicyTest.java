@@ -14,6 +14,15 @@ public final class HubWakePolicyTest{
   HubWakePolicy.ResourceWait resource=new HubWakePolicy.ResourceWait();
   check(HubWakePolicy.RESOURCE_WAIT<0&&HubWakePolicy.RESOURCE_WAIT!=HubWakePolicy.WAIT);
   check(resource.await(()->true,()->true));check(!resource.await(()->false,()->true));
+  check(!resource.awaitUntil(()->true,()->true,()->0));
+  check(resource.awaitUntil(()->true,()->true,()->1));
+  check(!resource.awaitUntil(()->false,()->true,()->100));
+  check(HubWakePolicy.leaseRemaining(1100,1000000)==100000);
+  check(HubWakePolicy.leaseRemaining(1100,1100000)==0);
+  check(HubWakePolicy.leaseRemaining(1700,1000000)==0);
+  check(HubWakePolicy.availableScope(true,false).equals("avatar.read"));
+  check(HubWakePolicy.availableScope(true,true).equals("avatar.creator"));
+  check(HubWakePolicy.availableScope(false,true).equals("avatar.read"));
   java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean(false);
   java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1);
   java.util.concurrent.FutureTask<Boolean> resumed=new java.util.concurrent.FutureTask<>(()->resource.await(()->true,()->{entered.countDown();return ready.get();}));

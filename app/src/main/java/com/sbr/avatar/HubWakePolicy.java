@@ -12,8 +12,14 @@ final class HubWakePolicy {
  static final class ResourceWait {
   synchronized void changed(){notifyAll();}
   synchronized boolean await(java.util.function.BooleanSupplier permitted,java.util.function.BooleanSupplier ready)throws InterruptedException{
-   while(permitted.getAsBoolean()&&!ready.getAsBoolean())wait(30000L);
-   return permitted.getAsBoolean()&&ready.getAsBoolean();
+   return awaitUntil(permitted,ready,()->Long.MAX_VALUE);
+  }
+  synchronized boolean awaitUntil(java.util.function.BooleanSupplier permitted,java.util.function.BooleanSupplier ready,java.util.function.LongSupplier remaining)throws InterruptedException{
+   while(permitted.getAsBoolean()&&remaining.getAsLong()>0&&!ready.getAsBoolean()){
+    long left=remaining.getAsLong();if(left<=0)return false;
+    wait(Math.min(30000L,left));
+   }
+   return permitted.getAsBoolean()&&remaining.getAsLong()>0&&ready.getAsBoolean();
   }
  }
  enum Delivery {OFF,CHECKING,HUB_NOT_READY,REGISTERING,REGISTERED,ERROR}
@@ -37,6 +43,12 @@ final class HubWakePolicy {
   return HubQueueContract.pollBody(installation,scope).put("push_protocol",PROTOCOL).put("fcm_token",token);
  }
  static boolean scopeCurrent(String scope,boolean creator){return (creator?HubQueueContract.CREATOR:HubQueueContract.SCOPE).equals(scope);}
+ static String availableScope(boolean creator,boolean creatorAvailable){return creator&&creatorAvailable?HubQueueContract.CREATOR:HubQueueContract.SCOPE;}
+ static long leaseRemaining(long expiry,long nowMs){
+  if(nowMs<0||expiry<=0||expiry>Long.MAX_VALUE/1000)return 0;
+  long left=expiry*1000-nowMs;
+  return left>0&&left<=HubLocalCommands.MAX_TTL*1000?left:0;
+ }
  static boolean needsRegistration(String registeredToken,String registeredScope,String scope){return !validToken(registeredToken)||!scope.equals(registeredScope);}
  static boolean registered(JSONObject reply,String installation){return PROTOCOL.equals(reply.optString("push_protocol"))&&installation.equals(reply.optString("installation_id"))&&"registered".equals(reply.optString("state"));}
  /** Tracks validated default-network edges; first observation is handled by startup wake. */

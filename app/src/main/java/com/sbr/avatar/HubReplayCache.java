@@ -87,6 +87,18 @@ final class HubReplayCache {
   // real free disk. Existing evidence can still be finalized under pressure.
   if(!LibraryStorage.enough(freeBytes.getAsLong(),2L*MAX_RECORD))throw new IOException("Mutation journal storage");
  }
+ /** A pre-admission rejection may be reported only if no existing local
+  * evidence is present. Inaccessible or invalid storage is not absence. */
+ boolean noIntent(String installation,HubLocalCommands.Request r)throws Exception{
+  if(!tracked(r.op))return true;
+  synchronized(HubReplayCache.class){
+   File f=path(installation,r);
+   if(Files.notExists(root.toPath(),LinkOption.NOFOLLOW_LINKS))return true;
+   if(!Files.isDirectory(root.toPath(),LinkOption.NOFOLLOW_LINKS))return false;
+   return Files.notExists(f.toPath(),LinkOption.NOFOLLOW_LINKS)&&
+      Files.notExists(new File(root,f.getName()+".tmp").toPath(),LinkOption.NOFOLLOW_LINKS);
+  }
+ }
  /** Return the exact previous successful result or persist an intent before permitting execution.
   * Pending (including process restart) and conflicts must not execute or fabricate a receipt.
   */
