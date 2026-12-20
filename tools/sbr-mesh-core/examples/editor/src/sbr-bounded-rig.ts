@@ -190,9 +190,12 @@ function addSupplementalSway(model:IkiModel,part:IkiPart){
   }else (model.physics??=[]).push({id:"sbrSpring_"+part.id,input:{parameter:driver,weight:1,mode:"lag"},output:{parameter,scale:.75},mass:1,stiffness:body?32:60,damping:body?5:7});
 }
 
-export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false,hints?:unknown) {
+export type RigImportStage="IKI_LAYER_PREFLIGHT"|"IKI_LAYER_ROLES"|"IKI_LAYER_MEASURE"|"IKI_LAYER_ALIGN"|"IKI_RIG_GENERATE"|"IKI_RIG_ATTACH"|"IKI_ATLAS"|"IKI_RIG_PHYSICS"|"IKI_RIG_VALIDATE"|"IKI_RIG_QUALITY"|"IKI_RIG_COMMIT";
+export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false,hints?:unknown,stage:(phase:RigImportStage)=>void=()=>{}) {
+  stage("IKI_LAYER_PREFLIGHT");
   const {width:w,height:h}=await preflightNativePng(files);
-  const measured=await measureFiles(files,w,h,status);
+  const measured=await measureFiles(files,w,h,status,stage);
+  stage("IKI_LAYER_ALIGN");
   const byRole=new Map(measured.layers.map(l=>[l.role,l.bbox]));
   const face=byRole.get("face"),left=byRole.get("eye_L"),right=byRole.get("eye_R");
   if(face&&left&&right) {
@@ -247,11 +250,13 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       return shoulder&&elbow&&wrist?{...l,armJointHint:{shoulder,elbow,wrist}}:l;
     });
   }
+  stage("IKI_RIG_GENERATE");
   let model:ReturnType<typeof generateIkiFromLayerSet>;
   try{model=generateIkiFromLayerSet(hinted,{width:w,height:h},measured.turnOptions);}
   catch(error){if(hinted===measuredLayers)throw error;status("Landmark geometry rejected · using measured silhouette");model=generateIkiFromLayerSet(measuredLayers,{width:w,height:h},measured.turnOptions);}
   // Keep supplemental art as independent mesh/texture parts. Explicitly
   // named dangling pieces may receive bounded secondary motion.
+  stage("IKI_RIG_ATTACH");
   const original=model.parts.slice().sort((a,b)=>a.order-b.order);
   const chains=namedChainGroups(measured.extras.map(l=>l.role));
   const chainByRole=new Map(chains.flatMap(g=>g.ids.map(id=>[id,g] as const)));
@@ -416,14 +421,17 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   model.parts.forEach((p,i)=>p.order=i);
   model.generator={tool:"SBR Iki Editor",rigger:"@ikijs/editor@"+EDITOR_VERSION};
   const doc=new EditorDocument(model);
+  stage("IKI_ATLAS");
   const atlas=await createSharedAtlas(files,measured,status,blobBacked);
   applySharedAtlas(doc,atlas);
+  stage("IKI_RIG_PHYSICS");
   for(const chain of chains){
     status("Checking physics chain: "+chain.key);
     // Draft only: failure leaves the previous imported document untouched.
     new AddHangingChain(chain.ids,chain.body?P.BodyAngleZ:P.AngleZ,chain.directional===true,chain.body?"body":"face").apply(doc);
     await new Promise<void>(resolve=>setTimeout(resolve,0));
   }
+  stage("IKI_RIG_VALIDATE");
   const candidate=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
   if(limbNodes.size){
     status("Checking articulated limb movement…");
@@ -488,6 +496,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       }
     }
   }
+  stage("IKI_RIG_QUALITY");
   const review=await reviewRigQuality(candidate,status);
   if(review.issues.length)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. "+review.issues.slice(0,4).join("; "));
   return doc;

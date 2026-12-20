@@ -154,6 +154,10 @@ jobs:
             await native.route("**/local-layers",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(payload)}));
             assert.equal(await native.evaluate(()=>window.sbrIkiImportNativePsd()),true);
             await native.waitForFunction(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;},{},{timeout:180000});
+            const importProof=await native.evaluate(()=>window.sbrIkiNativeImportStatus());
+            assert.equal(importProof.state,"committed");
+            assert.deepEqual(importProof.trace.map(row=>row.phase),["IKI_LAYER_READ","IKI_LAYER_PREFLIGHT","IKI_LAYER_ROLES","IKI_LAYER_MEASURE","IKI_LAYER_ALIGN","IKI_RIG_GENERATE","IKI_RIG_ATTACH","IKI_ATLAS","IKI_RIG_PHYSICS","IKI_RIG_VALIDATE","IKI_RIG_QUALITY","IKI_RIG_COMMIT"]);
+            assert.ok(importProof.trace.every(row=>row.state==="ok"&&Number.isFinite(row.duration_ms)&&row.duration_ms>=0));
             const exported=await native.evaluate(()=>{
               const total=window.sbrIkiExportBegin(),chunks=[];
               for(let off=0;off<total;off+=24576)chunks.push(window.sbrIkiExportChunk(off,Math.min(24576,total-off)));
@@ -200,6 +204,10 @@ jobs:
             payload=swapped;
             assert.equal(await native.evaluate(()=>window.sbrIkiImportNativePsd()),true);
             await native.getByText("Error: Eye sides reversed",{exact:false}).first().waitFor();
+            const rejectedTrace=await native.evaluate(()=>window.sbrIkiNativeImportStatus());
+            assert.equal(rejectedTrace.state,"rejected");
+            assert.equal(rejectedTrace.trace.at(-1).phase,"IKI_LAYER_ALIGN");
+            assert.equal(rejectedTrace.trace.at(-1).state,"error");
             const retainedRig=await native.evaluate(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n;});
             assert.equal(retainedRig,exported.total,"Failed rig must retain the previously validated document");
             await native.evaluate(()=>window.sbrIkiPause(true));
@@ -208,6 +216,8 @@ jobs:
             payload={format:"invalid",layers:[]};
             assert.equal(await native.evaluate(()=>window.sbrIkiImportNativePsd()),true);
             await native.getByText("Error: Invalid layer bundle",{exact:false}).first().waitFor();
+            const malformedTrace=await native.evaluate(()=>window.sbrIkiNativeImportStatus());
+            assert.equal(malformedTrace.trace.length,1);assert.equal(malformedTrace.trace[0].phase,"IKI_LAYER_READ");assert.equal(malformedTrace.trace[0].state,"error");
             assert.ok(await native.evaluate(()=>{const n=window.sbrIkiExportBegin();window.sbrIkiExportEnd();return n>0;}),"Rejected input must retain current model");
             assert.deepEqual(errors,[]);
             let savedPayload=bytes.toString("utf8");

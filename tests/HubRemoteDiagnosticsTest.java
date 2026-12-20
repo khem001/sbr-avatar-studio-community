@@ -24,6 +24,8 @@ public final class HubRemoteDiagnosticsTest{
    JSONObject clean=HubRemoteDiagnostics.sanitize(detail,now-1,now,"connect","");
    ok(clean.getString("phase").equals("IKI_IMPORT")&&clean.getString("error_kind").equals("iki_input_budget")&&!clean.has("message"));
    ok(!HubRemoteDiagnostics.sanitize(detail.put("error_kind","private raw error"),now-1,now,"connect","").has("error_kind"));
+   ok(HubRemoteDiagnostics.sanitize(detail.put("phase","IKI_RIG_QUALITY"),now-1,now,"connect","").getString("phase").equals("IKI_RIG_QUALITY"));
+   ok(!HubRemoteDiagnostics.sanitize(detail.put("phase","private name"),now-1,now,"connect","").has("phase"));
    System.out.println("Remote diagnostics consent, redaction, bounded pages, cursor and capability tests passed");
   }finally{store.clear();root.delete();}
  }

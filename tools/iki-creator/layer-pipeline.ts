@@ -8,8 +8,10 @@ import {LIMITS,pngSize,splitTextureBudget} from "./limits.mjs";
 const options:ImageBitmapOptions={premultiplyAlpha:"none",imageOrientation:"none"};
 type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number;mesh?:IkiMesh};
 export type SbrLayerMeasurement=LayerSetMeasurement&{extras:ExtraLayer[];alphaAlignmentError?:string;seams:Map<string,ReturnType<typeof sourceSeamProfile>>};
-export async function measureFiles(files:File[],w:number,h:number,status:(s:string)=>void):Promise<SbrLayerMeasurement>{
+export async function measureFiles(files:File[],w:number,h:number,status:(s:string)=>void,stage:(phase:"IKI_LAYER_ROLES"|"IKI_LAYER_MEASURE")=>void=()=>{}):Promise<SbrLayerMeasurement>{
+ stage("IKI_LAYER_ROLES");
  const roles=parseLayerRoles(files.map(f=>f.name)),byName=new Map(roles.map(r=>[r.fileName,r.role]));
+ stage("IKI_LAYER_MEASURE");
  const measurer=createLayerSetMeasurer({width:w,height:h});
  const extras:ExtraLayer[]=[];
  const seams=new Map<string,ReturnType<typeof sourceSeamProfile>>();

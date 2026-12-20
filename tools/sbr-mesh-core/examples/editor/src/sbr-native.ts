@@ -2,6 +2,7 @@ import { useEditorStore } from "./store";
 import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions } from "./local-editor-commands";
 import { validateSbrModel, adoptSbrModel, validateSbrDocument } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
+import type { RigImportStage } from "./sbr-bounded-rig";
 import { LIMITS, pngSize, readBoundedUtf8, parseSplitDescriptor, readSplitTexture } from "./sbr-limits.mjs";
 import { parseIkiModelWithLocalTextures } from "@ikijs/format";
 import type { LocalTextureAsset } from "@ikijs/editor";
@@ -22,6 +23,18 @@ let paused = false;
 let readyRevision = -1;
 let nativeImportBusy = false;
 let layerImportResult:{state:"idle"|"pending"|"committed"|"rejected";error?:string}={state:"idle"};
+// Fixed phase names only; no layer pixels, raw paths or user data in the trace.
+type NativeImportStage=RigImportStage|"IKI_LAYER_READ";
+type NativeImportRow={phase:NativeImportStage;state:"pending"|"ok"|"error";duration_ms:number};
+let importTrace:NativeImportRow[]=[];
+let importStageStart=0;
+function finishImportStage(ok:boolean){
+ const row=importTrace[importTrace.length-1];
+ if(row?.state==="pending"){row.state=ok?"ok":"error";row.duration_ms=Math.max(0,Math.min(3600000,Math.round(performance.now()-importStageStart)));}
+}
+function beginImportStage(phase:NativeImportStage){
+ finishImportStage(true);importStageStart=performance.now();importTrace.push({phase,state:"pending",duration_ms:0});
+}
 // Split export is staged independently of the legacy JSON save protocol.
 type SplitPage={sha256:string;bytes:number;width:number;height:number};
 type SplitSnapshot={token:string;doc:NonNullable<typeof snapshotDoc>;revision:number;parent:boolean;source:string|null;descriptor:Blob;pages:Blob[];entries:SplitPage[]};
@@ -187,6 +200,7 @@ if (androidHost) {
     sbrIkiExportEnd: () => { snapshot = undefined;snapshotDoc=undefined;snapshotHasParent=false;snapshotSourceToken=null; },
     sbrIkiOpenNativeModel:()=>{
       if(nativeImportBusy||snapshot||splitBusy()||useEditorStore.getState().importing)return false;
+      importTrace=[];
       nativeImportBusy=true;layerImportResult={state:"pending"};
       const before=useEditorStore.getState();
       void(async()=>{
@@ -217,6 +231,7 @@ if (androidHost) {
       if (paused || nativeImportBusy || snapshot || splitBusy() || useEditorStore.getState().importing) return false;
       nativeImportBusy=true;layerImportResult={state:"pending"};
       const before=useEditorStore.getState();
+      importTrace=[];beginImportStage("IKI_LAYER_READ");
       void (async()=>{
         try {
           const response=await fetch("./local-layers",{cache:"no-store"}),token=response.headers.get("X-SBR-Source");
@@ -225,12 +240,14 @@ if (androidHost) {
           if (current.doc!==before.doc || current.revision!==before.revision || current.importSeq!==before.importSeq || current.importing || current.capture) throw Error("Document changed during import");
           const rawHints=response.headers.get("X-SBR-Arm-Hints");let hints:unknown;
           if(rawHints&&rawHints.length<=2048)try{hints=JSON.parse(rawHints);}catch{/* optional local evidence */}
-          await current.importLayerSet(files,hints);
+          await current.importLayerSet(files,hints,beginImportStage);
           const after=useEditorStore.getState();
-          if(after.doc===before.doc||after.generatorError)throw Error(after.generatorError??"Rig was not committed");
+          if(after.generatorError)throw new Error(after.generatorError.replace(/^(?:Error: )+/,""));
+          if(after.doc===before.doc)throw Error("Rig was not committed");
           if(token&&/^[a-f0-9-]{36}$/.test(token)){sourceDoc=after.doc;sourceToken=token;}
-          layerImportResult={state:"committed"};
+          finishImportStage(true);layerImportResult={state:"committed"};
         } catch(error) {
+          finishImportStage(false);
           const message=String(error).slice(0,512);
           layerImportResult={state:"rejected",error:message};
           useEditorStore.getState().setGeneratorError(message);
@@ -241,7 +258,7 @@ if (androidHost) {
     },
     // A terminal receipt describes the current document, not just the file
     // fetched by the last attempt. Failed imports keep prior provenance.
-    sbrIkiNativeImportStatus:()=>({...layerImportResult,source:sourceDoc===useEditorStore.getState().doc?sourceToken:null}),
+    sbrIkiNativeImportStatus:()=>({...layerImportResult,trace:importTrace.map(row=>({...row})),source:sourceDoc===useEditorStore.getState().doc?sourceToken:null}),
     sbrIkiPause: (value: boolean) => {
       if (paused === value) return;
       paused = value;

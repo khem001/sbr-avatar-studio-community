@@ -28,7 +28,7 @@ import type {
   IkiDeformerBinding,
 } from "@ikijs/format";
 import { create } from "zustand";
-import { createBoundedDocument } from "./sbr-bounded-rig";
+import { createBoundedDocument, type RigImportStage } from "./sbr-bounded-rig";
 
 import {
   renderAtlas,
@@ -210,7 +210,7 @@ interface EditorState {
    * A generation guard (importSeq) ensures a stale import never overwrites a
    * newer one when multiple imports are initiated before the first completes.
    */
-  importLayerSet: (files: File[], hints?:unknown) => Promise<void>;
+  importLayerSet: (files: File[], hints?:unknown,stage?:(phase:RigImportStage)=>void) => Promise<void>;
 
   /** Abandon any active capture session, restoring the ephemeral base. */
   abandonCapture: () => void;
@@ -644,7 +644,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     // Every source uses the same bounded rig transaction. PSD is an input
     // decoder only; it cannot bypass the shared atlas and pose validation.
-    importLayerSet: async (files,hints) => {
+    importLayerSet: async (files,hints,stage) => {
       if(get().importing) return;
       clearCapture();
       const before=get(), seq=before.importSeq+1;
@@ -659,10 +659,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
           const current=get();
           if(current.importSeq!==seq||current.doc!==before.doc||current.revision!==before.revision||current.capture)throw Error("Document changed during import");
           set({importProgress:message});
-        },new URLSearchParams(location.search).get("storage")==="split",hints);
+        },new URLSearchParams(location.search).get("storage")==="split",hints,stage);
         const current=get();
         if(current.importSeq!==seq||current.doc!==before.doc||current.revision!==before.revision||current.capture)
           throw Error("Document changed during import");
+        stage?.("IKI_RIG_COMMIT");
         const old=current.partTextures;
         set({doc,partTextures:{},params:{},selectedPartId:null,selectedDeformerId:null,gridEditMode:false,capture:null,
           atlasError:null,generatorError:null,editError:null,exportError:null,revision:current.revision+1});

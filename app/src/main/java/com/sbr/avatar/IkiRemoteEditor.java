@@ -93,13 +93,30 @@ final class IkiRemoteEditor {
   MAIN.post(()->{if(!allowed()||web==null){result.completeExceptionally(new IOException("Iki renderer unavailable"));return;}try{web.evaluateJavascript(fixedScript,result::complete);}catch(RuntimeException e){result.completeExceptionally(e);}});
   String raw=await(result);if(raw==null||raw.length()>65536)throw new IOException("Iki response bounds");return new JSONTokener(raw).nextValue();
  }
- private JSONObject ready(long after)throws Exception{
+ private JSONObject ready(long after)throws Exception{return ready(after,false);}
+ private JSONObject ready(long after,boolean traceImport)throws Exception{
+  int reported=0;boolean started=false;
   while(true){check();Object value=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
-   if(value instanceof JSONObject){JSONObject s=(JSONObject)value;if(s.optBoolean("ok")&&s.optBoolean("ready")&&s.optLong("revision",-1)>after&&s.getJSONArray("parts").length()>0)return s;}
-   {
-    Object status=eval("window.sbrIkiNativeImportStatus?window.sbrIkiNativeImportStatus():null");
-    if(status instanceof JSONObject&&"rejected".equals(((JSONObject)status).optString("state")))throw new IOException("Iki layer import rejected: "+HubDiagnosticTrace.importFailure(((JSONObject)status).optString("error")));
+   JSONObject inspected=value instanceof JSONObject?(JSONObject)value:null;
+   boolean ready=inspected!=null&&inspected.optBoolean("ok")&&inspected.optBoolean("ready")&&inspected.optLong("revision",-1)>after&&inspected.getJSONArray("parts").length()>0;
+   if(ready&&!traceImport)return inspected;
+   Object status=eval("window.sbrIkiNativeImportStatus?window.sbrIkiNativeImportStatus():null");
+   if(status instanceof JSONObject){
+    JSONObject state=(JSONObject)status;
+    if(traceImport){
+     JSONArray rows=state.optJSONArray("trace");
+     if(rows!=null&&rows.length()<=12)while(reported<rows.length()){
+      JSONObject row=rows.optJSONObject(reported);if(row==null)break;
+      String phase=row.optString("phase"),outcome=row.optString("state");long duration=row.optLong("duration_ms",-1);
+      if(!started){HubDiagnosticTrace.nativeImportStage(phase,true,false,0);started=true;}
+      if("pending".equals(outcome))break;
+      if(!"ok".equals(outcome)&&!"error".equals(outcome))break;
+      HubDiagnosticTrace.nativeImportStage(phase,false,"ok".equals(outcome),duration);reported++;started=false;
+     }
+    }
+    if("rejected".equals(state.optString("state")))throw new IOException("Iki layer import rejected: "+HubDiagnosticTrace.importFailure(state.optString("error")));
    }
+   if(ready)return inspected;
    Thread.sleep(250);
   }
  }
@@ -119,7 +136,7 @@ final class IkiRemoteEditor {
   if(!(initial instanceof JSONObject)||!((JSONObject)initial).optBoolean("ok")||!((JSONObject)initial).has("revision"))throw new IOException("Iki command adapter missing");
   long base=((JSONObject)initial).getLong("revision");
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
-  ready(base);span.ok();}
+  ready(base,create);span.ok();}
  }
  private void run(File dest,JSONArray edits,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics)throws Exception{
   HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics);

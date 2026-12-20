@@ -6,7 +6,7 @@ import java.util.function.Consumer;
 
 /** Bounded local diagnostics only. No credentials, payloads or network. */
 final class HubDiagnosticTrace {
- enum Phase {GET_HEADERS,GET_FRAMING,GET_BODY,INBOX_WRITE,INBOX_HASH,PNG_DECODE,INBOX_COMMIT,PUT_BODY,PUT_HEADERS,PUT_FRAMING,PUT_RECEIPT,CONTROL,ACK,QUEUE_EXECUTE,QUEUE_RECEIPT,IKI_SOURCE,IKI_BEGIN,IKI_RENDERER,IKI_IMPORT,IKI_RIG,IKI_EXPORT,IKI_STORE}
+ enum Phase {GET_HEADERS,GET_FRAMING,GET_BODY,INBOX_WRITE,INBOX_HASH,PNG_DECODE,INBOX_COMMIT,PUT_BODY,PUT_HEADERS,PUT_FRAMING,PUT_RECEIPT,CONTROL,ACK,QUEUE_EXECUTE,QUEUE_RECEIPT,IKI_SOURCE,IKI_BEGIN,IKI_RENDERER,IKI_IMPORT,IKI_RIG,IKI_EXPORT,IKI_STORE,IKI_LAYER_READ,IKI_LAYER_PREFLIGHT,IKI_LAYER_ROLES,IKI_LAYER_MEASURE,IKI_LAYER_ALIGN,IKI_RIG_GENERATE,IKI_RIG_ATTACH,IKI_ATLAS,IKI_RIG_PHYSICS,IKI_RIG_VALIDATE,IKI_RIG_QUALITY,IKI_RIG_COMMIT}
  static final class Record {
   final String correlation;final Phase phase;final boolean start,ok;final long millis;final int bytes,http;
   Record(String c,Phase p,boolean s,boolean o,long m,int b,int h){correlation=c;phase=p;start=s;ok=o;millis=m;bytes=b;http=h;}
@@ -37,6 +37,12 @@ final class HubDiagnosticTrace {
   public void close(){if(c!=null)c.emit(new Record(c.correlation,p,false,success,Math.max(0,(System.nanoTime()-started)/1_000_000),bytes,http));}
  }
  static Span begin(Phase p){return new Span(capture(),p);}
+ /** Accept only fixed bundled renderer phases, never arbitrary JS strings. */
+ static void nativeImportStage(String phase,boolean start,boolean ok,long millis){
+  if(phase==null||millis<0||millis>3600000)return;
+  switch(phase){case "IKI_LAYER_READ":case "IKI_LAYER_PREFLIGHT":case "IKI_LAYER_ROLES":case "IKI_LAYER_MEASURE":case "IKI_LAYER_ALIGN":case "IKI_RIG_GENERATE":case "IKI_RIG_ATTACH":case "IKI_ATLAS":case "IKI_RIG_PHYSICS":case "IKI_RIG_VALIDATE":case "IKI_RIG_QUALITY":case "IKI_RIG_COMMIT":break;default:return;}
+  Context c=capture();if(c!=null)c.emit(new Record(c.correlation,Phase.valueOf(phase),start,ok,start?0:millis,-1,-1));
+ }
  // Fixed categories, never return raw exception text, filenames, paths or JS errors.
  private static String unwrapError(String message){
   String m=message;while(m.startsWith("Error: "))m=m.substring(7);return m;
@@ -50,13 +56,15 @@ final class HubDiagnosticTrace {
  }
  static String importFailure(String message){
   if(message==null)return "iki_import_rejected";String m=unwrapError(message);
+  if(m.startsWith("Mesh quality gate:")||m.startsWith("Quality review")||m.startsWith("Too many authored stops")||m.startsWith("Balance torso")||m.startsWith("Balance foot")||m.startsWith("Missing limb seam")||m.startsWith("Limb child")||m.startsWith("Finger moved"))return "iki_mesh_quality";
+  if(m.startsWith("Atlas ")||m.startsWith("Multi-page assembly")||m.equals("Crop dimensions changed"))return "iki_atlas";
   if(m.contains("budget")||m.contains("exceeds")||m.contains("limit"))return "iki_input_budget";
-  if(m.startsWith("Invalid layer")||m.startsWith("Invalid PNG")||m.startsWith("Local layer bundle unavailable")||m.startsWith("Layer frame")||m.startsWith("Layer canvas")||m.startsWith("Mixed framed"))return "iki_import_payload";
+  if(m.startsWith("Invalid layer")||m.startsWith("Invalid PNG")||m.startsWith("Local layer bundle unavailable")||m.startsWith("Layer frame")||m.startsWith("Layer canvas")||m.startsWith("Mixed framed")||m.startsWith("Empty layer:")||m.startsWith("Decoded canvas dimensions changed:")||m.startsWith("Select 1–"))return "iki_import_payload";
   if(m.equals("Document changed during import")||m.equals("Document changed during split import"))return "iki_import_conflict";
   if(m.startsWith("Source alignment:")||m.startsWith("Eye outside face")||m.startsWith("Eye sides reversed")||m.startsWith("Hip pivot outside"))return "iki_source_alignment";
   if(m.startsWith("Mesh quality gate:")||m.startsWith("Limb seam")||m.startsWith("Limb motion")||m.startsWith("Limb rest"))return "iki_mesh_quality";
-  if(m.startsWith("auto-rig:")||m.startsWith("Leg needs")||m.startsWith("Hand needs")||m.startsWith("Finger needs"))return "iki_layer_roles";
-  if(m.startsWith("Atlas ")||m.startsWith("Multi-page assembly"))return "iki_atlas";
+  if(m.startsWith("auto-rig:")&&(m.contains("too short")||m.contains("would fold")||m.contains("hips")||m.contains("pivot")))return "iki_mesh_quality";
+  if(m.startsWith("auto-rig:")||m.startsWith("Leg needs")||m.startsWith("Hand needs")||m.startsWith("Finger needs")||m.startsWith("Separate body layer requires")||m.startsWith("Supplemental draw order"))return "iki_layer_roles";
   if(m.equals("Rig was not committed"))return "iki_rig_rejected";
   return "iki_import_rejected";
  }

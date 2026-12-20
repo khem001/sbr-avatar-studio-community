@@ -24,6 +24,16 @@ public final class HubDiagnosticTraceTest{
   check("iki_renderer_crash".equals(HubDiagnosticTrace.ikiError("Iki renderer crashed")));
   check("iki_renderer_load".equals(HubDiagnosticTrace.ikiError("Iki renderer page load failed")));
   check("iki_import_conflict".equals(HubDiagnosticTrace.importFailure("Document changed during split import")));
+  check("iki_import_payload".equals(HubDiagnosticTrace.importFailure("Empty layer: private.png")));
+  check("iki_mesh_quality".equals(HubDiagnosticTrace.importFailure("Error: auto-rig: body would fold")));
+  check("iki_atlas".equals(HubDiagnosticTrace.importFailure("Atlas PNG exceeds archive budget")));
+  HubDiagnosticTrace.bind("abc",rows::add);int before=rows.size();
+  HubDiagnosticTrace.nativeImportStage("IKI_LAYER_MEASURE",true,false,0);
+  HubDiagnosticTrace.nativeImportStage("IKI_LAYER_MEASURE",false,false,123);
+  HubDiagnosticTrace.nativeImportStage("private/path",false,false,1);
+  HubDiagnosticTrace.nativeImportStage("IKI_STORE",false,true,1);
+  check(rows.size()==before+2&&rows.get(before).start&&!rows.get(before+1).ok&&rows.get(before+1).millis==123);
+  HubDiagnosticTrace.clear();
   System.out.println("Diagnostic trace hash, propagated stages, errors and closed-context rejection passed");
  }
 }
