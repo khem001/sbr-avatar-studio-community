@@ -1,4 +1,6 @@
 export const LIMITS: Readonly<{layers:number;parts:number;parameters:number;texturePages:number;side:number;pixels:number;file:number;total:number;model:number;atlas:number}>;
+export const RIG_AUTHOR_LIMITS:Readonly<{deformers:number;chains:number;chainOutputs:number;segments:number}>;
+export function requireChainBudget(model:import("@ikijs/format").IkiModel,segments:readonly number[]):void;
 export function checkSelection(files: File[]): void;
 export function pngSize(bytes: ArrayBuffer): [number,number];
 export function inputBudget(high?:boolean):Readonly<{side:number;pixels:number}>;

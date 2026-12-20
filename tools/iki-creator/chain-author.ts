@@ -3,7 +3,8 @@ import {StandardParameter as P,type IkiModel,type IkiPart,type IkiMatrixDeformer
 import type {EditorDocument,EditCommand} from "@ikijs/editor";
 import {directionalChainLayout,hullOverlapRatio,chooseChainRange,newContactExcess} from "./rig-quality.mjs";
 
-const MAX_SEGMENTS=3,MAX_CHAINS=8,MAX_OUTPUTS=24;
+import {RIG_AUTHOR_LIMITS,requireChainBudget} from "./limits.mjs";
+const MAX_SEGMENTS=RIG_AUTHOR_LIMITS.segments;
 export function eligiblePart(model:IkiModel,p:IkiPart){
  // Do not silently detach warp-driven hair, face masks, or animated parts.
  if(!p.deformer||p.bindings?.length||p.warps?.length||p.warp2d||p.clip||p.occlusion)return false;
@@ -35,8 +36,7 @@ export class AddHangingChain implements EditCommand{
   if(selected.some(p=>!p||!eligiblePart(m,p)))throw Error("รองรับเฉพาะชิ้นแยกที่ยึด Matrix และยังไม่มี Rig เคลื่อนไหวเฉพาะชิ้น");
   const parts=selected as IkiPart[],anchor=parts[0].deformer!;
   if(parts.some(p=>p.deformer!==anchor))throw Error("ชิ้นส่วนต้องมีจุดยึด Matrix เดียวกัน");
-  const chainCount=m.physicsChains?.length??0,outputs=(m.physicsChains??[]).reduce((n,c)=>n+c.segments.length,0);
-  if(chainCount>=MAX_CHAINS||outputs+parts.length>MAX_OUTPUTS||m.parameters.length+parts.length>256||(m.deformers?.length??0)+parts.length>128)throw Error("Chain budget exceeded");
+  requireChainBudget(m,[parts.length]);
   const boxes=parts.map(bounds);
   const layout=this.directional?directionalChainLayout(boxes.map(b=>({x:b.x,y:(b.top+b.bottom)/2,width:b.width,height:b.height}))):undefined;
   for(let j=1;!layout&&j<boxes.length;j++){

@@ -1,4 +1,16 @@
 export const LIMITS=Object.freeze({layers:256,parts:320,parameters:256,texturePages:8,side:4096,pixels:32_000_000,file:24*1024*1024,total:64*1024*1024,model:32*1024*1024,atlas:4096});
+// Existing authoring envelope, shared by auto-rig and manual chain edits.
+export const RIG_AUTHOR_LIMITS=Object.freeze({deformers:128,chains:8,chainOutputs:24,segments:3});
+export function requireChainBudget(model,segments){
+ const limits=RIG_AUTHOR_LIMITS;
+ const count=segments.length, added=segments.reduce((n,s)=>n+s,0);
+ const existing=model.physicsChains??[];
+ const outputs=existing.reduce((n,c)=>n+c.segments.length,0);
+ if(segments.some(s=>!Number.isSafeInteger(s)||s<1||s>limits.segments)||
+    existing.length+count>limits.chains||outputs+added>limits.chainOutputs||
+    model.parameters.length+added>LIMITS.parameters||
+    (model.deformers?.length??0)+added>limits.deformers)throw Error("Chain budget exceeded");
+}
 // Storage maximum is independent of device admission and legacy interchange.
 export const SPLIT_LIMITS=Object.freeze({texturePages:16,pixels:64_000_000});
 export function splitTextureBudget(high=false){return high?SPLIT_LIMITS:LIMITS;}

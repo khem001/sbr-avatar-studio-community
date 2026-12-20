@@ -2,7 +2,7 @@ import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION
 import { checkFolds, foldPoses, landParts, type FoldPose } from "@ikijs/engine";
 import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
-import { LIMITS,validateGeometryEnvelope,splitTextureBudget } from "./sbr-limits.mjs";
+import { LIMITS,RIG_AUTHOR_LIMITS,requireChainBudget,validateGeometryEnvelope,splitTextureBudget } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
 import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
@@ -275,7 +275,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     return pivots;
   };
   function joint(role:string,parent:string,pivot:{x:number;y:number},parameter:string,name:string,range:[number,number],anchor:string,sign=1){
-    if(model.parameters.length>=LIMITS.parameters||(model.deformers?.length??0)>=128)throw Error("Limb rig budget");
+    if(model.parameters.length>=LIMITS.parameters||(model.deformers?.length??0)>=RIG_AUTHOR_LIMITS.deformers)throw Error("Limb rig budget");
     const deformer="sbrLimb_"+role;
     model.parameters.push({id:parameter,name,min:range[0],max:range[1],default:0});
     (model.deformers??=[]).push({id:deformer,parent,pivot,bindings:[{parameter,channel:"rotate",from:sign*range[0],to:sign*range[1]}]});
@@ -422,6 +422,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   validateGeometryEnvelope(model,false,splitTextureBudget(blobBacked&&new URLSearchParams(location.search).get("ramTier")==="high"));
   model.parts.forEach((p,i)=>p.order=i);
   model.generator={tool:"SBR Iki Editor",rigger:"@ikijs/editor@"+EDITOR_VERSION};
+  if(chains.length)requireChainBudget(model,chains.map(chain=>chain.ids.length));
   const doc=new EditorDocument(model);
   stage("IKI_ATLAS");
   const atlas=await createSharedAtlas(files,measured,status,blobBacked);

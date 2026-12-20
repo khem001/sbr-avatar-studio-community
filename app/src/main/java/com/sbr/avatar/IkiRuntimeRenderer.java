@@ -42,8 +42,7 @@ final class IkiRuntimeRenderer {
   release(v);if(!BuildConfig.IKI_CREATOR_ENABLED)throw new IOException("Iki disabled");
   boolean high=split&&IkiCreatorActivity.highResources(c);
   synchronized(IkiRuntimeRenderer.class){if(sessions.size()>=4)throw new IOException("Iki renderer session limit");sessions.put(v,new Session(c,id,f,split,high));}
-  v.getSettings().setBlockNetworkLoads(false);
-  try{v.loadUrl(ORIGIN+"/iki/runtime.html?view=1&ramTier="+(high?"high":"standard")+options);}catch(RuntimeException e){release(v);throw e;}
+  try{v.getSettings().setBlockNetworkLoads(false);v.loadUrl(ORIGIN+"/iki/runtime.html?view=1&ramTier="+(high?"high":"standard")+options);}catch(RuntimeException e){release(v);throw e;}
  }
  private static WebResourceResponse deny(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
  static WebResourceResponse intercept(WebView v,WebResourceRequest r){
