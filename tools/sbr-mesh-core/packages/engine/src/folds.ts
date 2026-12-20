@@ -69,6 +69,11 @@ export interface FoldReport {
 
 const FLIP = 0;
 const COLLAPSE = 0.1;
+// landPart returns Float32 positions. Subtracting nearby vertices after
+// canvas-space translation introduces small cancellation error, especially
+// for a nearly closed eye. Allow only a narrow absolute ratio tolerance at
+// the collapse boundary; zero/negative area is still a strict flip.
+const COLLAPSE_RATIO_EPSILON = 1e-5;
 
 const ANGLES = [
   P.AngleX,
@@ -318,7 +323,7 @@ function partSweep(
  * Checks every warp deformer's grid cells and every mesh part's triangles for
  * folds over `options.poses` (`foldPoses(model)` by default) and reports, per
  * target, the least ratio of a triangle's doubled signed area at a pose to
- * the same at rest: `<= 0` a flip, `< 0.1` a collapse. Cells are measured on
+ * the same at rest: `<= 0` a flip, `< 0.1 - 1e-5` a collapse (Float32 boundary tolerance). Cells are measured on
  * the deformer's LOCAL grid, so a parent matrix's scale, which multiplies
  * every area alike, never reads as a fold. A part's triangles land as
  * drawPart lands them — its keyforms, its live transform, then its warp's
@@ -466,6 +471,6 @@ function triangleHit(sweep: PartSweep, least: Least): FoldHit {
 function classify(worst: FoldHit | undefined): FoldTarget["kind"] {
   if (worst === undefined) return "ok";
   if (worst.ratio <= FLIP) return "flip";
-  if (worst.ratio < COLLAPSE) return "collapse";
+  if (worst.ratio < COLLAPSE - COLLAPSE_RATIO_EPSILON) return "collapse";
   return "ok";
 }

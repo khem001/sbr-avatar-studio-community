@@ -3,7 +3,7 @@ import {resolve} from "node:path";
 import {createServer} from "vite";
 const vite=await createServer({server:{middlewareMode:true,watch:null},appType:"custom"});
 try{
- const {PhysicsMotion,HairChainMotion}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
+ const {PhysicsMotion,HairChainMotion,checkFolds}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
  const {FixedStepClock}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/frame-clock.ts"));
  const a=new FixedStepClock(),b=new FixedStepClock();
  assert.equal(a.advance(NaN),0);assert.equal(a.isSeedFrame,true);
@@ -32,5 +32,17 @@ try{
   x.set(.2);y.set(.2);x.driver.update(160);y.driver.update(160);
   assert.equal(x.last(),y.last());assert.deepEqual(x.driver.resets,[0]);
  }
- console.log("Physics clock, dropped input, backward frame and spring/chain recovery proof passed");
+ // Generic translated triangle; no owner art or exact source geometry.
+ // In Float32 landing a nominal 10% opening measures slightly below 0.1.
+ const foldModel={canvas:{width:768,height:768},parameters:[{id:"open",name:"Open",min:-1,max:1,default:1}],deformers:[],parts:[{id:"test_eye",width:24,height:64,order:0,transform:{x:0,y:300},mesh:{vertices:[-.5,-.5,.5,-.5,-.5,.5],uvs:[0,1,1,1,0,0],indices:[0,1,2]},warps:[{parameter:"open",keyforms:[{value:-1,offsets:[0,0,0,0,0,-2]},{value:1,offsets:[0,0,0,0,0,0]}]}]}]};
+ const fold=value=>checkFolds(foldModel,{poses:[{name:String(value),values:{open:value}}]});
+ const boundary=fold(.1);
+ assert.ok(boundary.targets[0].worst.ratio>=.1-1e-5&&boundary.targets[0].worst.ratio<.1);
+ assert.equal(boundary.targets[0].kind,"ok");assert.equal(boundary.offenders.length,0);
+ assert.equal(fold(.099995).targets[0].kind,"ok");
+ assert.equal(fold(.0999).targets[0].kind,"collapse");
+ assert.equal(fold(0).targets[0].kind,"flip");
+ assert.equal(fold(-.1).targets[0].kind,"flip");
+ assert.equal(fold(1).targets[0].kind,"ok");
+ console.log("Physics clock, dropped input, backward frame, spring/chain recovery and Float32 fold boundary proof passed");
 }finally{await vite.close();}

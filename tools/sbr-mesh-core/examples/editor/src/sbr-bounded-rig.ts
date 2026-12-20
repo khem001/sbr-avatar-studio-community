@@ -117,7 +117,12 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
     const report=checkFolds(model,{poses:poses.slice(i,i+8),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
     for(const issue of report.offenders){
       const key=issue.target.kind+":"+issue.target.id;
-      if(!failures.has(key))failures.set(key,key+" @ "+(issue.worst?.pose.name??"unknown"));
+      if(!failures.has(key)){
+        const hit=issue.worst;
+        const where=hit?("triangle" in hit.where?" triangle "+hit.where.triangle:" cell "+hit.where.col+","+hit.where.row):"";
+        const ratio=hit&&Number.isFinite(hit.ratio)?" ratio "+hit.ratio.toPrecision(7):"";
+        failures.set(key,key+" "+issue.kind+where+ratio+" @ "+(hit?.pose.name??"unknown"));
+      }
     }
     await new Promise<void>(resolve=>setTimeout(resolve,0));
   }
