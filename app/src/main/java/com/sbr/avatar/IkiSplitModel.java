@@ -99,6 +99,11 @@ final class IkiSplitModel implements Closeable {
   long pixels=0;for(IkiSplitArchive.Page page:pages.values())pixels+=(long)page.width*page.height;
   IkiSplitArchive.requireDeviceBudget(pages.size(),pixels,high);
  }
+ /** Only the bounded, validated descriptor; no PNG expansion or renderer. */
+ synchronized org.json.JSONObject modelMetadata()throws Exception{
+  if(closed)throw new IOException("Split session closed");
+  return new org.json.JSONObject(new String(descriptor,StandardCharsets.UTF_8)).getJSONObject("model");
+ }
  synchronized InputStream descriptor()throws IOException{
   if(closed)throw new IOException("Split session closed");return new ByteArrayInputStream(descriptor);
  }

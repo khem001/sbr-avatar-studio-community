@@ -583,6 +583,10 @@ export class IkiPlayer {
   setView(view?: IkiView): void {
     this.view = view ? checkedView(view) : undefined;
   }
+  /** Copy the host view for temporary evidence rendering, not model data. */
+  getView(): IkiView | undefined {
+    return this.view ? {...this.view} : undefined;
+  }
 
   /**
    * Current value of a parameter, or 0 for an unknown id.

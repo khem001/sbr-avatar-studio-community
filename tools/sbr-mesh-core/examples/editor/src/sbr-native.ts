@@ -1,4 +1,5 @@
 import { useEditorStore } from "./store";
+import {reviewView} from "./sbr-review-framing";
 import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions } from "./local-editor-commands";
 import { validateSbrModel, adoptSbrModel, validateSbrDocument } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
@@ -97,10 +98,11 @@ if (androidHost) {
       const draw=(active as unknown as {renderFrame?:()=>void}).renderFrame;
       if(typeof draw!=="function")return 0;
       const old=parameters.map(p=>[p.id,active.getParameter(p.id)] as const);
-      const copy=document.createElement("canvas");
+      const copy=document.createElement("canvas"),oldView=active.getView();
       try{
         for(const p of parameters)active.setParameter(p.id,p.default);
         for(const [id,value] of entries)active.setParameter(id,value as number);
+        active.setView(reviewView(state.doc.getModel()));
         draw.call(active);
         if(!canvas.width||!canvas.height)return 0;
         const scale=Math.min(1,1024/Math.max(canvas.width,canvas.height));
@@ -116,7 +118,7 @@ if (androidHost) {
         if(previewBytes.length>2*1024*1024){previewBytes=undefined;return 0;}
         return previewBytes.length;
       }catch{previewBytes=undefined;return 0;}
-      finally{copy.width=copy.height=0;for(const [id,value] of old)active.setParameter(id,value);draw.call(active);}
+      finally{copy.width=copy.height=0;active.setView(oldView);for(const [id,value] of old)active.setParameter(id,value);draw.call(active);}
   };
   Object.assign(window, {
     sbrIkiPreviewBegin: (input:unknown)=>capturePose(input),

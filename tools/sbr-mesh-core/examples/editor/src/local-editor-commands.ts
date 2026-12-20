@@ -1,5 +1,6 @@
+import {reviewFoldPolicy} from "./sbr-fold-policy";
 // Local editor proof only. Never advertise as a remotely callable Hub operation.
-import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,SHUT_BY,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
+import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart,IkiExpression,IkiMotionClip,IkiMotionCurve} from "@ikijs/format";
 import {pngSize,LIMITS,splitTextureBudget} from "./sbr-limits.mjs";
 import {checkFolds,foldPoses,landParts,curveSlopes,sampleCurve,IkiMotion,ParameterStore} from "@ikijs/engine";
@@ -337,7 +338,7 @@ export class BakeAccessoryAttachment implements EditCommand{
    const values:Record<string,number>={[HEAD_FOLLOW[0]]:x,[HEAD_FOLLOW[1]]:y};if(sway)values[sway.id]=v;
    poses.push({name:"attachment:"+poses.length,values});
   }
-  const report=checkFolds(candidate,{poses,expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  const report=checkFolds(candidate,{poses,...reviewFoldPolicy(candidate)});
   if(report.offenders.length)throw Error("Attachment fold gate: "+report.offenders.length);
   this.before??={warps:structuredClone(p.warps)};
   p.warps=next;
@@ -382,7 +383,7 @@ function planPartMotion(m:IkiModel,job:MotionTransferJob){
     for(const l of job.links)if(l.weight===1&&seamLandingGap(sv,tv,l)>.06)throw Error("Seam landing differs");
    }
   }
-  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),...reviewFoldPolicy(candidate)});
   if(report.offenders.length)throw Error("Transfer fold gate");
   return next;
 }
@@ -448,7 +449,7 @@ function planTransferBatch(m:IkiModel,jobs:MotionTransferJob[]){
    for(const x of [a.min,a.max])for(const y of [b.min,b.max])poses.push({name:"transfer-pair:"+poses.length,values:{[a.id]:x,[b.id]:y}});
   }
   if(poses.length>128)throw Error("Combined transfer pose budget");
-  const report=checkFolds(candidate,{poses,expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  const report=checkFolds(candidate,{poses,...reviewFoldPolicy(candidate)});
   if(report.offenders.length)throw Error("Combined transfer fold gate");
   // Ensure full-weight seams also hold at sampled combined driver extrema.
   for(const job of jobs)if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
@@ -581,7 +582,7 @@ export class EditPoseBatch implements EditCommand{
    for(const cmd of commands){cmd.apply(doc);this.applied.push(cmd);}
    const now=landParts(m,{},ids);
    for(const id of ids){const a=rest.get(id),b=now.get(id);if(!a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||Math.abs(v-b[i])>.002))throw Error("Pose batch changes neutral landing");}
-   const report=checkFolds(m,{poses:[...poses.values()].map((values,i)=>({name:"pose-batch:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+   const report=checkFolds(m,{poses:[...poses.values()].map((values,i)=>({name:"pose-batch:"+i,values})),...reviewFoldPolicy(m)});
    if(report.offenders.length)throw Error("Coordinated pose fold gate");
   }catch(e){this.invert(doc);throw e;}
  }
@@ -835,7 +836,7 @@ export function reviewMotionRuntime(model:IkiModel,clip:IkiMotionClip,options:Mo
  const limit=Math.ceil((run.duration+5)*60)+2;
  for(let i=0;i<limit&&!run.done;i++){run.step(1000/60);if(i%stride===0||run.done)poses.push({name:"runtime:"+i,values:run.pose()});}
  if(!run.done)throw Error("Runtime review did not complete");
- const report=checkFolds(model,{poses,expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+ const report=checkFolds(model,{poses,...reviewFoldPolicy(model)});
  return {geometry:report.offenders.length?"issues":"passed",frames:run.frames,testedPoses:report.poses,completedClips:run.completed,physicsOutputs:run.outputs.size,physicsPeak:run.peaks,issues:report.offenders.slice(0,20).map(x=>x.target.kind+":"+x.target.id+":"+x.kind),visualReview:"required" as const};
 }
 export class SetMotionClip implements EditCommand{
@@ -853,7 +854,7 @@ export class SetMotionClip implements EditCommand{
    const times=new Set<number>(Array.from({length:33},(_,i)=>i*clip.duration/32));
    for(const c of clip.curves)for(let i=0;i<c.keys.length;i++){times.add(c.keys[i][0]);if(i>0)times.add((c.keys[i-1][0]+c.keys[i][0])/2);}
    if(times.size>300)throw Error("Motion review budget");
-   const report=checkFolds(m,{poses:[...times].map((t,i)=>({name:"motion:"+i,values:sampleMotionPose(clip,t)})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+   const report=checkFolds(m,{poses:[...times].map((t,i)=>({name:"motion:"+i,values:sampleMotionPose(clip,t)})),...reviewFoldPolicy(m)});
    if(report.offenders.length)throw Error("Motion pose fold gate: "+report.offenders.length);
    next[this.group]=[clip];
   }else delete next[this.group];
@@ -926,7 +927,7 @@ export class RefineLayerTopology implements EditCommand{
     if(!Number.isFinite(err)||err>tolerance)throw Error("Topology refinement changes rendered geometry; retain the existing mesh");
    }
   }
-  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"topology:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"topology:"+i,values})),...reviewFoldPolicy(candidate)});
   if(report.offenders.length)throw Error("Transferred keyform fold gate");
   this.before??=before;this.baseBefore??=base.slice();
   installMesh(p,structuredClone(next));doc.restoreBaseMeshUvs(p.id,nextBase);
@@ -967,7 +968,7 @@ export class RebuildPartKeyforms implements EditCommand{
    const a=landParts(m,values,[p.id]).get(p.id),b=landParts(candidate,values,[p.id]).get(p.id);
    if(!a||!b||a.length!==b.length||a.some((v,i)=>Math.abs(v-b[i])>.002||!Number.isFinite(b[i])))throw Error("Partial keyform landing changed unexpectedly");
   }
-  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"partial:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"partial:"+i,values})),...reviewFoldPolicy(candidate)});
   if(report.offenders.length)throw Error("Partial keyform fold gate: "+report.offenders.length);
   this.before??=before;this.after=next;installMesh(p,structuredClone(next));
  }
@@ -1041,7 +1042,7 @@ export class BrushPartMotion implements EditCommand{
    const old=a.get(id),next=b.get(id);
    if(!old||!next||old.length!==next.length||old.some((v,i)=>!Number.isFinite(next[i])||Math.abs(v-next[i])>.002))throw Error("Brush changes neutral pose");
   }
-  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"brush:"+i,values})),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"brush:"+i,values})),...reviewFoldPolicy(candidate)});
   if(report.offenders.length)throw Error("Motion brush fold gate: "+report.offenders.length);
   this.before??=changes.map(c=>({id:c.id,state:c.before}));
   for(const c of changes)installMesh(doc.findPart(c.id),c.next);
@@ -1063,7 +1064,7 @@ export class Reviewed implements EditCommand{
    for(const [i,values] of this.extra.entries())poses.push({name:"edited:"+i,values});
    for(const [i,values] of secondaryMotionPoses(m).entries())poses.push({name:"secondary:"+i,values});
    if(poses.length>640)throw Error("Pose budget exceeded");
-   const report=checkFolds(m,{poses,expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+   const report=checkFolds(m,{poses,...reviewFoldPolicy(m)});
    if(report.offenders.length)throw Error("Mesh quality gate: "+report.offenders.length);
   }catch(e){this.inner.invert(doc);throw e;}
  }

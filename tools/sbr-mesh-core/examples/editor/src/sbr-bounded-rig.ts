@@ -1,4 +1,5 @@
-import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION, SHUT_BY } from "@ikijs/editor";
+import {reviewFoldPolicy} from "./sbr-fold-policy";
+import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION } from "@ikijs/editor";
 import { checkFolds, foldPoses, landParts, type FoldPose } from "@ikijs/engine";
 import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
@@ -114,7 +115,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   const failures=new Map<string,string>();
   for(let i=0;i<poses.length;i+=8){
     status("Quality review "+Math.min(i+8,poses.length)+"/"+poses.length+" poses");
-    const report=checkFolds(model,{poses:poses.slice(i,i+8),expected:(target,_,value)=>target.kind==="part"&&SHUT_BY.has(target.id)&&value(SHUT_BY.get(target.id)!)<=.001});
+    const report=checkFolds(model,{poses:poses.slice(i,i+8),...reviewFoldPolicy(model)});
     for(const issue of report.offenders){
       const key=issue.target.kind+":"+issue.target.id;
       if(!failures.has(key)){

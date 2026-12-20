@@ -44,5 +44,17 @@ try{
  assert.equal(fold(0).targets[0].kind,"flip");
  assert.equal(fold(-.1).targets[0].kind,"flip");
  assert.equal(fold(1).targets[0].kind,"ok");
- console.log("Physics clock, dropped input, backward frame, spring/chain recovery and Float32 fold boundary proof passed");
+ const {reviewFoldPolicy}=await vite.ssrLoadModule("/src/sbr-fold-policy.ts");
+ const {reviewView}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
+ const eye=structuredClone(foldModel);eye.parameters[0]={id:"ParamEyeLOpen",name:"Eye",min:0,max:1,default:1};
+ eye.parts[0].id="eye_L";eye.parts[0].warps[0]={parameter:"ParamEyeLOpen",keyforms:[{value:0,offsets:[0,0,0,0,0,-1]},{value:1,offsets:[0,0,0,0,0,0]}]};
+ const blink=(model,value)=>checkFolds(model,{poses:[{name:"blink",values:{ParamEyeLOpen:value}}],...reviewFoldPolicy(model)});
+ assert.equal(blink(eye,.025).offenders.length,0);
+ assert.ok(blink(eye,.025).targets[0].worst.ratio<.1);
+ const malformed=structuredClone(eye);malformed.parts[0].warps[0].keyforms[0].offsets[5]=-1.2;
+ assert.equal(blink(malformed,.025).targets[0].kind,"flip");
+ const other=structuredClone(eye);other.parts[0].id="other";
+ assert.equal(blink(other,.025).targets[0].kind,"collapse");
+ const view=reviewView(eye);assert.ok(view.height<100&&view.y>250&&view.width>24);
+ console.log("Physics clock, dropped input, recovery, Float32 fold boundary, authored blink compression and evidence framing passed");
 }finally{await vite.close();}

@@ -415,17 +415,28 @@ public final class HubQueueService extends ContextWrapper {
        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
       }
       if("iki.list".equals(op)){
-       ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model)&&!IkiSplitModel.isArchive(ModelLibrary.ikiFile(HubQueueService.this,model)))ids.add(model);
+       ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model)&&(agent||!IkiSplitModel.isArchive(ModelLibrary.ikiFile(HubQueueService.this,model))))ids.add(model);
        int offset=args.getInt("offset");JSONArray rows=new JSONArray();for(int i=offset;i<Math.min(ids.size(),offset+16);i++){if(!allow.getAsBoolean())throw new IOException("Permission");String model=ids.get(i);rows.put(new JSONObject().put("model_id",model).put("sha256",ModelLibrary.runtimeRightsHash(HubQueueService.this,model)).put("bytes",ModelLibrary.ikiFile(HubQueueService.this,model).length()));}
        return new JSONObject().put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL);
       }
       if("iki.inspect".equals(op)){
-       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);if(IkiSplitModel.isArchive(file))throw new IOException("Split model requires newer Connect protocol");
-       if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model)))throw new IOException("Model revision conflict");
-       IkiBackupGuard.validate(file);
-       byte[] bytes=java.nio.file.Files.readAllBytes(file.toPath());
-       if(!hash.equals(MeshRevision.hashIkiModel(new ByteArrayInputStream(bytes)))||!allow.getAsBoolean())throw new IOException("Model changed or permission");
-       JSONObject m=new JSONObject(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));JSONArray parts=m.getJSONArray("parts"),rows=new JSONArray();
+       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);
+       if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file)))throw new IOException("Model revision conflict");
+       JSONObject m;
+       if(IkiSplitModel.isArchive(file)){
+        if(!agent)throw new IOException("Split model requires negotiated agent protocol");
+        try(IkiSplitModel archive=IkiSplitModel.open(file,()->!allow.getAsBoolean())){
+         archive.requireDeviceBudget(IkiCreatorActivity.highResources(HubQueueService.this));
+         m=archive.modelMetadata();
+        }
+       }else{
+        IkiBackupGuard.validate(file);
+        byte[] bytes=java.nio.file.Files.readAllBytes(file.toPath());
+        if(!hash.equals(MeshRevision.hashIkiModel(new ByteArrayInputStream(bytes))))throw new IOException("Model changed");
+        m=new JSONObject(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
+       }
+       if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file)))throw new IOException("Model changed or permission");
+       JSONArray parts=m.getJSONArray("parts"),rows=new JSONArray();
        int offset=args.getInt("offset");for(int i=offset;i<Math.min(parts.length(),offset+16);i++){JSONObject part=parts.getJSONObject(i);rows.put(new JSONObject().put("id",part.getString("id")).put("width",part.getDouble("width")).put("height",part.getDouble("height")).put("order",part.getDouble("order")).put("deformer",part.optString("deformer","")));}
        JSONObject result=new JSONObject().put("model_id",model).put("sha256",hash).put("canvas",m.getJSONObject("canvas")).put("parts",rows).put("part_count",parts.length()).put("parameter_count",m.getJSONArray("parameters").length()).put("next_offset",offset+16<parts.length()?offset+16:JSONObject.NULL);
        String source=ModelLibrary.ikiSourceHash(HubQueueService.this,model);if(source!=null)result.put("source_sha256",source);return result;

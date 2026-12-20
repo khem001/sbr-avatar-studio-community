@@ -44,6 +44,9 @@ export interface FoldTarget {
 export interface FoldOptions {
   /** The poses to check; `foldPoses(model)` when absent. */
   poses?: FoldPose[];
+  /** Optional, proven authored compression factor for a part at a pose.
+   * Nonpositive areas remain flips. Reported hit ratios stay in original units. */
+  collapseScale?: (target: FoldTarget["target"], pose: FoldPose, value: (id: string) => number) => number;
   /**
    * Whether `target` closes by design at `pose` (a mouth shut), which keeps a
    * fold there out of `worst`. `value(id)` is the parameter's effective value
@@ -257,6 +260,7 @@ function triangleAreas(
 /** A target's least ratio so far over one class of poses. */
 interface Least {
   ratio: number;
+  score: number;
   /** Its index into the target's areas: `cell * 4 + corner`, or the triangle. */
   at: number;
   pose: FoldPose;
@@ -289,14 +293,17 @@ function keepLeast(
   areas: Float64Array,
   pose: FoldPose,
   expected: (target: FoldTarget["target"]) => boolean,
+  compression: (target: FoldTarget["target"]) => number,
 ): void {
   const slot = expected(sweep.target) ? "expected" : "worst";
+  const scale = slot === "expected" ? 1 : compression(sweep.target);
   for (let i = 0; i < areas.length; i++) {
     const rest = sweep.restAreas[i];
     if (Math.abs(rest) < sweep.tiny) continue;
     const ratio = areas[i] / rest;
-    if (ratio < (sweep[slot]?.ratio ?? Infinity)) {
-      sweep[slot] = { ratio, at: i, pose };
+    const score = ratio / scale;
+    if (score < (sweep[slot]?.score ?? Infinity)) {
+      sweep[slot] = { ratio, score, at: i, pose };
     }
   }
 }
@@ -370,6 +377,10 @@ export function checkFolds(
     const value = (id: string) => store.get(id);
     const expected = (target: FoldTarget["target"]) =>
       options.expected?.(target, pose, value) === true;
+    const compression = (target: FoldTarget["target"]) => {
+      const s=options.collapseScale?.(target,pose,value)??1;
+      return Number.isFinite(s)&&s>0&&s<=1?s:1;
+    };
     for (const sweep of gridSweeps) {
       const { cols, rows } = sweep.deformer.grid;
       const areas = cornerAreas(
@@ -377,7 +388,7 @@ export function checkFolds(
         cols,
         rows,
       );
-      keepLeast(sweep, areas, pose, expected);
+      keepLeast(sweep, areas, pose, expected, compression);
     }
     const resolved = resolveDeformers(deformers, store);
     for (const sweep of partSweeps) {
@@ -385,7 +396,7 @@ export function checkFolds(
         landPart(sweep, store, resolved),
         sweep.indices,
       );
-      keepLeast(sweep, areas, pose, expected);
+      keepLeast(sweep, areas, pose, expected, compression);
     }
   }
 
@@ -416,7 +427,7 @@ export function checkFolds(
 function foldTarget(sweep: Sweep, hit: (least: Least) => FoldHit): FoldTarget {
   const worst = sweep.worst && hit(sweep.worst);
   const expected = sweep.expected && hit(sweep.expected);
-  return { target: sweep.target, kind: classify(worst), worst, expected };
+  return { target: sweep.target, kind: classify(sweep.worst?.score), worst, expected };
 }
 
 /** `least` located: its cell and that cell's rest centre through `parent`. */
@@ -468,9 +479,9 @@ function triangleHit(sweep: PartSweep, least: Least): FoldHit {
   };
 }
 
-function classify(worst: FoldHit | undefined): FoldTarget["kind"] {
-  if (worst === undefined) return "ok";
-  if (worst.ratio <= FLIP) return "flip";
-  if (worst.ratio < COLLAPSE - COLLAPSE_RATIO_EPSILON) return "collapse";
+function classify(score: number | undefined): FoldTarget["kind"] {
+  if (score === undefined) return "ok";
+  if (score <= FLIP) return "flip";
+  if (score < COLLAPSE - COLLAPSE_RATIO_EPSILON) return "collapse";
   return "ok";
 }
