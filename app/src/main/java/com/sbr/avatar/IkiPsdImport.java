@@ -12,9 +12,9 @@ final class IkiPsdImport {
  }
  static void convert(InputStream in,File dest,java.util.function.BooleanSupplier cancelled,boolean high)throws Exception{
   File directory=dest.getAbsoluteFile().getParentFile();
-  // Reserve space for the bundle plus one temporary PNG. No full PNG or
-  // Base64 strings in Java heap.
-  try{LibraryStorage.require(directory,MAX_BUNDLE+24L*1024*1024);
+  // Reserve actual bytes as each temporary PNG and bundle row is written.
+  // Keep the existing disk floor, payload limits and streaming encoder.
+  try{LibraryStorage.require(directory,4096);
       if(cancelled.getAsBoolean())throw new InterruptedIOException("Cancelled");}
   catch(Exception e){if(in!=null)in.close();throw e;}
   PsdRigSource.Document doc=PsdRigSource.readSemantic(in,high);
@@ -47,12 +47,13 @@ final class IkiPsdImport {
      for(int y=0;y<doc.height;y++){if((y&127)==0&&cancelled.getAsBoolean())throw new InterruptedIOException("Cancelled");canvas.getPixels(row,0,doc.width,0,y,doc.width,1);for(int x=0;x<doc.width;x++)if((row[x]>>>24)!=0){min=Math.min(min,x);max=Math.max(max,x);}}
      if(max<0)throw new IOException("Empty PSD role: "+entry.getKey());
      if(entry.getKey().equals("eye_L"))left=min+max;if(entry.getKey().equals("eye_R"))right=min+max;
-     File png=File.createTempFile("iki-role-",".png",directory);
+     writer.flush();LibraryStorage.require(directory,4096);
+    File png=File.createTempFile("iki-role-",".png",directory);
      try{
       try(OutputStream raw=new BufferedOutputStream(new FileOutputStream(png));
           OutputStream bounded=new FilterOutputStream(raw){
-           long count;
-           private void reserve(int n)throws IOException{if(n<0||count+n>24L*1024*1024)throw new IOException("PNG budget");count+=n;}
+           long count,nextCheck;
+           private void reserve(int n)throws IOException{if(n<0||count+n>24L*1024*1024)throw new IOException("PNG budget");if(cancelled.getAsBoolean())throw new InterruptedIOException("Cancelled");if(count+n>=nextCheck){LibraryStorage.require(directory,(long)n+65536+8192);nextCheck=count+n+65536;}count+=n;}
            @Override public void write(int b)throws IOException{reserve(1);out.write(b);}
            @Override public void write(byte[] b,int off,int len)throws IOException{reserve(len);out.write(b,off,len);}
           }){
@@ -60,6 +61,7 @@ final class IkiPsdImport {
       }
       long size=png.length(),encodedLength=4*((size+2)/3);
       if(size<1||size>24L*1024*1024||(encoded+=encodedLength)>MAX_BUNDLE-65536)throw new IOException("Bundle budget");
+      LibraryStorage.require(directory,encodedLength+1024);
       if(!first)writer.write(',');first=false;
       writer.write("{\"name\":"+JSONObject.quote(entry.getKey()+".png")+",\"png\":\"");writer.flush();
       // Close only the encoder (to emit its final padding), not the bundle.
@@ -76,7 +78,8 @@ final class IkiPsdImport {
     }finally{canvas.recycle();}
    }
    if(left<=right)throw new IOException("Eye sides reversed or ambiguous (character left is screen right)");
-   writer.write("],\"warnings\":");writer.write(warnings.toString());writer.write("}");writer.flush();stream.getFD().sync();
+   String warningJson=warnings.toString();writer.flush();LibraryStorage.require(directory,4L*warningJson.length()+32);
+   writer.write("],\"warnings\":");writer.write(warningJson);writer.write("}");writer.flush();stream.getFD().sync();
   }
   if(dest.length()>MAX_BUNDLE||cancelled.getAsBoolean())throw new IOException("Bundle size or cancellation");
  }

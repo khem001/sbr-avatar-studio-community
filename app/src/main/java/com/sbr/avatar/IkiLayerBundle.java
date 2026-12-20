@@ -128,12 +128,14 @@ final class IkiLayerBundle {
    for(int i=0;i<4096;i++){first=in.read();if(first!=' '&&first!='\t'&&first!='\r'&&first!='\n')break;}
    in.reset();
    if(first!='{')throw new IOException("Expected PSD or .sbrlayers JSON");
-   long total=0;
+   long total=0;File directory=dest.getAbsoluteFile().getParentFile();
+   if(!directory.isDirectory()||!bundleSpace(directory.getUsableSpace(),4096))throw new IOException("Bundle storage");
    try(FileOutputStream out=new FileOutputStream(dest)){
     byte[] buf=new byte[65536];int n;
     while((n=in.read(buf))!=-1){
      if(!allowed.getAsBoolean())throw new InterruptedIOException("Cancelled");
      if((total+=n)>MAX)throw new IOException("Layer bundle exceeds budget");
+     if(!bundleSpace(directory.getUsableSpace(),n))throw new IOException("Bundle storage");
      out.write(buf,0,n);
     }
     if(total<2||!allowed.getAsBoolean())throw new IOException("Empty bundle or cancelled");

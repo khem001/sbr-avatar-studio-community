@@ -55,6 +55,12 @@ public final class HubAssetInboxTest{
   check(rejected&&box.status(hash,png.length).getInt("next_offset")==0);
   check(box.receiveDirectResponse(hash,full,200,"image/png",null,length,null,tag,tag,new ByteArrayInputStream(png),()->true,decoder).getBoolean("ready"));
   check(box.png(hash,()->true).equals(PngLayer.PREFIX+Base64.getEncoder().encodeToString(png)));
+  File prepared=new File(root,"prepared.json");
+  byte[] preparedBytes="{\"format\":\"sbrlayers/1\",\"layers\":[]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+  IkiLayerBundle.stagePrepared(new BufferedInputStream(new ByteArrayInputStream(preparedBytes)),prepared,()->true);
+  check(Arrays.equals(preparedBytes,Files.readAllBytes(prepared.toPath())));
+  rejected=false;try{IkiLayerBundle.stagePrepared(new BufferedInputStream(new ByteArrayInputStream(preparedBytes)),prepared,()->false);}catch(IOException e){rejected=true;}
+  check(rejected&&!prepared.exists());
   check(IkiLayerBundle.bundleSpace(CreatorProjectStore.RESERVE+4096,4096));
   check(!IkiLayerBundle.bundleSpace(CreatorProjectStore.RESERVE+4095,4096));
   check(!IkiLayerBundle.bundleSpace(Long.MAX_VALUE,IkiLayerBundle.MAX+1));

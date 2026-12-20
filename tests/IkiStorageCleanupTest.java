@@ -16,7 +16,9 @@ public final class IkiStorageCleanupTest{
    Path committedPng=put(files,"layer-batch-recovery-v1/body.png"),marker=put(files,"layer-batch-recovery-v1/body.sha256"),unknownStage=put(files,"layer-batch-recovery-v1/stage-owner.tmp"),work=put(cache,"cutout-"+id+"/review.png");
    Path remote=put(files,"models/iki-remote-234.tmp"),remoteSource=put(cache,"iki-remote-345.json"),upload=put(cache,"direct-upload-v1/upload-456.tmp");
    Path keepRemote=put(cache,"iki-remote-owner.json"),keepUpload=put(cache,"direct-upload-v1/owner.txt");
+   Path rolePng=put(cache,"iki-role-789.png"),ownerPng=put(cache,"iki-role-owner.png");
    IkiStorageCleanup.coldStart(files.toFile(),cache.toFile());
+   ok(!Files.exists(rolePng)&&Files.exists(ownerPng));
    ok(Files.exists(keepRemote)&&Files.exists(keepUpload));
    for(Path f:new Path[]{save,stage,draft,source,imported,checkpointTmp,extensionTmp,bundleTmp,handoffTmp,remote,remoteSource,upload})ok(!Files.exists(f));
    for(Path f:new Path[]{committedPng,marker,unknownStage,work})ok(Files.exists(f));
