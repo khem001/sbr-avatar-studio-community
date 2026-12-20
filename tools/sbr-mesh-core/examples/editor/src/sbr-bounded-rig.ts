@@ -2,7 +2,7 @@ import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION
 import { checkFolds, foldPoses, landParts, type FoldPose } from "@ikijs/engine";
 import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
-import { LIMITS } from "./sbr-limits.mjs";
+import { LIMITS,validateGeometryEnvelope,splitTextureBudget } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
 import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
@@ -417,7 +417,9 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   model.parts=original.flatMap(p=>[...(groups.get("before:"+p.id)??[]),p,...(groups.get("after:"+p.id)??[])]);
   model.parts.push(...(groups.get("top")??[]));
   if(model.parts.length!==original.length+measured.extras.length)throw Error("Supplemental draw order anchor missing");
-  if(model.parts.length>LIMITS.parts)throw Error("Model part budget");
+  // Reject impossible geometry before allocating any atlas canvas. Full
+  // format, texture and motion validation still runs on the final document.
+  validateGeometryEnvelope(model,false,splitTextureBudget(blobBacked&&new URLSearchParams(location.search).get("ramTier")==="high"));
   model.parts.forEach((p,i)=>p.order=i);
   model.generator={tool:"SBR Iki Editor",rigger:"@ikijs/editor@"+EDITOR_VERSION};
   const doc=new EditorDocument(model);

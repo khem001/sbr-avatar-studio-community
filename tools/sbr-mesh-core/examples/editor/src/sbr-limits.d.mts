@@ -3,6 +3,7 @@ export function checkSelection(files: File[]): void;
 export function pngSize(bytes: ArrayBuffer): [number,number];
 export function inputBudget(high?:boolean):Readonly<{side:number;pixels:number}>;
 export function checkPixels(total:number,w:number,h:number,budget?:Readonly<{side:number;pixels:number}>):number;
+export function decodeLayerBase64(encoded:string,maxBytes?:number):Uint8Array<ArrayBuffer>;
 export function utf8Length(raw:string):number;
 export function readBoundedUtf8(response:Response,cap?:number):Promise<string>;
 export function validateModelEnvelope(model:import("@ikijs/format").IkiModel,native?:boolean):void;

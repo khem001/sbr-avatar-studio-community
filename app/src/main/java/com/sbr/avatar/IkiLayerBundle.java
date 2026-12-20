@@ -67,10 +67,11 @@ final class IkiLayerBundle {
  static void write(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed,boolean high)throws Exception{
   writeInternal(destination,manifest,reader,allowed,high,null);
  }
+ static boolean bundleSpace(long usable,long nextBytes){return nextBytes>=0&&nextBytes<=MAX&&usable>=CreatorProjectStore.RESERVE&&usable-CreatorProjectStore.RESERVE>=nextBytes;}
  private static void writeInternal(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed,boolean high,Framed framed)throws Exception{
   if(manifest==null||manifest.isEmpty()||manifest.size()>32||!allowed.getAsBoolean())throw new IOException("Layer count or permission");
   File dir=destination.getAbsoluteFile().getParentFile();
-  if(!dir.isDirectory()||dir.getUsableSpace()<CreatorProjectStore.RESERVE+MAX)throw new IOException("Bundle storage");
+  if(!dir.isDirectory()||!bundleSpace(dir.getUsableSpace(),4096))throw new IOException("Bundle storage");
   File temp=File.createTempFile("iki-bundle-",".tmp",dir);
   int w=0,h=0;long pixels=0,encoded=0;boolean first=true;
   try{
@@ -90,12 +91,19 @@ final class IkiLayerBundle {
       if(frame==null||pw!=frame.width||ph!=frame.height)throw new IOException("Layer frame PNG dimensions differ");
      }else if(w==0){w=pw;h=ph;}else if(pw!=w||ph!=h)throw new IOException("Layer canvases differ");
      if((pixels+=px)>(high?64_000_000L:PIXELS))throw new IOException("Layer pixel budget");
-     String data=Base64.getEncoder().encodeToString(png);if((encoded+=data.length())>MAX-65536)throw new IOException("Bundle budget");
+     long encodedLength=((long)png.length+2)/3*4;
+     if((encoded+=encodedLength)>MAX-65536)throw new IOException("Bundle budget");
+     // Flush previous rows so usable space reflects already-written bytes.
+     // Reserve the next actual payload and bounded metadata, not 44 MiB.
+     writer.flush();
+     if(!bundleSpace(dir.getUsableSpace(),encodedLength+1024))throw new IOException("Bundle storage");
+     String data=Base64.getEncoder().encodeToString(png);
      if(!first)writer.write(',');first=false;
      writer.write("{\"name\":"+JSONObject.quote(name)+",\"png\":\"");writer.write(data);writer.write("\"");
      if(frame!=null)writer.write(",\"x\":"+frame.x+",\"y\":"+frame.y+",\"width\":"+frame.width+",\"height\":"+frame.height);
      writer.write("}");
     }
+    writer.flush();if(!bundleSpace(dir.getUsableSpace(),32))throw new IOException("Bundle storage");
     writer.write("],\"warnings\":[]}");writer.flush();out.getFD().sync();
    }
    if(temp.length()>MAX||!allowed.getAsBoolean())throw new IOException("Bundle size or permission");

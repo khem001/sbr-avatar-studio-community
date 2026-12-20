@@ -1,4 +1,4 @@
-import { LIMITS, checkSelection, pngSize, checkPixels, inputBudget } from "./sbr-limits.mjs";
+import { LIMITS, checkSelection, pngSize, checkPixels, inputBudget, decodeLayerBase64 } from "./sbr-limits.mjs";
 /** Frames belong to the exact File instance produced by a validated /2 bundle. */
 export type LayerFrame=Readonly<{x:number;y:number;width:number;height:number;canvasWidth:number;canvasHeight:number}>;
 const frames=new WeakMap<File,LayerFrame>();
@@ -63,7 +63,7 @@ export async function readLayerBundle(response: Response): Promise<{files:File[]
     if (typeof l?.name!=="string" || !/^[A-Za-z0-9_]+[.]png$/.test(l.name) ||
         names.has(cropped?l.name.toLowerCase():l.name) || typeof l.png!=="string" || l.png.length>LIMITS.file*1.4 ||
         (encoded+=l.png.length)>cap) throw Error("Invalid layer payload");
-    const file=new File([Uint8Array.from(atob(l.png),c=>c.charCodeAt(0))],l.name,{type:"image/png"});
+    const file=new File([decodeLayerBase64(l.png)],l.name,{type:"image/png"});
     if(cropped){
       if(!exactKeys(l,"height,name,png,width,x,y")||l.name.length>84||
         !Number.isSafeInteger(l.x)||l.x<0||!Number.isSafeInteger(l.y)||l.y<0||

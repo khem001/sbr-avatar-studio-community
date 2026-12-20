@@ -55,6 +55,10 @@ public final class HubAssetInboxTest{
   check(rejected&&box.status(hash,png.length).getInt("next_offset")==0);
   check(box.receiveDirectResponse(hash,full,200,"image/png",null,length,null,tag,tag,new ByteArrayInputStream(png),()->true,decoder).getBoolean("ready"));
   check(box.png(hash,()->true).equals(PngLayer.PREFIX+Base64.getEncoder().encodeToString(png)));
+  check(IkiLayerBundle.bundleSpace(CreatorProjectStore.RESERVE+4096,4096));
+  check(!IkiLayerBundle.bundleSpace(CreatorProjectStore.RESERVE+4095,4096));
+  check(!IkiLayerBundle.bundleSpace(Long.MAX_VALUE,IkiLayerBundle.MAX+1));
+  check(!IkiLayerBundle.bundleSpace(Long.MAX_VALUE,-1));
   File bundle=new File(root,"layers.json");Map<String,String> manifest=new LinkedHashMap<>();manifest.put("face.png",hash);manifest.put("eye_L.png",hash);
   box.writeIkiBundle(bundle,manifest,()->true);
   JSONObjectProof.check(bundle,hash,png);

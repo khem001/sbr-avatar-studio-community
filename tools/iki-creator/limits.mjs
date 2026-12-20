@@ -8,6 +8,27 @@ export function checkSelection(files){if(!files.length||files.length>LIMITS.laye
 export function pngSize(bytes){const a=new Uint8Array(bytes);const sig=[137,80,78,71,13,10,26,10];if(a.length<33||sig.some((v,i)=>a[i]!==v)||new DataView(a.buffer,a.byteOffset,a.byteLength).getUint32(8)!==13||String.fromCharCode(...a.subarray(12,16))!=="IHDR")throw Error("Invalid PNG header");const d=new DataView(a.buffer,a.byteOffset,a.byteLength),w=d.getUint32(16),h=d.getUint32(20);if(!w||!h||w>LIMITS.side||h>LIMITS.side)throw Error("PNG dimensions exceed budget");return [w,h];}
 export function checkPixels(total,w,h,budget=inputBudget()){if(!Number.isSafeInteger(total)||!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||total<0||w<1||h<1||w>budget.side||h>budget.side||total+w*h>budget.pixels)throw Error("Decoded pixel budget exceeded");return total+w*h;}
 
+/** Decode one source payload with bounded transient binary strings.
+ * Preserve atob's ASCII whitespace and unpadded-tail behavior. Never decode
+ * padding in the middle of a payload as if it were a separate layer. */
+export function decodeLayerBase64(encoded,maxBytes=LIMITS.file){
+ if(typeof encoded!=="string"||!Number.isSafeInteger(maxBytes)||maxBytes<1||encoded.length>Math.ceil(maxBytes/3)*4+4096)throw Error("Invalid layer payload");
+ const raw=/[\t\n\f\r ]/.test(encoded)?encoded.replace(/[\t\n\f\r ]/g,""):encoded;
+ const pad=raw.endsWith("==")?2:raw.endsWith("=")?1:0;
+ const body=raw.length-pad;
+ const size=Math.floor(body*3/4);
+ if(!size||size>maxBytes||body%4===1||raw.indexOf("=")>=0&&raw.indexOf("=")!==body||pad&&raw.length%4!==0)throw Error("Invalid layer payload");
+ const bytes=new Uint8Array(size);
+ let written=0;
+ for(let start=0;start<raw.length;start+=65536){
+  const chunk=atob(raw.slice(start,start+65536));
+  if(written+chunk.length>size)throw Error("Invalid layer payload");
+  for(let i=0;i<chunk.length;i++)bytes[written++]=chunk.charCodeAt(i);
+ }
+ if(written!==size)throw Error("Invalid layer payload");
+ return bytes;
+}
+
 /** Count UTF-8 bytes without allocating a second model-sized byte array.
  * Match TextEncoder's replacement of unpaired UTF-16 surrogate code units. */
 export function utf8Length(raw){

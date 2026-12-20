@@ -57,7 +57,7 @@ final class HubDiagnosticTrace {
  static String importFailure(String message){
   if(message==null)return "iki_import_rejected";String m=unwrapError(message);
   if(m.startsWith("Mesh quality gate:")||m.startsWith("Quality review")||m.startsWith("Too many authored stops")||m.startsWith("Balance torso")||m.startsWith("Balance foot")||m.startsWith("Missing limb seam")||m.startsWith("Limb child")||m.startsWith("Finger moved"))return "iki_mesh_quality";
-  if(m.startsWith("Atlas ")||m.startsWith("Multi-page assembly")||m.equals("Crop dimensions changed"))return "iki_atlas";
+  if(m.startsWith("Atlas ")||m.startsWith("Total atlas ")||m.startsWith("Single crop exceeds atlas")||m.startsWith("Multi-page assembly")||m.equals("Crop dimensions changed"))return "iki_atlas";
   if(m.contains("budget")||m.contains("exceeds")||m.contains("limit"))return "iki_input_budget";
   if(m.startsWith("Invalid layer")||m.startsWith("Invalid PNG")||m.startsWith("Local layer bundle unavailable")||m.startsWith("Layer frame")||m.startsWith("Layer canvas")||m.startsWith("Mixed framed")||m.startsWith("Empty layer:")||m.startsWith("Decoded canvas dimensions changed:")||m.startsWith("Select 1–"))return "iki_import_payload";
   if(m.equals("Document changed during import")||m.equals("Document changed during split import"))return "iki_import_conflict";

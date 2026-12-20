@@ -13,12 +13,12 @@ export function bitmapRgba(bitmap: ImageBitmap): Uint8ClampedArray {
   canvas.width = width;
   canvas.height = height;
 
-  const ctx = canvas.getContext("2d");
-  if (ctx === null) {
-    throw new Error("auto-rig: bitmapRgba: could not obtain 2d canvas context");
-  }
-
   try {
+    // This canvas is read back once, never used as a GPU render target.
+    const ctx = canvas.getContext("2d",{willReadFrequently:true});
+    if (ctx === null) {
+      throw new Error("auto-rig: bitmapRgba: could not obtain 2d canvas context");
+    }
     ctx.drawImage(bitmap, 0, 0);
     return ctx.getImageData(0, 0, width, height).data;
   } finally {
