@@ -82,6 +82,7 @@ public final class HubQueueService extends ContextWrapper {
    if(!permitted())return;
    // Finite retry budget belongs to this actual wake, not an earlier failed drain.
    failures=0;
+   sourceHandoff.clear();
    if(HubEventWake.refresh(kind))refreshHealth.set(true);
    if(HubEventWake.refreshRegistration(kind))registeredToken="";
    // Immutable for this work item, including retries after HTTP failure.
@@ -93,6 +94,7 @@ public final class HubQueueService extends ContextWrapper {
     if(delay>=0&&permitted())Thread.sleep(delay*1000L);
    }while(delay>=0&&permitted());
   }finally{
+   sourceHandoff.clear();
    jobAllowed=()->false;
    if(stopped){remoteDiagnostics.clear();previewCache.clear();ikiPreviewCache.clear();if(!credentials.readGranted())journal.clear();}
   }
@@ -100,6 +102,7 @@ public final class HubQueueService extends ContextWrapper {
  private final java.util.concurrent.atomic.AtomicBoolean refreshHealth=new java.util.concurrent.atomic.AtomicBoolean(false);
   private JSONObject directHealth;
  private final HubRemoteDiagnostics remoteDiagnostics=new HubRemoteDiagnostics();
+ private final HubWakePolicy.SourceHandoff sourceHandoff=new HubWakePolicy.SourceHandoff();
  private final HubDirectRecoveryGate directRecovery=new HubDirectRecoveryGate();
  private final LiveCreatorJournal journal=new LiveCreatorJournal();
  private static volatile LiveCreatorJournal visibleJournal=new LiveCreatorJournal();
@@ -163,7 +166,7 @@ public final class HubQueueService extends ContextWrapper {
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
     if(!permitted())return HubWakePolicy.WAIT;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return HubWakePolicy.WAIT;}
-    if(!id.equals(installation)){registeredToken="";previewCache.clear();ikiPreviewCache.clear();journal.clear();clearRevision();directRecovery.clear();remoteDiagnostics.clear();taskNotice.resetRemote();}
+    if(!id.equals(installation)){sourceHandoff.clear();registeredToken="";previewCache.clear();ikiPreviewCache.clear();journal.clear();clearRevision();directRecovery.clear();remoteDiagnostics.clear();taskNotice.resetRemote();}
     if(directHealth!=null&&(directHealth.optLong("permission_epoch",-1)!=health.optLong("permission_epoch",-1)||directHealth.optLong("module_epoch",-1)!=health.optLong("module_epoch",-1)))taskNotice.resetRemote();
     directHealth=health;
     DiagnosticLog.get(this).directCapability(true,HubDirectSession.enabled(health,id),HubQueueContract.CREATOR.equals(scope),HubDirectSession.directAllowed(health,id,scope));
@@ -193,7 +196,7 @@ public final class HubQueueService extends ContextWrapper {
     }
    }
    // A user-started session may drain on explicit wake even without FCM.
-   // An empty queue waits for a new wake, not a periodic poll.
+   // Empty normally waits for a new wake. A source ACK may allow one finite handoff check.
    if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
    if(!idle())return 15;
    stage=HubQueueContract.CREATOR.equals(scope)?DiagnosticLog.Event.HUB_QUEUE_CREATOR_SCOPE:DiagnosticLog.Event.HUB_QUEUE_READ_SCOPE;
@@ -221,6 +224,7 @@ public final class HubQueueService extends ContextWrapper {
     DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.RECEIPT_MISSING,-1);update("Direct Transfer · ไม่พบ Receipt เดิมที่กู้ได้");return HubWakePolicy.WAIT;
    }
    if(HubDirectSession.candidateLease(reply)){
+    sourceHandoff.clear();
     if(!direct){diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.ERROR);update("Direct Transfer ยังไม่เปิดสำหรับอุปกรณ์นี้");return HubWakePolicy.WAIT;}
     if(!permitted()||!idle()||!credentials.creatorGranted())return HubWakePolicy.WAIT;
     diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.OK);
@@ -247,8 +251,11 @@ public final class HubQueueService extends ContextWrapper {
    if(lease==null){
     diag(DiagnosticLog.Event.HUB_QUEUE_EMPTY,DiagnosticLog.Outcome.OK);
     failures=0;update(HubWakePolicy.idleStatus(pushReady));
-    return directRecovery.pendingDelay(System.currentTimeMillis()/1000);
+    long recoveryDelay=directRecovery.pendingDelay(System.currentTimeMillis()/1000);
+    long handoffDelay=sourceHandoff.empty(reconcile);
+    return recoveryDelay>=0?recoveryDelay:handoffDelay;
    }
+   sourceHandoff.clear();
    if(!idle())return 15;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
    DiagnosticLog.get(this).bindRequest(lease.request.id);diag(DiagnosticLog.Event.HUB_QUEUE_LEASE,DiagnosticLog.Outcome.OK);
@@ -262,6 +269,7 @@ public final class HubQueueService extends ContextWrapper {
      result=new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id",lease.request.id).put("operation",lease.request.op).put("source","android-local").put("status","ok").put("result",page);
     }catch(Exception e){remoteDiagnostics.clear();diag(DiagnosticLog.Event.HUB_DIAGNOSTICS_READ,DiagnosticLog.Outcome.ERROR);if(!permitted())return HubWakePolicy.WAIT;HubTransport.complete(credential,lease,HubQueueContract.failure(lease),()->receiptAllowed(lease,false));return 2;}
     if(!allow.getAsBoolean()){remoteDiagnostics.clear();return 2;}
+    stage=DiagnosticLog.Event.HUB_DIAGNOSTICS_READ;
     JSONObject receipt=HubTransport.completeDiagnostics(credential,lease,result,allow);
     if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid diagnostics receipt");
     diag(DiagnosticLog.Event.HUB_DIAGNOSTICS_READ,DiagnosticLog.Outcome.OK);failures=0;return 2;
@@ -485,6 +493,7 @@ public final class HubQueueService extends ContextWrapper {
    JSONObject receipt;try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_RECEIPT)){receipt=HubTransport.complete(credential,lease,completedResult,()->completionAllowed(lease,completedResult));if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");span.ok();}
    diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
+   sourceHandoff.acknowledged(lease.request.op,"ok".equals(completedResult.optString("status")));
    if("iki.preview_read".equals(lease.request.op)&&"ok".equals(completedResult.optString("status"))){JSONObject body=completedResult.optJSONObject("result");if(body!=null&&body.optBoolean("done"))ikiPreviewCache.delivered(body.optString("project_id"),body.optLong("revision"),body.optString("sha256"));}
    taskNotice.finish(taskTicket,"ok".equals(result.optString("status"))?"Hub ยืนยันรับผลคำสั่งแล้ว":"คำสั่งล้มเหลว · Hub รับผลแล้ว");
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Continue an active drain only until the queue is empty.

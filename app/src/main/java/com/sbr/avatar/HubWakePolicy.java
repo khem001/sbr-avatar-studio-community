@@ -41,6 +41,14 @@ final class HubWakePolicy {
  }
  static String idleStatus(boolean pushReady){return pushReady?"Connect รอสัญญาณ FCM":"Connect พร้อม · กดรับคำสั่งเอง";}
  static long empty(){return WAIT;}
+ /** A single bounded follow-up after a verified source ACK closes the asynchronous
+  * Coordinator handoff race. Never arms on startup, empty queue or failed work. */
+ static final class SourceHandoff {
+  private boolean pending;
+  void acknowledged(String operation,boolean ok){pending=ok&&"iki.source_verify".equals(operation);}
+  void clear(){pending=false;}
+  long empty(boolean recoveryOnly){boolean follow=pending&&!recoveryOnly;clear();return follow?5:WAIT;}
+ }
  // An explicit receipt lookup is never a general queue drain. Stop
  // after its first direct result, even when the ACK was successful.
  static long afterDirect(boolean recoveryOnly,boolean permitted){return recoveryOnly||!permitted?WAIT:2;}

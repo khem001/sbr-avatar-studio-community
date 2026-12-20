@@ -15,6 +15,10 @@ public final class HubDiagnosticTraceTest{
   check(rows.size()==4&&HubDiagnosticTrace.correlation().isEmpty());
   HubDiagnosticTrace.bind("invalid/id",rows::add);check(HubDiagnosticTrace.correlation().isEmpty());
   check("iki_source_alignment".equals(HubDiagnosticTrace.importFailure("Error: Source alignment: private layer")));
+  check("iki_source_alignment".equals(HubDiagnosticTrace.importFailure("Error: Error: Source alignment: private layer")));
+  check("iki_layer_roles".equals(HubDiagnosticTrace.importFailure("Error: Error: auto-rig: private layer")));
+  check("iki_mesh_quality".equals(HubDiagnosticTrace.ikiError("Error: Error: Iki layer import rejected: iki_mesh_quality")));
+  check("iki_import_rejected".equals(HubDiagnosticTrace.importFailure("Error: Error: private data")));
   check("iki_mesh_quality".equals(HubDiagnosticTrace.ikiError("Iki layer import rejected: iki_mesh_quality")));
   check("iki_import_rejected".equals(HubDiagnosticTrace.ikiError("Iki layer import rejected: private data")));
   check("iki_renderer_crash".equals(HubDiagnosticTrace.ikiError("Iki renderer crashed")));

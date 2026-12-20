@@ -11,6 +11,13 @@ public final class HubWakePolicyTest{
   check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.REGISTERED,true).contains("ได้รับสัญญาณ"));
   check(HubWakePolicy.deliveryLabel(true,true,HubWakePolicy.Delivery.ERROR,false).contains("ไม่สำเร็จ"));
   check(HubWakePolicy.empty()==HubWakePolicy.WAIT);
+  HubWakePolicy.SourceHandoff handoff=new HubWakePolicy.SourceHandoff();
+  check(handoff.empty(false)==HubWakePolicy.WAIT);
+  handoff.acknowledged("iki.source_verify",true);check(handoff.empty(false)==5);check(handoff.empty(false)==HubWakePolicy.WAIT);
+  handoff.acknowledged("iki.source_verify",false);check(handoff.empty(false)==HubWakePolicy.WAIT);
+  handoff.acknowledged("iki.source_verify",true);check(handoff.empty(true)==HubWakePolicy.WAIT);check(handoff.empty(false)==HubWakePolicy.WAIT);
+  handoff.acknowledged("iki.source_verify",true);handoff.clear();check(handoff.empty(false)==HubWakePolicy.WAIT);
+  handoff.acknowledged("iki.create",true);check(handoff.empty(false)==HubWakePolicy.WAIT);
   check(HubWakePolicy.afterDirect(true,true)==HubWakePolicy.WAIT);
   check(HubWakePolicy.afterDirect(true,false)==HubWakePolicy.WAIT);
   check(HubWakePolicy.afterDirect(false,false)==HubWakePolicy.WAIT);

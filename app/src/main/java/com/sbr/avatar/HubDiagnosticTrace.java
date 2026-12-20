@@ -38,15 +38,18 @@ final class HubDiagnosticTrace {
  }
  static Span begin(Phase p){return new Span(capture(),p);}
  // Fixed categories, never return raw exception text, filenames, paths or JS errors.
+ private static String unwrapError(String message){
+  String m=message;while(m.startsWith("Error: "))m=m.substring(7);return m;
+ }
  static String ikiError(String message){
   if(message==null)return null;
-  String m=message.startsWith("Error: ")?message.substring(7):message;
+  String m=unwrapError(message);
   if(m.startsWith("Split refused: "))return "iki_export_rejected";
   if(m.startsWith("Iki layer import rejected: ")){String code=m.substring("Iki layer import rejected: ".length());switch(code){case "iki_input_budget":case "iki_import_payload":case "iki_import_conflict":case "iki_rig_rejected":case "iki_source_alignment":case "iki_mesh_quality":case "iki_layer_roles":case "iki_atlas":return code;default:return "iki_import_rejected";}}
   switch(m){case "Iki private renderer unavailable":case "Private display unavailable":case "Private window unavailable":case "Iki renderer unavailable":case "Iki renderer closed":case "Iki command adapter missing":return "iki_renderer";case "Iki preview cache awaiting delivery":return "iki_preview_waiting_delivery";case "Iki renderer crashed":return "iki_renderer_crash";case "Iki renderer process killed":return "iki_renderer_killed";case "Iki renderer page load failed":return "iki_renderer_load";case "Iki renderer memory exhausted":return "iki_renderer_memory";case "Iki layer import rejected":case "Iki import refused":return "iki_import_rejected";case "Iki cancelled or timeout":return "iki_cancelled_or_timeout";case "Split staging destination":case "Split editor unavailable":case "Split editor response timeout":case "Creator not ready":case "Split lineage mismatch":case "Unexpected output or publication permission":return "iki_export_rejected";case "Model slot occupied or unavailable":return "iki_slot_conflict";case "Source archive unavailable or corrupt":return "iki_source_invalid";case "Mutation commit readback":case "Mutation commit permission or marker":case "Mutation render identity or permission":return "iki_commit";default:return null;}
  }
  static String importFailure(String message){
-  if(message==null)return "iki_import_rejected";String m=message.startsWith("Error: ")?message.substring(7):message;
+  if(message==null)return "iki_import_rejected";String m=unwrapError(message);
   if(m.contains("budget")||m.contains("exceeds")||m.contains("limit"))return "iki_input_budget";
   if(m.startsWith("Invalid layer")||m.startsWith("Invalid PNG")||m.startsWith("Local layer bundle unavailable")||m.startsWith("Layer frame")||m.startsWith("Layer canvas")||m.startsWith("Mixed framed"))return "iki_import_payload";
   if(m.equals("Document changed during import")||m.equals("Document changed during split import"))return "iki_import_conflict";
