@@ -316,8 +316,8 @@ public final class HubQueueService extends ContextWrapper {
    JSONObject result;
    try{
     try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_EXECUTE)){
-    // Reject only an operation whose own legacy contract is missing, not the whole creator scope.
-     if(HubDraftCommands.allowed(lease.request.op)&&!HubQueueContract.legacyCreatorSupported(directHealth,id))throw new IOException("Legacy creator capability not negotiated");
+    // Gate the specific operation before beginning or replaying a mutation.
+     if(!HubQueueContract.operationSupported(directHealth,id,lease.request.op))throw new IOException("Operation capability not negotiated");
      final String modelSlot=HubQueueContract.modelSlot(directHealth,id,lease);
     boolean durable=HubReplayCache.durableOperation(lease.request.op)&&HubQueueContract.mutationBeginSupported(directHealth,id);
     if(durable){

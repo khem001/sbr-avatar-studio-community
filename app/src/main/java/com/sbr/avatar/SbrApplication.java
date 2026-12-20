@@ -8,6 +8,7 @@ import java.io.IOException;
 /** Preserve unresolved restore journals, but expose an explicit repair screen. */
 public final class SbrApplication extends Application {
  private static volatile boolean recoveryBlocked;
+ private static boolean coldCleanupAttempted;
  static boolean recoveryBlocked(){return recoveryBlocked;}
  static void blockRecovery(){recoveryBlocked=true;}
  static boolean redirectIfRecovery(Activity a){
@@ -18,7 +19,11 @@ public final class SbrApplication extends Application {
  static synchronized boolean retryRecovery(android.content.Context context){
   try{WorkspaceRestore.recover(context);}
   catch(IOException|SecurityException e){recoveryBlocked=true;return false;}
-  try{IkiStorageCleanup.coldStart(context.getFilesDir(),context.getCacheDir());}catch(IOException|SecurityException ignored){}
+  // A repair-screen retry can occur later in the same process. Never sweep
+  // staging files a second time while new Creator or transfer work may exist.
+  if(!coldCleanupAttempted){coldCleanupAttempted=true;
+   try{IkiStorageCleanup.coldStart(context.getFilesDir(),context.getCacheDir());}catch(IOException|SecurityException ignored){}
+  }
   recoveryBlocked=false;HubQueueService.initialize(context);return true;
  }
  @Override public void onCreate(){

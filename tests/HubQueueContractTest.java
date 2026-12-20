@@ -13,6 +13,21 @@ public class HubQueueContractTest{
   check(!HubQueueContract.creatorSupported(independent,"other"));
   JSONObject directOnly=new JSONObject(health.toString()).put("avatar_direct_session_protocol",HubQueueContract.DIRECT_PROTOCOL).put("avatar_direct_enabled",true);
   check(HubQueueContract.creatorSupported(directOnly,id)&&!HubQueueContract.ikiEditorSupported(directOnly,id));
+  for(String op:new String[]{"asset.append","asset.status","asset.release"}){
+   check(HubQueueContract.operationSupported(independent,id,op));
+   check(!HubQueueContract.operationSupported(independent,"other",op));
+   check(!HubQueueContract.operationSupported(health,id,op));
+   check(!HubQueueContract.operationSupported(directOnly,id,op));
+  }
+  JSONObject legacy=new JSONObject(health.toString()).put("avatar_creator_protocol",HubDraftCommands.CAPABILITY);
+  check(HubQueueContract.operationSupported(legacy,id,"asset.append"));
+  check(HubQueueContract.operationSupported(legacy,id,"draft.create_asset"));
+  check(!HubQueueContract.operationSupported(independent,id,"draft.create_asset"));
+  check(HubQueueContract.operationSupported(independent,id,"iki.prepare_layers"));
+  check(!HubQueueContract.operationSupported(legacy,id,"iki.create"));
+  check(!HubQueueContract.operationSupported(directOnly,id,"iki.create"));
+  check(HubQueueContract.operationSupported(health,id,"model.list"));
+  check(!HubQueueContract.operationSupported(new JSONObject(independent.toString()).put("state","revoked"),id,"asset.release"));
   check(!HubQueueContract.creatorSupported(directOnly.put("avatar_direct_enabled",false),id));
   JSONObject reply=HubQueueContract.pollBody(id).put("state","empty");check(HubQueueContract.lease(reply,id,1000)==null);
   JSONObject req=new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","qa-1").put("operation","model.list").put("expires_at",1100).put("args",new JSONObject());
@@ -22,6 +37,9 @@ public class HubQueueContractTest{
   req.put("operation","project.delete");reject(reply,id);req.put("operation","model.list");
   req.put("operation","iki.list").put("args",new JSONObject().put("offset",0));reject(reply,id);
   reply.put("scope",HubQueueContract.CREATOR);check(HubQueueContract.lease(reply,id,1000,HubQueueContract.CREATOR).request.op.equals("iki.list"));
+  req.put("operation","asset.release").put("args",new JSONObject().put("sha256","a".repeat(64)));
+  check(HubQueueContract.lease(reply,id,1000,HubQueueContract.CREATOR).request.op.equals("asset.release"));
+  reply.put("scope",HubQueueContract.SCOPE);reject(reply,id);
   req.put("operation","model.list").put("args",new JSONObject());reply.put("scope",HubQueueContract.SCOPE);
   JSONObject failure=HubQueueContract.failure(lease),complete=HubQueueContract.completion(id,lease,failure);
   check(complete.getString("request_id").equals("qa-1"));check(!complete.toString().contains("token"));

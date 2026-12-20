@@ -93,6 +93,18 @@ final class HubQueueContract {
  static boolean creatorSupported(JSONObject health,String installation){
   return legacyCreatorSupported(health,installation)||ikiEditorSupported(health,installation)||directSupported(health,installation);
  }
+ /** Shared inbox commands are part of the existing Iki source workflow as
+  * well as legacy Draft. Direct alone does not advertise the chunk contract.
+  * Scope, actual request validation and per-operation capability checks remain
+  * independent; no capability is inferred from an APK version. */
+ static boolean operationSupported(JSONObject health,String installation,String op){
+  if(health==null||!supported(health,installation)||op==null)return false;
+  if("asset.append".equals(op)||"asset.status".equals(op)||"asset.release".equals(op))
+   return legacyCreatorSupported(health,installation)||ikiEditorSupported(health,installation);
+  if(HubDraftCommands.allowed(op))return legacyCreatorSupported(health,installation);
+  if(HubLocalCommands.ikiOperation(op))return ikiEditorSupported(health,installation);
+  return true; // Existing non-creator operations are checked by the parser.
+ }
  static JSONObject pollBody(String installation)throws Exception{return pollBody(installation,SCOPE);}
  static JSONObject pollBody(String installation,String scope)throws Exception{if(!SCOPE.equals(scope)&&!CREATOR.equals(scope))throw new IOException("Invalid scope");return new JSONObject().put("protocol",CAPABILITY).put("installation_id",installation).put("scope",scope);}
  static JSONObject directPollBody(String installation,String scope,boolean recovery)throws Exception{
