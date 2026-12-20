@@ -22,10 +22,10 @@ final class IkiSplitExport {
  private void check()throws IOException{if(!allowed())throw new InterruptedIOException("Split export cancelled or timed out");}
  private Object eval(String script)throws Exception{
   check();CompletableFuture<String> result=new CompletableFuture<>();
-  MAIN.post(()->{
+  if(!MAIN.post(()->{
    if(!allowed()){result.completeExceptionally(new IOException("Split editor unavailable"));return;}
    try{web.evaluateJavascript(script,result::complete);}catch(RuntimeException e){result.completeExceptionally(e);}
-  });
+  }))throw new IOException("Split editor unavailable");
   long until=Math.min(deadline,SystemClock.elapsedRealtime()+30_000);
   while(true){
    check();if(SystemClock.elapsedRealtime()>=until)throw new IOException("Split editor response timeout");
@@ -60,9 +60,9 @@ final class IkiSplitExport {
  }
  static final class Result{final String token,source;final boolean parent;Result(String t,String s,boolean p){token=t;source=s;parent=p;}}
  private Result run(File dest)throws Exception{
-  check();if(dest.exists())throw new IOException("Split destination exists");
+  check();if(!Files.notExists(dest.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IOException("Split destination exists");
   File parent=dest.getAbsoluteFile().getParentFile(),stage=null;
-  boolean started=false,success=false;
+  boolean started=false,success=false,archiveWritten=false;
   try{
    if(!Boolean.TRUE.equals(eval("window.sbrIkiSplitBegin?window.sbrIkiSplitBegin():false")))throw new IOException("Creator not ready");
    started=true;
@@ -94,14 +94,18 @@ final class IkiSplitExport {
    JSONObject last=status("window.sbrIkiSplitStatus()");
    if(!token.equals(last.optString("token")))throw new IOException("Split snapshot changed");
    File work=stage;
-   IkiSplitArchive.write(dest,bytes,declared,p->new FileInputStream(new File(work,p.hash+".png")),()->!allowed());
+   try{
+    IkiSplitArchive.write(dest,bytes,declared,p->new FileInputStream(new File(work,p.hash+".png")),()->!allowed());
+    archiveWritten=true;
+   }catch(IOException failure){throw new IOException("Split archive write failed",failure);}
    // Writer validates every byte; re-open with the actual native descriptor reader.
    try(IkiSplitModel verified=IkiSplitModel.open(dest,()->!allowed())){check();}
+   catch(IOException failure){throw new IOException("Split archive readback failed",failure);}
    success=true;return new Result(token,info.isNull("source")?null:info.getString("source"),info.getBoolean("parent"));
   }finally{
    if(started&&!success){MAIN.post(()->{try{if(permitted.getAsBoolean())web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);}catch(RuntimeException ignored){}});}
    if(stage!=null){File[] files=stage.listFiles();if(files!=null)for(File f:files)f.delete();stage.delete();}
-   if(!success)dest.delete();
+   if(!success&&archiveWritten)dest.delete();
   }
  }
  static Result receive(WebView web,File dest,BooleanSupplier permit,boolean high)throws Exception{

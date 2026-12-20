@@ -35,6 +35,23 @@ public final class IkiSplitArchiveTest {
    IkiSplitArchive.verify(file,descriptor,pages,()->false);
    try(ZipFile zip=new ZipFile(file)){ok(Arrays.equals(a,zip.getInputStream(zip.getEntry(pa.path())).readAllBytes()));ok(Arrays.equals(b,zip.getInputStream(zip.getEntry(pb.path())).readAllBytes()));}
    reject(()->IkiSplitArchive.write(file,descriptor,pages,source,()->false));
+   // The destination may be occupied after initial admission, while pages
+   // are being verified. Exclusive reservation must preserve that file.
+   File race=new File(root,"race.zip");byte[] sentinel={11,22,33};
+   reject(()->IkiSplitArchive.write(race,descriptor,pages,p->{
+    if(!race.exists())Files.write(race.toPath(),sentinel,StandardOpenOption.CREATE_NEW);
+    return source.open(p);
+   },()->false));
+   ok(Arrays.equals(sentinel,Files.readAllBytes(race.toPath())));
+   // Cancellation after the writer reserves its own target must release it.
+   File cancelled=new File(root,"cancelled.zip");
+   reject(()->IkiSplitArchive.write(cancelled,descriptor,pages,source,cancelled::exists));
+   ok(!cancelled.exists());
+   IkiSplitArchive.write(cancelled,descriptor,pages,source,()->false);
+   IkiSplitArchive.verify(cancelled,descriptor,pages,()->false);
+   File link=new File(root,"link.zip");Files.createSymbolicLink(link.toPath(),new File(root,"missing.zip").toPath());
+   reject(()->IkiSplitArchive.write(link,descriptor,pages,source,()->false));
+   ok(Files.isSymbolicLink(link.toPath())&&!new File(root,"missing.zip").exists());
    reject(()->IkiSplitArchive.verify(file,new byte[]{1},pages,()->false));
    reject(()->IkiSplitArchive.verify(file,descriptor,List.of(pa),()->false));
    File bad=new File(root,"bad.zip");byte[] corrupt=a.clone();corrupt[corrupt.length-1]^=1;

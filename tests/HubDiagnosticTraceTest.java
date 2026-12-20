@@ -27,6 +27,8 @@ public final class HubDiagnosticTraceTest{
   check("iki_import_payload".equals(HubDiagnosticTrace.importFailure("Empty layer: private.png")));
   check("iki_mesh_quality".equals(HubDiagnosticTrace.importFailure("Error: auto-rig: body would fold")));
   check("iki_atlas".equals(HubDiagnosticTrace.importFailure("Atlas PNG exceeds archive budget")));
+  check("iki_export_rejected".equals(HubDiagnosticTrace.ikiError("Split archive write failed")));
+  check("iki_export_rejected".equals(HubDiagnosticTrace.ikiError("Split archive readback failed")));
   HubDiagnosticTrace.bind("abc",rows::add);int before=rows.size();
   HubDiagnosticTrace.nativeImportStage("IKI_LAYER_MEASURE",true,false,0);
   HubDiagnosticTrace.nativeImportStage("IKI_LAYER_MEASURE",false,false,123);

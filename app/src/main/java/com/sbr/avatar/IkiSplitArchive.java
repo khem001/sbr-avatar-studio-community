@@ -107,7 +107,7 @@ final class IkiSplitArchive {
  }
  /** New immutable staged archive. No overwrite and no publication on cancellation. */
  static void write(File dest,byte[] descriptor,List<Page> pages,Source source,BooleanSupplier stop)throws Exception{
-  if(descriptor==null||dest.exists())throw new IOException("Split output exists or descriptor missing");
+  if(descriptor==null||!Files.notExists(dest.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IOException("Split output exists or descriptor missing");
   Map<String,Page> expected=plan(pages,descriptor.length);check(stop);
   File parent=dest.getAbsoluteFile().getParentFile();if(!parent.isDirectory())throw new IOException("Split output directory");
   long need=descriptor.length+1024*1024;for(Page page:pages)need+=page.bytes;
@@ -125,8 +125,19 @@ final class IkiSplitArchive {
     zip.finish();zip.flush();raw.getFD().sync();
    }
    verify(temp,descriptor,pages,stop);check(stop);
-   // Do not replace an existing destination; hard-link publication is atomic.
-   Files.createLink(dest.toPath(),temp.toPath());
+   // Android's SELinux policy denies hard links for ordinary apps. This
+   // path is a unique, app-private staging file, not a registered model.
+   // Claim the destination exclusively AFTER verifying the archive. Only
+   // replace our own empty reservation with a same-directory atomic rename.
+   // A concurrent writer or existing symlink/file must never be overwritten.
+   Path target=dest.toPath();
+   Files.createFile(target);
+   boolean moved=false;
+   try{
+    check(stop);
+    Files.move(temp.toPath(),target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+    moved=true;
+   }finally{if(!moved)Files.deleteIfExists(target);}
   }finally{Files.deleteIfExists(temp.toPath());}
  }
 }
