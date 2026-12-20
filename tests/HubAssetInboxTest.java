@@ -32,6 +32,16 @@ public final class HubAssetInboxTest{
   check(box.acceptDirectRange(hash,png.length,half,Arrays.copyOfRange(png,half,png.length),()->true,decoder).getBoolean("ready"));
   check(decoded[0]==1);
   check(box.acceptDirectRange(hash,png.length,0,png,()->true,decoder).getBoolean("ready")&&decoded[0]==2);
+  check(box.directStatus(hash,png.length,()->true,decoder).getBoolean("ready")&&decoded[0]==3);
+  // Reject corrupt committed bytes before decoding or acknowledging.
+  File committed=new File(new File(root,MeshRevision.hash("qa-device")),hash+".png");
+  byte[] damaged=png.clone();damaged[damaged.length-1]^=1;Files.write(committed.toPath(),damaged);
+  rejected=false;try{box.directStatus(hash,png.length,()->true,decoder);}catch(IOException e){rejected=true;}
+  check(rejected&&decoded[0]==3);
+  Files.write(committed.toPath(),png);
+  java.util.concurrent.atomic.AtomicBoolean allowed=new java.util.concurrent.atomic.AtomicBoolean(true);
+  rejected=false;try{box.directStatus(hash,png.length,allowed::get,bytes->{check(Arrays.equals(bytes,png));allowed.set(false);});}catch(IOException e){rejected=true;}
+  check(rejected);
   box.release(hash,()->true);
   rejected=false;try{box.acceptDirectRange(hash,png.length,0,png,()->true,bytes->{throw new IOException("decode rejected");});}catch(IOException e){rejected=true;}
   check(rejected&&!box.status(hash,png.length).getBoolean("ready"));

@@ -29,7 +29,7 @@ final class IkiSplitExport {
   long until=Math.min(deadline,SystemClock.elapsedRealtime()+30_000);
   while(true){
    check();if(SystemClock.elapsedRealtime()>=until)throw new IOException("Split editor response timeout");
-   try{String raw=result.get(100,TimeUnit.MILLISECONDS);if(raw==null||raw.length()>65536)throw new IOException("Split response bounds");return new JSONTokener(raw).nextValue();}
+   try{String raw=result.get(100,TimeUnit.MILLISECONDS);check();if(raw==null||raw.length()>65536)throw new IOException("Split response bounds");return new JSONTokener(raw).nextValue();}
    catch(TimeoutException ignored){}
   }
  }

@@ -25,11 +25,13 @@ final class HubAssetInbox {
   if(!f.isFile()||f.length()<1||f.length()>MAX_BYTES)throw new IOException("Asset missing or size");
   return Files.readAllBytes(f.toPath());
  }
- private boolean ready(File f,String hash,int size)throws Exception{
-  if(!f.isFile())return false;byte[] b=read(f);
+ // Decode the exact byte array whose hash was verified, not a second disk read.
+ private byte[] verifiedBytes(File f,String hash,int size)throws Exception{
+  if(!f.isFile())return null;byte[] b=read(f);
   if(b.length!=size||!MeshRevision.hash(new ByteArrayInputStream(b)).equals(hash))throw new IOException("Asset integrity");
-  PngLayer.inspect(b);return true;
+  PngLayer.inspect(b);return b;
  }
+ private boolean ready(File f,String hash,int size)throws Exception{return verifiedBytes(f,hash,size)!=null;}
  JSONObject append(String hash,int total,int offset,String encoded,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
   check(permitted);if(total<1||total>MAX_BYTES||offset<0||offset>=total||encoded==null||encoded.length()>((CHUNK+2)/3)*4)throw new IOException("Chunk bounds");
   byte[] bytes=Base64.getDecoder().decode(encoded);if(bytes.length<1||bytes.length>CHUNK||offset+bytes.length>total||!encoded.equals(Base64.getEncoder().encodeToString(bytes)))throw new IOException("Chunk encoding");
@@ -59,7 +61,8 @@ final class HubAssetInbox {
  }
  private JSONObject appendBytes(String hash,int total,int offset,byte[] bytes,BooleanSupplier permitted,PngDecoder decoder)throws Exception{
   File dest=file(hash,".png"),stage=file(hash,".part");
-  if(ready(dest,hash,total)){if(decoder!=null)decoder.validate(read(dest));check(permitted);return progress(hash,total,total,true);}
+  byte[] existing=verifiedBytes(dest,hash,total);
+  if(existing!=null){if(decoder!=null)decoder.validate(existing);check(permitted);return progress(hash,total,total,true);}
   // Recheck the specific partial, not the entire directory on each chunk.
   // Expired unverified partials may be removed; verified PNGs never auto-evict.
   if(stage.isFile()&&System.currentTimeMillis()-stage.lastModified()>86400000L){check(permitted);Files.deleteIfExists(stage.toPath());}
@@ -130,7 +133,8 @@ final class HubAssetInbox {
  JSONObject directStatus(String hash,int total,BooleanSupplier permitted,PngDecoder decoder)throws Exception{synchronized(LOCK){
   check(permitted);if(decoder==null||total<1||total>MAX_BYTES)throw new IOException("Direct status bounds");
   File dest=file(hash,".png"),stage=file(hash,".part");
-  if(ready(dest,hash,total)){decoder.validate(read(dest));check(permitted);return progress(hash,total,total,true);}
+  byte[] existing=verifiedBytes(dest,hash,total);
+  if(existing!=null){decoder.validate(existing);check(permitted);return progress(hash,total,total,true);}
   if(stage.isFile()&&System.currentTimeMillis()-stage.lastModified()>86400000L){check(permitted);Files.deleteIfExists(stage.toPath());}
   long n=stage.length();if(n>total)throw new IOException("Size conflict");
   // A full staged file may remain after interruption before atomic commit.

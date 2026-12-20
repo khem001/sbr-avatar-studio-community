@@ -45,6 +45,7 @@ final class HubDirectDispatch {
    // only an already verified complete local file may proceed to ACK; no automatic body replay.
    trace.accept(Stage.VERIFY);
    JSONObject existing=inbox.directStatus(request.hash,request.bytes,active,HubCreatorPixels::validateDirectPng);
+   JSONObject ready=existing;
    if(!"completed".equals(status)&&!existing.getBoolean("ready")){
     if(!"absent".equals(state))throw new IOException("Direct download needs reconciliation");
     trace.accept(Stage.JOURNAL);
@@ -53,10 +54,13 @@ final class HubDirectDispatch {
     HubDirectHttpTransport transport=new HubDirectHttpTransport(credential,HubDirectHttpTransport.PROTOCOL,session.token,session.expiry,Collections.singletonList(new HubDirectHttpTransport.Binding(asset,"\""+request.hash+"\"")),progress);
     trace.accept(Stage.GET);
     HubDirectInboxTransfer.run(inbox,Collections.singletonList(asset),HubDirectPngResponse.MAX_BYTES,transport,null,active);
+    // A fresh write requires final durable verification. An already verified
+    // ready file needs no second decode in this serialized operation.
+    trace.accept(Stage.VERIFY);
+    ready=inbox.directStatus(request.hash,request.bytes,active,HubCreatorPixels::validateDirectPng);
    }
-   // Even a completed server status is not proof that this device still has verified pixels.
-   trace.accept(Stage.VERIFY);
-   JSONObject ready=inbox.directStatus(request.hash,request.bytes,active,HubCreatorPixels::validateDirectPng);
+   check(active);
+   // A completed server status alone is never proof of local pixels.
    if(!request.hash.equals(ready.getString("sha256"))||ready.getInt("total_bytes")!=request.bytes||ready.getInt("next_offset")!=request.bytes||!ready.getBoolean("ready"))throw new IOException("Direct inbox not ready");
    trace.accept(Stage.JOURNAL);
    journal.verifiedDownload(session);

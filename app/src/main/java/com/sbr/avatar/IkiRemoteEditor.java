@@ -29,14 +29,14 @@ final class IkiRemoteEditor {
  // The authenticated queue permit already carries the command expiry.
  private final CompletableFuture<Void> loaded=new CompletableFuture<>();
  private ImageReader reader;private VirtualDisplay display;private Presentation presentation;private WebView web;
- private volatile boolean closed;private volatile IOException rendererFailure;
+ private volatile boolean closed,disposing;private volatile IOException rendererFailure;
  private IkiRemoteEditor(Context c,File input,boolean create,boolean allowSplitRead,boolean splitOutput,BooleanSupplier permit){context=c.getApplicationContext();this.input=input;this.create=create;this.allowSplitRead=allowSplitRead;this.splitOutput=splitOutput;this.permit=permit;}
  private boolean allowed(){
-  return !closed&&permit.getAsBoolean();
+  return !closed&&!disposing&&permit.getAsBoolean();
  }
- private void check()throws IOException{if(!permit.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Iki cancelled or timeout");if(rendererFailure!=null)throw rendererFailure;if(closed)throw new IOException("Iki renderer closed");}
+ private void check()throws IOException{if(rendererFailure!=null)throw rendererFailure;if(!permit.getAsBoolean()||Thread.currentThread().isInterrupted()||disposing)throw new InterruptedIOException("Iki cancelled or timeout");if(closed)throw new IOException("Iki renderer closed");}
  private <T>T await(CompletableFuture<T> value)throws Exception{
-  while(true){check();try{return value.get(200,TimeUnit.MILLISECONDS);}catch(TimeoutException ignored){}}
+  while(true){check();try{T received=value.get(200,TimeUnit.MILLISECONDS);check();return received;}catch(TimeoutException ignored){}}
  }
  private void start(){
   if(!allowed()){loaded.completeExceptionally(new IOException("Iki permission"));return;}
@@ -83,14 +83,14 @@ final class IkiRemoteEditor {
  private void failRenderer(IOException error){if(closed)return;rendererFailure=error;loaded.completeExceptionally(error);close();}
  private void close(){
   if(closed)return;closed=true;loaded.completeExceptionally(new IOException("Iki renderer closed"));
-  RendererHost.release(web);web=null;
+  WebView old=web;web=null;try{RendererHost.release(old);}catch(RuntimeException ignored){}
   if(presentation!=null){try{presentation.setOnDismissListener(null);presentation.dismiss();}catch(RuntimeException ignored){}presentation=null;}
   if(display!=null){try{display.release();}catch(RuntimeException ignored){}display=null;}
   if(reader!=null){try{reader.setOnImageAvailableListener(null,null);reader.close();}catch(RuntimeException ignored){}reader=null;}
  }
  private Object eval(String fixedScript)throws Exception{
   check();CompletableFuture<String> result=new CompletableFuture<>();
-  MAIN.post(()->{if(!allowed()||web==null){result.completeExceptionally(new IOException("Iki renderer unavailable"));return;}try{web.evaluateJavascript(fixedScript,result::complete);}catch(RuntimeException e){result.completeExceptionally(e);}});
+  if(!MAIN.post(()->{if(!allowed()||web==null){result.completeExceptionally(new IOException("Iki renderer unavailable"));return;}try{web.evaluateJavascript(fixedScript,raw->{if(allowed())result.complete(raw);else result.completeExceptionally(new IOException("Iki renderer unavailable"));});}catch(RuntimeException e){result.completeExceptionally(e);}}))throw new IOException("Iki renderer handler unavailable");
   String raw=await(result);if(raw==null||raw.length()>65536)throw new IOException("Iki response bounds");return new JSONTokener(raw).nextValue();
  }
  private JSONObject ready(long after)throws Exception{return ready(after,false);}
@@ -130,7 +130,7 @@ final class IkiRemoteEditor {
    catch(Exception|OutOfMemoryError error){candidate.close();throw error;}
   }
   if(archive!=null||splitOutput)home=HOME+"&storage=split"+(high?"&ramTier=high":"");
-  try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_RENDERER)){MAIN.post(this::start);await(loaded);span.ok();}
+  try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_RENDERER)){if(!MAIN.post(this::start))throw new IOException("Iki renderer handler unavailable");await(loaded);span.ok();}
   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_IMPORT)){
   Object initial=eval("window.sbrIkiLocalCommand?window.sbrIkiLocalCommand({op:'inspect',offset:0}):null");
   if(!(initial instanceof JSONObject)||!((JSONObject)initial).optBoolean("ok")||!((JSONObject)initial).has("revision"))throw new IOException("Iki command adapter missing");
@@ -259,7 +259,15 @@ final class IkiRemoteEditor {
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,false,permit);
   try{return job.agent(review);}finally{job.dispose();}
  }
- private void dispose(){CompletableFuture<Void> done=new CompletableFuture<>();MAIN.post(()->{try{close();}finally{done.complete(null);}});try{done.get(3,TimeUnit.SECONDS);}catch(Exception ignored){}finally{IkiSplitModel current=archive;archive=null;if(current!=null)try{current.close();}catch(IOException ignored){}}}
+ private void dispose(){
+  // Deny new asset requests and callbacks immediately, even if UI disposal
+  // is delayed. Only the main thread destroys Android rendering objects.
+  disposing=true;
+  CompletableFuture<Void> done=new CompletableFuture<>();
+  MAIN.post(()->{try{close();}finally{done.complete(null);}});
+  try{done.get(3,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}catch(Exception ignored){}
+  finally{IkiSplitModel current=archive;archive=null;if(current!=null)try{current.close();}catch(IOException ignored){}}
+ }
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,BooleanSupplier permit)throws Exception{render(c,input,create,edits,dest,false,permit);}
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,BooleanSupplier permit)throws Exception{
   render(c,input,create,edits,dest,splitOutput,false,permit);
