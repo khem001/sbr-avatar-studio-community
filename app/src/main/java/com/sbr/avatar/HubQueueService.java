@@ -23,6 +23,8 @@ public final class HubQueueService extends ContextWrapper {
  private static int jobs;
  private static final int JOB_ID=7391;
  private static final ExecutorService SERIAL=Executors.newSingleThreadExecutor();
+ private static final HubWakePolicy.ResourceWait RESOURCES=new HubWakePolicy.ResourceWait();
+ static void resourceChanged(){RESOURCES.changed();}
  static volatile HubWakePolicy.Delivery delivery=HubWakePolicy.Delivery.OFF;
  static volatile boolean receivedFcm=false;
  private final String generation;
@@ -47,6 +49,7 @@ public final class HubQueueService extends ContextWrapper {
  static synchronized void stop(Context context){
   Context c=context.getApplicationContext();HubQueueService old=active;
   if(old!=null)old.stopped=true;
+  resourceChanged();
   // Deny all work in this process immediately, even if disk revocation fails.
   active=null;state();delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;clearRevision();status="Connect ปิดอยู่";
   try{new HubCredentials(c).disableConnect();}finally{
@@ -93,7 +96,12 @@ public final class HubQueueService extends ContextWrapper {
    do{
     if(!permitted())return;
     try{delay=cycle(recoveryOnly);}finally{HubDiagnosticTrace.clear();journal.interrupt(System.currentTimeMillis());taskNotice.interrupt();}
-    if(delay>=0&&permitted())Thread.sleep(delay*1000L);
+    if(delay==HubWakePolicy.RESOURCE_WAIT){
+     if(!RESOURCES.await(this::permitted,this::idle))return;
+     // Do not carry stale negotiation across a long Studio session.
+     refreshHealth.set(true);emptyWakeCache.clear();
+     delay=0;
+    }else if(delay>=0&&permitted())Thread.sleep(delay*1000L);
    }while(delay>=0&&permitted());
   }finally{
    sourceHandoff.clear();
@@ -140,6 +148,7 @@ public final class HubQueueService extends ContextWrapper {
  private void diag(DiagnosticLog.Event event,DiagnosticLog.Outcome outcome){DiagnosticLog.get(this).event(event,outcome);}
  private boolean permitted(){return !SbrApplication.recoveryBlocked()&&!stopped&&active==this&&jobAllowed.getAsBoolean()&&!Thread.currentThread().isInterrupted()&&generation.equals(credentials.connectSession());}
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
+ private long waitResources(){if(!"พักรับคำสั่งระหว่างใช้ Studio / Voice".equals(status))diag(DiagnosticLog.Event.HUB_QUEUE_BUSY,DiagnosticLog.Outcome.SAMPLE);update("พักรับคำสั่งระหว่างใช้ Studio / Voice");return HubWakePolicy.RESOURCE_WAIT;}
  private boolean receiptAllowed(HubQueueContract.Lease lease,boolean successful){
   return permitted()&&System.currentTimeMillis()/1000<lease.request.expires&&
    (!HubQueueContract.CREATOR.equals(lease.scope)||credentials.creatorGranted())&&
@@ -170,8 +179,7 @@ public final class HubQueueService extends ContextWrapper {
  }
  private long cycle(boolean reconcile){
   if(!permitted())return HubWakePolicy.WAIT; // OS cancellation is not owner revocation.
-  // Local timer only; no network while Studio is busy.
-  if(!idle()){if(!"พักรับคำสั่งระหว่างใช้ Studio".equals(status))diag(DiagnosticLog.Event.HUB_QUEUE_BUSY,DiagnosticLog.Outcome.SAMPLE);update("พักรับคำสั่งระหว่างใช้ Studio");return 15;}
+  // Lightweight health and FCM registration do not open a renderer or lease work.
   JSONObject credential;
   try{credential=credentials.read();}catch(Exception e){if(permitted())end("ข้อมูลจับคู่หมดอายุหรือไม่ถูกต้อง");return HubWakePolicy.WAIT;}
   DiagnosticLog.Event stage=DiagnosticLog.Event.HUB_HEALTH;
@@ -214,7 +222,7 @@ public final class HubQueueService extends ContextWrapper {
    // A user-started session may drain on explicit wake even without FCM.
    // Empty normally waits for a new wake. A source ACK may allow one finite handoff check.
    if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
-   if(!idle())return 15;
+   if(!idle())return waitResources();
    stage=HubQueueContract.CREATOR.equals(scope)?DiagnosticLog.Event.HUB_QUEUE_CREATOR_SCOPE:DiagnosticLog.Event.HUB_QUEUE_READ_SCOPE;
    diag(stage,DiagnosticLog.Outcome.START);
    boolean direct=HubDirectSession.directAllowed(directHealth,id,scope);
@@ -227,7 +235,7 @@ public final class HubQueueService extends ContextWrapper {
    if(!pollSharing)remoteDiagnostics.clear();
    JSONObject reply;
    try{reply=remote?HubTransport.diagnosticsPoll(credential,scope,direct,reconcile,pollSharing,pollPermit):direct?HubTransport.directPoll(credential,scope,reconcile,pollPermit):HubTransport.poll(credential,scope,pollPermit);}
-   catch(Exception e){if(!permitted())return HubWakePolicy.WAIT;if(!scopePermit.getAsBoolean())return 2;if(!idle())return 15;throw e;}
+   catch(Exception e){if(!permitted())return HubWakePolicy.WAIT;if(!scopePermit.getAsBoolean())return 2;if(!idle())return waitResources();throw e;}
    if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
    // Refresh against the same lease, not a second poll which could lose it.
    if(cachedPush&&!"empty".equals(reply.optString("state"))){
@@ -252,7 +260,8 @@ public final class HubQueueService extends ContextWrapper {
    if(HubDirectSession.candidateLease(reply)){
     sourceHandoff.clear();
     if(!direct){diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.ERROR);update("Direct Transfer ยังไม่เปิดสำหรับอุปกรณ์นี้");return HubWakePolicy.WAIT;}
-    if(!permitted()||!idle()||!credentials.creatorGranted())return HubWakePolicy.WAIT;
+    if(!permitted()||!credentials.creatorGranted())return HubWakePolicy.WAIT;
+    if(!idle())return waitResources();
     diag(DiagnosticLog.Event.HUB_DIRECT_LEASE,DiagnosticLog.Outcome.OK);
     JSONObject directRequest=reply.getJSONObject("request");
     String directId=directRequest.getString("request_id");long directExpiry=directRequest.getLong("expires_at"),now=System.currentTimeMillis()/1000;
@@ -283,7 +292,7 @@ public final class HubQueueService extends ContextWrapper {
     return recoveryDelay>=0?recoveryDelay:handoffDelay;
    }
    sourceHandoff.clear();
-   if(!idle())return 15;
+   if(!idle())return waitResources();
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
    DiagnosticLog.get(this).bindRequest(lease.request.id);diag(DiagnosticLog.Event.HUB_QUEUE_LEASE,DiagnosticLog.Outcome.OK);
    if(HubRemoteDiagnostics.OP.equals(lease.request.op)){

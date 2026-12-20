@@ -299,7 +299,7 @@ public class MainActivity extends Activity {
         BackgroundVoiceService.busy=true;
         BackgroundVoiceService.status="กำลังเตรียมเสียง AI";
         try{startForegroundService(i);}
-        catch(Exception e){BackgroundVoiceService.busy=false;BackgroundVoiceService.status="เริ่มไม่ได้: "+e.getMessage();if(newAvatar)stopService(new Intent(this,AvatarService.class));toast("เริ่มเสียง AI ไม่ได้");}
+        catch(Exception e){BackgroundVoiceService.busy=false;HubQueueService.resourceChanged();BackgroundVoiceService.status="เริ่มไม่ได้: "+e.getMessage();if(newAvatar)stopService(new Intent(this,AvatarService.class));toast("เริ่มเสียง AI ไม่ได้");}
         updateStatus();
     }
     private void stopGamingVoice(){
@@ -422,7 +422,7 @@ public class MainActivity extends Activity {
     private void openReplay(){openReplay(null);}
     private void openReplay(String project){if(fileBusy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("ปิด Connect และ Studio ก่อนเปิด Replay");return;}Intent intent=new Intent(this,ReplayActivity.class);if(ProjectSelection.valid(project))intent.putExtra("project_id",project);startActivity(intent);}
     private void openHub(){openHub(false);}
-    private void openHub(boolean monitor){if(!HubBootstrap.enabled()){toast("Connect ยังไม่ได้ตั้งค่าใน Build นี้ · Studio ออฟไลน์ใช้ได้ตามปกติ");return;}if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนเปิด Connect Hub");return;}startActivity(new Intent(this,HubConnectActivity.class).putExtra("live_monitor",monitor));}
+    private void openHub(boolean monitor){if(!HubBootstrap.enabled()){toast("Connect ยังไม่ได้ตั้งค่าใน Build นี้ · Studio ออฟไลน์ใช้ได้ตามปกติ");return;}if(fileBusy){toast("รอให้การจัดการไฟล์เสร็จก่อน");return;}boolean studioBusy=AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy;startActivity(new Intent(this,HubConnectActivity.class).putExtra("live_monitor",monitor&&!studioBusy));}
     private String pendingRights="";
     private void pickOwned(int req){
         if(fileBusy||AvatarService.running){toast("หยุดเซสชันก่อนนำเข้า");return;}

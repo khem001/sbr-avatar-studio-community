@@ -61,8 +61,8 @@ public final class HubConnectActivity extends Activity {
  private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
  @Override public void onCreate(Bundle saved){super.onCreate(saved);if(SbrApplication.redirectIfRecovery(this))return;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   if(!HubBootstrap.enabled()){finish();return;}
-  credentials=new HubCredentials(this);if(!idle()){finish();return;}
-  String chosen=getIntent().getStringExtra("live_project_id");if(chosen!=null){if(!ProjectSelection.valid(chosen)||!HubQueueService.running||!credentials.creatorGranted()){finish();return;}selectedProject=chosen;selectedRoot=new File(getFilesDir(),"rig-drafts-v1");}
+  credentials=new HubCredentials(this);
+  String chosen=getIntent().getStringExtra("live_project_id");if(chosen!=null){if(!idle()||!ProjectSelection.valid(chosen)||!HubQueueService.running||!credentials.creatorGranted()){finish();return;}selectedProject=chosen;selectedRoot=new File(getFilesDir(),"rig-drafts-v1");}
   ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(12),dp(6),dp(12),dp(12));page.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
   // Keep the permission and transport logic intact; only group the existing controls.
   LinearLayout header=page;
@@ -118,6 +118,7 @@ public final class HubConnectActivity extends Activity {
   secondaryColumn.setLayoutParams(wide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
  }
  private void showMonitor(boolean show){
+  if(show&&!idle()){show("พักการแสดงผลโมเดลระหว่างใช้ Studio / Voice");return;}
   if(monitorMode==show)return;monitorMode=show;monitorShell=null;if(revisionWorkspace!=null){revisionWorkspace.close();revisionWorkspace=null;}
   root.removeAllViews();
   root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(show?StudioLayout.DARK_BG:StudioLayout.BG);
@@ -133,7 +134,6 @@ public final class HubConnectActivity extends Activity {
   if(HubQueueService.running){HubQueueService.stop(this);show("กำลังหยุด Connect");return;}
   if(!credentials.exists()){makeRequest();return;}
   if(!credentials.readGranted()){toggleGrant();return;}
-  if(!idle())return;
   try{show(HubQueueService.start(this)?"กำลังเปิด Connect":"เริ่ม Connect ไม่สำเร็จ");}catch(Exception e){show("เริ่ม Connect ไม่สำเร็จ");}
  }
  private void refresh(){if(closed||status==null)return;
@@ -149,11 +149,11 @@ public final class HubConnectActivity extends Activity {
   changed(pairingHint,fresh?"1. เปิด Hub และนำเข้าไฟล์คำขอ\n2. บันทึกไฟล์ตอบกลับที่เข้ารหัส แล้วนำเข้าที่นี่":"เริ่มสร้างไฟล์คำขอจับคู่ แล้วเปิด Hub เพื่อยืนยันอุปกรณ์");
   visible(pairingPanel,!paired);visible(accept,!paired&&fresh);
   changed(request,fresh?"สร้างคำขอใหม่":"สร้างไฟล์คำขอจับคู่");
-  request.setEnabled(!busy&&!paired);accept.setEnabled(!busy&&!paired&&fresh);
+  request.setEnabled(!busy&&!paired&&idle());accept.setEnabled(!busy&&!paired&&fresh&&idle());
   visible(connect,paired);visible(receive,paired&&running);if(recoverReceipt!=null)visible(recoverReceipt,paired&&running&&creator);visible(monitorButton,paired);
   HubTaskProgress.View task=HubTaskNotice.snapshot();boolean showTask=allowed&&running&&task.visible;visible(taskState,showTask);visible(taskBar,showTask&&task.active);if(showTask){changed(taskState,task.title+"\n"+task.detail+"\nอัปเดต "+new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(new java.util.Date(task.updated*1000))+" · แตะเพื่อจัดการบน Hub");taskBar.setIndeterminate(!task.determinate());if(task.determinate())taskBar.setProgress(task.percent());}checked(taskNotifications,HubTaskNotice.enabled(this)&&(Build.VERSION.SDK_INT<33||checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED));
-  checked(connect,running);connect.setEnabled(!busy&&(running||(allowed&&idle())));receive.setEnabled(!busy&&running&&idle());monitorButton.setEnabled(!busy);
-  health.setEnabled(!busy&&paired);forget.setEnabled(!busy&&!running&&(paired||pending!=null));
+  checked(connect,running);connect.setEnabled(!busy&&(running||allowed));receive.setEnabled(!busy&&running);monitorButton.setEnabled(!busy&&idle());
+  health.setEnabled(!busy&&paired);forget.setEnabled(!busy&&!running&&idle()&&(paired||pending!=null));
   visible(permissionsCard,paired);visible(permissionPanel,paired);
   checked(grant,allowed);checked(creatorGrant,creator);checked(publishGrant,credentials.publishGranted());checked(diagnosticsGrant,!credentials.diagnosticsGrant().isEmpty());diagnosticsGrant.setEnabled(!busy&&allowed);
   grant.setEnabled(!busy&&paired);creatorGrant.setEnabled(!busy&&allowed&&(!running||creator));publishGrant.setEnabled(!busy&&creator&&(!running||credentials.publishGranted()));
@@ -228,7 +228,7 @@ public final class HubConnectActivity extends Activity {
  }
  private static String publicError(Exception e,String fallback){String m=e.getMessage();return m!=null&&m.matches("Hub HTTP [0-9]{3}")?fallback+" ("+m+")":fallback;}
  private void checkHealth(){
-  if(!idle()){show("หยุด Studio ก่อนตรวจสอบ");return;}if(HubQueueService.running){HubQueueService.refreshConnection();show("ขอตรวจสถานะ Hub และลงทะเบียน FCM ใหม่แล้ว");return;}setBusy(true,"กำลังตรวจ Hub");
+  if(HubQueueService.running){HubQueueService.refreshConnection();show("ขอตรวจสถานะ Hub และลงทะเบียน FCM ใหม่แล้ว");return;}setBusy(true,"กำลังตรวจ Hub");
   worker.execute(()->{String message;try{JSONObject reply=HubTransport.health(credentials.read());String state=reply.optString("state",reply.optString("status",""));
    if("active".equals(state))message=HubWakePolicy.supported(reply)?"Hub พร้อมลงทะเบียน FCM · เปิดเชื่อมต่อเพื่อเริ่ม":"Hub เชื่อมต่อได้ · ฝั่งเว็บยังไม่เปิด FCM";
    else if("pending".equals(state)||"pending_confirmation".equals(state))message="Hub ตอบ Health · รอยืนยันใน Device Manager";
@@ -237,7 +237,7 @@ public final class HubConnectActivity extends Activity {
   }catch(Exception e){message=publicError(e,"Health ไม่ผ่าน · ตรวจอินเทอร์เน็ต สิทธิ์และการยืนยันบน Hub");}
    final String msg=message;runOnUiThread(()->{if(!closed)setBusy(false,msg);});});
  }
- private void forgetDialog(){new AlertDialog.Builder(this).setTitle("ลืมการจับคู่ในเครื่อง?").setMessage("ล้างไฟล์รับส่งชั่วคราว ไม่ลบโมเดลหรือ Draft ไม่ revoke อุปกรณ์บนเว็บโดยอัตโนมัติ กรุณา revoke installation เดิมจาก Device Manager ด้วย").setNegativeButton("ยกเลิก",null).setPositiveButton("ลืม",(d,w)->{pending=null;HubQueueService.stop(this);try{credentials.forget();HubReconnectNotice.clear(this);HubQueueService.clearMonitor();setBusy(true,"กำลังล้างไฟล์รับส่งชั่วคราว");worker.execute(()->{String msg;try{HubAssetInbox.clearAll(new File(getFilesDir(),"connect-assets-v1"));msg="ล้างการจับคู่และไฟล์รับส่งแล้ว";}catch(Exception e){msg="ล้างการจับคู่แล้ว แต่ไฟล์ชั่วคราวล้างไม่ครบ";}final String result=msg;runOnUiThread(()->{if(!closed)setBusy(false,result);});});}catch(Exception e){show("ล้างข้อมูลไม่สำเร็จ");}}).show();}
+ private void forgetDialog(){if(!idle()||HubQueueService.running)return;new AlertDialog.Builder(this).setTitle("ลืมการจับคู่ในเครื่อง?").setMessage("ล้างไฟล์รับส่งชั่วคราว ไม่ลบโมเดลหรือ Draft ไม่ revoke อุปกรณ์บนเว็บโดยอัตโนมัติ กรุณา revoke installation เดิมจาก Device Manager ด้วย").setNegativeButton("ยกเลิก",null).setPositiveButton("ลืม",(d,w)->{if(!idle()||HubQueueService.running){show("รอให้ Studio และ Connect หยุดก่อน");return;}pending=null;HubQueueService.stop(this);try{credentials.forget();HubReconnectNotice.clear(this);HubQueueService.clearMonitor();setBusy(true,"กำลังล้างไฟล์รับส่งชั่วคราว");worker.execute(()->{String msg;try{HubAssetInbox.clearAll(new File(getFilesDir(),"connect-assets-v1"));msg="ล้างการจับคู่และไฟล์รับส่งแล้ว";}catch(Exception e){msg="ล้างการจับคู่แล้ว แต่ไฟล์ชั่วคราวล้างไม่ครบ";}final String result=msg;runOnUiThread(()->{if(!closed)setBusy(false,result);});});}catch(Exception e){show("ล้างข้อมูลไม่สำเร็จ");}}).show();}
  @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results){super.onRequestPermissionsResult(requestCode,permissions,results);if(SbrApplication.recoveryBlocked()||isFinishing())return;if(requestCode==83&&results.length>0&&results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)HubTaskNotice.setEnabled(this,true);refresh();}
  @Override public void onBackPressed(){if(busy)return;if(monitorMode){showMonitor(false);return;}super.onBackPressed();}
  @Override protected void onDestroy(){unobserveSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.close();closed=true;pending=null;ui.removeCallbacks(tick);worker.shutdown();super.onDestroy();}

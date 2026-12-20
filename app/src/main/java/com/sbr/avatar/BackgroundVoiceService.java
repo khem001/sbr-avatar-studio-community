@@ -39,7 +39,7 @@ public final class BackgroundVoiceService extends Service{
  }
  private void stopSession(){
   if(session!=null){session.cancelled=true;report("กำลังหยุด · รอ AI คืนทรัพยากร");}
-  else{if(OWNER.release(this)){clearLink();busy=false;}stopSelf();}
+  else{if(OWNER.release(this)){clearLink();busy=false;HubQueueService.resourceChanged();}stopSelf();}
  }
  @Override public int onStartCommand(Intent intent,int flags,int startId){
   if(SbrApplication.recoveryBlocked()){stopSession();return START_NOT_STICKY;}
@@ -89,13 +89,13 @@ public final class BackgroundVoiceService extends Service{
     finally{if(!ran)main.post(this::complete);}
    },"SBR-BackgroundVoice");
    worker.start();
-  }catch(Exception|LinkageError|OutOfMemoryError e){status=e instanceof OutOfMemoryError?"เริ่มเสียงเบื้องหลังไม่ได้ · RAM ไม่พอ":"เริ่มเสียงเบื้องหลังไม่ได้: "+e.getMessage();session=null;worker=null;if(OWNER.release(this)){clearLink();busy=false;}stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
+  }catch(Exception|LinkageError|OutOfMemoryError e){status=e instanceof OutOfMemoryError?"เริ่มเสียงเบื้องหลังไม่ได้ · RAM ไม่พอ":"เริ่มเสียงเบื้องหลังไม่ได้: "+e.getMessage();session=null;worker=null;if(OWNER.release(this)){clearLink();busy=false;HubQueueService.resourceChanged();}stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
   return START_NOT_STICKY;
  }
  private void complete(){
-  session=null;worker=null;if(OWNER.release(this)){clearLink();busy=false;}
+  session=null;worker=null;if(OWNER.release(this)){clearLink();busy=false;HubQueueService.resourceChanged();}
   if(!destroyed){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
  }
  @Override public void onTaskRemoved(Intent rootIntent){stopSession();super.onTaskRemoved(rootIntent);}
- @Override public void onDestroy(){destroyed=true;if(OWNER.owns(this)){clearLink();if(session!=null)session.cancelled=true;else if(OWNER.release(this))busy=false;}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){destroyed=true;if(OWNER.owns(this)){clearLink();if(session!=null)session.cancelled=true;else if(OWNER.release(this)){busy=false;HubQueueService.resourceChanged();}}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

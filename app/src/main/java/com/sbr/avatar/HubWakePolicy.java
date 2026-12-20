@@ -5,7 +5,17 @@ import org.json.*;
 /** Event-only queue; finite recovery attempts after a triggered failure. */
 final class HubWakePolicy {
  static final String PROTOCOL="sbr-avatar-fcm/1";
- static final long WAIT=-1;
+ static final long WAIT=-1,RESOURCE_WAIT=-2;
+ /** Suspend only an already-triggered drain; no periodic network request.
+  * Lifecycle notifications release the wait immediately. A local fallback
+  * covers missed notifications and external resource flag changes. */
+ static final class ResourceWait {
+  synchronized void changed(){notifyAll();}
+  synchronized boolean await(java.util.function.BooleanSupplier permitted,java.util.function.BooleanSupplier ready)throws InterruptedException{
+   while(permitted.getAsBoolean()&&!ready.getAsBoolean())wait(30000L);
+   return permitted.getAsBoolean()&&ready.getAsBoolean();
+  }
+ }
  enum Delivery {OFF,CHECKING,HUB_NOT_READY,REGISTERING,REGISTERED,ERROR}
  static String deliveryLabel(boolean enabled,boolean running,Delivery state,boolean received){
   if(!enabled)return "FCM: APK นี้ไม่เปิด FCM";
