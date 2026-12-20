@@ -11,7 +11,7 @@ public class HubQueueContractTest{
   JSONObject independent=new JSONObject(health.toString()).put("avatar_iki_protocol","sbr-iki-editor/1");
   check(HubQueueContract.creatorSupported(independent,id)&&!HubQueueContract.legacyCreatorSupported(independent,id));
   check(!HubQueueContract.creatorSupported(independent,"other"));
-  JSONObject directOnly=new JSONObject(health.toString()).put("avatar_direct_session_protocol",HubDirectSession.PROTOCOL).put("avatar_direct_enabled",true);
+  JSONObject directOnly=new JSONObject(health.toString()).put("avatar_direct_session_protocol",HubQueueContract.DIRECT_PROTOCOL).put("avatar_direct_enabled",true);
   check(HubQueueContract.creatorSupported(directOnly,id)&&!HubQueueContract.ikiEditorSupported(directOnly,id));
   check(!HubQueueContract.creatorSupported(directOnly.put("avatar_direct_enabled",false),id));
   JSONObject reply=HubQueueContract.pollBody(id).put("state","empty");check(HubQueueContract.lease(reply,id,1000)==null);

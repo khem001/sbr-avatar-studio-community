@@ -4,6 +4,7 @@ import org.json.*;
 /** New negotiated queue contract. No server support assumed. */
 final class HubQueueContract {
  static final String CAPABILITY="sbr-avatar-queue/1",SCOPE="avatar.read",CREATOR="avatar.creator";
+ static final String DIRECT_PROTOCOL="sbr-avatar-direct-session/1";
  static final String MUTATION_BEGIN="sbr-iki-mutation-begin/1",CHECKPOINT_V2="sbr-iki-agent-checkpoint/2";
  static final String SCOPED_ABORT="sbr-iki-scoped-abort/2";
  static final String DISK_CAPACITY="sbr-iki-disk-capacity/1",NATIVE_READINESS="sbr-iki-native-readiness/1";
@@ -86,14 +87,17 @@ final class HubQueueContract {
  static boolean ikiEditorSupported(JSONObject health,String installation){
   return health!=null&&supported(health,installation)&&"sbr-iki-editor/1".equals(health.optString("avatar_iki_protocol"));
  }
+ static boolean directSupported(JSONObject health,String installation){
+  return health!=null&&supported(health,installation)&&DIRECT_PROTOCOL.equals(health.optString("avatar_direct_session_protocol"))&&Boolean.TRUE.equals(health.opt("avatar_direct_enabled"));
+ }
  static boolean creatorSupported(JSONObject health,String installation){
-  return legacyCreatorSupported(health,installation)||ikiEditorSupported(health,installation)||HubDirectSession.enabled(health,installation);
+  return legacyCreatorSupported(health,installation)||ikiEditorSupported(health,installation)||directSupported(health,installation);
  }
  static JSONObject pollBody(String installation)throws Exception{return pollBody(installation,SCOPE);}
  static JSONObject pollBody(String installation,String scope)throws Exception{if(!SCOPE.equals(scope)&&!CREATOR.equals(scope))throw new IOException("Invalid scope");return new JSONObject().put("protocol",CAPABILITY).put("installation_id",installation).put("scope",scope);}
  static JSONObject directPollBody(String installation,String scope,boolean recovery)throws Exception{
   if(!CREATOR.equals(scope))throw new IOException("Direct creator scope required");
-  JSONObject body=pollBody(installation,scope).put("direct_protocol","sbr-avatar-direct-session/1");
+  JSONObject body=pollBody(installation,scope).put("direct_protocol",DIRECT_PROTOCOL);
   if(recovery)body.put("recovery_only",true);
   return body;
  }

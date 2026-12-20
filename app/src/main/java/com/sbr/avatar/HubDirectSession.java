@@ -5,7 +5,7 @@ import org.json.*;
 
 /** Direct PNG control plane; authenticated negotiated capability, no separate build profile. */
 final class HubDirectSession {
- static final String PROTOCOL="sbr-avatar-direct-session/1",GET="hub_to_android",PUT="android_to_hub",PNG="image/png";
+ static final String PROTOCOL=HubQueueContract.DIRECT_PROTOCOL,GET="hub_to_android",PUT="android_to_hub",PNG="image/png";
  static final String RECEIPT_PROTOCOL="sbr-avatar-direct-receipt/1";
  static final String IKI_PREVIEW_PROTOCOL="sbr-iki-preview-direct/1",IKI_PREVIEW_OP="iki.preview_upload";
  static final int MAX_JSON=4096;
@@ -52,7 +52,7 @@ final class HubDirectSession {
  static boolean directAllowed(JSONObject health,String installation,String scope){return "avatar.creator".equals(scope)&&enabled(health,installation);}
  static boolean candidateLease(JSONObject reply){JSONObject r=reply==null?null:reply.optJSONObject("request");return r!=null&&candidateOperation(r.optString("operation"));}
  static boolean enabled(JSONObject health,String installation){
-  return health!=null&&HubQueueContract.supported(health,installation)&&PROTOCOL.equals(health.optString("avatar_direct_session_protocol"))&&Boolean.TRUE.equals(health.opt("avatar_direct_enabled"));
+  return HubQueueContract.directSupported(health,installation);
  }
  static boolean receiptEnabled(JSONObject health,String installation){
   return enabled(health,installation)&&RECEIPT_PROTOCOL.equals(health.opt("avatar_direct_receipt_reconciliation_protocol"));
