@@ -1,8 +1,8 @@
 import {landParts} from "@ikijs/engine";
 import {StandardParameter as P,type IkiModel} from "@ikijs/format";
 /** Stable review framing over neutral, declared head corners, body and physics endpoints.
- * The full original model remains unchanged. A bounded or invalid sweep
- * deliberately falls back to the original canvas. */
+ * The full original model remains unchanged. A partial sweep includes the
+ * original canvas; invalid geometry falls back to it. */
 export function reviewView(model:IkiModel){
  const fallback={x:0,y:0,width:model.canvas.width,height:model.canvas.height};
  const ids=model.parts.map(p=>p.id),byId=new Map(model.parameters.filter(p=>p.min<p.max).map(p=>[p.id,p]));
@@ -13,19 +13,34 @@ export function reviewView(model:IkiModel){
   if(!seen.has(key)){seen.add(key);poses.push(pose);}
  };
  const outputs=[...(model.physics??[]).map(r=>r.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))];
- for(const id of new Set([...angles,P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ,P.Breath,P.MouthOpen,P.ArmLeft,P.ArmRight,P.ElbowLeft,P.ElbowRight,...outputs])){
-  const p=byId.get(id);if(p){add({[id]:p.min});add({[id]:p.max});}
- }
+ const limbs=["L","R"].flatMap(side=>["SbrHip_"+side,"SbrKnee_"+side,"SbrAnkle_"+side,"SbrWrist_"+side,"ParamWrist"+side]);
  let corners:Record<string,number>[]=[{}];
  for(const id of angles){const p=byId.get(id)!;corners=corners.flatMap(v=>[{...v,[id]:p.min},{...v,[id]:p.max}]);}
  for(const pose of corners)add(pose);
+ for(const id of new Set([...angles,P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ,P.Breath,P.MouthOpen,P.ArmLeft,P.ArmRight,P.ElbowLeft,P.ElbowRight,...limbs,"SbrBodyBalance"])){
+  const p=byId.get(id);if(p){add({[id]:p.min});add({[id]:p.max});}
+ }
+ // Include coordinated limb endpoints. Separate hand/leg parameters are
+ // authored by the existing Iki importer, not inferred from texture names.
+ for(const side of ["L","R"]){
+  const chain=[side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight,"SbrWrist_"+side,"ParamWrist"+side,"SbrHip_"+side,"SbrKnee_"+side,"SbrAnkle_"+side];
+  for(const end of ["min","max"] as const){
+   const pose:Record<string,number>={};
+   for(const id of chain){const p=byId.get(id);if(p)pose[id]=p[end];}
+   add(pose);
+  }
+ }
+ for(const id of new Set(outputs)){const p=byId.get(id);if(p){add({[id]:p.min});add({[id]:p.max});}}
  const vertices=model.parts.reduce((n,p)=>n+(p.mesh?.vertices.length??8)/2,0),grid=(model.deformers??[]).reduce((n,d)=>n+(d.kind==="warp"?d.grid.points.length/2:4),0);
- // Bound work rather than allocate all joint/physics Cartesian products.
- // Match the live runtime's existing load-time geometry sweep budget.
- if(poses.length>64||(vertices+grid)*poses.length>1_500_000)return fallback;
- let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+ // Keep the existing work ceiling. When a complex model exceeds it,
+ // retain the original canvas as well as the sampled landed geometry.
+ const budget=Math.min(64,Math.floor(1_500_000/Math.max(1,vertices+grid)));
+ if(budget<1)return fallback;
+ const partial=poses.length>budget;
+ let x0=partial?-model.canvas.width/2:Infinity,x1=partial?model.canvas.width/2:-Infinity;
+ let y0=partial?-model.canvas.height/2:Infinity,y1=partial?model.canvas.height/2:-Infinity;
  try{
-  for(const pose of poses)for(const [,points] of landParts(model,pose,ids))for(let i=0;i<points.length;i+=2){
+  for(const pose of poses.slice(0,budget))for(const [,points] of landParts(model,pose,ids))for(let i=0;i<points.length;i+=2){
    const x=points[i],y=points[i+1];if(!Number.isFinite(x)||!Number.isFinite(y))return fallback;
    x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
   }
