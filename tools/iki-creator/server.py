@@ -2,7 +2,7 @@
 import argparse, base64, io, json, os, re, subprocess, sys, tempfile, threading
 from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from PIL import Image
+from PIL import Image, ImageOps
 from psd_tools import PSDImage
 
 MAX_INPUT=24*1024*1024
@@ -64,11 +64,13 @@ def prepare_layers(psd_path):
         if image.size!=(layer.width,layer.height):raise ValueError("Mask canvas mismatch: "+name)
         if image.width*image.height>MAX_PIXELS or layer.opacity!=255:raise ValueError("Unsupported layer size/opacity")
         if not (0<=layer.left<layer.right<=w and 0<=layer.top<layer.bottom<=h):raise ValueError("Layer extends outside canvas: "+name)
-        if image.getchannel("A").getbbox() is None:raise ValueError("Empty source layer: "+name)
+        alpha_box=image.getchannel("A").getbbox()
+        if alpha_box is None:raise ValueError("Empty source layer: "+name)
         if r in grouped:raise ValueError("Duplicate semantic role; name each piece explicitly: "+name)
-        grouped[r]=Image.new("RGBA",(w,h))
-        canvas=grouped[r]
-        canvas.alpha_composite(image,(layer.left,layer.top))
+        # Retain the actual alpha crop and its absolute canvas position.
+        # Do not hold a full RGBA canvas for every layer simultaneously.
+        x0,y0,x1,y1=alpha_box
+        grouped[r]=(image.crop(alpha_box),layer.left+x0,layer.top+y0)
         if r.startswith("extra_"):warnings.append(name+" retained as independent attached mesh")
     missing={"face","eye_L","eye_R"}-grouped.keys()
     if missing:raise ValueError("Missing required roles: "+", ".join(sorted(missing)))
@@ -79,12 +81,23 @@ def prepare_layers(psd_path):
     elif "mouth" not in grouped or {"mouth_tongue","mouth_teeth"}.intersection(grouped):
         raise ValueError("Mouth or complete lip set required")
     # Verify actual screen-side geometry, not suffix guesses.
-    left=grouped["eye_L"].getchannel("A").getbbox()
-    right=grouped["eye_R"].getchannel("A").getbbox()
-    if not left or not right or left[0]+left[2]<=right[0]+right[2]:raise ValueError("Eye positions are reversed or ambiguous")
+    def bounds(entry):
+        img,x,y=entry
+        return x,y,x+img.width,y+img.height
+    left=bounds(grouped["eye_L"])
+    right=bounds(grouped["eye_R"])
+    if left[0]+left[2]<=right[0]+right[2]:raise ValueError("Eye positions are reversed or ambiguous")
     result=[]; total=0; encoded=0
-    for name,img in grouped.items():
-        buf=io.BytesIO();img.save(buf,format="PNG");payload=buf.getvalue();total+=len(payload)
+    for name,(img,x,y) in grouped.items():
+        # Keep sbrlayers/1 compatibility and original pixel alignment.
+        # Materialize only the current full-size transparent canvas.
+        canvas=Image.new("RGBA",(w,h))
+        try:
+            canvas.alpha_composite(img,(x,y))
+            buf=io.BytesIO();canvas.save(buf,format="PNG");payload=buf.getvalue()
+        finally:
+            canvas.close()
+        total+=len(payload)
         if len(payload)>MAX_INPUT or total>MAX_OUTPUT:raise ValueError("Layer output exceeds budget")
         b64=base64.b64encode(payload).decode("ascii");encoded+=len(b64)
         if encoded>MAX_BUNDLE-65536:raise ValueError("Layer bundle exceeds Android/browser budget")
@@ -101,13 +114,23 @@ def inference_command(repo,python,src,out,profile):
     script,flags,timeout=PROFILES[profile]
     return [python,str(repo/"inference/scripts"/script),"--srcp",str(src),"--save_dir",str(out),"--save_to_psd","--tblr_split",*flags],timeout
 
+def prepare_inference_image(data,src):
+    with Image.open(io.BytesIO(data)) as im:
+        if im.format not in {"PNG","JPEG"} or not(0<im.width<=4096 and 0<im.height<=4096):raise ValueError("Unsupported image dimensions or format")
+        if getattr(im,"is_animated",False):raise ValueError("Animated image not supported")
+        # Match the displayed orientation of camera/phone JPEGs before
+        # segmentation. Preserve visible RGB and partial alpha exactly.
+        rgba=ImageOps.exif_transpose(im).convert("RGBA")
+        try:
+            if rgba.getchannel("A").getbbox() is None:raise ValueError("Empty source image")
+            rgba.save(src,format="PNG")
+        finally:
+            rgba.close()
+
 def decompose(data,repo,python,profile="slow"):
     with tempfile.TemporaryDirectory(prefix="sbr-avatar-") as folder:
         root=Path(folder); src=root/"input.png";out=root/"output"
-        with Image.open(io.BytesIO(data)) as im:
-            if im.format not in {"PNG","JPEG"} or not(0<im.width<=4096 and 0<im.height<=4096):raise ValueError("Unsupported image dimensions or format")
-            if getattr(im,"is_animated",False):raise ValueError("Animated image not supported")
-            im.convert("RGBA").save(src)
+        prepare_inference_image(data,src)
         cmd,timeout=inference_command(repo,python,src,out,profile)
         with (root/"inference.log").open("wb") as log:
             proc=subprocess.run(cmd,cwd=repo,stdout=log,stderr=subprocess.STDOUT,timeout=timeout,check=False)
