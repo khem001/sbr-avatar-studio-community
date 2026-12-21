@@ -126,6 +126,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
     for(const id of [side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight,"SbrWrist_"+side,"ParamWrist"+side])set(id,phase);
     return values;
   };
+  const cloth=(model.physics??[]).map(r=>r.output.parameter).filter(id=>id.startsWith("SbrSway_")&&garmentSwayRole(id.slice("SbrSway_".length)));
   for(const phase of ["min","max"] as const)for(const fraction of [.5,1]){
     const other=phase==="min"?"max":"min";
     for(const right of [phase,other] as const){
@@ -135,6 +136,13 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
       const roll=parameters.get(P.BodyAngleZ);
       if(roll)for(const v of [roll.min,roll.max])add({...values,[roll.id]:v});
       if(balance)for(const v of [balance.min,balance.max])add({...values,[balance.id]:v});
+      // Clothing can lag in either direction during a limb motion. Use
+      // existing physics outputs and two independent cloth phases only.
+      if(cloth.length)for(const end of ["min","max"] as const){
+        const combined={...values};
+        for(const id of cloth){const p=parameters.get(id);if(p)combined[id]=p[end];}
+        add(combined);
+      }
     }
   }
   for(const values of handGripReviewPoses(model))add(values);
@@ -194,6 +202,22 @@ export function supplementalSwayHasRoom(model:IkiModel,part:IkiPart,frames:Retur
     return Number.isFinite(p)&&(i%2===0?p>=minX+.01&&p<=maxX-.01:p>=minY+.01&&p<=maxY-.01);
   }));
 }
+// Fit the existing sway keyforms to actual available lattice space. Keep
+// the root and rest art unchanged; never extrapolate or clamp vertices.
+// A smaller valid motion is preferable to silently discarding cloth motion.
+export function fitSupplementalSway(model:IkiModel,part:IkiPart,root=0){
+  const full=supplementalSwayFrames(part,root);
+  if(supplementalSwayHasRoom(model,part,full))return full;
+  const neutral=supplementalSwayFrames(part,root,0);
+  if(!supplementalSwayHasRoom(model,part,neutral))return undefined;
+  let lo=0,hi=1,best=neutral;
+  for(let i=0;i<10;i++){
+    const mid=(lo+hi)/2,frames=supplementalSwayFrames(part,root,mid);
+    if(supplementalSwayHasRoom(model,part,frames)){lo=mid;best=frames;}
+    else hi=mid;
+  }
+  return lo>0&&best.some(f=>f.offsets.some(v=>v!==0))?best:undefined;
+}
 function addSupplementalSway(model:IkiModel,part:IkiPart){
   if(!isFlexibleAccessory(part.id)||!part.mesh)return;
   const garment=garmentSwayRole(part.id);
@@ -203,8 +227,8 @@ function addSupplementalSway(model:IkiModel,part:IkiPart){
     const body=model.deformers?.find(d=>d.id==="bodyWarp");
     if(body?.kind!=="warp"||part.deformer!==body.id)return;
   }
-  const frames=supplementalSwayFrames(part,garment?.25:0);
-  if(!supplementalSwayHasRoom(model,part,frames))return;
+  const frames=fitSupplementalSway(model,part,garment?.25:0);
+  if(!frames)return;
   if(model.parameters.length>=LIMITS.parameters)throw Error("Supplemental motion parameter budget");
   const parameter="SbrSway_"+part.id;
   part.warps=[{parameter,keyforms:frames}];
