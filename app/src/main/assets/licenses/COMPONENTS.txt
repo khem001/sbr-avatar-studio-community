@@ -6,8 +6,9 @@ User-imported SVG/PNGT/Mesh: requires the user's rights declaration and provenan
 
 MediaPipe Tasks Vision 0.10.32: Apache-2.0 code
 https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE
-AndroidX CameraX 1.4.2 and Lifecycle 2.8.7: Apache-2.0
+AndroidX CameraX 1.5.3 and Lifecycle 2.8.7: Apache-2.0
 https://source.android.com/docs/setup/about/licenses
+Firebase Messaging 25.0.2: see resolved dependency inventory and exact upstream notices.
 See bundled runtime-dependencies.txt and Apache-2.0.txt. Transitive notices and exact model asset redistribution terms must be reviewed before public release.
 
 MediaPipe Face Landmarker, Pose Landmarker Lite, Hand Landmarker tasks: Google official versioned model bundles; recorded SHA-256 in model-sha256.txt. Code license is not blanket proof of the rights of every weight/metadata file.
