@@ -859,7 +859,7 @@ export function agentModelReviewPlan(model){
  add("yaw_left",{ParamAngleX:-1});add("yaw_right",{ParamAngleX:1});
  add("pitch_up",{ParamAngleY:1});add("pitch_down",{ParamAngleY:-1});
  const digits=side=>model.parameters.filter(p=>new RegExp("^SbrFinger_(?:thumb|index|middle|ring|little)(?:_[123])?_"+side+"$").test(p.id)).map(p=>p.id);
- const limbs=["L","R"].filter(side=>["ParamArm","ParamElbow","ParamWrist","SbrWrist_","SbrKnee_"].some(prefix=>byId.has(prefix+side))||digits(side).length);
+ const limbs=["L","R"].filter(side=>["ParamArm","ParamElbow","ParamWrist","SbrWrist_","SbrHip_","SbrKnee_","SbrAnkle_"].some(prefix=>byId.has(prefix+side))||digits(side).length);
  if(!limbs.length){add("left_up",{ParamAngleX:-1,ParamAngleY:1});add("right_down",{ParamAngleX:1,ParamAngleY:-1});}
  add("blink",{ParamEyeLOpen:-1,ParamEyeROpen:-1});
  add("mouth_open",{ParamMouthOpenY:1});add("smile",{ParamMouthForm:1});
@@ -869,9 +869,17 @@ export function agentModelReviewPlan(model){
  for(const side of limbs){
   add("limb_"+side.toLowerCase(),{["ParamArm"+side]:1,["ParamElbow"+side]:1,["ParamWrist"+side]:1,["SbrWrist_"+side]:1,["SbrHip_"+side]:.5,["SbrKnee_"+side]:1,["SbrAnkle_"+side]:.5,...Object.fromEntries(digits(side).map(id=>[id,1]))});
  }
- add("combined",{ParamAngleX:.5,ParamAngleY:-.5,ParamMouthOpenY:.7,ParamMouthForm:.5});
+ // Keep the existing 12-image budget, but spend the combined capture
+ // on controls absent from isolated yaw/pitch/blink/mouth previews.
+ add("combined",{ParamAngleX:.5,ParamAngleY:-.5,ParamAngleZ:.5,
+  ParamEyeLOpen:-.65,ParamEyeLSmile:.5,ParamEyeBallX:-.5,ParamEyeBallY:.5,
+  ParamBrowLY:.5,ParamBrowRY:-.5,ParamBrowLAngle:.5,ParamBrowRAngle:-.5,
+  ParamMouthOpenY:.7,ParamMouthForm:.5,ParamBodyAngleY:.5,SbrBodyBalance:.5});
+ // If isolated controls deduplicated, use the remaining slot for the
+ // opposite wink and gaze rather than requesting extra images.
+ add("opposite_expression",{ParamAngleX:-.5,ParamAngleZ:-.5,ParamEyeROpen:-.65,ParamEyeRSmile:.5,ParamEyeBallX:.5,ParamEyeBallY:-.5,ParamBrowRY:.5,ParamBrowLY:-.5,ParamBrowRAngle:.5,ParamBrowLAngle:-.5,ParamMouthForm:-.5});
  const counts={parts:model.parts.length,meshes:model.parts.filter(p=>p.mesh).length,vertices:model.parts.reduce((n,p)=>n+(p.mesh?.vertices.length??0)/2,0),triangles:model.parts.reduce((n,p)=>n+(p.mesh?p.mesh.indices.length/3:2),0),parameters:model.parameters.length,deformers:model.deformers?.length??0,springs:model.physics?.length??0,chains:model.physicsChains?.length??0,expressions:model.expressions?.length??0,textures:model.textures?.length??0};
- const roles=[["head",["ParamAngleX","ParamAngleY"]],["blink",["ParamEyeLOpen","ParamEyeROpen"]],["mouth",["ParamMouthOpenY","ParamMouthForm"]],["body",["ParamBodyAngleX","ParamBodyAngleY","ParamBodyAngleZ"]]];
+ const roles=[["head",["ParamAngleX","ParamAngleY","ParamAngleZ"]],["blink",["ParamEyeLOpen","ParamEyeROpen","ParamEyeLSmile","ParamEyeRSmile"]],["gaze",["ParamEyeBallX","ParamEyeBallY"]],["brow",["ParamBrowLY","ParamBrowRY","ParamBrowLAngle","ParamBrowRAngle"]],["mouth",["ParamMouthOpenY","ParamMouthForm"]],["body",["ParamBodyAngleX","ParamBodyAngleY","ParamBodyAngleZ","SbrBodyBalance"]]];
  for(const side of limbs)roles.push(["limb_"+side.toLowerCase(),[...["ParamArm","ParamElbow","ParamWrist","SbrWrist_","SbrHip_","SbrKnee_","SbrAnkle_"].map(prefix=>prefix+side),...digits(side)]]);
  return {counts,channels:roles.map(([name,ids])=>({name,declared:ids.filter(id=>byId.has(id))})),cases};
 }
