@@ -403,7 +403,7 @@ export class IkiPlayer {
       const rest = new Float32Array(mesh.vertices);
       // A mesh part whose `deformer` references a kind:"warp" deformer is a warp
       // child: it morphs every frame (bind→sample against the grid) even with no
-      // part-local warps, so it also needs DYNAMIC_DRAW + scratch + a local buffer.
+      // part-local warps, so it also needs DYNAMIC_DRAW + scratch.
       const warpDeformer =
         part.deformer !== undefined
           ? model.deformers?.find(
@@ -420,9 +420,9 @@ export class IkiPlayer {
       const scratch = dynamic
         ? new Float32Array(mesh.vertices.length)
         : undefined;
-      // Warp children also need a second scratch for the part-local pipeline
-      // (part keyforms + TRS) before grid binding.
-      const local = isWarpChild
+      // Only warp children with local keyforms need a second scratch.
+      // Otherwise the authored Float32 rest vertices are already the input.
+      const local = isWarpChild && hasWarps
         ? new Float32Array(mesh.vertices.length)
         : undefined;
 
@@ -965,8 +965,9 @@ export class IkiPlayer {
         // THEN parent affine). Never bind against a resolved/deformed grid.
         const warpDef = pm.warpDeformer;
         const grid = warpGrids!.get(warpDef.id)!;
-        // 1. part-local mesh warps into the local scratch (no-op if none).
-        applyPartKeyforms(pm.rest, pm.warps, pm.warp2d, this.params, pm.local!);
+        // 1. Apply part-local mesh keyforms only when present.
+        // The grid sampler reads the input without modifying it.
+        if (pm.local) applyPartKeyforms(pm.rest, pm.warps, pm.warp2d, this.params, pm.local);
         // 2. live part TRS (eye/mouth open etc.), baked into the vertices.
         // Already evaluated above for this same draw.
         const trs = t;
@@ -977,7 +978,7 @@ export class IkiPlayer {
         // 2b+3+4. transform each local vertex by partAffine, rebind to the RAW
         // rest grid, and sample the RESOLVED (deformed) grid.
         applyWarpToChild(
-          pm.local!,
+          pm.local ?? pm.rest,
           partAffine,
           warpDef.grid,
           grid,
