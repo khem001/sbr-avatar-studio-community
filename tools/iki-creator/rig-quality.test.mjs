@@ -241,6 +241,34 @@ test("agent review uses only declared channels, bounds values and deduplicates p
  assert.deepEqual(agentModelReviewPlan({parts:[],parameters:[]}).cases,[{name:"neutral",pose:{}}]);
 });
 
+test("agent review spends the same preview budget on expressive and isolated leg controls",async()=>{
+ const {agentModelReviewPlan}=await import("./rig-quality.mjs");
+ const ids=["ParamAngleX","ParamAngleY","ParamAngleZ","ParamEyeLOpen","ParamEyeROpen","ParamEyeLSmile","ParamEyeRSmile","ParamEyeBallX","ParamEyeBallY","ParamBrowLY","ParamBrowRY","ParamBrowLAngle","ParamBrowRAngle","ParamMouthOpenY","ParamMouthForm","ParamBodyAngleX","ParamBodyAngleY","ParamBodyAngleZ","SbrBodyBalance","SbrHip_L","SbrAnkle_R"];
+ const model={parts:[],parameters:ids.map(id=>id.endsWith("Open")?{id,min:0,max:1,default:1}:{id,min:-1,max:1,default:0})};
+ const before=structuredClone(model),plan=agentModelReviewPlan(model);
+ assert.equal(plan.cases.length,12);
+ assert.deepEqual(plan.cases[0],{name:"neutral",pose:{}});
+ assert.deepEqual(plan.cases.find(c=>c.name==="limb_l").pose,{SbrHip_L:.5});
+ assert.deepEqual(plan.cases.find(c=>c.name==="limb_r").pose,{SbrAnkle_R:.5});
+ const combined=plan.cases.find(c=>c.name==="combined").pose;
+ assert.ok(Math.abs(combined.ParamEyeLOpen-.35)<1e-10);
+ assert.equal(combined.ParamEyeROpen,undefined);
+ assert.equal(combined.ParamBrowLY,.5);
+ assert.equal(combined.ParamBrowRY,-.5);
+ assert.equal(combined.ParamEyeBallX,-.5);
+ assert.equal(combined.ParamAngleZ,.5);
+ assert.equal(combined.SbrBodyBalance,.5);
+ assert.deepEqual(plan.channels.find(c=>c.name==="gaze").declared,["ParamEyeBallX","ParamEyeBallY"]);
+ assert.equal(plan.channels.find(c=>c.name==="brow").declared.length,4);
+ for(const c of plan.cases){
+  assert.ok(Object.keys(c.pose).length<=32);
+  for(const [id,v] of Object.entries(c.pose)){const p=model.parameters.find(p=>p.id===id);assert.ok(p&&v>=p.min&&v<=p.max);}
+ }
+ const sparse=agentModelReviewPlan({parts:[],parameters:model.parameters.filter(p=>["ParamEyeLOpen","ParamEyeROpen","ParamEyeBallX"].includes(p.id))});
+ assert.ok(sparse.cases.find(c=>c.name==="opposite_expression").pose.ParamEyeROpen<1);
+ assert.deepEqual(model,before);
+});
+
 test("source alpha evidence distinguishes overlapping bounds from shared pixels",async()=>{
  const {sourceAlphaFootprint,sourceAlphaOverlap}=await import("./rig-quality.mjs");
  const a=new Uint8Array(4*4*4),b=new Uint8Array(a.length);
