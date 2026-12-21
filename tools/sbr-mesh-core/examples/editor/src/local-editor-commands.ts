@@ -1437,6 +1437,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
      unchanged();
      return {ok:true,protocol:"sbr-agent-review/1",session,revision:before.revision,localOnly:true,
       geometry:result.issues.length?"issues":"passed",testedPoses:result.poses,issueCount:result.issues.length,issues:result.issues.slice(0,24).map(v=>v.slice(0,240)),
+      issueDetails:result.details,issueDetailsTruncated:result.details.length<result.issues.length,
       resourceAudit:rigResourceAudit(before.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
     }finally{reviewBusy=false;}
    }catch(e){return failure(e);}
