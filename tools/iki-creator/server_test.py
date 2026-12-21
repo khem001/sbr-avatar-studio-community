@@ -1,5 +1,5 @@
 import unittest
-from server import role, prepare_layers, inference_command
+from server import role, prepare_layers, inference_command, prepare_inference_image
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from PIL import Image
@@ -49,4 +49,46 @@ class Roles(unittest.TestCase):
             self.assertEqual(images["extra_body_topwear.png"].getchannel("A").getbbox(),(30,96,98,124))
             self.assertEqual(images["eye_L.png"].size,(128,128))
             self.assertEqual(images["eye_L.png"].getchannel("A").getbbox(),(74,45,90,55))
+    def test_alpha_crop_preserves_absolute_pixels(self):
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp)/"alpha.psd"
+            psd=PSDImage.new(mode="RGBA",size=(128,128),depth=8)
+            for name,x,y,w,h in [("face",30,20,68,70),("eyewhite-r",38,45,16,10),("eyewhite-l",74,45,16,10),("mouth",56,70,16,8)]:
+                psd.create_pixel_layer(Image.new("RGBA",(w,h),(200,100,60,255)),name=name,top=y,left=x,opacity=255)
+            padded=Image.new("RGBA",(20,24))
+            padded.paste((20,90,180,128),(3,5,12,17))
+            padded.putpixel((8,10),(15,30,45,255))
+            psd.create_pixel_layer(padded,name="extra_head_ribbon",left=48,top=8,opacity=255)
+            psd.save(p)
+            result=prepare_layers(p)
+            self.assertEqual(result["format"],"sbrlayers/1")
+            layer=next(l for l in result["layers"] if l["name"]=="extra_head_ribbon.png")
+            actual=Image.open(io.BytesIO(base64.b64decode(layer["png"]))).convert("RGBA")
+            expected=Image.new("RGBA",(128,128))
+            expected.alpha_composite(padded,(48,8))
+            self.assertEqual(actual.size,expected.size)
+            self.assertEqual(actual.tobytes(),expected.tobytes())
+    def test_prepare_inference_orientation_and_alpha(self):
+        with TemporaryDirectory() as tmp:
+            dst=Path(tmp)/"source.png"
+            src=Image.new("RGB",(12,8),(80,100,120))
+            exif=src.getexif()
+            exif[274]=6
+            buf=io.BytesIO()
+            src.save(buf,format="JPEG",exif=exif)
+            prepare_inference_image(buf.getvalue(),dst)
+            with Image.open(dst) as im:
+                self.assertEqual(im.size,(8,12))
+                self.assertEqual(im.mode,"RGBA")
+            src=Image.new("RGBA",(5,4),(10,20,30,0))
+            src.putpixel((2,1),(30,60,90,128))
+            buf=io.BytesIO()
+            src.save(buf,format="PNG")
+            prepare_inference_image(buf.getvalue(),dst)
+            with Image.open(dst) as im:
+                self.assertEqual(im.tobytes(),src.tobytes())
+            buf=io.BytesIO()
+            Image.new("RGBA",(5,4)).save(buf,format="PNG")
+            with self.assertRaisesRegex(ValueError,"Empty source image"):
+                prepare_inference_image(buf.getvalue(),dst)
 if __name__=="__main__":unittest.main()
