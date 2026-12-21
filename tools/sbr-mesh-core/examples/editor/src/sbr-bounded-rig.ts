@@ -80,7 +80,13 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   for(const values of secondaryMotionPoses(model))add(values);
   const groups:string[][]=[];
   for(const side of ["L","R"]){
-    if(model.parameters.some(p=>p.id==="SbrKnee_"+side))groups.push(["SbrHip_"+side,"SbrKnee_"+side,"SbrAnkle_"+side]);
+    // Review ordinary arms even when the source has no separate wrist.
+    // Missing optional joints are omitted rather than skipping the chain.
+    const present=(ids:string[])=>ids.filter(id=>parameters.has(id));
+    const leg=present(["SbrHip_"+side,"SbrKnee_"+side,"SbrAnkle_"+side]);
+    const arm=present([side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight]);
+    if(leg.length>1)groups.push(leg);
+    if(arm.length>1)groups.push(arm);
     // Per-digit local groups, not a Cartesian product of ten fingers.
     for(const digit of ["thumb","index","middle","ring","little"]){
       const base="SbrFinger_"+digit;
@@ -106,6 +112,29 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
     for(const id of ["ParamWristL","ParamWristR"]){
       const wrist=model.parameters.find(p=>p.id===id);
       if(wrist&&id in values&&values[id]!==wrist.default)add({...values,[id]:(values[id]+wrist.default)/2});
+    }
+  }
+  // Opposite-side stance and upper/lower body interaction: exercise
+  // endpoints and intermediate bends together without an all-joint product.
+  const bodyPose=(side:string,phase:"min"|"max",fraction:number)=>{
+    const values:Record<string,number>={};
+    const set=(id:string,end:"min"|"max")=>{
+      const p=parameters.get(id);
+      if(p&&p.min<p.max)values[id]=p.default+(p[end]-p.default)*fraction;
+    };
+    for(const joint of ["Hip","Knee","Ankle"])set("Sbr"+joint+"_"+side,phase);
+    for(const id of [side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight,"SbrWrist_"+side,"ParamWrist"+side])set(id,phase);
+    return values;
+  };
+  for(const phase of ["min","max"] as const)for(const fraction of [.5,1]){
+    const other=phase==="min"?"max":"min";
+    for(const right of [phase,other]){
+      const values={...bodyPose("L",phase,fraction),...bodyPose("R",right,fraction)};
+      if(!Object.keys(values).length)continue;
+      add(values);
+      const roll=parameters.get(P.BodyAngleZ);
+      if(roll)for(const v of [roll.min,roll.max])add({...values,[roll.id]:v});
+      if(balance)for(const v of [balance.min,balance.max])add({...values,[balance.id]:v});
     }
   }
   for(const values of handGripReviewPoses(model))add(values);
