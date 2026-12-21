@@ -1,5 +1,6 @@
 """Check the current single-engine debug APK contents; not a signing or rights check."""
 import sys
+import struct
 import zipfile
 
 REQUIRED_ASSETS = (
@@ -26,6 +27,39 @@ ACTIVE = (
 
 def descriptor(name):
     return ("Lcom/sbr/avatar/" + name + ";").encode("ascii")
+
+
+def elf_load_alignment(data):
+    """Return the smallest ELF64 PT_LOAD alignment, or None if unrecognized."""
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] not in (1, 2):
+        return None
+    endian = "<" if data[5] == 1 else ">"
+    phoff = struct.unpack_from(endian + "Q", data, 32)[0]
+    entsize, count = struct.unpack_from(endian + "HH", data, 54)
+    if entsize < 56 or phoff + entsize * count > len(data):
+        return None
+    alignments = []
+    for i in range(count):
+        p = phoff + i * entsize
+        kind = struct.unpack_from(endian + "I", data, p)[0]
+        if kind == 1:
+            offset, address = struct.unpack_from(endian + "QQ", data, p + 8)
+            alignment = struct.unpack_from(endian + "Q", data, p + 48)[0]
+            alignments.append(alignment if (offset - address) % 16384 == 0 else 0)
+    return min(alignments) if alignments else None
+
+
+def report_native_alignment(z):
+    # Report, rather than reject, to keep internal 4 KiB device testing possible.
+    # ELF alignment alone does not certify APK zip alignment or device behavior.
+    libs = sorted(n for n in z.namelist()
+                  if n.startswith(("lib/arm64-v8a/", "lib/x86_64/")) and n.endswith(".so"))
+    for n in libs:
+        align = elf_load_alignment(z.read(n))
+        result = "unverified" if align is None else ("16 KiB ELF alignment" if align >= 16384 else "WARNING: below 16 KiB ELF alignment")
+        print(n + ": " + result)
+    if not libs:
+        print("No 64-bit native libraries found; alignment not verified")
 
 
 def check(path):
@@ -56,6 +90,7 @@ def check(path):
         missing = set(ACTIVE) - found
         if missing:
             raise ValueError("Missing active DEX classes: " + ", ".join(sorted(missing)))
+        report_native_alignment(z)
 
 
 if __name__ == "__main__":

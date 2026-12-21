@@ -13,3 +13,14 @@ https://developer.android.com/build/releases/agp-9-2-0-release-notes
 ## Runtime preparation, without SDK migration
 
 MainActivity releases decoded catalog thumbnails when stopped, not on every focus change. Existing page state, favorites, catalog metadata and disk cache remain. In-flight thumbnail loads are invalidated by the existing epoch; visible cards reload on resume. LiveVoiceEngine checks AudioTrack play state before priming and during existing route validation; no automatic retry, additional polling, background-start privilege or permission change. A PLAYING state is necessary but does not prove audible output. Android 17 can also mute or deny audio depending on lifecycle and device policy; real headset, game and Discord testing remains necessary. The repository account reports admin permission, but a prior ref update including changed workflows failed; workflow-write authorization is not confirmed. Compile/target SDK remain 35 until the toolchain and CI can be migrated together.
+
+## Native runtime dependency review
+
+Pin MediaPipe Tasks Vision 0.10.32 (published Android Tasks release after the 16 KiB support changes) and ONNX Runtime Android 1.27.0. Retain the existing model files, tracking code, inference configuration, CameraX 1.4.2 and Firebase Messaging 24.1.2 for this batch. Do not migrate CameraX and FCM before reviewing SDK requirements and private Connect registration compatibility. These are bounded candidate upgrades, not a claim that every native library is aligned or that inference is faster. The existing APK verifier reports 64-bit ELF PT_LOAD alignment as a diagnostic, not a new internal build gate. The actual packaged APK must additionally be checked with zipalign -c -P 16 4 and tested on the device. Diagnostics displays actual kernel page size, Android API and target SDK. Compile and target remain 35; no APK generated.
+
+References: https://github.com/google-ai-edge/mediapipe/issues/6165
+https://github.com/google-ai-edge/mediapipe/issues/5978
+https://github.com/microsoft/onnxruntime-extensions/issues/1093
+https://developer.android.com/guide/practices/page-sizes
+https://developer.android.com/jetpack/androidx/releases/camera
+https://firebase.google.com/support/release-notes/android

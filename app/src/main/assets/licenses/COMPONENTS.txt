@@ -4,7 +4,7 @@ SBR SVG renderer, original SVG prototype and Stream Engine: existing project sou
 
 User-imported SVG/PNGT/Mesh: requires the user's rights declaration and provenance; SHA-256 recorded at import. This does not validate the declared legal rights.
 
-MediaPipe Tasks Vision 0.10.21: Apache-2.0 code
+MediaPipe Tasks Vision 0.10.32: Apache-2.0 code
 https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE
 AndroidX CameraX 1.4.2 and Lifecycle 2.8.7: Apache-2.0
 https://source.android.com/docs/setup/about/licenses
@@ -24,7 +24,7 @@ SBR Mesh v1: project-authored WebGL1 renderer and procedural rig-test art. No In
 
 V1.6: project-owned parameter/keyform interpolation, variable grids, binary alpha stencil masking, per-layer spring physics and preview-only Rig Lab. No new runtime dependency. Chroma Key remains in Android Stream compositor.
 
-Unified Studio voice milestone: ONNX Runtime 1.20.0 (MIT; MIT notice included, exact AAR inventory and any embedded notices recorded by CI; missing exact notices block public release); RVCPreview is existing SBR project code. No pretrained weights, MicMask or GPL voice model packs bundled. All three ONNX weights supplied by user and subject to independent rights review. ZIP contract uses data-only root filenames and records SHA-256; no PTH deserialization. Not verified for live audio/Discord or production commercial release.
+Unified Studio voice milestone: ONNX Runtime 1.27.0 (MIT; MIT notice included, exact AAR inventory and any embedded notices recorded by CI; missing exact notices block public release); RVCPreview is existing SBR project code. No pretrained weights, MicMask or GPL voice model packs bundled. All three ONNX weights supplied by user and subject to independent rights review. ZIP contract uses data-only root filenames and records SHA-256; no PTH deserialization. Not verified for live audio/Discord or production commercial release.
 
 Stream microphone milestone: Android AudioRecord, NoiseSuppressor (if available), MediaCodec AAC and MediaMuxer. No new third-party code; microphone audio stored locally during recording, temporary PCM/AAC removed on finalization. Original microphone only. Actual sync and permission behavior need device test.
 
