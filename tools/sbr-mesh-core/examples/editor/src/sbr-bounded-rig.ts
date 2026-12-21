@@ -1,6 +1,6 @@
 import {reviewFoldPolicy} from "./sbr-fold-policy";
 import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION } from "@ikijs/editor";
-import { checkFolds, foldPoses, landParts, type FoldPose } from "@ikijs/engine";
+import { checkFolds, foldPoses, landParts, type FoldPose, type FoldTarget } from "@ikijs/engine";
 import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { LIMITS,RIG_AUTHOR_LIMITS,requireChainBudget,validateGeometryEnvelope,splitTextureBudget } from "./sbr-limits.mjs";
@@ -184,23 +184,44 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   for(const values of facialInteractionPoses(model,{x:P.AngleX,y:P.AngleY,gazeX:P.EyeballX,gazeY:P.EyeballY,leftOpen:P.EyeOpenLeft,rightOpen:P.EyeOpenRight,leftSmile:P.EyeSmileLeft,rightSmile:P.EyeSmileRight,mouthOpen:P.MouthOpen,mouthForm:P.MouthForm}))add(values);
   for(const values of facialTransitionPoses(model))add(values);
   const poses=[...all.values()];
-  const failures=new Map<string,string>();
+  const failures=new Map<string,FoldTarget>();
   const policy=reviewFoldPolicy(model);
   for(let i=0;i<poses.length;i+=8){
     status("Quality review "+Math.min(i+8,poses.length)+"/"+poses.length+" poses");
     const report=checkFolds(model,{poses:poses.slice(i,i+8),...policy});
     for(const issue of report.offenders){
       const key=issue.target.kind+":"+issue.target.id;
-      if(!failures.has(key)){
-        const hit=issue.worst;
-        const where=hit?("triangle" in hit.where?" triangle "+hit.where.triangle:" cell "+hit.where.col+","+hit.where.row):"";
-        const ratio=hit&&Number.isFinite(hit.ratio)?" ratio "+hit.ratio.toPrecision(7):"";
-        failures.set(key,key+" "+issue.kind+where+ratio+" @ "+(hit?.pose.name??"unknown"));
-      }
+      const prior=failures.get(key);
+      // Preserve the more severe observed offender, not the first batch.
+      // Raw area ratio breaks ties within a kind; authored compression
+      // remains classified exclusively by the existing engine policy.
+      if(!prior||(issue.kind==="flip"&&prior.kind!=="flip")||
+        (issue.kind===prior.kind&&(issue.worst?.ratio??Infinity)<(prior.worst?.ratio??Infinity)))failures.set(key,issue);
     }
     await new Promise<void>(resolve=>setTimeout(resolve,0));
   }
-  return {poses:poses.length,issues:[...failures.values()]};
+  const ordered=[...failures.values()].sort((a,b)=>
+    Number(b.kind==="flip")-Number(a.kind==="flip")||
+    (a.worst?.ratio??Infinity)-(b.worst?.ratio??Infinity)||
+    a.target.id.localeCompare(b.target.id));
+  const issues=ordered.map(issue=>{
+    const hit=issue.worst,key=issue.target.kind+":"+issue.target.id;
+    const where=hit?("triangle" in hit.where?" triangle "+hit.where.triangle:" cell "+hit.where.col+","+hit.where.row):"";
+    const ratio=hit&&Number.isFinite(hit.ratio)?" ratio "+hit.ratio.toPrecision(7):"";
+    return key+" "+issue.kind+where+ratio+" @ "+(hit?.pose.name??"unknown");
+  });
+  // Bounded structured evidence for the existing GPT review receipt.
+  // Never truncate a pose into a different pose; omit whole entries instead.
+  const details=[];let bytes=2;
+  for(const issue of ordered){
+    const hit=issue.worst;
+    if(!hit||!Number.isFinite(hit.ratio))continue;
+    const detail={target:issue.target,kind:issue.kind,ratio:hit.ratio,where:hit.where,rest:hit.rest,pose:hit.pose.values};
+    const size=new TextEncoder().encode(JSON.stringify(detail)).length+1;
+    if(details.length>=12||bytes+size>8192)break;
+    details.push(detail);bytes+=size;
+  }
+  return {poses:poses.length,issues,details};
 }
 
 // Explicit dangling-piece roles only: an ear, hat, pin or fitted garment is
