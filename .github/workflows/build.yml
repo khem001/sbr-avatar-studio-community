@@ -356,8 +356,12 @@ jobs:
           test -f app/build/generated/ikiAssets/iki/index.html
           test -f app/build/generated/ikiAssets/iki/runtime.html
           test -f app/build/generated/ikiAssets/licenses/Iki-MIT.txt
-      - name: Compile Android application Java sources (no APK)
-        run: python3 tools/gradle_retry.py --no-daemon :app:compileDebugJavaWithJavac
+      - name: Compile Android application and merge generated assets (no APK)
+        run: |
+          python3 tools/gradle_retry.py --no-daemon :app:compileDebugJavaWithJavac :app:mergeDebugAssets
+          for asset in iki/index.html iki/runtime.html licenses/Iki-MIT.txt face_landmarker.task pose_landmarker_lite.task hand_landmarker.task; do
+            test -s "app/build/generated/sbrVariantAssets/debug/$asset"
+          done
       - name: Assemble requested APK
         if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
         run: python3 tools/gradle_retry.py --no-daemon :app:assembleDebug

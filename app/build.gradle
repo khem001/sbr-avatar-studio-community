@@ -1,3 +1,13 @@
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.DuplicatesStrategy
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
 plugins { id 'com.android.application' }
 if (providers.gradleProperty('sbrLegacyImageAi').isPresent()) throw new GradleException('Legacy image inference was retired; remove sbrLegacyImageAi from build options')
 // SBR Creator is the sole supported model engine in this source line.
@@ -35,8 +45,6 @@ android {
     buildFeatures { buildConfig true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     sourceSets {
-        main.assets.srcDir(layout.buildDirectory.dir('generated/faceAssets'))
-        if (ikiCreatorEnabled) main.assets.srcDir(layout.buildDirectory.dir('generated/ikiAssets'))
         main.assets.exclude 'inochi/**', 'cubism/**', 'miko.html'
     }
     androidResources { noCompress += ['task'] }
@@ -147,4 +155,41 @@ if (ikiCreatorEnabled) {
         }
     }
     tasks.named('preBuild').configure { dependsOn 'prepareIkiCreatorAssets' }
+}
+
+
+// AGP 9 requires generated source directories to be registered through the
+// Variant Sources API. Retain the existing producer tasks and their paths
+// (also used by the private signing workflow), and stage each variant once.
+abstract class CollectSbrAssets extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ConfigurableFileCollection getAssetInputs()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @javax.inject.Inject
+    abstract FileSystemOperations getFileSystemOperations()
+
+    @TaskAction
+    void collectAssets() {
+        fileSystemOperations.sync { spec ->
+            spec.from(assetInputs)
+            spec.into(outputDirectory.get().asFile)
+            spec.duplicatesStrategy = DuplicatesStrategy.FAIL
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def collector = tasks.register("collect${variant.name.capitalize()}SbrAssets", CollectSbrAssets) {
+            dependsOn 'downloadFaceModel', 'downloadUpperModels', 'prepareIkiCreatorAssets'
+            assetInputs.from(layout.buildDirectory.dir('generated/faceAssets'),
+                             layout.buildDirectory.dir('generated/ikiAssets'))
+            outputDirectory.set(layout.buildDirectory.dir("generated/sbrVariantAssets/${variant.name}"))
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(collector) { task -> task.outputDirectory }
+    }
 }
