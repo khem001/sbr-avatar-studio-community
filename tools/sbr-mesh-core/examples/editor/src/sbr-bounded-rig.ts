@@ -128,7 +128,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   };
   for(const phase of ["min","max"] as const)for(const fraction of [.5,1]){
     const other=phase==="min"?"max":"min";
-    for(const right of [phase,other]){
+    for(const right of [phase,other] as const){
       const values={...bodyPose("L",phase,fraction),...bodyPose("R",right,fraction)};
       if(!Object.keys(values).length)continue;
       add(values);
