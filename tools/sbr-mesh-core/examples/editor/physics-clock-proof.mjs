@@ -126,7 +126,9 @@ try{
  // The review receipt must retain the actual later, more severe pose.
  const {reviewRigQuality}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const faulty=structuredClone(foldModel);
- faulty.parameters=["collapse_test","dummy_a","dummy_b","dummy_c","dummy_d","flip_test"].map(id=>({id,name:id,min:0,max:1,default:0}));
+ // Dummy controls have two distinct non-neutral endpoints so the flip
+ // actually lands in a later eight-pose batch after neutral deduplication.
+ faulty.parameters=["collapse_test","dummy_a","dummy_b","dummy_c","dummy_d","flip_test"].map(id=>({id,name:id,min:id.startsWith("dummy_")?-1:0,max:1,default:0}));
  faulty.parts[0].warps=[["collapse_test",-.95],["flip_test",-2]].map(([parameter,dy])=>({parameter,keyforms:[{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[0,0,0,0,0,dy]}]}));
  const sourceFault=JSON.stringify(faulty),finding=await reviewRigQuality(faulty,()=>{});
  assert.ok(finding.poses>8);
