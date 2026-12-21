@@ -64,9 +64,18 @@ class Roles(unittest.TestCase):
             self.assertEqual(result["format"],"sbrlayers/1")
             layer=next(l for l in result["layers"] if l["name"]=="extra_head_ribbon.png")
             actual=Image.open(io.BytesIO(base64.b64decode(layer["png"]))).convert("RGBA")
+            # PSD serialization may change the fixture's partial alpha.
+            # Compare against the decoded PSD layer using the original
+            # full-canvas conversion, independently of the new alpha crop.
+            decoded=PSDImage.open(p)
+            original=next(l for l in decoded if l.name=="extra_head_ribbon")
+            pixels=original.composite(viewport=original.bbox) if original.has_mask() else original.topil()
             expected=Image.new("RGBA",(128,128))
-            expected.alpha_composite(padded,(48,8))
-            self.assertEqual(actual.size,expected.size)
+            expected.alpha_composite(pixels.convert("RGBA"),(original.left,original.top))
+            self.assertEqual(actual.size,(128,128))
+            self.assertEqual(actual.getchannel("A").getbbox(),(51,13,60,25))
+            self.assertTrue(0<actual.getpixel((51,13))[3]<255)
+            self.assertEqual(actual.getpixel((56,18)),(15,30,45,255))
             self.assertEqual(actual.tobytes(),expected.tobytes())
     def test_prepare_inference_orientation_and_alpha(self):
         with TemporaryDirectory() as tmp:
