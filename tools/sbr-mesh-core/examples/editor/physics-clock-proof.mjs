@@ -87,5 +87,25 @@ try{
  assert.ok(fitted[1].offsets.every(v=>v===0));
  assert.equal(JSON.stringify(cloth),source);
  assert.equal(fitSupplementalSway(lattice,{...cloth,transform:{x:41,y:0}},.25),undefined);
- console.log("Physics clock, dropped input, recovery, Float32 fold boundary, authored blink compression, full-body framing and fitted cloth sway passed");
+ // Use actual declared parameter ids for asymmetric facial transitions.
+ const {facialTransitionPoses}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const faceParams=[P.AngleX,P.AngleY,P.AngleZ,P.BodyAngleX,P.BodyAngleZ,P.EyeballX,P.EyeballY,P.MouthForm,P.BrowLeftY,P.BrowRightY,P.BrowLeftAngle,P.BrowRightAngle].map(id=>({id,min:-1,max:1,default:0}));
+ for(const id of [P.MouthOpen,P.EyeSmileLeft,P.EyeSmileRight])faceParams.push({id,min:0,max:1,default:0});
+ for(const id of [P.EyeOpenLeft,P.EyeOpenRight])faceParams.push({id,min:0,max:1,default:1});
+ const faceSource=JSON.stringify(faceParams),transitions=facialTransitionPoses({parameters:faceParams});
+ assert.equal(transitions.length,8);
+ for(const pose of transitions){
+  assert.equal(Object.hasOwn(pose,P.EyeOpenLeft)!==Object.hasOwn(pose,P.EyeOpenRight),true);
+  assert.ok(pose[P.MouthOpen]>0&&pose[P.AngleZ]!==0);
+  assert.equal(pose[P.BrowLeftY],-pose[P.BrowRightY]);
+  for(const [id,value] of Object.entries(pose)){
+   const p=faceParams.find(p=>p.id===id);assert.ok(p&&value>=p.min&&value<=p.max);
+  }
+ }
+ assert.ok(transitions.some(p=>p[P.EyeOpenLeft]===.5));
+ assert.ok(transitions.some(p=>p[P.EyeOpenRight]<.11));
+ assert.equal(JSON.stringify(faceParams),faceSource);
+ assert.deepEqual(facialTransitionPoses({parameters:[]}),[]);
+ console.log("Physics clock, dropped input, recovery, Float32 fold boundary, authored blink compression, full-body framing, fitted cloth sway and facial transitions passed");
 }finally{await vite.close();}
