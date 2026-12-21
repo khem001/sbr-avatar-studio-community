@@ -35,6 +35,8 @@ final class IkiStorageCleanup {
   files(new File(root,"iki-source-v1"),"iki-source-[0-9]+\\.tmp",false);
   files(cacheRoot,"iki-import-[0-9]+\\.tmp|iki-guided-stage-[0-9]+\\.tmp|iki-handoff-[0-9]+\\.tmp|iki-bundle-[0-9]+\\.tmp|iki-remote-[0-9]+\\.json|iki-role-[0-9]+\\.png",false);
   files(new File(cacheRoot,"direct-upload-v1"),"upload-[0-9]+\\.tmp",false);
+  files(new File(cacheRoot,"catalog-neutral-v1"),"thumb-[0-9]+\\.tmp",false);
+  files(new File(root,"pinned-sam-v1"),"sam-[0-9]+\\.tmp",false);
   files(new File(root,"layer-batch-recovery-v1"),"stage-[0-9]+\\.tmp",false);
   files(new File(root,"layer-extension-recovery-v1"),"stage-[0-9]+\\.tmp",false);
   try(DirectoryStream<Path> cutouts=Files.newDirectoryStream(cacheRoot.toPath())){for(Path path:cutouts){File dir=path.toFile();if(dir.getName().matches("cutout-"+UUID))

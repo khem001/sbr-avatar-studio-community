@@ -17,7 +17,10 @@ public final class IkiStorageCleanupTest{
    Path remote=put(files,"models/iki-remote-234.tmp"),remoteSource=put(cache,"iki-remote-345.json"),upload=put(cache,"direct-upload-v1/upload-456.tmp");
    Path keepRemote=put(cache,"iki-remote-owner.json"),keepUpload=put(cache,"direct-upload-v1/owner.txt");
    Path rolePng=put(cache,"iki-role-789.png"),ownerPng=put(cache,"iki-role-owner.png");
+   Path thumbTmp=put(cache,"catalog-neutral-v1/thumb-123.tmp"),samTmp=put(files,"pinned-sam-v1/sam-456.tmp");
+   Path thumb=put(cache,"catalog-neutral-v1/"+hash+".png"),model=put(files,"pinned-sam-v1/encoder.onnx"),unknownThumb=put(cache,"catalog-neutral-v1/thumb-owner.tmp");
    IkiStorageCleanup.coldStart(files.toFile(),cache.toFile());
+   ok(!Files.exists(thumbTmp)&&!Files.exists(samTmp)&&Files.exists(thumb)&&Files.exists(model)&&Files.exists(unknownThumb));
    ok(!Files.exists(rolePng)&&Files.exists(ownerPng));
    ok(Files.exists(keepRemote)&&Files.exists(keepUpload));
    for(Path f:new Path[]{save,stage,draft,source,imported,checkpointTmp,extensionTmp,bundleTmp,handoffTmp,remote,remoteSource,upload})ok(!Files.exists(f));

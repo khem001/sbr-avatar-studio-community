@@ -47,13 +47,13 @@ final class ModelLibrary {
         File f=modelFile(c,id);if(f.length()<1||f.length()>(id.endsWith(".sbrmesh3")&&IkiSplitModel.isArchive(f)?IkiSplitArchive.MAX_ARCHIVE:IkiBackupGuard.MAX))throw new IOException("Iki size limit");return f;
     }
     static String importIki(Context c,Uri uri,String declaration)throws Exception{
-        LibraryStorage.require(dir(c),IkiSplitArchive.MAX_ARCHIVE);
-        File temp=File.createTempFile("iki-import-",".tmp",dir(c));
+        File folder=dir(c);
+        LibraryStorage.require(folder,0);
+        File temp=File.createTempFile("iki-import-",".tmp",folder);
         try{
             try(InputStream in=c.getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(temp)){
                 if(in==null)throw new IOException("เปิดไฟล์ไม่ได้");
-                byte[] b=new byte[65536];long total=0;int n;
-                while((n=in.read(b))!=-1){if((total+=n)>IkiSplitArchive.MAX_ARCHIVE)throw new IOException("Model archive budget");out.write(b,0,n);}
+                LibraryStorage.copyBounded(in,out,IkiSplitArchive.MAX_ARCHIVE,folder::getUsableSpace);
                 out.getFD().sync();
             }
             return storeIki(c,temp,declaration);
