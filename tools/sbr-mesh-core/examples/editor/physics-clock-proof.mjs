@@ -60,5 +60,18 @@ try{
  body.parts[0].warps.push({parameter:"ParamArmL",keyforms:[{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[2,0,2,0,2,0]}]});
  const snapshot=JSON.stringify(body),bodyView=reviewView(body);
  assert.ok(bodyView.width>view.width&&bodyView.x>view.x);assert.equal(JSON.stringify(body),snapshot);
- console.log("Physics clock, dropped input, recovery, Float32 fold boundary, authored blink compression and evidence framing passed");
+ // Full-body preview must include the authored leg chain, not just arms.
+ const leg=structuredClone(eye);
+ for(const id of ["SbrHip_L","SbrKnee_L","SbrAnkle_L"]){
+  leg.parameters.push({id,name:id,min:0,max:1,default:0});
+  leg.parts[0].warps.push({parameter:id,keyforms:[{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[1,0,1,0,1,0]}]});
+ }
+ const legSnapshot=JSON.stringify(leg),legView=reviewView(leg);
+ const oneJoint=structuredClone(leg);
+ oneJoint.parameters=oneJoint.parameters.filter(p=>p.id!=="SbrKnee_L"&&p.id!=="SbrAnkle_L");
+ oneJoint.parts[0].warps=oneJoint.parts[0].warps.filter(w=>w.parameter!=="SbrKnee_L"&&w.parameter!=="SbrAnkle_L");
+ assert.ok(reviewView(oneJoint).width>view.width);
+ assert.ok(legView.width>reviewView(oneJoint).width&&legView.x>view.x);
+ assert.equal(JSON.stringify(leg),legSnapshot);
+ console.log("Physics clock, dropped input, recovery, Float32 fold boundary, authored blink compression and full-body evidence framing passed");
 }finally{await vite.close();}
