@@ -107,5 +107,20 @@ try{
  assert.ok(transitions.some(p=>p[P.EyeOpenRight]<.11));
  assert.equal(JSON.stringify(faceParams),faceSource);
  assert.deepEqual(facialTransitionPoses({parameters:[]}),[]);
- console.log("Physics clock, dropped input, recovery, Float32 fold boundary, authored blink compression, full-body framing, fitted cloth sway and facial transitions passed");
+ // The runtime itself must respond to yaw without roll, then settle at
+ // neutral when the lag input is held. No extra physics solver.
+ const dualParams=[P.AngleZ,P.AngleX,"sway"].map(id=>({id,min:-1,max:1,default:0}));
+ const dual={id:"ribbon",inputs:[{parameter:P.AngleZ,weight:.65,mode:"lag"},{parameter:P.AngleX,weight:.35,mode:"lag"}],output:{parameter:"sway",scale:.75},mass:1,stiffness:60,damping:7};
+ let yaw=0,lastSway=0;
+ const driver=new PhysicsMotion([dual],dualParams,id=>id===P.AngleX?yaw:0,(_,v)=>{lastSway=v;});
+ driver.update(100);yaw=1;driver.update(120);
+ assert.ok(lastSway<-.05&&lastSway>-.35);
+ for(let i=1;i<=300;i++)driver.update(120+i*1000/60);
+ assert.ok(Math.abs(lastSway)<.001);assert.deepEqual(driver.resets,[0]);
+ const {secondaryMotionPoses}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const hairIds=[P.HairSwayX,P.HairSwayZ,P.HairBackSway];
+ const hairModel={parameters:hairIds.map(id=>({id,min:-1,max:1,default:0})),physics:hairIds.map(parameter=>({output:{parameter}}))};
+ const hairPoses=secondaryMotionPoses(hairModel);
+ for(const sign of [-1,1])assert.ok(hairPoses.some(p=>p[P.HairSwayX]===sign&&p[P.HairBackSway]===-sign));
+ console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions and two-axis secondary motion passed");
 }finally{await vite.close();}
