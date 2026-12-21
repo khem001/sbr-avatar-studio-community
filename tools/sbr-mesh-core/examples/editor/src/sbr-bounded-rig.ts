@@ -29,6 +29,13 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
       for(const id of outputs)add(id,id.startsWith("SbrSway_extra_body_")?sb:sh);
       for(const c of chains)add(c.id,c.body?sb:sh);
       poses.set(JSON.stringify(values),values);
+      // Front and rear hair springs may be out of phase at a reversal.
+      // Test both actual output ranges without adding a new spring.
+      const back=byId.get(P.HairBackSway);
+      if(back&&outputs.includes(back.id)&&outputs.some(id=>id===P.HairSwayX||id===P.HairSwayZ)){
+        const opposite={...values,[back.id]:back[sh==="min"?"max":"min"]};
+        poses.set(JSON.stringify(opposite),opposite);
+      }
       // Opposite cloth / body phase and shifted stance are independent
       // sources of deformation, not just the all-positive extreme.
       const cloth=outputs.filter(id=>garmentSwayRole(id.slice("SbrSway_".length)));
@@ -275,7 +282,18 @@ function addSupplementalSway(model:IkiModel,part:IkiPart){
   }else if(garment){
     if(!model.parameters.some(p=>p.id===P.BodyAngleX))throw Error("Garment sway yaw driver missing");
     (model.physics??=[]).push({id:"sbrSpring_"+part.id,inputs:[{parameter:driver,weight:.7,mode:"lag"},{parameter:P.BodyAngleX,weight:.3,mode:"lag"}],output:{parameter,scale:.65},mass:1,stiffness:38,damping:7});
-  }else (model.physics??=[]).push({id:"sbrSpring_"+part.id,input:{parameter:driver,weight:1,mode:"lag"},output:{parameter,scale:.75},mass:1,stiffness:body?32:60,damping:body?5:7});
+  }else{
+    // Ribbon, earring and scarf use the same spring for roll and yaw.
+    // Keep roll-only compatibility if the model has no yaw control.
+    const yaw=body?P.BodyAngleX:P.AngleX;
+    const spring={id:"sbrSpring_"+part.id,output:{parameter,scale:.75},mass:1,stiffness:body?32:60,damping:body?5:7};
+    if(model.parameters.some(p=>p.id===yaw&&p.min<p.max)){
+      (model.physics??=[]).push({...spring,inputs:[
+        {parameter:driver,weight:.65,mode:"lag"},
+        {parameter:yaw,weight:.35,mode:"lag"}
+      ]});
+    }else (model.physics??=[]).push({...spring,input:{parameter:driver,weight:1,mode:"lag"}});
+  }
 }
 
 export type RigImportStage="IKI_LAYER_PREFLIGHT"|"IKI_LAYER_ROLES"|"IKI_LAYER_MEASURE"|"IKI_LAYER_ALIGN"|"IKI_RIG_GENERATE"|"IKI_RIG_ATTACH"|"IKI_ATLAS"|"IKI_RIG_PHYSICS"|"IKI_RIG_VALIDATE"|"IKI_RIG_QUALITY"|"IKI_RIG_COMMIT";
