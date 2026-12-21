@@ -122,5 +122,23 @@ try{
  const hairModel={parameters:hairIds.map(id=>({id,min:-1,max:1,default:0})),physics:hairIds.map(parameter=>({output:{parameter}}))};
  const hairPoses=secondaryMotionPoses(hairModel);
  for(const sign of [-1,1])assert.ok(hairPoses.some(p=>p[P.HairSwayX]===sign&&p[P.HairBackSway]===-sign));
- console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions and two-axis secondary motion passed");
+ // The first batch collapses a triangle; a later batch flips it.
+ // The review receipt must retain the actual later, more severe pose.
+ const {reviewRigQuality}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const faulty=structuredClone(foldModel);
+ faulty.parameters=["collapse_test","dummy_a","dummy_b","dummy_c","dummy_d","flip_test"].map(id=>({id,name:id,min:0,max:1,default:0}));
+ faulty.parts[0].warps=[["collapse_test",-.95],["flip_test",-2]].map(([parameter,dy])=>({parameter,keyforms:[{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[0,0,0,0,0,dy]}]}));
+ const sourceFault=JSON.stringify(faulty),finding=await reviewRigQuality(faulty,()=>{});
+ assert.ok(finding.poses>8);
+ assert.equal(finding.issues.length,1);
+ assert.equal(finding.details.length,1);
+ const detail=finding.details[0];
+ assert.equal(detail.kind,"flip");
+ assert.deepEqual(detail.target,{kind:"part",id:"test_eye"});
+ assert.deepEqual(detail.where,{triangle:0});
+ assert.equal(detail.pose.flip_test,1);
+ assert.ok(detail.ratio<0&&Number.isFinite(detail.rest.x)&&Number.isFinite(detail.rest.y));
+ assert.equal(checkFolds(faulty,{poses:[{name:"replay",values:detail.pose}]}).offenders[0].worst.ratio,detail.ratio);
+ assert.equal(JSON.stringify(faulty),sourceFault);
+ console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}
