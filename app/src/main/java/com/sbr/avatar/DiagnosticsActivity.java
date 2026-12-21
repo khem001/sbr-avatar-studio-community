@@ -23,6 +23,7 @@ public final class DiagnosticsActivity extends Activity {
   metrics=text(l,"",15);status=text(l,"พร้อม",14);StudioStyle.status(status);
   policyButton=btn(l,"พื้นที่ / ระยะเวลา / ประเภท Log",this::policyDialog);
   refresh=btn(l,"ตรวจขนาด Log / อัปเดต",this::reload);
+  btn(l,"ตรวจสาเหตุที่แอปปิดครั้งล่าสุด",this::exitHistory);
   export=btn(l,"ส่งออก Diagnostic Report (.jsonl)",this::exportDialog);
   clear=btn(l,"ลบ Log ทั้งหมด",()->new AlertDialog.Builder(this).setTitle("ลบข้อมูลวิเคราะห์ทั้งหมด?").setMessage("ไม่ลบโมเดลหรือการตั้งค่า Studio").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->run("กำลังลบ",()->{log.clear();return "ลบ Log แล้ว";})).show());
   StudioStyle.button(export,true);
@@ -34,6 +35,25 @@ public final class DiagnosticsActivity extends Activity {
   text(notes,"บันทึกเมื่อเริ่มงาน เปลี่ยนสถานะ พบความผิดปกติ และจบงาน · มีสรุปสำรองเฉพาะเซสชันที่ทำงาน · RAM ใช้ตัวอย่างจาก Monitor เดิม · P95 เป็นสถิติ CPU draw ไม่ใช่ GPU frame time · ยังไม่วัด GPU load หรือ A/V drift",13);
   btn(l,"Renderer Benchmark · 24 / 64 / 128 / 198 / 262 / 320 Layers",()->startActivity(new Intent(this,BenchmarkActivity.class)));
   btn(l,"กลับ Settings",this::finish);reload();
+ }
+ /** Explicit local diagnostic only; no polling, new log files or raw exit descriptions. */
+ private void exitHistory(){
+  if(busy)return;
+  if(Build.VERSION.SDK_INT<30){status.setText("Android รุ่นนี้ไม่รองรับประวัติการปิดโปรเซส");return;}
+  run("กำลังตรวจประวัติระบบ",()->{
+   ActivityManager manager=getSystemService(ActivityManager.class);
+   if(manager==null)return "อ่านประวัติระบบไม่ได้";
+   java.util.List<ApplicationExitInfo> history=manager.getHistoricalProcessExitReasons(getPackageName(),0,8);
+   if(history.isEmpty())return "ระบบไม่มีประวัติการปิดโปรเซส";
+   StringBuilder result=new StringBuilder("ประวัติการปิดโปรเซสล่าสุด (ข้อมูลจาก Android)");
+   java.text.DateFormat date=java.text.DateFormat.getDateTimeInstance();
+   for(ApplicationExitInfo info:history){
+    String reason=DiagnosticStore.exitReasonLabel(info.getReason(),info.getDescription());
+    result.append('\n').append(date.format(new java.util.Date(info.getTimestamp()))).append(" · ").append(reason);
+    if(info.getPss()>0)result.append(" · PSS ").append(info.getPss()/1024).append(" MiB");
+   }
+   return result.toString();
+  });
  }
  private String usage()throws IOException{
   DiagnosticStore.Policy p=log.policy();

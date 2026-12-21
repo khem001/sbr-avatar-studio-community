@@ -92,6 +92,11 @@ public final class DiagnosticStoreTest{
   ok("checkpoint".equals(w.observe(137000,13700,6,60,550,2,-1,-1)));
   ok(w.samples==10&&w.renderSamples==8&&w.trackSamples==8&&w.peakPss==550&&w.peakThermal==2);
   ok(w.meanRender()==45&&w.meanTrack()==30&&Math.abs(w.cpu(137000,13700)-10)<.01);
+  ok(DiagnosticStore.exitReasonLabel(13,"MemoryLimiter:AnonSwap private-details").contains("MemoryLimiter"));
+  ok(!DiagnosticStore.exitReasonLabel(13,"MemoryLimiter:AnonSwap private-details").contains("private-details"));
+  ok(!DiagnosticStore.exitReasonLabel(13,null).contains("MemoryLimiter"));
+  ok(!DiagnosticStore.exitReasonLabel(4,"MemoryLimiter:AnonSwap").contains("MemoryLimiter"));
+  ok(DiagnosticStore.exitReasonLabel(3,null).contains("หน่วยความจำ"));
   System.out.println("Diagnostic retention, event windows, export and partial-line tests passed");
  }
 }

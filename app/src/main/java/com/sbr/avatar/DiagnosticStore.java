@@ -10,6 +10,21 @@ final class DiagnosticStore {
  static final long DAY=86400000L,MIB=1048576L,MAX_DAY=MIB,MAX_CRITICAL=256L*1024;
  static final int DAYS=7,MAX_LINE=4096;
  static final long SEGMENT=8*MIB,MAX_TOTAL=5120*MIB,REMOTE_SCAN=7*(MAX_DAY+MAX_CRITICAL);
+ /** Android 17.0/17.1 memory limiter is identified by the documented marker.
+  * Only classified labels leave this method, never the raw description. */
+ static String exitReasonLabel(int reason,String description){
+  if(reason==13&&description!=null&&description.contains("MemoryLimiter:AnonSwap"))return "เกินเกณฑ์ RAM ของระบบ (MemoryLimiter)";
+  switch(reason){
+   case 3:return "หน่วยความจำระบบต่ำ";
+   case 4:return "Java crash";
+   case 5:return "Native crash";
+   case 6:return "ANR";
+   case 9:return "ใช้ทรัพยากรสูง";
+   case 10:return "ผู้ใช้สั่งปิด";
+   case 13:return "สาเหตุอื่น";
+   default:return "รหัส "+reason;
+  }
+ }
  final File root;
  /** Existing active monitor only: no timer or I/O. */
  static final class RuntimeWindow {
