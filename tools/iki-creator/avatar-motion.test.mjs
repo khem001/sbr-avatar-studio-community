@@ -53,3 +53,18 @@ test("backward pose timestamps do not rewind the active clock",()=>{
  a.step(140);b.step(140);assert.equal(a.time,b.time);assert.deepEqual(a.current,b.current);
  a.resetClock();a.step(1);assert.equal(a.time,b.time);
 });
+
+test("shared smoothing coefficients reproduce the original per-channel trajectory exactly",()=>{
+ const p=new PoseMotion();
+ const rates=[28,28,28,60,60,85,55,40,40,38,38,...Array(30).fill(22),...Array(7).fill(18)];
+ const expected=p.current.slice();let last=null;
+ for(const [frame,t] of [0,8,16,33,50,83,100,200,217,250].entries()){
+  p.set(rates.map((_,i)=>Math.sin((i+1)*(frame+1)*.19)*(i<3||i>=41?20:1)));
+  const dt=last===null?0:Math.max(0,Math.min(.05,(t-last)/1000));last=t;
+  for(let i=0;i<expected.length;i++){
+   const d=p.target[i]-expected[i];
+   expected[i]=Math.abs(d)<.0001?p.target[i]:expected[i]+d*(-Math.expm1(-dt*rates[i]));
+  }
+  assert.deepEqual(p.step(t),expected);
+ }
+});
