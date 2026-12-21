@@ -33,12 +33,12 @@ jobs:
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          if [[ ! -d "$SDK/platforms/android-37" || ! -d "$SDK/build-tools/36.0.0" ]]; then
+          if [[ ! -d "$SDK/platforms/android-37.0" || ! -d "$SDK/build-tools/36.0.0" ]]; then
             MANAGER="$(command -v sdkmanager || find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
             test -x "$MANAGER"
-            "$MANAGER" --sdk_root="$SDK" 'platforms;android-37' 'build-tools;36.0.0'
+            "$MANAGER" --sdk_root="$SDK" 'platforms;android-37.0' 'build-tools;36.0.0'
           fi
-          test -f "$SDK/platforms/android-37/android.jar"
+          test -f "$SDK/platforms/android-37.0/android.jar"
           test -x "$SDK/build-tools/36.0.0/aapt2"
       - uses: gradle/actions/setup-gradle@v4
         with:

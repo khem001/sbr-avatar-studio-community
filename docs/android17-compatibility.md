@@ -28,3 +28,7 @@ https://firebase.google.com/support/release-notes/android
 ## Toolchain migration attempt
 
 Compile SDK 37, AGP 9.2.0, Gradle 9.4.1 and Build Tools 36.0.0; target 35 and min 29 unchanged. This supersedes earlier baseline notes only if the migration commit is on the branch. Private packaging must use matching tools. Compilation and lint must pass before packaging. No APK or deployment.
+
+## SDK platform naming correction
+
+The first API 37 CI failed before compilation: sdkmanager could not find `platforms;android-37`. Android SDK Platform 37.0 is published under `platforms;android-37.0`, as confirmed by the GitHub runner-images maintainers (https://github.com/actions/runner-images/issues/13859). Install that exact package in both workflows and explicitly use `compileSdk { version = release(37) { minorApiLevel = 0 } }`. No SDK directory aliases, fallback or suppressed checks. Target SDK 35 and min SDK 29 remain unchanged. Private packaging needs the same platform path. Full Android compilation and lint remain to be verified.
