@@ -73,5 +73,19 @@ try{
  assert.ok(reviewView(oneJoint).width>view.width);
  assert.ok(legView.width>reviewView(oneJoint).width&&legView.x>view.x);
  assert.equal(JSON.stringify(leg),legSnapshot);
- console.log("Physics clock, dropped input, recovery, Float32 fold boundary, authored blink compression and full-body evidence framing passed");
+ // A garment near a body lattice boundary keeps a smaller valid sway
+ // instead of losing physics completely. Its source mesh is never mutated.
+ const {supplementalSwayFrames,supplementalSwayHasRoom,fitSupplementalSway}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const cloth={id:"extra_body_skirt_hem",width:20,height:20,deformer:"bodyWarp",transform:{x:39.5,y:0},mesh:{vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],uvs:[0,0,1,0,0,1,1,1],indices:[0,2,1,1,2,3]}};
+ const lattice={deformers:[{id:"bodyWarp",kind:"warp",grid:{cols:1,rows:1,points:[-50,50,50,50,-50,-50,50,-50]}}]};
+ const source=JSON.stringify(cloth),full=supplementalSwayFrames(cloth,.25);
+ assert.equal(supplementalSwayHasRoom(lattice,cloth,full),false);
+ const fitted=fitSupplementalSway(lattice,cloth,.25);
+ assert.ok(fitted&&supplementalSwayHasRoom(lattice,cloth,fitted));
+ assert.ok(fitted[2].offsets[6]>0&&fitted[2].offsets[6]<full[2].offsets[6]);
+ assert.deepEqual(fitted[2].offsets.slice(0,4),[0,0,0,0]);
+ assert.ok(fitted[1].offsets.every(v=>v===0));
+ assert.equal(JSON.stringify(cloth),source);
+ assert.equal(fitSupplementalSway(lattice,{...cloth,transform:{x:41,y:0}},.25),undefined);
+ console.log("Physics clock, dropped input, recovery, Float32 fold boundary, authored blink compression, full-body framing and fitted cloth sway passed");
 }finally{await vite.close();}
