@@ -19,7 +19,7 @@ public final class BenchmarkActivity extends Activity {
  private Button button(LinearLayout l,String name,Runnable r){Button b=new Button(this);b.setText(name);StudioStyle.button(b,false);b.setOnClickListener(v->r.run());l.addView(b);return b;}
  @Override public void onCreate(Bundle b){
   super.onCreate(b);if(SbrApplication.redirectIfRecovery(this))return;power=getSystemService(PowerManager.class);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-  LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(16),dp(12),dp(16),dp(12));l.setBackgroundColor(StudioLayout.BG);setContentView(l);
+  LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(16),dp(12),dp(16),dp(12));l.setBackgroundColor(StudioLayout.BG);StudioStyle.content(this,l,false);
   label(l,"Renderer Benchmark",23);label(l,"โมเดลจำลอง 128×128 ต่อชิ้น · Grid 8 (24/64), 6 (128), 5 (198), Mixed Mesh (262/320) · 30 FPS เป้าหมาย · อุ่นเครื่อง 2 วินาที / วัด 10 วินาที · ไม่ใช้กล้องหรือเสียง",13);
   counts=spin(l,"24 เลเยอร์","64 เลเยอร์","128 เลเยอร์ (V5)","198 เลเยอร์ (V12)","262 เลเยอร์ (V13)","320 เลเยอร์ (V14)");modes=spin(l,"Texture แยก · Grid ต้นฉบับ","Atlas อัตโนมัติ · Grid ต้นฉบับ","Atlas อัตโนมัติ · Adaptive Mesh ระดับ 2");
   LinearLayout buttons=new LinearLayout(this);l.addView(buttons);start=button(buttons,"เริ่มทดสอบ",this::begin);stop=button(buttons,"หยุด",()->finishRun(DiagnosticLog.Outcome.CANCELLED,"หยุดโดยผู้ใช้"));StudioStyle.button(start,true);stop.setEnabled(false);

@@ -27,5 +27,38 @@ final class StudioStyle {
  static void title(android.widget.TextView t){t.setTextColor(StudioLayout.INK);t.setTextSize(23);t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);}
  static void status(android.widget.TextView t){Context c=t.getContext();t.setTextColor(StudioLayout.INK);t.setTextSize(14);t.setPadding(dp(c,12),dp(c,8),dp(c,12),dp(c,8));t.setBackground(shape(c,StudioLayout.PALE,10,StudioLayout.LINE));}
  static void panel(android.view.View v){v.setBackground(shape(v.getContext(),StudioLayout.WHITE,14,StudioLayout.LINE));}
+ /** Install a single inset owner before attaching the Activity content.
+  * Existing design padding is captured once, never added repeatedly.
+  * API 29 retains native decor fitting; API 30+ uses measured safe areas.
+  * This does not alter secure-window flags or renderer/session ownership. */
+ static void content(android.app.Activity activity,android.view.View root,boolean dark){
+  android.view.Window window=activity.getWindow();
+  if(root.getBackground()==null)root.setBackgroundColor(dark?StudioLayout.DARK_BG:StudioLayout.BG);
+  if(android.os.Build.VERSION.SDK_INT>=30){
+   window.setDecorFitsSystemWindows(false);
+   final int l=root.getPaddingLeft(),t=root.getPaddingTop(),r=root.getPaddingRight(),b=root.getPaddingBottom();
+   window.setSoftInputMode((window.getAttributes().softInputMode&~android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+   root.setOnApplyWindowInsetsListener((v,insets)->{
+    android.graphics.Insets safe=insets.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout()|android.view.WindowInsets.Type.ime());
+    int left=l+safe.left,top=t+safe.top,right=r+safe.right,bottom=b+safe.bottom;
+    if(v.getPaddingLeft()!=left||v.getPaddingTop()!=top||v.getPaddingRight()!=right||v.getPaddingBottom()!=bottom)v.setPadding(left,top,right,bottom);
+    return insets;
+   });
+  }
+  activity.setContentView(root);systemBars(activity,dark);root.requestApplyInsets();
+ }
+ static void systemBars(android.app.Activity activity,boolean dark){
+  android.view.Window window=activity.getWindow();int color=dark?StudioLayout.DARK_BG:StudioLayout.BG;
+  window.setStatusBarColor(color);window.setNavigationBarColor(color);
+  if(android.os.Build.VERSION.SDK_INT>=30){
+   android.view.WindowInsetsController controller=window.getInsetsController();
+   int mask=android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+   if(controller!=null)controller.setSystemBarsAppearance(dark?0:mask,mask);
+  }else{
+   android.view.View decor=window.getDecorView();
+   int mask=android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+   decor.setSystemUiVisibility((decor.getSystemUiVisibility()&~mask)|(dark?0:mask));
+  }
+ }
  private StudioStyle(){}
 }

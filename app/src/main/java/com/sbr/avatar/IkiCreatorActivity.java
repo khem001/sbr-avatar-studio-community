@@ -112,7 +112,7 @@ public final class IkiCreatorActivity extends Activity {
     try{startActivityForResult(i,PICK);}catch(Exception e){chooser.onReceiveValue(null);chooser=null;}return true;
    }
   });
-  root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);web.loadUrl(home);
+  root.addView(web,new LinearLayout.LayoutParams(-1,0,1));StudioStyle.content(this,root,false);web.loadUrl(home);
  }
  private static WebResourceResponse blocked(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
  private void setSaving(boolean value){saving=value;save.setEnabled(!value);psdButton.setEnabled(!value&&guidedToken==null);moreButton.setEnabled(!value);}

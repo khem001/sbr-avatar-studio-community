@@ -20,7 +20,7 @@ public final class WorkspaceBackupActivity extends Activity {
  private void text(LinearLayout l,String value,int size){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(StudioLayout.INK);if(size>=23)StudioStyle.title(t);t.setPadding(0,dp(6),0,dp(12));l.addView(t);}
  private Button button(LinearLayout l,String label,boolean primary,Runnable action){Button b=new Button(this);b.setText(label);StudioStyle.button(b,primary);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);l.addView(b,lp);b.setOnClickListener(v->action.run());return b;}
  @Override public void onCreate(Bundle b){super.onCreate(b);if(SbrApplication.redirectIfRecovery(this))return;getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-  ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(14),dp(18),dp(18));root.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);
+  ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(14),dp(18),dp(18));root.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(root);StudioStyle.content(this,scroll,false);
   text(root,"Storage & Backup",24);
   text(root,"พื้นที่ไฟล์ในเครื่อง",14);
   storage=new TextView(this);storage.setText("ยังไม่ได้ตรวจพื้นที่");StudioStyle.status(storage);root.addView(storage);

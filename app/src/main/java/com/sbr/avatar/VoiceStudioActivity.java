@@ -28,7 +28,7 @@ public final class VoiceStudioActivity extends Activity{
  }
  private boolean idle(){if(busy||BackgroundVoiceService.busy||AvatarService.running||AvatarService.streamFinalizing){msg("หยุดเซสชันอื่นและงานที่กำลังทำก่อน");return false;}return true;}
  @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;if(AvatarService.running||AvatarService.streamFinalizing){finish();return;}bank=new File(getFilesDir(),"voicePacks");work=new File(getFilesDir(),"voiceWork");bank.mkdirs();work.mkdirs();if(state!=null)pending=state.getString("pending","");
-  ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(12),dp(18),dp(18));root.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);
+  ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(12),dp(18),dp(18));root.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(root);StudioStyle.content(this,scroll,false);
   TextView title=text("Voice Studio");StudioStyle.title(title);root.addView(title);root.addView(text("แปลงเสียงในเครื่อง"));
   status=text("เลือกแพ็กเสียง");StudioStyle.status(status);root.addView(status);
   storage=text("");root.addView(storage);list=new Spinner(this);root.addView(list);

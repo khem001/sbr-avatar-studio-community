@@ -36,7 +36,7 @@ public final class ReplayActivity extends Activity {
   LinearLayout nav=new LinearLayout(this);prev=button("ก่อนหน้า",()->showRevision(selected-1));next=button("ถัดไป",()->showRevision(selected+1));play=button("เล่นย้อนหลัง",this::play);for(Button v:new Button[]{prev,next,play})nav.addView(v,new LinearLayout.LayoutParams(0,-2,1));root.addView(nav);
   clearHistory=button("ล้างเฉพาะภาพประวัติ",this::confirmClearHistory);root.addView(clearHistory);
   export=button("ส่งออก Time-lapse MP4",this::exportVideo);StudioStyle.darkButton(export,true);root.addView(export);cancel=button("ยกเลิกงาน",()->{epoch++;copyEpoch++;state.setText("กำลังหยุดงาน…");});root.addView(cancel);
-  Button back=button("กลับ",this::finish);root.addView(back);setContentView(root);controls();
+  Button back=button("กลับ",this::finish);root.addView(back);StudioStyle.content(this,root,true);controls();
  }
  private TextView label(String s,int size){TextView t=new TextView(this);t.setTextColor(StudioLayout.DARK_TEXT);t.setTextSize(size);t.setText(s);t.setPadding(0,dp(3),0,dp(3));return t;}
  private Button button(String text,Runnable run){Button b=new Button(this);b.setText(text);StudioStyle.darkButton(b,false);b.setOnClickListener(v->run.run());return b;}

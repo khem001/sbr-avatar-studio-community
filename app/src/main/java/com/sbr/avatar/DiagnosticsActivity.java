@@ -16,7 +16,7 @@ public final class DiagnosticsActivity extends Activity {
  private TextView text(LinearLayout l,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(StudioLayout.INK);t.setPadding(0,dp(5),0,dp(8));l.addView(t);return t;}
  private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);StudioStyle.button(b,false);b.setOnClickListener(v->{if(!busy)r.run();});l.addView(b);return b;}
  @Override public void onCreate(Bundle b){super.onCreate(b);if(SbrApplication.redirectIfRecovery(this))return;log=DiagnosticLog.get(this);
-  ScrollView s=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(18),dp(12),dp(18),dp(18));l.setBackgroundColor(StudioLayout.BG);s.setFillViewport(true);s.addView(l);setContentView(s);
+  ScrollView s=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(18),dp(12),dp(18),dp(18));l.setBackgroundColor(StudioLayout.BG);s.setFillViewport(true);s.addView(l);StudioStyle.content(this,s,false);
   StudioStyle.title(text(l,"Diagnostics Center",24));text(l,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);text(l,"เก็บข้อมูลในเครื่อง · ไม่มีการส่งอัตโนมัติ · พื้นที่เป็นเพดาน ไม่จองล่วงหน้า",14);
   enabled=new Switch(this);enabled.setText("เปิดบันทึกตามเหตุการณ์");enabled.setChecked(log.enabled());l.addView(enabled);
   enabled.setOnCheckedChangeListener((v,on)->{if(!busy){log.setEnabled(on);HubQueueService.refreshConnection();status.setText(on?"เปิดบันทึกแล้ว · ไปใช้งาน Studio หรือ Creator ตามปกติ":"หยุดบันทึกใหม่ · ข้อมูลเดิมยังอยู่จนกว่าจะลบหรือหมดอายุ");}});

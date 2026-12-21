@@ -19,7 +19,6 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowInsets;
 import android.webkit.WebView;
 import android.widget.*;
 import java.util.ArrayList;
@@ -61,7 +60,7 @@ public class MainActivity extends Activity {
     private void showRecovery(){
         recoveryScreen=true;getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         LinearLayout box=column();box.setPadding(dp(20),dp(20),dp(20),dp(20));box.setBackgroundColor(BG);
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(box);setContentView(scroll);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(box);StudioStyle.content(this,scroll,false);
         add(box,text("กู้คืน Workspace",23,INK,true),12);
         TextView message=text("พบการกู้คืนที่ยังไม่เสร็จ · เก็บข้อมูลเดิมและไฟล์สำรองไว้ก่อน ระบบจะไม่เปิด Studio หรือ Connect จนกว่าจะกู้คืนได้",15,INK,false);add(box,message,12);
         Button retry=new Button(this);retry.setText("ลองกู้คืนอีกครั้ง");StudioStyle.button(retry,true);add(box,retry,8);
@@ -90,11 +89,6 @@ public class MainActivity extends Activity {
         super.onCreate(saved);if(SbrApplication.recoveryBlocked()){showRecovery();return;}prefs=getSharedPreferences("avatar",MODE_PRIVATE);
         if(saved!=null){tab=saved.getInt("tab",StudioLayout.HOME);pendingRights=saved.getString("pendingRights","");libraryQuery=saved.getString("libraryQuery","");libraryFilter=saved.getInt("libraryFilter",0);librarySort=saved.getInt("librarySort",0);}
         root=column();root.setBackgroundColor(BG);
-        root.setOnApplyWindowInsetsListener((v,i)->{
-            if(Build.VERSION.SDK_INT>=30){android.graphics.Insets z=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(z.left,z.top,z.right,z.bottom);}
-            else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;
-        });
-        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(WHITE);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         android.content.res.Configuration cfg=getResources().getConfiguration();wideRail=StudioLayout.rail(cfg.screenWidthDp,cfg.screenHeightDp);railCollapsed=prefs.getBoolean("studioRailCollapsed",false);
         LinearLayout header=row();header.setPadding(dp(16),dp(8),dp(16),dp(10));header.setBackgroundColor(WHITE);
         TextView brand=text(cfg.screenWidthDp<430?"SBR Avatar":"SBR Avatar Studio",20,INK,true);header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
@@ -107,7 +101,7 @@ public class MainActivity extends Activity {
             HorizontalScrollView mobileNav=new HorizontalScrollView(this);mobileNav.setFillViewport(true);mobileNav.setHorizontalScrollBarEnabled(false);
             mobileNav.addView(nav,new HorizontalScrollView.LayoutParams(-2,-2));shell.addView(mobileNav,new LinearLayout.LayoutParams(-1,-2));
         }
-        setContentView(root);root.requestApplyInsets();showTab(tab);
+        StudioStyle.content(this,root,false);showTab(tab);
     }
     private void showTab(int index){
         tab=StudioLayout.tab(index);homeSession=null;homeConnection=null;homeVoice=null;if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();expressionButtons.clear();previewHost=null;previewTools=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;streamToggle=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();

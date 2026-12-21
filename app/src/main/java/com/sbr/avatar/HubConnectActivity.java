@@ -6,8 +6,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
 import android.view.View;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.widget.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -66,7 +64,7 @@ public final class HubConnectActivity extends Activity {
   credentials=new HubCredentials(this);
   String chosen=getIntent().getStringExtra("live_project_id");if(chosen!=null){if(!idle()||!ProjectSelection.valid(chosen)||!HubQueueService.running||!credentials.creatorGranted()){finish();return;}selectedProject=chosen;selectedRoot=new File(getFilesDir(),"rig-drafts-v1");}
   ScrollView scroll=new ScrollView(this);settingsScroll=scroll;page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(12),dp(6),dp(12),dp(12));page.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(page);sections=page;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-  installSystemBarInsets();setContentView(root);root.requestApplyInsets();
+  StudioStyle.content(this,root,false);
   // Keep the permission and transport logic intact; only group the existing controls.
   LinearLayout header=page;
   LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -120,46 +118,11 @@ public final class HubConnectActivity extends Activity {
   a.rightMargin=wide?dp(16):0;primaryColumn.setLayoutParams(a);
   secondaryColumn.setLayoutParams(wide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
  }
- /** One inset owner for both Connect settings and Live Monitor.
-  * Android 15 enforces edge-to-edge for target 35; keep controls inside
-  * system bars and cutouts without adding fixed dp padding on top. */
- private void installSystemBarInsets(){
-  if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
-  else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-  root.setOnApplyWindowInsetsListener((v,i)->{
-   if(Build.VERSION.SDK_INT>=30){
-    android.graphics.Insets safe=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-    v.setPadding(safe.left,safe.top,safe.right,safe.bottom);
-   }else{
-    android.view.DisplayCutout cut=i.getDisplayCutout();
-    v.setPadding(Math.max(i.getSystemWindowInsetLeft(),cut==null?0:cut.getSafeInsetLeft()),
-     Math.max(i.getSystemWindowInsetTop(),cut==null?0:cut.getSafeInsetTop()),
-     Math.max(i.getSystemWindowInsetRight(),cut==null?0:cut.getSafeInsetRight()),
-     Math.max(i.getSystemWindowInsetBottom(),cut==null?0:cut.getSafeInsetBottom()));
-   }
-   return i;
-  });
-  styleSystemBars(false);
- }
- private void styleSystemBars(boolean dark){
-  int color=dark?StudioLayout.DARK_BG:StudioLayout.BG;
-  root.setBackgroundColor(color);
-  getWindow().setStatusBarColor(color);getWindow().setNavigationBarColor(color);
-  if(Build.VERSION.SDK_INT>=30){
-   WindowInsetsController controller=getWindow().getInsetsController();
-   int mask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-   if(controller!=null)controller.setSystemBarsAppearance(dark?0:mask,mask);
-  }else{
-   View decor=getWindow().getDecorView();
-   int mask=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-   decor.setSystemUiVisibility((decor.getSystemUiVisibility()&~mask)|(dark?0:mask));
-  }
- }
  private void showMonitor(boolean show){
   if(show&&!idle()){show("พักการแสดงผลโมเดลระหว่างใช้ Studio / Voice");return;}
   if(monitorMode==show)return;monitorMode=show;monitorShell=null;if(revisionWorkspace!=null){revisionWorkspace.close();revisionWorkspace=null;}
   root.removeAllViews();
-  root.setOrientation(LinearLayout.VERTICAL);styleSystemBars(show);root.requestApplyInsets();
+  root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(show?StudioLayout.DARK_BG:StudioLayout.BG);StudioStyle.systemBars(this,show);root.requestApplyInsets();
   if(!show){monitorPanel=null;root.addView(settingsScroll,new LinearLayout.LayoutParams(-1,0,1));refresh();return;}
   monitorShell=new LiveCreatorShell(this,()->showMonitor(false),()->{HubQueueService.stop(this);show("ปิด Connect แล้ว");},()->{if(HubQueueService.running||!idle()){Toast.makeText(this,"ปิด Connect และ Studio ก่อนเปิด Replay",Toast.LENGTH_LONG).show();return;}startActivity(new Intent(this,ReplayActivity.class));});
   revisionWorkspace=monitorShell.revision;if(selectedProject!=null){revisionWorkspace.selectProject(selectedProject);monitorShell.selectedProject();}monitorPanel=monitorShell.panel;root.addView(monitorShell,new LinearLayout.LayoutParams(-1,0,1));refresh();
