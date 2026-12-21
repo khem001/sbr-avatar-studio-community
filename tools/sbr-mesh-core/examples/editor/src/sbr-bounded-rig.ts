@@ -46,6 +46,33 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
   return [...poses.values()];
 }
 
+// Exercise expression transitions with asymmetric eyes, gaze, brows and
+// head/body rotation. Only use declared controls; do not invent rig channels.
+export function facialTransitionPoses(model:Pick<IkiModel,"parameters">):Record<string,number>[]{
+  const parameters=new Map(model.parameters.map(p=>[p.id,p]));
+  const poses:Record<string,number>[]=[];
+  for(const side of ["L","R"] as const)for(const phase of ["min","max"] as const)for(const fraction of [.5,1]){
+    const values:Record<string,number>={};
+    const opposite=phase==="min"?"max":"min";
+    const set=(id:string,end:"min"|"max",t=fraction)=>{
+      const p=parameters.get(id);
+      if(p&&p.min<p.max)values[id]=p.default+(p[end]-p.default)*t;
+    };
+    for(const id of [P.AngleX,P.AngleZ,P.EyeballX])set(id,phase);
+    for(const id of [P.AngleY,P.BodyAngleX,P.EyeballY])set(id,opposite);
+    set(P.BodyAngleZ,phase);
+    set(P.MouthOpen,"max",fraction);
+    set(P.MouthForm,phase);
+    set(side==="L"?P.EyeOpenLeft:P.EyeOpenRight,"min",fraction===1?.9:.5);
+    set(side==="L"?P.EyeSmileLeft:P.EyeSmileRight,"max");
+    set(side==="L"?P.BrowLeftY:P.BrowRightY,phase);
+    set(side==="L"?P.BrowLeftAngle:P.BrowRightAngle,opposite);
+    set(side==="L"?P.BrowRightY:P.BrowLeftY,opposite);
+    if(Object.keys(values).length)poses.push(values);
+  }
+  return poses;
+}
+
 // Use the upstream pose sweep (including angle combinations) and add all
 // authored one- and two-dimensional stops, including warp deformers.
 // Yield between small batches rather than reducing review quality.
@@ -148,11 +175,13 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   for(const values of handGripReviewPoses(model))add(values);
   for(const values of headIntermediatePoses(model,[P.AngleX,P.AngleY]))add(values);
   for(const values of facialInteractionPoses(model,{x:P.AngleX,y:P.AngleY,gazeX:P.EyeballX,gazeY:P.EyeballY,leftOpen:P.EyeOpenLeft,rightOpen:P.EyeOpenRight,leftSmile:P.EyeSmileLeft,rightSmile:P.EyeSmileRight,mouthOpen:P.MouthOpen,mouthForm:P.MouthForm}))add(values);
+  for(const values of facialTransitionPoses(model))add(values);
   const poses=[...all.values()];
   const failures=new Map<string,string>();
+  const policy=reviewFoldPolicy(model);
   for(let i=0;i<poses.length;i+=8){
     status("Quality review "+Math.min(i+8,poses.length)+"/"+poses.length+" poses");
-    const report=checkFolds(model,{poses:poses.slice(i,i+8),...reviewFoldPolicy(model)});
+    const report=checkFolds(model,{poses:poses.slice(i,i+8),...policy});
     for(const issue of report.offenders){
       const key=issue.target.kind+":"+issue.target.id;
       if(!failures.has(key)){
@@ -526,12 +555,32 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
         // Bounded combined stress: same parent chain, body roll extremes,
         // and a non-authored midpoint in each active direction.
         const roll=candidate.parameters.find(q=>q.id===P.BodyAngleZ);
-        if(roll){
-          for(const v of [roll.min,roll.max]){
-            const context={[roll.id]:v};
-            const reference=landParts(candidate,context,[id]).get(id)!;
-            for(const value of [(stops[0]+stops[1])/2,(stops[stops.length-2]+stops[stops.length-1])/2])if(value!==0)checkRoot(context,value,reference,.1);
+        const contexts:Record<string,number>[]=[];
+        if(roll)for(const v of [roll.min,roll.max])contexts.push({[roll.id]:v});
+        // Check the actual ancestor joint bindings, not a guessed role or
+        // a global rest reference. This covers bent fingers, hands and legs.
+        const ancestors=new Set<string>();
+        let parentId=candidate.deformers?.find(d=>d.id===node.deformer)?.parent;
+        const visited=new Set<string>();
+        while(parentId&&!visited.has(parentId)){
+          visited.add(parentId);
+          const parent=candidate.deformers?.find(d=>d.id===parentId);
+          if(!parent)break;
+          if(parent.kind!=="warp")for(const b of parent.bindings??[])if(b.parameter!==p.id)ancestors.add(b.parameter);
+          parentId=parent.parent;
+        }
+        if(ancestors.size)for(const end of ["min","max"] as const){
+          const context:Record<string,number>={};
+          for(const key of ancestors){
+            const q=candidate.parameters.find(q=>q.id===key);
+            if(q)context[key]=(q.default+q[end])/2;
           }
+          if(roll)context[roll.id]=(roll.default+roll[end])/2;
+          if(Object.keys(context).length)contexts.push(context);
+        }
+        for(const context of contexts){
+          const reference=landParts(candidate,context,[id]).get(id)!;
+          for(const value of [(stops[0]+stops[1])/2,(stops[stops.length-2]+stops[stops.length-1])/2])if(value!==0)checkRoot(context,value,reference,.1);
         }
       }
       for(const [child,info] of limbNodes){
