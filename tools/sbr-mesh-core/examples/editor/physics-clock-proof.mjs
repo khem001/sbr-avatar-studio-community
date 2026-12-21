@@ -56,5 +56,9 @@ try{
  const other=structuredClone(eye);other.parts[0].id="other";
  assert.equal(blink(other,.025).targets[0].kind,"collapse");
  const view=reviewView(eye);assert.ok(view.height<100&&view.y>250&&view.width>24);
+ const body=structuredClone(eye);body.parameters.push({id:"ParamArmL",name:"Arm",min:0,max:1,default:0});
+ body.parts[0].warps.push({parameter:"ParamArmL",keyforms:[{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[2,0,2,0,2,0]}]});
+ const snapshot=JSON.stringify(body),bodyView=reviewView(body);
+ assert.ok(bodyView.width>view.width&&bodyView.x>view.x);assert.equal(JSON.stringify(body),snapshot);
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, authored blink compression and evidence framing passed");
 }finally{await vite.close();}

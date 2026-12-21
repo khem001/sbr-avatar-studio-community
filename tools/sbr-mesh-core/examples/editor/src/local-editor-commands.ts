@@ -831,11 +831,26 @@ export class MotionRuntimeSession{
 }
 export function reviewMotionRuntime(model:IkiModel,clip:IkiMotionClip,options:MotionRuntimeOptions){
  const run=new MotionRuntimeSession(model,clip,options);
- const poses:{name:string;values:Record<string,number>}[]=[];
- const stride=Math.max(1,Math.ceil((run.duration+5)*60/120));
  const limit=Math.ceil((run.duration+5)*60)+2;
- for(let i=0;i<limit&&!run.done;i++){run.step(1000/60);if(i%stride===0||run.done)poses.push({name:"runtime:"+i,values:run.pose()});}
+ const ids=model.parameters.map(p=>p.id),n=ids.length;
+ // The existing runtime budget bounds this numeric buffer to about 4 MiB.
+ // Sample the actual completed timeline, not a pessimistic timeout length.
+ // Preserve first/last and up to 120 evenly-spaced frames without thousands
+ // of temporary pose objects or changing the motion/physics driver.
+ const history=new Float64Array(limit*n);
+ let frames=0;
+ for(let i=0;i<limit&&!run.done;i++){
+  run.step(1000/60);
+  for(let k=0;k<n;k++)history[frames*n+k]=run.store.get(ids[k]);
+  frames++;
+ }
  if(!run.done)throw Error("Runtime review did not complete");
+ const count=Math.min(120,frames),poses:{name:string;values:Record<string,number>}[]=[];
+ for(let i=0;i<count;i++){
+  const at=count===1?0:Math.round(i*(frames-1)/(count-1));
+  const values=Object.fromEntries(ids.map((id,k)=>[id,history[at*n+k]]));
+  poses.push({name:"runtime:"+at,values});
+ }
  const report=checkFolds(model,{poses,...reviewFoldPolicy(model)});
  return {geometry:report.offenders.length?"issues":"passed",frames:run.frames,testedPoses:report.poses,completedClips:run.completed,physicsOutputs:run.outputs.size,physicsPeak:run.peaks,issues:report.offenders.slice(0,20).map(x=>x.target.kind+":"+x.target.id+":"+x.kind),visualReview:"required" as const};
 }

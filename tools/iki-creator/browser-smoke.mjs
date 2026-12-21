@@ -291,7 +291,7 @@ try{
   const st=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
   const q={session:st.session,revision:st.revision,clip,options:{repeat:2,loop:"Idle",expression:"",next:"Nod"}};
   const review=await page.evaluate(q=>window.sbrIkiMotionReview(q),q);
-  assert.ok(review.ok,JSON.stringify(review));assert.equal(review.completedClips,3);assert.ok(review.testedPoses>1&&review.frames>60&&review.testedPoses<=122);
+  assert.ok(review.ok,JSON.stringify(review));assert.equal(review.completedClips,3);assert.ok(review.frames>60);assert.equal(review.testedPoses,Math.min(120,review.frames));
   assert.equal((await page.evaluate(q=>window.sbrIkiMotionReview({...q,revision:q.revision+1}),q)).ok,false);
   assert.equal((await page.evaluate(q=>window.sbrIkiMotionReview({...q,options:{...q.options,repeat:4}}),q)).ok,false);
   const frame=await page.evaluate(({clip,options})=>{

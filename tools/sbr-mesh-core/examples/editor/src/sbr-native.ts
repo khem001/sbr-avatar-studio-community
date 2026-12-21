@@ -23,6 +23,7 @@ let previewBytes: Uint8Array | undefined;
 let paused = false;
 let readyRevision = -1;
 let nativeImportBusy = false;
+const reviewViews=new WeakMap<ReturnType<typeof useEditorStore.getState>["doc"],{revision:number;view:ReturnType<typeof reviewView>}>();
 let layerImportResult:{state:"idle"|"pending"|"committed"|"rejected";error?:string}={state:"idle"};
 // Fixed phase names only; no layer pixels, raw paths or user data in the trace.
 type NativeImportStage=RigImportStage|"IKI_LAYER_READ";
@@ -102,7 +103,9 @@ if (androidHost) {
       try{
         for(const p of parameters)active.setParameter(p.id,p.default);
         for(const [id,value] of entries)active.setParameter(id,value as number);
-        active.setView(reviewView(state.doc.getModel()));
+        let frame=reviewViews.get(state.doc);
+        if(!frame||frame.revision!==state.revision){frame={revision:state.revision,view:reviewView(state.doc.getModel())};reviewViews.set(state.doc,frame);}
+        active.setView(frame.view);
         draw.call(active);
         if(!canvas.width||!canvas.height)return 0;
         const scale=Math.min(1,1024/Math.max(canvas.width,canvas.height));
