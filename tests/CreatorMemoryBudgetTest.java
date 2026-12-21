@@ -19,6 +19,16 @@ public final class CreatorMemoryBudgetTest{
   ok(CreatorMemoryBudget.permitLarge(2048*m,200*m,false,8000000));
   ok(!CreatorMemoryBudget.permitLarge(2048*m,200*m,true,8000000));
   long weight=468065838L,system=512*m;
+  ok(CreatorMemoryBudget.imageInferenceReserve(0)==2048*m);
+  ok(CreatorMemoryBudget.imageInferenceReserve(600*m)==2400*m);
+  ok(CreatorMemoryBudget.permitImageInference(system+2048*m,system,false,0));
+  ok(!CreatorMemoryBudget.permitImageInference(system+2048*m-1,system,false,0));
+  ok(CreatorMemoryBudget.permitImageInference(system+2400*m,system,false,600*m));
+  ok(!CreatorMemoryBudget.permitImageInference(system+2400*m-1,system,false,600*m));
+  ok(!CreatorMemoryBudget.permitImageInference(Long.MAX_VALUE,0,false,Long.MAX_VALUE));
+  ok(!CreatorMemoryBudget.permitImageInference(system+2048*m,system,true,0));
+  ok(!CreatorMemoryBudget.permitImageInference(system+2048*m,-1,false,0));
+  ok(!CreatorMemoryBudget.permitImageInference(system+2048*m,system,false,-1));
   ok(CreatorMemoryBudget.semanticReserve(weight,false)==4096*m);
   ok(CreatorMemoryBudget.semanticReserve(weight,true)==3072*m);
   ok(CreatorMemoryBudget.semanticReserve(600*m,true)==3600*m);

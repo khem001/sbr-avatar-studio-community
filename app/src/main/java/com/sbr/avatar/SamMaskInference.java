@@ -1,10 +1,8 @@
 package com.sbr.avatar;
 
 import ai.onnxruntime.*;
-import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.os.PowerManager;
 import java.io.*;
 import java.nio.FloatBuffer;
 import java.util.*;
@@ -14,15 +12,11 @@ import java.util.function.BooleanSupplier;
 final class SamMaskInference {
  interface Progress{void update(String message);}
  private static void guard(Context c)throws IOException{
-  if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy)throw new IOException("หยุด Studio และเสียง AI ก่อน");
-  ActivityManager am=c.getSystemService(ActivityManager.class);if(am==null)throw new IOException("ตรวจ RAM ไม่ได้");
-  ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);
-  if(m.lowMemory||m.availMem-m.threshold<2048L*1024*1024)throw new IOException("RAM สำรองไม่พอ (2 GiB เหนือเกณฑ์ระบบ)");
-  PowerManager pm=c.getSystemService(PowerManager.class);if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("เครื่องร้อนเกินไป");
+  ImageInferenceResources.require(c,0,true);
  }
  private static OrtSession.SessionOptions options()throws OrtException{
   OrtSession.SessionOptions o=new OrtSession.SessionOptions();
-  try{o.setIntraOpNumThreads(2);o.setInterOpNumThreads(1);o.setCPUArenaAllocator(false);o.setMemoryPatternOptimization(false);return o;}
+  try{ImageInferenceResources.configure(o,2);return o;}
   catch(OrtException|RuntimeException e){o.close();throw e;}
  }
  private static TensorInfo info(Map<String,NodeInfo> nodes,String name)throws IOException{

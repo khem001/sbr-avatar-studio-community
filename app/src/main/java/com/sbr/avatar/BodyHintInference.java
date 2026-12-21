@@ -12,7 +12,7 @@ import java.util.function.BooleanSupplier;
 final class BodyHintInference {
  static float[][] run(Context context,Bitmap source,BooleanSupplier cancel)throws Exception{
   synchronized(PinnedSamModels.LOCK){
-   if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy)throw new IOException("หยุด Studio ก่อน");
+   ImageInferenceResources.requireIdle();
    ImageMaskEngine.check(cancel);
    int w=source.getWidth(),h=source.getHeight();ImageMaskEngine.count(w,h);
    PoseLandmarker.PoseLandmarkerOptions options=PoseLandmarker.PoseLandmarkerOptions.builder().setBaseOptions(BaseOptions.builder().setModelAssetPath("pose_landmarker_lite.task").build()).setRunningMode(RunningMode.IMAGE).setNumPoses(2).build();

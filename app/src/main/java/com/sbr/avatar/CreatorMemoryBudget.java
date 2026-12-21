@@ -9,6 +9,15 @@ final class CreatorMemoryBudget {
  }
  // Both modes retain the model-size multiplier and Android's memory floor.
  // These are admission heuristics, not proven native peak-memory budgets.
+ // Shared existing 2 GiB floor and optional model-size multiplier.
+ // Zero bytes is the pre-verification estimate, not a verified model.
+ static long imageInferenceReserve(long modelBytes){
+  if(modelBytes<0||modelBytes>Long.MAX_VALUE/4)throw new IllegalArgumentException("Image model bytes");
+  return Math.max(2048L*MIB,modelBytes*4);
+ }
+ static boolean permitImageInference(long available,long threshold,boolean low,long modelBytes){
+  return !low&&threshold>=0&&available>=threshold&&modelBytes>=0&&modelBytes<=Long.MAX_VALUE/4&&available-threshold>=imageInferenceReserve(modelBytes);
+ }
  static long semanticReserve(long modelBytes,boolean trial){
   if(modelBytes<=0||modelBytes>Long.MAX_VALUE/6)throw new IllegalArgumentException("Semantic model bytes");
   return Math.max((trial?3072L:4096L)*MIB,modelBytes*6);

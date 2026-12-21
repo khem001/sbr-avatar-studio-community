@@ -1,10 +1,8 @@
 package com.sbr.avatar;
 
 import ai.onnxruntime.*;
-import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.os.PowerManager;
 import java.io.*;
 import java.nio.FloatBuffer;
 import java.util.*;
@@ -14,15 +12,7 @@ import java.util.function.BooleanSupplier;
 final class AnimeMaskInference {
  interface Progress {void update(String s);}
  private static void guard(Context context,long bytes)throws IOException{
-  if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy)throw new IOException("หยุด Studio และเสียง AI ก่อน");
-  ActivityManager am=context.getSystemService(ActivityManager.class);
-  if(am==null)throw new IOException("ตรวจ RAM ไม่ได้");
-  ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();am.getMemoryInfo(mem);
-  // Advisory preflight; actual native peak is hardware/runtime dependent.
-  long reserve=Math.max(2048L*1024*1024,bytes*4);
-  if(mem.lowMemory||mem.availMem<mem.threshold||mem.availMem-mem.threshold<reserve)throw new IOException("RAM ว่างไม่พอ (ต้องมีสำรอง 2 GiB เหนือเกณฑ์ระบบ)");
-  PowerManager pm=context.getSystemService(PowerManager.class);
-  if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("เครื่องร้อนเกินไป");
+  ImageInferenceResources.require(context,bytes,true);
  }
  static byte[] run(Context context,Bitmap source,BooleanSupplier cancel,Progress progress)throws Exception{
   synchronized(PinnedSamModels.LOCK){ImageMaskEngine.check(cancel);return runLocked(context,source,cancel,progress);}
@@ -42,7 +32,7 @@ final class AnimeMaskInference {
   progress.update("กำลังโหลดโมเดล CPU · อาจใช้ RAM สูง");
   OrtEnvironment env=OrtEnvironment.getEnvironment();float[] probabilities;
   try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
-   options.setIntraOpNumThreads(2);options.setInterOpNumThreads(1);options.setCPUArenaAllocator(false);options.setMemoryPatternOptimization(false);
+   ImageInferenceResources.configure(options,2);
    try(OrtSession session=env.createSession(file.getAbsolutePath(),options)){
     if(!session.getInputNames().equals(Collections.singleton("img"))||!session.getOutputNames().equals(Collections.singleton("mask")))throw new IOException("ชื่อ input/output ไม่ตรงกับ ISNet");
     ValueInfo in=session.getInputInfo().get("img").getInfo(),out=session.getOutputInfo().get("mask").getInfo();

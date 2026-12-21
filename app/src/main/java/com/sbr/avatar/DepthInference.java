@@ -1,6 +1,5 @@
 package com.sbr.avatar;
 import ai.onnxruntime.*;
-import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import java.io.*;
@@ -10,10 +9,7 @@ import java.util.function.BooleanSupplier;
 /** One local CPU session at a time, verified model bytes and strict tensor contract. */
 final class DepthInference {
  private static void guard(Context context,long bytes)throws IOException{
-  if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy)throw new IOException("หยุด Studio และเสียง AI ก่อน");
-  ActivityManager am=context.getSystemService(ActivityManager.class);if(am==null)throw new IOException("ตรวจ RAM ไม่ได้");
-  ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();am.getMemoryInfo(mem);
-  if(mem.lowMemory||mem.availMem<mem.threshold||mem.availMem-mem.threshold<Math.max(2048L*1024*1024,bytes*4))throw new IOException("RAM ว่างไม่พอสำหรับ Depth");
+  ImageInferenceResources.require(context,bytes,false);
  }
  static byte[] run(Context context,Bitmap source,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   synchronized(PinnedSamModels.LOCK){
@@ -26,7 +22,7 @@ final class DepthInference {
    guard(context,file.length());ImageMaskEngine.check(cancel);progress.update("กำลังโหลด Depth CPU");
    OrtEnvironment env=OrtEnvironment.getEnvironment();float[] raw;
    try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
-    options.setIntraOpNumThreads(2);options.setInterOpNumThreads(1);options.setCPUArenaAllocator(false);options.setMemoryPatternOptimization(false);
+    ImageInferenceResources.configure(options,2);
     try(OrtSession session=env.createSession(file.getAbsolutePath(),options)){
      if(!session.getInputNames().equals(Collections.singleton("pixel_values"))||!session.getOutputNames().equals(Collections.singleton("predicted_depth")))throw new IOException("Depth model names");
      ValueInfo in=session.getInputInfo().get("pixel_values").getInfo(),out=session.getOutputInfo().get("predicted_depth").getInfo();

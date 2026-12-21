@@ -13,7 +13,7 @@ import org.json.*;
 final class FaceHintInference {
  static JSONObject run(Context context,Bitmap source,BooleanSupplier cancel)throws Exception{
   synchronized(PinnedSamModels.LOCK){
-   if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy)throw new IOException("หยุด Studio ก่อน");
+   ImageInferenceResources.requireIdle();
    ImageMaskEngine.check(cancel);
    int w=source.getWidth(),h=source.getHeight();ImageMaskEngine.count(w,h);
    float[] xy=new float[FaceHintMath.IDS.length*2];

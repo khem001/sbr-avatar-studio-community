@@ -25,9 +25,7 @@ final class SemanticInference {
  private static long guard(Context context,long bytes,Settings settings)throws IOException{
   if(HubQueueService.running)throw new IOException("หยุดงาน Connect ที่กำลังทำก่อนรัน AnimeSeg");
   if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy)throw new IOException("หยุด Studio และเสียง AI ก่อนรัน AnimeSeg");
-  ActivityManager am=context.getSystemService(ActivityManager.class);
-  if(am==null)throw new IOException("ตรวจ RAM ไม่ได้");
-  ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();am.getMemoryInfo(mem);
+  ActivityManager.MemoryInfo mem=ImageInferenceResources.memory(context);
   long reserve=CreatorMemoryBudget.semanticReserve(bytes,settings.trial);
   long headroom=Math.max(0,mem.availMem-mem.threshold);
   if(!CreatorMemoryBudget.permitSemantic(mem.availMem,mem.threshold,mem.lowMemory,bytes,settings.trial))
@@ -75,12 +73,10 @@ final class SemanticInference {
    OrtEnvironment env=OrtEnvironment.getEnvironment();int[] raw;
    long[] inputShape={1,3,side,side},outputShape={1,side,side};
    try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
-    options.setIntraOpNumThreads(settings.threads);options.setInterOpNumThreads(1);options.setCPUArenaAllocator(false);options.setMemoryPatternOptimization(false);
+    ImageInferenceResources.configure(options,settings.threads);
     // One image per session: avoid extra prepacked weights and idle spins.
     // These are supported ORT 1.20 settings; benchmark trade-offs on device.
     options.addConfigEntry("session.disable_prepacking","1");
-    options.addConfigEntry("session.intra_op.allow_spinning","0");
-    options.addConfigEntry("session.inter_op.allow_spinning","0");
     start=SystemClock.elapsedRealtime();
     try(OrtSession session=env.createSession(file.getAbsolutePath(),options)){
      loadMs=SystemClock.elapsedRealtime()-start;pssLoaded=Debug.getPss();stage="ตรวจ Tensor";

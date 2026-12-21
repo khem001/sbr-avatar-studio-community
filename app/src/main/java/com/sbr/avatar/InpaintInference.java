@@ -1,10 +1,8 @@
 package com.sbr.avatar;
 
 import ai.onnxruntime.*;
-import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.os.PowerManager;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.util.*;
@@ -14,11 +12,7 @@ import java.util.function.BooleanSupplier;
 final class InpaintInference {
  interface Progress{void update(String message);}
  private static void guard(Context c)throws IOException{
-  if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy)throw new IOException("หยุด Studio และเสียง AI ก่อน");
-  ActivityManager am=c.getSystemService(ActivityManager.class);if(am==null)throw new IOException("ตรวจ RAM ไม่ได้");
-  ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);
-  if(m.lowMemory||m.availMem<m.threshold||m.availMem-m.threshold<2048L*1024*1024)throw new IOException("RAM สำรองไม่พอ (2 GiB เหนือเกณฑ์ระบบ)");
-  PowerManager pm=c.getSystemService(PowerManager.class);if(pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IOException("เครื่องร้อนเกินไป");
+  ImageInferenceResources.require(c,0,true);
  }
  private static void require(Map<String,NodeInfo> nodes,String name,long... dims)throws IOException{
   NodeInfo n=nodes.get(name);if(n==null||!(n.getInfo() instanceof TensorInfo))throw new IOException("Missing tensor "+name);
@@ -40,7 +34,7 @@ final class InpaintInference {
   guard(context);ImageMaskEngine.check(cancel);progress.update("MI-GAN · กำลังโหลดโมเดล");
   OrtEnvironment env=OrtEnvironment.getEnvironment();byte[] generated;
   try(OrtSession.SessionOptions opts=new OrtSession.SessionOptions()){
-   opts.setIntraOpNumThreads(2);opts.setInterOpNumThreads(1);opts.setCPUArenaAllocator(false);opts.setMemoryPatternOptimization(false);
+   ImageInferenceResources.configure(opts,2);
    try(OrtSession session=env.createSession(model.getAbsolutePath(),opts)){
     if(!session.getInputNames().equals(new HashSet<>(Arrays.asList("image","mask")))||!session.getOutputNames().contains("result"))throw new IOException("MI-GAN input/output ไม่ตรง");
     require(session.getInputInfo(),"image",1,3,h,w);require(session.getInputInfo(),"mask",1,1,h,w);require(session.getOutputInfo(),"result",1,3,h,w);
