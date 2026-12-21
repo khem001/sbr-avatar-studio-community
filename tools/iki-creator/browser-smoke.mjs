@@ -457,7 +457,7 @@ try{
   assert.equal(p.deformer,"headDeformer");
   assert.deepEqual(model.parameters.find(p=>p.id===parameter),{id:parameter,name:"Sway "+id,min:-1,max:1,default:0});
   const spring=model.physics.find(r=>r.output.parameter===parameter);
-  assert.equal(spring.input.parameter,"ParamAngleZ");assert.equal(spring.input.mode,"lag");
+  assert.deepEqual(spring.inputs,[{parameter:"ParamAngleZ",weight:.65,mode:"lag"},{parameter:"ParamAngleX",weight:.35,mode:"lag"}]);
   assert.equal(p.warps[0].parameter,parameter);
    const follow=p.warps.filter(w=>w.parameter==="ParamAngleX"||w.parameter==="ParamAngleY");
    if(id==="extra_head_ribbon"){
@@ -552,7 +552,7 @@ try{
  const scarf=model.parts.find(p=>p.id==="extra_body_scarf"),scarfParam="SbrSway_"+scarf.id;
  assert.equal(scarf.deformer,"bodyWarp");
  assert.equal(scarf.warps[0].parameter,scarfParam);
- assert.equal(model.physics.find(r=>r.output.parameter===scarfParam).input.parameter,"ParamBodyAngleZ");
+ assert.deepEqual(model.physics.find(r=>r.output.parameter===scarfParam).inputs,[{parameter:"ParamBodyAngleZ",weight:.65,mode:"lag"},{parameter:"ParamBodyAngleX",weight:.35,mode:"lag"}]);
  const bodyGrid=model.deformers.find(d=>d.id==="bodyWarp").grid;
  for(const f of scarf.warps[0].keyforms)for(let i=0;i<scarf.mesh.vertices.length;i+=2){
   const x=scarf.transform.x+(scarf.mesh.vertices[i]+f.offsets[i])*scarf.width;
