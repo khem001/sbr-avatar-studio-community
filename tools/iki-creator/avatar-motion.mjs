@@ -71,9 +71,16 @@ export class PoseMotion {
   if(!Number.isFinite(now)||this.held||(this.last!==null&&now<this.last))return this.current;
   const dt=this.last===null?0:clamp((now-this.last)/1000,0,.05);
   this.last=now;this.time+=dt*1000;
+  // The thirty digit channels and seven upper-body channels share
+  // smoothing rates. Calculate each coefficient only when needed and
+  // reuse it for that group; preserve the exact per-channel equation.
+  let digitAlpha,upperAlpha;
   for(let i=0;i<this.current.length;i++){
    const d=this.target[i]-this.current[i];
-   this.current[i]=Math.abs(d)<.0001?this.target[i]:this.current[i]+d*(-Math.expm1(-dt*RATES[i]));
+   if(Math.abs(d)<.0001){this.current[i]=this.target[i];continue;}
+   const alpha=i<FACE_COUNT?-Math.expm1(-dt*RATES[i]):i<UPPER_OFFSET?
+    (digitAlpha??=-Math.expm1(-dt*RATES[i])):(upperAlpha??=-Math.expm1(-dt*RATES[i]));
+   this.current[i]+=d*alpha;
   }
   return this.current;
  }
