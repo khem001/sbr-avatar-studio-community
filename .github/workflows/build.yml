@@ -38,6 +38,7 @@ jobs:
             test -x "$MANAGER"
             "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0'
           fi
+          # Keep the current compile SDK available during the Android 17 migration.
           test -f "$SDK/platforms/android-35/android.jar"
           test -x "$SDK/build-tools/35.0.0/aapt2"
       - uses: gradle/actions/setup-gradle@v4
