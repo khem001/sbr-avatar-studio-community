@@ -19,7 +19,7 @@ if (firebaseEnabled && (!hubOrigin || !file('google-services.json').isFile())) {
 if (firebaseEnabled) apply plugin: 'com.google.gms.google-services'
 android {
     namespace 'com.sbr.avatar'
-    compileSdk 35
+    compileSdk 37
     defaultConfig {
         applicationId = personalBuild ? 'com.sbr.avatar.foundation' : 'com.sbr.avatar.community'
         minSdk 29; targetSdk 35; versionCode 113; versionName '4.9.5-rc.5'

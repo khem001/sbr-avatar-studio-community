@@ -24,3 +24,7 @@ https://github.com/microsoft/onnxruntime-extensions/issues/1093
 https://developer.android.com/guide/practices/page-sizes
 https://developer.android.com/jetpack/androidx/releases/camera
 https://firebase.google.com/support/release-notes/android
+
+## Toolchain migration attempt
+
+Compile SDK 37, AGP 9.2.0, Gradle 9.4.1 and Build Tools 36.0.0; target 35 and min 29 unchanged. This supersedes earlier baseline notes only if the migration commit is on the branch. Private packaging must use matching tools. Compilation and lint must pass before packaging. No APK or deployment.

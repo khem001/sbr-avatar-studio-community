@@ -33,17 +33,16 @@ jobs:
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          if [[ ! -d "$SDK/platforms/android-35" || ! -d "$SDK/build-tools/35.0.0" ]]; then
+          if [[ ! -d "$SDK/platforms/android-37" || ! -d "$SDK/build-tools/36.0.0" ]]; then
             MANAGER="$(command -v sdkmanager || find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
             test -x "$MANAGER"
-            "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0'
+            "$MANAGER" --sdk_root="$SDK" 'platforms;android-37' 'build-tools;36.0.0'
           fi
-          # Keep the current compile SDK available during the Android 17 migration.
-          test -f "$SDK/platforms/android-35/android.jar"
-          test -x "$SDK/build-tools/35.0.0/aapt2"
+          test -f "$SDK/platforms/android-37/android.jar"
+          test -x "$SDK/build-tools/36.0.0/aapt2"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '9.4.1'
           cache-read-only: false
           cache-cleanup: on-success
       - name: Verify public-source boundary
@@ -372,7 +371,7 @@ jobs:
         shell: bash
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
-          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
-          "${ANDROID_HOME}/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.sbr.avatar.community'"
+          "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --print-certs "$APK"
+          "${ANDROID_HOME}/build-tools/36.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.sbr.avatar.community'"
           sha256sum "$APK"
       # Source-only project: never upload an APK, model, report or other artifact.
