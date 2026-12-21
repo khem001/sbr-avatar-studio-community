@@ -20,7 +20,7 @@ final class ModelLibraryView extends LinearLayout {
  private final ArrayList<Item> items=new ArrayList<>();private final ArrayList<Project> projects=new ArrayList<>();
  private final LinearLayout grid,projectList;private final TextView stats;private final EditText search;private final Spinner sort;private final Button mode;private final Button[] tabs=new Button[3];
  private final Map<String,LinearLayout> visibleCards=new HashMap<>();
- private final String selected;private int width,tab;private volatile boolean closed,foreground;private boolean ready,capturing;private int page=0;private volatile long thumbEpoch;private List<String> thumbPage=Collections.emptyList();private volatile long captureEpoch;private HubPosePreview localPreview;private AlertDialog captureDialog;private boolean list;private final Set<String> favorites;
+ private final String selected;private int width,tab;private volatile boolean closed,foreground;private boolean ready,capturing,thumbnailsSuspended;private int page=0;private volatile long thumbEpoch;private List<String> thumbPage=Collections.emptyList();private volatile long captureEpoch;private HubPosePreview localPreview;private AlertDialog captureDialog;private boolean list;private final Set<String> favorites;
  private static final class Project{final String id,name;final boolean rig;final long revision,modified;Project(String id,String name,boolean rig,long revision,long modified){this.id=id;this.name=name;this.rig=rig;this.revision=revision;this.modified=modified;}}
  private static final class Item{String id,label,format;long modified;int layers=-1;Bitmap thumb;boolean full;String key;}
  ModelLibraryView(Activity a,String selected,int width,Actions actions){
@@ -97,7 +97,7 @@ final class ModelLibraryView extends LinearLayout {
   });
  }
  private void redraw(){
-  if(closed||!ready)return;visibleCards.clear();if(tab==1){grid.removeAllViews();loadPage(Collections.emptyList());stats.setText("โปรเจกต์ในเครื่อง · "+projects.size());drawProjects();return;}grid.removeAllViews();ArrayList<Item> visible=new ArrayList<>();
+  if(closed||!ready||thumbnailsSuspended)return;visibleCards.clear();if(tab==1){grid.removeAllViews();loadPage(Collections.emptyList());stats.setText("โปรเจกต์ในเครื่อง · "+projects.size());drawProjects();return;}grid.removeAllViews();ArrayList<Item> visible=new ArrayList<>();
   for(Item i:items)if((tab!=2||favorites.contains(i.id))&&LibraryQuery.includes(i.label,i.format,favorites.contains(i.id),tab==2?LibraryQuery.FAVORITES:LibraryQuery.ALL,search.getText().toString()))visible.add(i);
   visible.sort(sort.getSelectedItemPosition()==1?Comparator.<Item>comparingLong(i->i.modified).reversed().thenComparing(i->i.label,String.CASE_INSENSITIVE_ORDER):Comparator.comparing(i->i.label,String.CASE_INSENSITIVE_ORDER));
   stats.setText((tab==2?"รายการโปรด ":"โมเดล ")+visible.size()+" / "+items.size());
@@ -128,8 +128,16 @@ final class ModelLibraryView extends LinearLayout {
  private static void release(List<Item> list){for(Item item:list)if(item.thumb!=null&&!item.thumb.isRecycled())item.thumb.recycle();}
  private boolean studioIdle(){return !HubQueueService.running&&!AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
  private boolean permit(long ticket){return !closed&&foreground&&captureEpoch==ticket&&studioIdle();}
- void resume(){foreground=true;}
+ void resume(){foreground=true;if(thumbnailsSuspended){thumbnailsSuspended=false;redraw();}}
  void pause(){foreground=false;cancelCapture();}
+ /** Hidden Activity: release only derived decoded thumbnails. Keep catalog,
+  * tab, query, page, favorites and on-disk cache. Invalidate pending loads. */
+ void suspendThumbnails(){
+  if(closed||thumbnailsSuspended)return;
+  thumbnailsSuspended=true;thumbEpoch++;thumbPage=Collections.emptyList();
+  visibleCards.clear();grid.removeAllViews();
+  for(Item item:items){if(item.thumb!=null&&!item.thumb.isRecycled())item.thumb.recycle();item.thumb=null;item.key=null;item.full=false;item.layers=-1;}
+ }
  private void cancelCapture(){captureEpoch++;if(localPreview!=null){localPreview.detach();localPreview=null;}if(captureDialog!=null){AlertDialog d=captureDialog;captureDialog=null;d.dismiss();}}
  private void capture(Item item){
   if(closed||!foreground||capturing||item.key==null)return;

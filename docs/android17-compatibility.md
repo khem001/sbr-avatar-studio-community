@@ -9,3 +9,7 @@ Device qualification pending: cold launch, orientation, keyboard, split windows,
 References: https://developer.android.com/about/versions/17/behavior-changes-all
 https://developer.android.com/about/versions/17/behavior-changes-17
 https://developer.android.com/build/releases/agp-9-2-0-release-notes
+
+## Runtime preparation, without SDK migration
+
+MainActivity releases decoded catalog thumbnails when stopped, not on every focus change. Existing page state, favorites, catalog metadata and disk cache remain. In-flight thumbnail loads are invalidated by the existing epoch; visible cards reload on resume. LiveVoiceEngine checks AudioTrack play state before priming and during existing route validation; no automatic retry, additional polling, background-start privilege or permission change. A PLAYING state is necessary but does not prove audible output. Android 17 can also mute or deny audio depending on lifecycle and device policy; real headset, game and Discord testing remains necessary. The repository account reports admin permission, but a prior ref update including changed workflows failed; workflow-write authorization is not confirmed. Compile/target SDK remain 35 until the toolchain and CI can be migrated together.

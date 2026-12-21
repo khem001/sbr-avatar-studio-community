@@ -119,7 +119,9 @@ final class LiveVoiceEngine {
    finally{cancelled=true;if(ar!=null){try{ar.stop();}catch(Exception ignored){}try{ar.release();}catch(Exception ignored){}}}
   }
   boolean routed(AudioTrack track){AudioDeviceInfo route=track.getRoutedDevice();return headset(route)&&route.getId()==device.getId();}
-  void checkRoute(AudioTrack track)throws IOException{if(!routed(track))throw new IOException("เส้นทางหูฟังเปลี่ยนหรือถูกถอด");}
+  void checkRoute(AudioTrack track)throws IOException{
+    if(track.getPlayState()!=AudioTrack.PLAYSTATE_PLAYING)throw new IOException("Android ยังไม่เปิดการเล่นเสียง · เปิดเสียง AI จากหน้าต่างแอปอีกครั้ง");
+    if(!routed(track))throw new IOException("เส้นทางหูฟังเปลี่ยนหรือถูกถอด");}
   boolean write(AudioTrack track,short[] pcm,int length,long deadline)throws Exception{
    int n=0;while(n<length&&active()){
     checkRoute(track);
@@ -144,6 +146,7 @@ final class LiveVoiceEngine {
     track=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).setAllowedCapturePolicy(shareCapture?AudioAttributes.ALLOW_CAPTURE_BY_ALL:AudioAttributes.ALLOW_CAPTURE_BY_NONE).build()).setAudioFormat(new AudioFormat.Builder().setSampleRate(OUT).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(min,OUT/5*2)).build();
     if(track.getState()!=AudioTrack.STATE_INITIALIZED||!track.setPreferredDevice(device))throw new IOException("เปิดเสียงออกหูฟังไม่ได้");
     track.setVolume(.35f);track.play();
+    if(track.getPlayState()!=AudioTrack.PLAYSTATE_PLAYING)throw new IOException("Android ไม่เริ่มการเล่นเสียง · เปิดเสียง AI จากหน้าต่างแอปอีกครั้ง");
     short[] prime=new short[960];int primed=track.write(prime,0,prime.length,AudioTrack.WRITE_NON_BLOCKING);if(primed<0)throw new IOException("เปิดเสียงออกไม่ได้");meter.append(prime,0,primed);
     long routeDeadline=SystemClock.elapsedRealtime()+1000;
     while(active()&&!routed(track)&&SystemClock.elapsedRealtime()<routeDeadline)Thread.sleep(20);
