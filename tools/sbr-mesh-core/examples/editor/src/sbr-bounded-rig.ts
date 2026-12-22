@@ -230,6 +230,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
 export async function repairGeneratedSway(model:IkiModel,review:Awaited<ReturnType<typeof reviewRigQuality>>,generated:ReadonlySet<string>,status:(s:string)=>void){
   if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
   const ids=new Set<string>();
+  const affected=new Map<string,Set<number>>();
   for(const finding of review.details){
     const id=finding.target.id,parameter="SbrSway_"+id;
     if(finding.target.kind!=="part"||!generated.has(id)||!finding.pose[parameter])return undefined;
@@ -238,16 +239,29 @@ export async function repairGeneratedSway(model:IkiModel,review:Awaited<ReturnTy
     if(!part?.mesh||!param||param.default!==0||param.min!==-1||param.max!==1||
        !warp||warp.keyforms.length!==3||warp.keyforms.some((f,i)=>f.value!==i-1||f.offsets.length!==part.mesh!.vertices.length||f.offsets.some((v,k)=>!Number.isFinite(v)||(i===1||k%2===1)&&v!==0))||
        !model.physics?.some(r=>r.id==="sbrSpring_"+id&&r.output.parameter===parameter))return undefined;
+    // The fold evaluator reports a triangle ordinal, not a vertex index.
+    // Only generator-owned horizontal offsets on its three shared vertices
+    // are eligible for a local trial; neighboring triangles are re-reviewed.
+    if(!("triangle" in finding.where))return undefined;
+    const triangle=finding.where.triangle,mesh=part.mesh;
+    if(!Number.isSafeInteger(triangle)||triangle<0||triangle>=mesh.indices.length/3)return undefined;
+    const vertices=mesh.indices.slice(triangle*3,triangle*3+3);
+    if(vertices.length!==3||new Set(vertices).size!==3||vertices.some(v=>!Number.isSafeInteger(v)||v<0||v*2+1>=mesh.vertices.length))return undefined;
+    const selected=affected.get(id)??new Set<number>();
+    for(const v of vertices)selected.add(v*2);
+    affected.set(id,selected);
     ids.add(id);
   }
-  // Try largest retained amplitude first. Never disable the spring or
-  // change parameter ranges, source pixels, root attachment or neutral.
-  for(const strength of [.75,.5,.25]){
-    const parts=model.parts.map(p=>!ids.has(p.id)?p:{...p,warps:p.warps!.map(w=>w.parameter!=="SbrSway_"+p.id?w:{...w,keyforms:w.keyforms.map(f=>({...f,offsets:f.offsets.map(v=>v*strength)}))})});
+  // Prefer a local repair when it actually preserves nonzero motion
+  // elsewhere. Skip redundant local trials for a three-vertex mesh.
+  const hasOtherMotion=model.parts.some(p=>ids.has(p.id)&&p.warps!.some(w=>w.parameter==="SbrSway_"+p.id&&w.keyforms.some(f=>f.offsets.some((v,k)=>v!==0&&!affected.get(p.id)!.has(k)))));
+  const modes:("local"|"whole")[]=hasOtherMotion?["local","whole"]:["whole"];
+  for(const mode of modes)for(const strength of [.75,.5,.25]){
+    const parts=model.parts.map(p=>!ids.has(p.id)?p:{...p,warps:p.warps!.map(w=>w.parameter!=="SbrSway_"+p.id?w:{...w,keyforms:w.keyforms.map(f=>({...f,offsets:f.offsets.map((v,k)=>mode==="whole"||affected.get(p.id)!.has(k)?v*strength:v)}))})});
     const candidate={...model,parts};
-    status("Checking targeted sway repair "+Math.round(strength*100)+"%");
+    status("Checking "+mode+" sway repair "+Math.round(strength*100)+"%");
     const result=await reviewRigQuality(candidate,status);
-    if(!result.issues.length)return {candidate,ids:[...ids],strength,review:result};
+    if(!result.issues.length)return {candidate,ids:[...ids],strength,mode,review:result};
   }
   return undefined;
 }
@@ -691,7 +705,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     const final=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
     const checked=await reviewRigQuality(final,status);
     if(checked.issues.length)throw Error("Targeted repair failed final document review");
-    status("Sway repaired: "+repaired.ids.join(", ")+" · retained "+Math.round(repaired.strength*100)+"%");
+    status("Sway repaired: "+repaired.ids.join(", ")+" · "+repaired.mode+" offsets retained "+Math.round(repaired.strength*100)+"%");
   }
   return doc;
 }

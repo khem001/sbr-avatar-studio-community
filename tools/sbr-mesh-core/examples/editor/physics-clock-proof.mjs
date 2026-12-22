@@ -177,5 +177,18 @@ try{
  assert.deepEqual(repair.candidate.parameters,swayModel.parameters);
  assert.deepEqual(repair.candidate.parts[0].warps[0].keyforms[1].offsets,[0,0,0,0,0,0]);
  assert.equal(await repairGeneratedSway(swayModel,{...bad,details:[]},new Set([swayId]),()=>{}),undefined);
+ // A fourth vertex outside the offending triangle retains its authored
+ // sway when the local candidate passes the same complete geometry review.
+ const local=structuredClone(swayModel);
+ local.parts[0].mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
+ for(const frame of local.parts[0].warps[0].keyforms)frame.offsets.push(frame.value*.2,0);
+ const localBefore=JSON.stringify(local),localBad=await reviewRigQuality(local,()=>{});
+ assert.equal(localBad.details[0].where.triangle,0);
+ const localRepair=await repairGeneratedSway(local,localBad,new Set([swayId]),()=>{});
+ assert.ok(localRepair&&localRepair.mode==="local"&&localRepair.review.issues.length===0);
+ assert.equal(localRepair.candidate.parts[0].warps[0].keyforms[2].offsets[6],.2);
+ assert.equal(localRepair.candidate.parts[0].warps[0].keyforms[0].offsets[6],-.2);
+ assert.equal(JSON.stringify(local),localBefore);
+ assert.equal(await repairGeneratedSway(local,{...localBad,details:localBad.details.map(d=>({...d,where:{triangle:999}}))},new Set([swayId]),()=>{}),undefined);
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}
