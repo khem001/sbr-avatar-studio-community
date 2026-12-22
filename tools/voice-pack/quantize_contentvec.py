@@ -42,6 +42,30 @@ def convert(source, dest):
     if any(t.data_location == onnx.TensorProto.EXTERNAL for t in onnx.external_data_helper._get_all_tensors(graph)):
         raise ValueError("External tensors are not supported")
     onnx.checker.check_model(graph)
+    # Select named constant-weight matrix multiplies; preserve graph order.
+    weights = {t.name:tuple(t.dims) for t in graph.graph.initializer}
+    eligible = [(n.name, weights[n.input[1]]) for n in graph.graph.node
+                if n.op_type == "MatMul" and n.name and len(n.input) == 2
+                and n.input[1] in weights and len(weights[n.input[1]]) == 2]
+    if not eligible or len({name for name,_ in eligible}) != len(eligible):
+        raise ValueError("Expected unique named constant-weight MatMul nodes")
+    # Prefer feed-forward matrices with expansion/contraction dimensions.
+    # The attention projections and earlier encoder stages can stay FP32.
+    ffn = [name for name,dims in eligible if min(dims)>0 and max(dims)>=2*min(dims)]
+    names_all = [name for name,_ in eligible]
+    preferred = ffn or names_all
+    plans = [("all-matmul", names_all), ("feed-forward", preferred)]
+    for div in (2,4,8):
+        count = max(1,len(preferred)//div)
+        plans.extend([(f"last-1/{div}",preferred[-count:]),(f"first-1/{div}",preferred[:count])])
+    plans.append(("last-single",preferred[-1:]))
+    unique_plans, seen = [], set()
+    for label,nodes in plans:
+        key=tuple(nodes)
+        if key not in seen:
+            seen.add(key)
+            unique_plans.append((label,nodes))
+    print(json.dumps({"eligible_matmul":len(eligible),"feed_forward_candidates":len(ffn),"candidate_plans":[[label,len(nodes)] for label,nodes in unique_plans]}),flush=True)
     del graph
     options = ort.SessionOptions()
     options.intra_op_num_threads = 3
@@ -67,40 +91,65 @@ def convert(source, dest):
             times.append(round((time.perf_counter()-begin)*1000,2))
             outputs.append(row)
         return names, outputs, times
+    names, original, base_ms = measure(source)
+    attempts = []
     with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
         candidate = Path(folder)/"candidate.onnx"
-        # Quantize constant-weight MatMul only. Keep convolution, normalization,
-        # softmax and public FP32 tensors unchanged.
-        quantize_dynamic(str(source), str(candidate), per_channel=True,
-                         weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"],
-                         extra_options={"MatMulConstBOnly":True})
-        graph = onnx.load(str(candidate), load_external_data=False)
-        if any(t.data_location == onnx.TensorProto.EXTERNAL for t in onnx.external_data_helper._get_all_tensors(graph)):
-            raise ValueError("External quantized tensors are not supported")
-        if not any(n.op_type == "MatMulInteger" for n in graph.graph.node):
-            raise ValueError("No quantized MatMul")
-        props = {p.key:p.value for p in graph.metadata_props}
-        props.update({SOURCE_KEY:source_hash, METHOD_KEY:METHOD})
-        onnx.helper.set_model_props(graph, props)
-        onnx.checker.check_model(graph)
-        onnx.save(graph, str(candidate))
-        del graph
-        verify_file(candidate)
-        if candidate.stat().st_size >= source.stat().st_size:
-            raise ValueError("Candidate not smaller")
-        names, original, base_ms = measure(source)
-        new_names, reduced, new_ms = measure(candidate)
-        if names != new_names:
-            raise ValueError("Output names changed")
-        results = []
-        for x, a, b in zip(probes, original, reduced):
-            results.append({"samples":x.size, "outputs":dict(zip(names,[check_similarity(i,j) for i,j in zip(a,b)]))})
-        if digest(source) != source_hash:
-            raise ValueError("Source changed during conversion")
-        output_hash = digest(candidate)
-        os.link(candidate, dest)
-    return {"source_sha256":source_hash, "candidate_sha256":output_hash,
-            "source_bytes":source.stat().st_size, "candidate_bytes":dest.stat().st_size,
+        for label,nodes in unique_plans:
+            candidate.unlink(missing_ok=True)
+            quantize_dynamic(str(source), str(candidate), per_channel=True,
+                             weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"],
+                             nodes_to_quantize=nodes,
+                             extra_options={"MatMulConstBOnly":True})
+            graph = onnx.load(str(candidate), load_external_data=False)
+            if any(t.data_location == onnx.TensorProto.EXTERNAL for t in onnx.external_data_helper._get_all_tensors(graph)):
+                raise ValueError("External quantized tensors are not supported")
+            converted = sum(n.op_type == "MatMulInteger" for n in graph.graph.node)
+            if not converted:
+                del graph
+                print(json.dumps({"plan":label,"rejected":"No quantized MatMul"}),flush=True)
+                continue
+            props = {p.key:p.value for p in graph.metadata_props}
+            props.update({SOURCE_KEY:source_hash,METHOD_KEY:METHOD,
+                          "sbr.contentvec.quantization_plan":label,
+                          "sbr.contentvec.quantized_matmul":str(converted)})
+            onnx.helper.set_model_props(graph, props)
+            onnx.checker.check_model(graph)
+            onnx.save(graph, str(candidate))
+            del graph
+            verify_file(candidate)
+            size=candidate.stat().st_size
+            if size >= source.stat().st_size:
+                print(json.dumps({"plan":label,"rejected":"Candidate not smaller","bytes":size}),flush=True)
+                continue
+            new_names, reduced, new_ms = measure(candidate)
+            if names != new_names:
+                raise ValueError("Output names changed")
+            results, failures = [], []
+            for x,a,b in zip(probes,original,reduced):
+                row={}
+                for name,i,j in zip(names,a,b):
+                    try:
+                        row[name]=check_similarity(i,j)
+                    except ValueError as e:
+                        failures.append({"samples":int(x.size),"output":name,"reason":str(e)})
+                results.append({"samples":int(x.size),"outputs":row})
+            attempt={"plan":label,"selected_nodes":len(nodes),"quantized_matmul":converted,
+                     "candidate_bytes":size,"int8_cpu_ms":new_ms,"failures":failures}
+            attempts.append(attempt)
+            print(json.dumps(attempt),flush=True)
+            if failures:
+                continue
+            if digest(source) != source_hash:
+                raise ValueError("Source changed during conversion")
+            output_hash = digest(candidate)
+            os.link(candidate, dest)
+            break
+        else:
+            raise ValueError("No smaller quantized variant met the unchanged feature similarity thresholds; retain FP32")
+    return {"source_sha256":source_hash,"candidate_sha256":output_hash,
+            "source_bytes":source.stat().st_size,"candidate_bytes":dest.stat().st_size,
+            "selected_plan":label,"quantized_matmul":converted,"attempts":attempts,
             "fp32_cpu_ms":base_ms,"int8_cpu_ms":new_ms,"synthetic_features":results,
             "android_verified":False,"speech_quality_verified":False}
 
