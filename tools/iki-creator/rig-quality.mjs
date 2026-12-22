@@ -885,11 +885,56 @@ export function agentModelReviewPlan(model){
 }
 
 // Bit-packed aligned alpha evidence; retain antialiased pixels, not just boxes.
-export function sourceAlphaFootprint(rgba,width,height){
+export function sourceAlphaFootprint(rgba,width,height,minAlpha=1){
+ if(!Number.isSafeInteger(minAlpha)||minAlpha<1||minAlpha>255)throw Error("Invalid alpha threshold");
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>4096||height>4096||rgba.length!==width*height*4)throw Error("Invalid alpha source");
  const bits=new Uint8Array(Math.ceil(width*height/8));let count=0,solid=0;
- for(let i=0;i<width*height;i++){const a=rgba[i*4+3];if(a>0){bits[i>>3]|=1<<(i&7);count++;if(a>=128)solid++;}}
+ for(let i=0;i<width*height;i++){const a=rgba[i*4+3];if(a>=minAlpha){bits[i>>3]|=1<<(i&7);count++;if(a>=128)solid++;}}
  return {width,height,bits,count,solid};
+}
+// Sample the visible attachment end of a flexible source layer. The
+// measured crop already includes transparency padding. Eight depth bands,
+// four rows per band and at most 48 columns: no retained source RGBA.
+export function accessoryRootSamples(rgba,width,height,bbox,role){
+ const {x,y,w,h}=bbox;
+ if(![width,height,x,y,w,h].every(Number.isSafeInteger)||width<1||height<1||width>4096||height>4096||x<0||y<0||w<1||h<1||x+w>width||y+h>height||rgba.length!==width*height*4)throw Error("Invalid attachment sample source");
+ if(!isFlexibleAccessory(role)||role.startsWith("extra_body_")||h<16)return [];
+ const up=animalSwayKind(role)==="ear",bands=[];
+ for(let b=0;b<8;b++){
+  const pixels=new Set();
+  for(let r=0;r<4;r++){
+   const d=Math.min(h-1,Math.floor((b+(r+.5)/4)*h/16));
+   const row=up?y+h-1-d:y+d;
+   for(let c=x;c<x+w;c+=Math.max(1,Math.floor(w/24))){
+    const i=row*width+c;if(rgba[i*4+3]>=128)pixels.add(i);
+   }
+  }
+  bands.push([...pixels]);
+ }
+ return bands;
+}
+// Rank only source-supported parent contact at the attachment end.
+// A tie retains the existing role preference. Weak/missing evidence
+// produces no recommendation. Lock a small root band only when the
+// first bands consistently touch and subsequent measured bands release.
+export function accessoryContact(bands,parents){
+ if(bands.length!==8)return undefined;
+ const root=bands.slice(0,4).flat(),unique=new Set(root);
+ if(unique.size<8)return undefined;
+ let best,score=0;
+ for(const [role,mask] of parents){
+  if(!mask||root.some(i=>!Number.isSafeInteger(i)||i<0||i>=mask.width*mask.height))continue;
+  const count=points=>points.reduce((n,i)=>n+((mask.bits[i>>3]&(1<<(i&7)))?1:0),0);
+  const fraction=count([...unique])/unique.size;
+  if(fraction<.5||fraction<=score)continue;
+  const coverage=bands.map(p=>p.length>=3?count(p)/p.length:-1);
+  let attached=0;
+  for(let k=0;k<4&&coverage[k]>=.75;k++)attached++;
+  const released=coverage.slice(attached,attached+2).every(v=>v>=0&&v<=.25);
+  const lock=attached>=2&&released?attached/16:0;
+  best={role,root:lock};score=fraction;
+ }
+ return best;
 }
 export function sourceAlphaOverlap(part,mask){
  if(part.width!==mask.width||part.height!==mask.height||part.bits.length!==mask.bits.length)throw Error("Alpha canvas mismatch");

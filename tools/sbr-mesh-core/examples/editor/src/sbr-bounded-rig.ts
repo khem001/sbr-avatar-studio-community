@@ -317,7 +317,7 @@ export function fitSupplementalSway(model:IkiModel,part:IkiPart,root=0){
   }
   return lo>0&&best.some(f=>f.offsets.some(v=>v!==0))?best:undefined;
 }
-function addSupplementalSway(model:IkiModel,part:IkiPart){
+function addSupplementalSway(model:IkiModel,part:IkiPart,root=0){
   if(!isFlexibleAccessory(part.id)||!part.mesh)return;
   const garment=garmentSwayRole(part.id);
   // Outside the body grid only allow garment motion with an actual
@@ -326,7 +326,7 @@ function addSupplementalSway(model:IkiModel,part:IkiPart){
     const body=model.deformers?.find(d=>d.id==="bodyWarp");
     if(body?.kind!=="warp"||part.deformer!==body.id)return;
   }
-  const frames=fitSupplementalSway(model,part,garment?.25:0);
+  const frames=fitSupplementalSway(model,part,garment?.25:root);
   if(!frames)return;
   if(model.parameters.length>=LIMITS.parameters)throw Error("Supplemental motion parameter budget");
   const parameter="SbrSway_"+part.id;
@@ -563,12 +563,16 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       const sign=(binding.to-binding.from)/(param.max-param.min);
       part.warps=[limbSeamWarp(part,node.pivot,param,sign)];
     }
-    addSupplementalSway(model,part);
+    addSupplementalSway(model,part,layer.contact?.root??0);
     if(part.warps?.some(w=>w.parameter==="SbrSway_"+part.id))generatedSway.add(part.id);
     // Only explicit flexible head/ear roles. Preserve rest art and independent
     // spring; follow the actual authored mesh at the attachment root.
     if(kind!=="body"&&isFlexibleAccessory(part.id)){
       const roles=kind==="ear"?["face"]:["hair_front","hair_back","face"];
+      const preferred=layer.contact?.role;
+      // The contact rank is a hint, not a forced new parent. Keep the
+      // existing warp admission and legacy order when evidence is weak.
+      if(preferred&&roles.includes(preferred)){roles.splice(roles.indexOf(preferred),1);roles.unshift(preferred);}
       for(const role of roles){
         const source=original.find(p=>p.id===role);
         if(!source)continue;

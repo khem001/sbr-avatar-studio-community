@@ -33,7 +33,9 @@ export function rectangularCoverage(mesh:IkiMesh,uv:import("@ikijs/format").IkiU
 export function agentModelReviewPlan(model:IkiModel):{counts:Record<string,number>;channels:{name:string;declared:string[]}[];cases:{name:string;pose:Record<string,number>}[]};
 
 export interface SourceAlphaFootprint {width:number;height:number;bits:Uint8Array;count:number;solid:number}
-export function sourceAlphaFootprint(rgba:ArrayLike<number>,width:number,height:number):SourceAlphaFootprint;
+export function sourceAlphaFootprint(rgba:ArrayLike<number>,width:number,height:number,minAlpha?:number):SourceAlphaFootprint;
+export function accessoryRootSamples(rgba:ArrayLike<number>,width:number,height:number,bbox:{x:number;y:number;w:number;h:number},role:string):number[][];
+export function accessoryContact(bands:number[][],parents:[string,SourceAlphaFootprint][]):{role:string;root:number}|undefined;
 export function sourceAlphaOverlap(part:SourceAlphaFootprint,mask:SourceAlphaFootprint):{pixels:number;coverage:number};
 
 export interface SourceSeamProfile {x:number;w:number;band:number;top:Uint8Array;bottom:Uint8Array;topInset:number;bottomInset:number}

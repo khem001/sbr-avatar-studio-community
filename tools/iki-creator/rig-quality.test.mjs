@@ -603,3 +603,26 @@ test("seam correction cannot clamp an anchor outside observed solid contact",asy
  const supported=sourceSeamProfile(image(w,h,(x)=>x>=24?255:0),w,h,box);
  assert.equal(sourceSeamCenter(supported,supported),30);
 });
+
+
+test("accessory contact uses visible attachment bands, keeps ambiguous legacy choice",async()=>{
+ const {accessoryRootSamples,accessoryContact,sourceAlphaFootprint}=await import("./rig-quality.mjs");
+ const w=32,h=32,paint=new Uint8Array(w*h*4),back=new Uint8Array(paint.length),front=new Uint8Array(paint.length);
+ for(let y=0;y<h;y++)for(let x=8;x<24;x++){
+  paint[(y*w+x)*4+3]=255;
+  if(y<4)back[(y*w+x)*4+3]=255;
+  if(y<4)front[(y*w+x)*4+3]=20; // translucent fringe is not a reliable anchor
+ }
+ const box={x:0,y:0,w,h},bands=accessoryRootSamples(paint,w,h,box,"extra_head_ribbon");
+ const a=sourceAlphaFootprint(back,w,h,128),b=sourceAlphaFootprint(front,w,h,128);
+ assert.equal(b.count,0);
+ assert.deepEqual(accessoryContact(bands,[["hair_front",b],["hair_back",a]]),{role:"hair_back",root:.125});
+ assert.deepEqual(accessoryContact(bands,[["hair_front",a],["hair_back",a]]),{role:"hair_front",root:.125});
+ assert.equal(accessoryContact(bands,[["face",b]]),undefined);
+ assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_skirt_panel"),[]);
+ const ear=accessoryRootSamples(paint,w,h,box,"extra_ear_fox_ear_L");
+ assert.ok(ear[0].every(i=>Math.floor(i/w)>=h-2));
+ assert.equal(accessoryContact(ear,[["face",a]]),undefined);
+ const full=sourceAlphaFootprint(paint,w,h,128);
+ assert.deepEqual(accessoryContact(bands,[["face",full]]),{role:"face",root:0});
+});

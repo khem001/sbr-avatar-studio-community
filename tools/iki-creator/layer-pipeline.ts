@@ -1,12 +1,12 @@
 import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LocalTextureAsset,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
 import {layerFrame} from "./sbr-import-policy";
-import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole,sourceAlphaFootprint,sourceAlphaOverlap,sourceSeamProfile} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole,sourceAlphaFootprint,sourceAlphaOverlap,sourceSeamProfile,accessoryRootSamples,accessoryContact} from "./rig-quality.mjs";
 import type {IkiMesh} from "@ikijs/format";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
 import {LIMITS,pngSize,splitTextureBudget} from "./limits.mjs";
 const options:ImageBitmapOptions={premultiplyAlpha:"none",imageOrientation:"none"};
-type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number;mesh?:IkiMesh};
+type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number;mesh?:IkiMesh;contact?:{role:string;root:number}};
 export type SbrLayerMeasurement=LayerSetMeasurement&{extras:ExtraLayer[];alphaAlignmentError?:string;seams:Map<string,ReturnType<typeof sourceSeamProfile>>};
 export async function measureFiles(files:File[],w:number,h:number,status:(s:string)=>void,stage:(phase:"IKI_LAYER_ROLES"|"IKI_LAYER_MEASURE")=>void=()=>{}):Promise<SbrLayerMeasurement>{
  stage("IKI_LAYER_ROLES");
@@ -22,6 +22,10 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
  for(const side of ["L","R"])for(const name of ["iris","pupil","highlight"])pairs.push([name+"_"+side,"eye_"+side]);
  pairs.push(["mouth_tongue","mouth_inner"],["mouth_teeth","mouth_inner"]);
  const needed=new Set(pairs.flat());
+ const contactRoles=["hair_front","hair_back","face"];
+ const needContacts=roles.some(r=>isFlexibleAccessory(r.role)&&!r.role.startsWith("extra_body_"));
+ const contactAlpha=new Map<string,ReturnType<typeof sourceAlphaFootprint>>();
+ const samples=new Map<string,number[][]>();
  // The measurer and seam/alpha helpers retain derived values, not RGBA.
  // Reuse one aligned work buffer rather than allocating one per cropped layer.
  let aligned:Uint8ClampedArray|undefined;
@@ -44,12 +48,14 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
     rgba=aligned;
    }
    if(needed.has(role))alpha.set(role,sourceAlphaFootprint(rgba,w,h));
+   if(needContacts&&contactRoles.includes(role))contactAlpha.set(role,sourceAlphaFootprint(rgba,w,h,128));
    if(articulatedLimbRole(role)||/^arm_[LR]$/.test(role)){
     const bbox=detectAlphaBbox(rgba,w,h);if(!bbox)throw Error("Empty layer: "+file.name);
     seams.set(role,sourceSeamProfile(rgba,w,h,bbox));
    }
    if(role.startsWith("extra_")){
     const bbox=detectAlphaBbox(rgba,w,h);if(!bbox)throw Error("Empty layer: "+file.name);
+    if(needContacts&&isFlexibleAccessory(role)&&!role.startsWith("extra_body_"))samples.set(role,accessoryRootSamples(rgba,w,h,bbox,role));
     extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h,...((isFlexibleAccessory(role)||namedChainRole(role)||articulatedLimbRole(role))?{mesh:accessoryMesh(rgba,w,h,bbox,isFlexibleAccessory(role)&&!namedChainRole(role)&&!articulatedLimbRole(role))}:{})});
    }else if(!measurer.add({fileName:file.name,role,rgba}))throw Error("Empty layer: "+file.name);
   }finally{bitmap.close();}
@@ -66,6 +72,14 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
   if(overlap.pixels===0){alphaAlignmentError="Source alignment: "+part+" does not overlap "+mask+" (no shared alpha pixels)";break;}
  }
  alpha.clear();
+ for(const extra of extras){
+  const bands=samples.get(extra.role);if(!bands)continue;
+  const candidates=(extra.role.startsWith("extra_ear_")||/^extra_head_(?:animal|fox|cat|wolf|rabbit)_ear_[LR]$/.test(extra.role))?["face"]:contactRoles;
+  const parents=candidates.flatMap(role=>{const mask=contactAlpha.get(role);return mask?[[role,mask] as [string,typeof mask]]:[];});
+  const contact=accessoryContact(bands,parents);
+  if(contact)extra.contact=contact;
+ }
+ contactAlpha.clear();samples.clear();
  return {...measured,extras,alphaAlignmentError,seams};
 }
 export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasurement,status:(s:string)=>void,blobBacked=false){
