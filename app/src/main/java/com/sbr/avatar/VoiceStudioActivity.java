@@ -60,6 +60,9 @@ public final class VoiceStudioActivity extends Activity{
   chunkChoice.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int n,long id){computePrefs.edit().putInt("liveVoiceChunkMs",n==1?500:1000).apply();}});
   root.addView(text("500 ms: ทดลองหลัง Benchmark · มีผลกับเซสชันถัดไป"));
   LinearLayout quality=fold(root,"ความหน่วงและไมโครโฟน");
+  CheckBox swift=new CheckBox(this);swift.setText("SwiftF0 · ทดลอง Pitch แบบเบา");swift.setChecked(computePrefs.getBoolean(VoiceMath.SWIFT_PITCH,false));quality.addView(swift);swift.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.SWIFT_PITCH,on).apply());
+  button(quality,"ติดตั้ง SwiftF0 (135 KB)",()->installSwift());
+  quality.addView(text("เลือก SwiftF0 หลังติดตั้ง · ใช้เฉพาะเสียงสดและ Benchmark · ปิดเพื่อใช้ RMVPE เดิม · MIT / Lars Nieradzik"));
   CheckBox shortContext=new CheckBox(this);shortContext.setText("ลด Padding เสียงสด (ทดลอง) · 200 ms รวม");shortContext.setChecked(computePrefs.getBoolean(VoiceMath.SHORT_CONTEXT,true));quality.addView(shortContext);shortContext.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.SHORT_CONTEXT,on).apply());
   quality.addView(text("ปิดเพื่อใช้ Padding เดิม 500 ms · ทดสอบ Benchmark และฟังคุณภาพก่อน"));
   CheckBox aec=new CheckBox(this);aec.setText("ลดเสียงย้อนเข้าไมค์ (AEC)");aec.setChecked(computePrefs.getBoolean(VoiceMath.ECHO_CANCEL,false));quality.addView(aec);aec.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.ECHO_CANCEL,on).apply());
@@ -128,6 +131,18 @@ public final class VoiceStudioActivity extends Activity{
  private void install(Uri u,String rights){if(!idle())return;busy=true;msg("กำลังตรวจ ZIP และ ONNX");DiagnosticLog log=DiagnosticLog.get(this);long ticket=log.ticket(),started=SystemClock.elapsedRealtime();worker.execute(()->{File tmp=new File(bank,"tmp-"+UUID.randomUUID());String result;DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.ERROR;try{if(!tmp.mkdir())throw new IOException("สร้างโฟลเดอร์ไม่ได้");VoicePack.extract(getContentResolver().openInputStream(u),tmp,rights,remaining->!closed&&bank.getUsableSpace()>remaining);msg("ตรวจ signature ของ ONNX · ยังไม่ใช่การทดสอบคุณภาพเสียง");RvcPreview.preflight(getApplicationContext(),new File(tmp,"contentvec.onnx"),new File(tmp,"rmvpe.onnx"),new File(tmp,"voice.onnx"));if(closed)throw new IOException("ยกเลิก");File installed=new File(bank,"pack-"+System.currentTimeMillis()+"-"+UUID.randomUUID());if(!tmp.renameTo(installed))throw new IOException("บันทึกแพ็กไม่ได้");saveSelection(installed.getName());outcome=DiagnosticLog.Outcome.OK;result="นำเข้าและตรวจรูปแบบแล้ว · ทดลองแปลงเสียงเพื่อยืนยัน";}catch(OutOfMemoryError e){outcome=DiagnosticLog.Outcome.OOM;result="RAM ไม่พอสำหรับตรวจโมเดล";}catch(Exception|LinkageError e){if(closed)outcome=DiagnosticLog.Outcome.CANCELLED;result="นำเข้าไม่สำเร็จ: "+e.getMessage();}finally{VoicePack.remove(tmp);log.job(ticket,DiagnosticLog.Event.AI_MODEL_IMPORT,outcome,started,0,0);busy=false;}msg(result);runOnUiThread(()->{if(!closed)reload();});});}
  private void record(){if(!idle())return;if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},83);return;}stopPlayer();busy=true;recording=null;new File(work,"original.wav").delete();new File(work,"converted.wav").delete();msg("กำลังอัดเสียง 4 วินาที");worker.execute(()->{AudioRecord ar=null;try{int size=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);if(size<=0)throw new IOException("ไม่รองรับไมค์ 16 kHz");ar=new AudioRecord(MediaRecorder.AudioSource.MIC,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(4096,size*2));if(ar.getState()!=AudioRecord.STATE_INITIALIZED)throw new IOException("เปิดไมค์ไม่ได้");short[] pcm=new short[64000];ar.startRecording();int n=0;while(n<pcm.length&&visible&&!closed){int k=ar.read(pcm,n,Math.min(1024,pcm.length-n));if(k<=0)throw new IOException("อ่านไมค์ไม่ได้");n+=k;}if(n!=pcm.length||!visible||closed)throw new IOException("ยกเลิกการอัด");float[] f=new float[n];for(int i=0;i<n;i++)f[i]=pcm[i]/32768f;RvcPreview.writeWav(new File(work,"original.wav"),f,0,n,16000);recording=f;msg("อัดเสียงเสร็จ");}catch(Exception e){msg("อัดไม่สำเร็จ: "+e.getMessage());}finally{if(ar!=null){try{ar.stop();}catch(Exception ignored){}ar.release();}busy=false;}});}
  private void convert(){if(!idle()||recording==null||selected==null){msg("อัดเสียงและเลือกแพ็กก่อน");return;}stopPlayer();busy=true;float[] f=recording;File pack=selected,dest=new File(work,"converted.wav");dest.delete();int semitones=pitch.getProgress()-12;int profile=VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1));long start=SystemClock.elapsedRealtime();DiagnosticLog log=DiagnosticLog.get(this);long ticket=log.ticket();worker.execute(()->{DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.OK;try{RvcPreview.convert(getApplicationContext(),new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),f,semitones,profile,dest,this::msg);msg(String.format(Locale.US,"แปลงเสร็จ · %.1f วินาที",(SystemClock.elapsedRealtime()-start)/1000.0));}catch(OutOfMemoryError e){outcome=DiagnosticLog.Outcome.OOM;dest.delete();msg("RAM ไม่พอ · ลองโหมดประหยัดหรือปิดแอปอื่น");}catch(Exception|LinkageError e){outcome=DiagnosticLog.Outcome.ERROR;dest.delete();msg("แปลงไม่สำเร็จ: "+e.getMessage());}finally{log.job(ticket,DiagnosticLog.Event.VOICE_CONVERT,outcome,start,0,0);busy=false;}});}
+ private void installSwift(){
+  if(!idle()||!visible)return;
+  new AlertDialog.Builder(this).setTitle("ติดตั้ง SwiftF0 0.3.0").setMessage("ดาวน์โหลดโมเดลวิเคราะห์ระดับเสียง 135 KB จาก GitHub ของ Lars Nieradzik (MIT) · ไม่ส่งเสียงหรือข้อมูลของคุณ · ไม่ลบ RMVPE").setNegativeButton("ยกเลิก",null).setPositiveButton("ติดตั้ง",(d,v)->{
+   if(!idle()||!visible)return;
+   busy=true;msg("กำลังติดตั้ง SwiftF0");
+   worker.execute(()->{
+    try{SwiftPitch.install(getApplicationContext(),()->!closed&&visible);msg("ติดตั้ง SwiftF0 แล้ว · เปิดตัวเลือก SwiftF0 และทดสอบ Benchmark");}
+    catch(Exception|LinkageError e){msg("ติดตั้ง SwiftF0 ไม่สำเร็จ: "+e.getMessage());}
+    finally{busy=false;}
+   });
+  }).show();
+ }
  private void benchmark(){
   if(!idle()||!visible||recording==null||selected==null){msg("อัดเสียง 4 วินาทีและเลือกแพ็กก่อน");return;}
   stopPlayer();busy=true;benchmarkCancelled=false;
@@ -138,7 +153,7 @@ public final class VoiceStudioActivity extends Activity{
    String report="";long loading=SystemClock.elapsedRealtime();
    try(RvcPreview.Engine engine=new RvcPreview.Engine(getApplicationContext(),new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,()->!closed&&visible&&!benchmarkCancelled,true)){
     long loadMs=SystemClock.elapsedRealtime()-loading;
-    report="โหลดโมเดล "+loadMs+" ms · Padding รวม "+(getSharedPreferences("avatar",MODE_PRIVATE).getBoolean(VoiceMath.SHORT_CONTEXT,true)?200:500)+" ms";
+    report="โหลดโมเดล "+loadMs+" ms · "+engine.pitchName()+" · Padding รวม "+(getSharedPreferences("avatar",MODE_PRIVATE).getBoolean(VoiceMath.SHORT_CONTEXT,true)?200:500)+" ms";
     for(int length:new int[]{8000,16000,32000}){
      if(closed||!visible||benchmarkCancelled)throw new IOException("ยกเลิก Benchmark");
      // First run for each shape is a warm-up; compare the two subsequent runs.
@@ -159,7 +174,7 @@ public final class VoiceStudioActivity extends Activity{
      }
      double chunkMs=1000.0*length/RvcPreview.RATE,average=total/2.0,rtf=average/chunkMs;
      report+=String.format(Locale.US,"\n%.1f s · เฉลี่ย %.0f ms · สูงสุด %d ms · RTF %.2f · %s",chunkMs/1000,average,worst,rtf,worst<=chunkMs*0.75?"มีเผื่อเวลา":worst<=chunkMs?"เผื่อเวลาน้อย":"ช้ากว่าเสียงเข้า");
-     report+=String.format(Locale.US,"\n  ContentVec %.0f · RMVPE %.0f · Synth %.0f ms",contentTotal/2.0,pitchTotal/2.0,synthTotal/2.0);
+     report+=String.format(Locale.US,"\n  ContentVec %.0f · %s %.0f · Synth %.0f ms",contentTotal/2.0,engine.pitchName(),pitchTotal/2.0,synthTotal/2.0);
      msg(report+"\nกำลังทดสอบ...");
     }
     if(benchmarkCancelled||closed||!visible)throw new IOException("ยกเลิก Benchmark");

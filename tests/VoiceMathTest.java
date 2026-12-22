@@ -28,6 +28,12 @@ public class VoiceMathTest {
   check(VoiceMath.liveChunkMillis(500)==500&&VoiceMath.liveChunkMillis(1000)==1000&&VoiceMath.liveChunkMillis(250)==1000);
   check(VoiceMath.voicePadSamples(false,true)==4000&&VoiceMath.voicePadSamples(true,false)==4000&&VoiceMath.voicePadSamples(true,true)==1600);
   check(VoiceMath.liveInputCapacity(500)==2&&VoiceMath.liveInputCapacity(1000)==1&&VoiceMath.liveInputCapacity(250)==1);
+  float[] wave=new float[1024];java.util.Arrays.fill(wave,.1f);
+  float[] pitch=VoiceMath.swiftPitch(wave,new double[]{100,200,300,400},new float[]{1,1,0,1});
+  check(pitch.length==6&&Math.abs(pitch[0]-100)<.01&&pitch[1]>100&&pitch[1]<200&&pitch[3]==0&&pitch[5]==400);
+  java.util.Arrays.fill(wave,0);for(float p:VoiceMath.swiftPitch(wave,new double[]{100,200,300,400},new float[]{1,1,1,1}))check(p==0);
+  try{VoiceMath.swiftPitch(wave,new double[]{100},new float[]{1});throw new AssertionError("bad pitch frame count");}catch(IllegalArgumentException expected){}
+
   for(int rate:new int[]{32000,40000,48000}){
    check(VoiceMath.outputCropStart(1600,rate)==rate/10);
    check(VoiceMath.outputCropStart(4000,rate)==rate/4);

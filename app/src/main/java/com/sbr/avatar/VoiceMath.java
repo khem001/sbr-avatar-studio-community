@@ -28,6 +28,28 @@ final class VoiceMath {
  static int liveChunkMillis(int ms){return ms==500?500:1000;}
  static final String SHORT_CONTEXT="liveVoiceShortContext", ECHO_CANCEL="liveVoiceEchoCancel", NOISE_SUPPRESS="liveVoiceNoiseSuppress";
  static int voicePadSamples(boolean live,boolean shortContext){return live&&shortContext?1600:4000;}
+ static final String SWIFT_PITCH="liveVoiceSwiftPitch";
+ // SwiftF0 v0.3.0 timestamps start at zero, hop 256 at 16 kHz.
+ // Preserve unvoiced spans; interpolate only across adjacent voiced frames.
+ static float[] swiftPitch(float[] waveform,double[] hz,float[] confidence){
+  int n=waveform.length/256;
+  if(n<1||hz.length!=n||confidence.length!=n)throw new IllegalArgumentException("SwiftF0 frame count");
+  float[] voiced=new float[n];
+  for(int j=0;j<n;j++){
+   if(!Float.isFinite(confidence[j])||confidence[j]<.5f||!Double.isFinite(hz[j])||hz[j]<46.875||hz[j]>2093.75)continue;
+   float peak=0;for(int k=j*256;k<(j+1)*256;k++)peak=Math.max(peak,Math.abs(waveform[k]));
+   if(peak>=.001f)voiced[j]=(float)hz[j];
+  }
+  float[] out=new float[waveform.length/160];
+  for(int j=0;j<out.length;j++){
+   double pos=j*160.0/256;
+   int a=Math.min(n-1,(int)pos),z=Math.min(n-1,a+1);
+   double frac=Math.min(1,pos-a);
+   if(voiced[a]>0&&voiced[z]>0)out[j]=(float)Math.exp(Math.log(voiced[a])*(1-frac)+Math.log(voiced[z])*frac);
+   else out[j]=voiced[frac<.5?a:z];
+  }
+  return out;
+ }
  static int liveInputCapacity(int ms){return 1000/liveChunkMillis(ms);}
  static int outputCropStart(int padSamples,int rate){return resampledFrames(padSamples,rate,16000);}
  static int livePressure(int consecutive,long inferenceMs,long age,boolean dropped){

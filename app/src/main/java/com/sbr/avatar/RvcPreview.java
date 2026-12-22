@@ -87,16 +87,16 @@ final class RvcPreview {
   try(Engine engine=new Engine(context,hubert,pitch,synth,profile)){Audio audio=engine.run(speech,semitones,progress);writeWav(dest,audio.samples,0,audio.samples.length,audio.rate);}
  }
  static final class Audio{
-  final float[] samples;final int rate;final long contentMs,pitchMs,synthMs;
-  Audio(float[] s,int r){this(s,r,0,0,0);}
-  Audio(float[] s,int r,long c,long p,long v){samples=s;rate=r;contentMs=c;pitchMs=p;synthMs=v;}
+  final float[] samples;final int rate;final long contentMs,pitchMs,synthMs;final String pitchName;
+  Audio(float[] s,int r){this(s,r,0,0,0,"RMVPE");}
+  Audio(float[] s,int r,long c,long p,long v,String name){samples=s;rate=r;contentMs=c;pitchMs=p;synthMs=v;pitchName=name;}
  }
  static final class Engine implements AutoCloseable{
   private final OrtEnvironment env=OrtEnvironment.getEnvironment();
   private OrtSession h,p,voice;
   private final Context context;
   private final BooleanSupplier allowed;
-  private final boolean live,stopOnHeat;
+  private final boolean live,stopOnHeat,swift;
   private final int padSamples;
   private float[] waveformBuffer;
   private Spec spec;
@@ -109,12 +109,16 @@ final class RvcPreview {
   }
   Engine(Context context,File hubert,File pitch,File synth,int profile,BooleanSupplier allowed,boolean live,boolean stopOnHeat)throws Exception{
    this.context=context.getApplicationContext();this.allowed=allowed;this.live=live;this.stopOnHeat=stopOnHeat;
-   padSamples=VoiceMath.voicePadSamples(live,context.getSharedPreferences("avatar",Context.MODE_PRIVATE).getBoolean(VoiceMath.SHORT_CONTEXT,true));
-   stage(modelBytes(hubert,pitch,synth));
+   android.content.SharedPreferences prefs=context.getSharedPreferences("avatar",Context.MODE_PRIVATE);
+   padSamples=VoiceMath.voicePadSamples(live,prefs.getBoolean(VoiceMath.SHORT_CONTEXT,true));
+   swift=live&&prefs.getBoolean(VoiceMath.SWIFT_PITCH,false);
+   File pitchFile=swift?SwiftPitch.file(context):pitch;
+   if(swift&&!SwiftPitch.valid(pitchFile))throw new IOException("ติดตั้ง SwiftF0 หรือเลือก RMVPE ใน Voice Studio ก่อน");
+   stage(modelBytes(hubert,pitchFile,synth));
    try{
     voice=open(env,synth,profile,live);spec=new Spec(voice);
-    stage(modelBytes(hubert,pitch));h=open(env,hubert,profile,live);spec.checkEmbedder(h);
-    stage(modelBytes(pitch));p=open(env,pitch,profile,live);spec.checkPitch(p);pitchOutput=p.getOutputNames().iterator().next();
+    stage(modelBytes(hubert,pitchFile));h=open(env,hubert,profile,live);spec.checkEmbedder(h);
+    stage(modelBytes(pitchFile));p=open(env,pitchFile,swift?0:profile,live);if(swift)SwiftPitch.check(p);else {spec.checkPitch(p);pitchOutput=p.getOutputNames().iterator().next();}
     stage(0);
    }catch(Exception|LinkageError|OutOfMemoryError e){close();throw e;}
   }
@@ -129,6 +133,7 @@ final class RvcPreview {
    guard(context,upcoming,!live);
   }
   @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;waveformBuffer=null;}
+  String pitchName(){return swift?"SwiftF0":"RMVPE";}
   Audio run(float[] speech,int semitones,Progress progress)throws Exception{
   stage(0);
   if(spec==null)throw new IOException("AI session closed");
@@ -150,10 +155,11 @@ final class RvcPreview {
    }
    long contentMs=android.os.SystemClock.elapsedRealtime()-started;
    stage(0);
-   progress.update("RMVPE · วิเคราะห์ระดับเสียง");
+   progress.update(pitchName()+" · วิเคราะห์ระดับเสียง");
    started=android.os.SystemClock.elapsedRealtime();
    float[] f0;
-   try(OnnxTensor wav=floats(env,waveform,1,waveform.length);OnnxTensor threshold=floats(env,new float[]{.3f},1)){
+   if(swift)f0=SwiftPitch.run(env,p,waveform);
+   else try(OnnxTensor wav=floats(env,waveform,1,waveform.length);OnnxTensor threshold=floats(env,new float[]{.3f},1)){
     inputs(p,"waveform","threshold");
     Map<String,OnnxTensor> input=new HashMap<>();input.put("waveform",wav);input.put("threshold",threshold);
     try(OrtSession.Result result=p.run(input,Collections.singleton(pitchOutput))){f0=copy(output(result,pitchOutput),800);}
@@ -176,7 +182,7 @@ final class RvcPreview {
    int start=Math.min(audio.length,VoiceMath.outputCropStart(pad,sampleRate)),length=Math.min(audio.length-start,expected);
    if(length<sampleRate/4)throw new IOException("เสียงผลลัพธ์สั้นผิดปกติ");
    if(length<expected-sampleRate/10)throw new IOException("ผลลัพธ์เสียงสั้นเกิน 100 ms");
-   return new Audio(Arrays.copyOfRange(audio,start,start+length),sampleRate,contentMs,pitchMs,synthMs);
+   return new Audio(Arrays.copyOfRange(audio,start,start+length),sampleRate,contentMs,pitchMs,synthMs,pitchName());
   }
  }
  }
