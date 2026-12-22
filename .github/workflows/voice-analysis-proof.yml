@@ -46,7 +46,7 @@ jobs:
           for n in (7040,8640,11840,19840,40640):
               t=np.arange(n,dtype=np.float32)/16000
               signal=(.1*np.sin(2*np.pi*180*t)).astype(np.float32)
-              pitch,conf=s.run(["pitch","confidence"],{"audio":signal[None,:],"fmin":np.float32(46.875),"fmax":np.float32(2093.75)})
+              pitch,conf=s.run(["pitch","confidence"],{"audio":signal[None,:],"fmin":np.asarray(46.875,dtype=np.float32),"fmax":np.asarray(2093.75,dtype=np.float32)})
               assert pitch.shape==conf.shape==(1,n//256)
               assert pitch.dtype in (np.float32,np.float64) and conf.dtype in (np.float32,np.float64)
               assert np.isfinite(pitch).all() and np.isfinite(conf).all()
