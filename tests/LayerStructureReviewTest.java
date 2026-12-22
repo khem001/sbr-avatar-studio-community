@@ -34,6 +34,15 @@ public final class LayerStructureReviewTest {
   ok(warnings.contains("clip_majority_outside:iris_L:eye_L")&&warnings.contains("clip_no_overlap:highlight_L:eye_L"));
   ok(warnings.contains("paired_identical_alpha:eye_L:eye_R")&&warnings.contains("missing_attachment_parent:hair_side_L:hair_front")&&warnings.contains("missing_attachment_parent:forearm_pose_R:arm_R"));
   JSONArray clips=clip.getJSONArray("clip_coverage");ok(clips.length()==3&&clips.getJSONObject(0).getInt("inside_pixels")==4&&clips.getJSONObject(2).getDouble("coverage")==1);
+  JSONObject quality=LayerStructureReview.analyze(List.of(box("face",4,4,20,20),box("body",4,4,20,20),
+   box("hair_front",4,4,20,20),box("hair_back",4,4,20,20),
+   box("eye_L",4,4,12,12),box("iris_L",6,6,13,12)),null,true,()->false);
+  String q=quality.getJSONArray("warnings").toString();
+  ok(q.contains("body_no_pixels_below_face")&&q.contains("hair_near_duplicate_alpha")&&q.contains("clip_partial_outside:iris_L:eye_L"));
+  ok(quality.getJSONObject("body_evidence").getInt("body_pixels_below_face")==0);
+  JSONObject torso=LayerStructureReview.analyze(List.of(face,box("body",4,16,20,32)),null,true,()->false);
+  ok(torso.getJSONObject("body_evidence").getInt("body_pixels_below_face")==192&&!torso.getJSONArray("warnings").toString().contains("body_no_pixels_below_face"));
+  ok(no.getJSONArray("warnings").toString().contains("body_absent_face_only_or_incomplete"));
   List<LayerAlphaReview.Stats> detailed=new ArrayList<>();for(int n=0;n<32;n++)detailed.add(box("extra_body_piece_"+n,1,1,4,4));
   ok(LayerStructureReview.analyze(detailed,null,true,()->false).getJSONArray("nodes").length()==32);
   detailed.add(box("extra_body_over",1,1,4,4));

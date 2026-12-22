@@ -29,6 +29,25 @@ final class LayerAlphaReview {
   }
   boolean edge(){return count()>0&&(left==0||top==0||right==w||bottom==h);}
  }
+ // Compare aligned, nearly opaque pixels only; avoid interpreting
+ // premultiplication rounding and newly inferred hidden artwork as defects.
+ static final class ColorComparison{
+  long compared,changed,sumMaxDelta;int maxDelta;
+  void row(int[] source,int[] layer){
+   if(source.length!=layer.length)throw new IllegalArgumentException("Color row shape");
+   for(int x=0;x<source.length;x++){
+    int a=source[x],b=layer[x];if((a>>>24)<240||(b>>>24)<240)continue;
+    int delta=Math.max(Math.abs(((a>>>16)&255)-((b>>>16)&255)),Math.max(Math.abs(((a>>>8)&255)-((b>>>8)&255)),Math.abs((a&255)-(b&255))));
+    compared++;sumMaxDelta+=delta;maxDelta=Math.max(maxDelta,delta);if(delta>12)changed++;
+   }
+  }
+  double mean(){return compared==0?0:sumMaxDelta/(double)compared;}
+  boolean review(){return compared>=32&&changed*100>compared*5;}
+ }
+ static boolean hair(String role){return role.equals("hair_front")||role.equals("hair_back")||role.startsWith("hair_side_")||role.startsWith("extra_head_hair_");}
+ static boolean nearDuplicate(Stats a,Stats b,int intersection){
+  int ac=a.count(),bc=b.count();return ac>=32&&bc>=32&&intersection*100L>=90L*ac&&intersection*100L>=90L*bc;
+ }
  static int overlap(Stats a,Stats b){return overlap(a,b,new BitSet());}
  // Reuse scratch storage during a review; never clone for every pair.
  static int overlap(Stats a,Stats b,BitSet scratch){

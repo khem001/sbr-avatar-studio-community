@@ -17,6 +17,12 @@ public final class LayerAlphaReviewTest{
   var c=new LayerAlphaReview.Stats("other",4,3);c.row(2,new int[]{0xff000000,0,0,0});
   ok(LayerAlphaReview.overlap(a,c,scratch)==0&&LayerAlphaReview.overlap(a,b,scratch)==1);
   ok(a.count()==2&&b.count()==2);
+  var colors=new LayerAlphaReview.ColorComparison();
+  int[] src=new int[40],dst=new int[40];Arrays.fill(src,0xff123456);Arrays.fill(dst,0xff123456);
+  Arrays.fill(dst,0,4,0xff323456);dst[4]=0x80323456;colors.row(src,dst);
+  ok(colors.compared==39&&colors.changed==4&&colors.maxDelta==32&&colors.review());
+  var same=new LayerAlphaReview.ColorComparison();same.row(src,src);ok(same.compared==40&&same.changed==0&&!same.review());
+  ok(LayerAlphaReview.hair("hair_front")&&LayerAlphaReview.hair("hair_back")&&!LayerAlphaReview.hair("extra_head_hat"));
   System.out.println("Layer alpha, prompt consistency, overlap and coverage tests passed");
  }
 }

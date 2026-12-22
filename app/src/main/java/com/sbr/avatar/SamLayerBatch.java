@@ -101,18 +101,25 @@ final class SamLayerBatch{
     hashes.put(layer.role,sha);manifest.put(layer.role+".png",sha);
     Bitmap decoded=BitmapFactory.decodeByteArray(png,0,png.length);
     LayerAlphaReview.Stats s=new LayerAlphaReview.Stats(layer.role,w,h);
+    LayerAlphaReview.ColorComparison color=new LayerAlphaReview.ColorComparison();
     if(decoded==null)throw new IOException("Cannot decode layer");
     try{
      if(decoded.getWidth()!=w||decoded.getHeight()!=h)throw new IOException("Layer canvas changed");
-     int[] row=new int[w];for(int y=0;y<h;y++){ImageMaskEngine.check(cancel);decoded.getPixels(row,0,w,0,y,w,1);s.row(y,row);}
+     int[] row=new int[w];for(int y=0;y<h;y++){ImageMaskEngine.check(cancel);decoded.getPixels(row,0,w,0,y,w,1);s.row(y,row);source.getPixels(srcRow,0,w,0,y,w,1);color.row(srcRow,row);}
     }finally{decoded.recycle();}
     if(s.count()==0||s.nonzero==n&&s.soft==0)throw new IOException("Empty or opaque layer: "+layer.role);
     if(checkpoint!=null&&checkpoint.tracks(layer.role)&&!fromCheckpoint)checkpoint.save(layer.role,png,cancel);
     int missed=s.missed(layer.xy,layer.tags,true),negative=s.missed(layer.xy,layer.tags,false);
-    List<String> warnings=LayerAlphaReview.warnings(s,missed,negative);if(!warnings.isEmpty())warned++;
+    List<String> warnings=LayerAlphaReview.warnings(s,missed,negative);
     JSONObject row=new JSONObject().put("role",layer.role).put("sha256",sha).put("reused",reuse).put("recovered",fromCheckpoint).put("visible_pixels",s.count()).put("soft_alpha_pixels",s.soft).put("bounds",new JSONArray(Arrays.asList(s.left,s.top,s.right,s.bottom))).put("positive_missing",missed).put("negative_retained",negative).put("warnings",new JSONArray(warnings));
     if(reconstructed)row.put("reconstruction",new JSONObject().put("model_sha256",InpaintMath.SHA).put("occluder",replacement.occluder).put("pixels",replacement.pixels).put("radius",replacement.radius).put("parent_bundle_sha256",replacement.parent).put("inferred_art",true));
     else if(reuse&&prior!=null){JSONArray prevRows=new JSONObject(prior.reportJson).getJSONArray("layers");for(int j=0;j<prevRows.length();j++){JSONObject prev=prevRows.getJSONObject(j);if(layer.role.equals(prev.getString("role"))&&sha.equals(prev.getString("sha256"))&&prev.has("reconstruction"))row.put("reconstruction",prev.getJSONObject("reconstruction"));}}
+    boolean inferred=row.has("reconstruction")||reconstructed||fromCheckpoint;
+    row.put("source_color",new JSONObject().put("compared_pixels",color.compared).put("changed_pixels",color.changed).put("mean_max_channel_delta",color.mean()).put("max_channel_delta",color.maxDelta).put("basis","aligned_alpha_ge_240").put("inferred_or_recovered",inferred));
+    // Recovered data may include inferred art; preserve evidence without
+    // treating a change from the source as an error in that case.
+    if(!inferred&&color.review())warnings.add("source_color_changed:review");
+    row.put("warnings",new JSONArray(warnings));if(!warnings.isEmpty())warned++;
     rows.put(row);
     report.append(layer.role).append(": ").append(s.count()).append(" px").append(reuse?" · reused":"").append(warnings.isEmpty()?"":" · "+String.join(", ",warnings)).append('\n');
     stats.add(s);
