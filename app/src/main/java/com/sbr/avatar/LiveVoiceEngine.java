@@ -18,14 +18,24 @@ final class LiveVoiceEngine {
  LiveVoiceEngine(Context context,BooleanSupplier allowed,Consumer<String> status,Runnable finished){this(context,allowed,status,finished,null);}
  LiveVoiceEngine(Context context,BooleanSupplier allowed,Consumer<String> status,Runnable finished,Consumer<Float> mouth){this.context=context.getApplicationContext();this.allowed=allowed;this.status=status;this.finished=finished;this.mouth=mouth;}
  private void msg(String value){status.accept(value);}
- static boolean headset(AudioDeviceInfo d){
-  if(d==null)return false;
-  int t=d.getType();return t==AudioDeviceInfo.TYPE_WIRED_HEADSET||t==AudioDeviceInfo.TYPE_WIRED_HEADPHONES||t==AudioDeviceInfo.TYPE_USB_HEADSET;
- }
- static AudioDeviceInfo wiredHeadset(Context context){
-  AudioManager manager=context.getSystemService(AudioManager.class);
-  if(manager!=null)for(AudioDeviceInfo d:manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS))if(headset(d))return d;
-  return null;
+ // Android chooses the microphone and media output; do not pin a route or force SCO.
+ static String outputLabel(AudioDeviceInfo route){
+  if(route==null)return "เสียงออกตามระบบ Android";
+  switch(route.getType()){
+   case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:
+   case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE:return "ลำโพง · ลดระดับเสียงหากเสียงย้อนเข้าไมค์";
+   case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+   case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+   case AudioDeviceInfo.TYPE_BLE_HEADSET:
+   case AudioDeviceInfo.TYPE_BLE_SPEAKER:
+   case AudioDeviceInfo.TYPE_HEARING_AID:return "Bluetooth · อาจมีความหน่วงเพิ่ม";
+   case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+   case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:return "หูฟังสาย";
+   case AudioDeviceInfo.TYPE_USB_HEADSET:
+   case AudioDeviceInfo.TYPE_USB_DEVICE:
+   case AudioDeviceInfo.TYPE_USB_ACCESSORY:return "USB";
+   default:return "เสียงออกตามระบบ Android";
+  }
  }
  // The app-wide policy may be stricter than the track policy.
  // Never change it automatically or claim that the receiver hears audio.
@@ -47,8 +57,15 @@ final class LiveVoiceEngine {
  final class LiveSession{
   static final int IN=16000,OUT=48000,OVERLAP=640;
   final int coreMs,coreIn,coreOut;
-  final File pack;final int semitones,profile;final AudioDeviceInfo device;final boolean shareCapture,stopOnPressure,stopOnHeat;
+  final File pack;final int semitones,profile;final boolean shareCapture,stopOnPressure,stopOnHeat;
   volatile boolean pressureWarning,heatWarning;
+  volatile String outputRoute="เสียงออกตามระบบ Android";
+  int lastRouteId=-1;
+  void observeRoute(AudioTrack track){
+   AudioDeviceInfo route=track.getRoutedDevice();
+   int id=route==null?-1:route.getId();
+   if(id!=lastRouteId){lastRouteId=id;outputRoute=outputLabel(route);if(routeReady)msg("Live Voice · "+outputRoute);}
+  }
   String warningText(){return (pressureWarning?" · AI ตามไม่ทัน/ข้ามเสียงเก่า":"")+(heatWarning?" · เครื่องร้อน":"");}
   final ArrayBlockingQueue<LiveChunk> queue=new ArrayBlockingQueue<>(1);
   final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();
@@ -73,8 +90,8 @@ final class LiveVoiceEngine {
   final LiveVoiceMeter meter=new LiveVoiceMeter(mouth!=null);
   long lastMeterAt=0;
   void sampleMouth(AudioTrack track){if(mouth==null)return;long now=SystemClock.elapsedRealtime();if(!VoiceMath.liveMeterDue(lastMeterAt,now))return;lastMeterAt=now;mouth.accept(meter.level(Integer.toUnsignedLong(track.getPlaybackHeadPosition()),now));}
-  LiveSession(File p,int s,int profile,AudioDeviceInfo d,boolean share){
-   pack=p;semitones=s;this.profile=profile;device=d;shareCapture=share;
+  LiveSession(File p,int s,int profile,boolean share){
+   pack=p;semitones=s;this.profile=profile;shareCapture=share;
    android.content.SharedPreferences prefs=context.getSharedPreferences("avatar",Context.MODE_PRIVATE);
    coreMs=VoiceMath.liveChunkMillis(prefs.getInt("liveVoiceChunkMs",1000));
    stopOnPressure=prefs.getBoolean(VoiceMath.STOP_ON_PRESSURE,false);
@@ -118,10 +135,9 @@ final class LiveVoiceEngine {
    catch(Exception|LinkageError e){captureError="ไมค์: "+e.getMessage();}
    finally{cancelled=true;if(ar!=null){try{ar.stop();}catch(Exception ignored){}try{ar.release();}catch(Exception ignored){}}}
   }
-  boolean routed(AudioTrack track){AudioDeviceInfo route=track.getRoutedDevice();return headset(route)&&route.getId()==device.getId();}
   void checkRoute(AudioTrack track)throws IOException{
     if(track.getPlayState()!=AudioTrack.PLAYSTATE_PLAYING)throw new IOException("Android ยังไม่เปิดการเล่นเสียง · เปิดเสียง AI จากหน้าต่างแอปอีกครั้ง");
-    if(!routed(track))throw new IOException("เส้นทางหูฟังเปลี่ยนหรือถูกถอด");}
+    observeRoute(track); // Android may temporarily report no device during a route change.}
   boolean write(AudioTrack track,short[] pcm,int length,long deadline)throws Exception{
    int n=0;while(n<length&&active()){
     checkRoute(track);
@@ -144,14 +160,14 @@ final class LiveVoiceEngine {
     int min=AudioTrack.getMinBufferSize(OUT,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
     if(min<=0)throw new IOException("ไม่รองรับเสียงออก 48 kHz");
     track=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).setAllowedCapturePolicy(shareCapture?AudioAttributes.ALLOW_CAPTURE_BY_ALL:AudioAttributes.ALLOW_CAPTURE_BY_NONE).build()).setAudioFormat(new AudioFormat.Builder().setSampleRate(OUT).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(min,OUT/5*2)).build();
-    if(track.getState()!=AudioTrack.STATE_INITIALIZED||!track.setPreferredDevice(device))throw new IOException("เปิดเสียงออกหูฟังไม่ได้");
+    if(track.getState()!=AudioTrack.STATE_INITIALIZED)throw new IOException("เปิดเสียงออกไม่ได้");
     track.setVolume(.35f);track.play();
     if(track.getPlayState()!=AudioTrack.PLAYSTATE_PLAYING)throw new IOException("Android ไม่เริ่มการเล่นเสียง · เปิดเสียง AI จากหน้าต่างแอปอีกครั้ง");
     short[] prime=new short[960];int primed=track.write(prime,0,prime.length,AudioTrack.WRITE_NON_BLOCKING);if(primed<0)throw new IOException("เปิดเสียงออกไม่ได้");meter.append(prime,0,primed);
     long routeDeadline=SystemClock.elapsedRealtime()+1000;
-    while(active()&&!routed(track)&&SystemClock.elapsedRealtime()<routeDeadline)Thread.sleep(20);
+    while(active()&&track.getRoutedDevice()==null&&SystemClock.elapsedRealtime()<routeDeadline)Thread.sleep(20);
     if(!active())return;
-    checkRoute(track);routeReady=true;playbackReady.countDown();
+    checkRoute(track);if(track.getRoutedDevice()==null)throw new IOException("Android ยังไม่พร้อมเล่นเสียง");routeReady=true;playbackReady.countDown();
     int lastRenderUnderruns=track.getUnderrunCount();
     while(active()){
      checkRoute(track);
@@ -172,7 +188,7 @@ final class LiveVoiceEngine {
      int n=mixer.render(chunk.sequence,output.samples,output.rate,pcm,resume);
      if(!write(track,pcm,n,SystemClock.elapsedRealtime()+1600))break;
      played++;underruns=track.getUnderrunCount();
-     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+warningText()+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+"\nหลังรับเสียงครบ "+age+" ms · คิว AudioTrack "+(pendingMs<0?"ไม่ทราบ":pendingMs+" ms")+" (ไม่ใช่ความหน่วงถึง Discord)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
+     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · "+outputRoute+warningText()+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+"\nหลังรับเสียงครบ "+age+" ms · คิว AudioTrack "+(pendingMs<0?"ไม่ทราบ":pendingMs+" ms")+" (ไม่ใช่ความหน่วงถึง Discord)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
     }
    }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
    catch(Exception|LinkageError e){playbackError="เสียงออก: "+e.getMessage();}
@@ -190,10 +206,10 @@ final class LiveVoiceEngine {
     if(!active())return;
     outputThread=new Thread(this::playback,"SBR-LiveOutput");outputThread.start();
     if(!playbackReady.await(3,TimeUnit.SECONDS))throw new IOException("เปิดเสียงออกไม่ทันเวลา");
-    if(!routeReady){if(!playbackError.isEmpty())throw new IOException(playbackError);if(!active())return;throw new IOException("เส้นทางหูฟังไม่พร้อม");}
+    if(!routeReady){if(!playbackError.isEmpty())throw new IOException(playbackError);if(!active())return;throw new IOException("เส้นทางเสียงไม่พร้อม");}
     if(!active())return;
     input=new Thread(this::capture,"SBR-LiveMic");input.start();
-    msg(shareCapture?"Live Voice · เปิดให้จับเสียง · เริ่มพูดได้":"Live Voice · เริ่มพูดได้");
+    msg((shareCapture?"Live Voice · เปิดให้จับเสียง · เริ่มพูดได้":"Live Voice · เริ่มพูดได้")+" · "+outputRoute);
     VoiceMath.LivePressureState pressure=new VoiceMath.LivePressureState();
     int lastDrops=0,invalidConsecutive=0;
     PowerManager power=context.getSystemService(PowerManager.class);

@@ -244,7 +244,7 @@ public class MainActivity extends Activity {
         toggle(voiceOptions,"หยุดเมื่อ AI ตามไม่ทัน 5 ช่วง",VoiceMath.STOP_ON_PRESSURE,false);
         toggle(voiceOptions,"หยุดเมื่อเครื่องร้อนระดับ Severe",VoiceMath.STOP_ON_HEAT,false);
         add(voiceOptions,text("ค่าเริ่มต้นแจ้งเตือนและข้ามเสียงเก่า · ใช้ค่าเมื่อเริ่มเสียงใหม่",12,MUTED,false),0);
-        add(panel,text("ต้องใช้หูฟังสาย/USB",13,MUTED,false),8);
+        add(panel,text("เสียงออกตาม Android · ลำโพงอาจเกิดเสียงย้อน · Bluetooth อาจหน่วง",13,MUTED,false),8);
         startBoth=button("เริ่มตัวละคร + เสียง AI",true,()->startGamingVoice(true));add(panel,startBoth,8);
         voiceStop=button("หยุดเฉพาะเสียง AI",false,this::stopGamingVoice);add(panel,voiceStop,8);
         LinearLayout standalone=advanced(panel,"เสียงอย่างเดียว / จัดการเสียง");
@@ -262,7 +262,6 @@ public class MainActivity extends Activity {
         if(!notificationsAllowed()){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},89);toast("อนุญาตการแจ้งเตือนแล้วกดเริ่มใหม่");return false;}
         android.app.NotificationManager nm=getSystemService(android.app.NotificationManager.class);
         if(nm==null||!nm.areNotificationsEnabled()){toast("เปิดการแจ้งเตือนเพื่อหยุดเสียงได้");return false;}
-        if(LiveVoiceEngine.wiredHeadset(this)==null){toast("ต่อหูฟังสายหรือ USB ก่อน");return false;}
         if(withAvatar&&AvatarService.running&&(!AvatarService.faceSession||AvatarService.overlayHidden||AvatarService.overlayVoiceToken.isEmpty())){toast("เปิดตัวละครและกล้องก่อนใช้เสียงร่วมกัน");return false;}
         if(withAvatar&&!AvatarService.running){
             if(!previewReady){toast("รอโมเดลตัวละครพร้อม");return false;}
@@ -274,10 +273,10 @@ public class MainActivity extends Activity {
     private void startGamingVoice(boolean withAvatar){
         if(!gamingVoiceReady(withAvatar))return;
         new AlertDialog.Builder(this).setTitle(withAvatar?"ตัวละคร + เสียง AI":"เสียง AI เบื้องหลัง")
-            .setMessage("เปิดไมค์เพื่อแปลงเสียงในเครื่องและฟังทางหูฟัง · ไม่กำหนดระยะเวลา · หยุดได้จาก Studio หรือแถบแจ้งเตือน"+(withAvatar?" · เสียงจะหยุดเมื่อปิดตัวละคร":"")+"\n\nเลือกอนุญาตแชร์เสียงเฉพาะเมื่อจะทดสอบ Screen Share · ไม่ใช่ไมโครโฟนเสมือน")
+            .setMessage("เปิดไมค์เพื่อแปลงเสียงในเครื่อง · เสียงออกตาม Android · ลดระดับเสียงหากเกิดเสียงย้อน · ไม่กำหนดระยะเวลา · หยุดได้จาก Studio หรือแถบแจ้งเตือน"+(withAvatar?" · เสียงจะหยุดเมื่อปิดตัวละคร":"")+"\n\nเลือกอนุญาตแชร์เสียงเฉพาะเมื่อจะทดสอบ Screen Share · ไม่ใช่ไมโครโฟนเสมือน")
             .setNegativeButton("ยกเลิก",null)
             .setNeutralButton("เริ่มและอนุญาตแชร์เสียง",(d,w)->launchGamingVoice(withAvatar,true))
-            .setPositiveButton("เริ่มฟังในหูฟัง",(d,w)->launchGamingVoice(withAvatar,false)).show();
+            .setPositiveButton("เริ่มฟังส่วนตัว",(d,w)->launchGamingVoice(withAvatar,false)).show();
     }
     private void launchGamingVoice(boolean withAvatar,boolean share){
         if(!gamingVoiceReady(withAvatar))return;

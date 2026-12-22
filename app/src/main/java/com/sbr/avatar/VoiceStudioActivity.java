@@ -63,7 +63,8 @@ public final class VoiceStudioActivity extends Activity{
   CheckBox stopPressure=new CheckBox(this);stopPressure.setText("หยุดเมื่อ AI ตามไม่ทัน 5 ช่วงติดกัน");stopPressure.setChecked(computePrefs.getBoolean(VoiceMath.STOP_ON_PRESSURE,false));livePolicy.addView(stopPressure);stopPressure.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.STOP_ON_PRESSURE,on).apply());
   CheckBox stopHeat=new CheckBox(this);stopHeat.setText("หยุดเมื่อ Android แจ้งความร้อนระดับ Severe");stopHeat.setChecked(computePrefs.getBoolean(VoiceMath.STOP_ON_HEAT,false));livePolicy.addView(stopHeat);stopHeat.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.STOP_ON_HEAT,on).apply());
   livePolicy.addView(text("ปิดทั้งสอง: แจ้งเตือนและข้ามเสียงเก่า · ไม่ลดคุณภาพเอง · Android ยังจัดการความร้อนตามปกติ · หยุดเมื่อไมค์หรือเสียงออกเสียหาย · ใช้ค่าในเซสชันถัดไป"));
-  root.addView(text("Live Voice · หูฟังสาย/USB · ฟังส่วนตัว"));
+  root.addView(text("Live Voice · ฟังส่วนตัว · เสียงออกตาม Android"));
+   root.addView(text("ลำโพงอาจเกิดเสียงย้อนเข้าไมค์ · Bluetooth อาจหน่วง · ปรับระดับเสียงหรือเลือกอุปกรณ์จาก Android"));
   button(root,"เริ่ม Live Voice",()->startLive(false));
   LinearLayout discordTools=fold(root,"ทดสอบเสียงกับ Discord");
   discordTools.addView(text("ทดสอบ Discord Audio Capture · เปิดแชร์ทั้งหน้าจอใน Discord ก่อน กลับมาที่หน้านี้และให้ผู้รับยืนยันเสียง · ไม่ใช่ไมโครโฟนเสมือน"));
@@ -71,7 +72,7 @@ public final class VoiceStudioActivity extends Activity{
   button(discordTools,"ทดสอบแชร์เสียง AI ที่แปลงแล้ว",()->confirmCapture(()->play(new File(work,"converted.wav"),true)));
   button(discordTools,"ทดลองแชร์เสียง AI สด",()->confirmCapture(()->startLive(true)));
   Button stopLive=new Button(this);stopLive.setAllCaps(false);stopLive.setText("หยุด Live Voice");stopLive.setOnClickListener(v->stopLive());StudioStyle.button(stopLive,false);root.addView(stopLive,new LinearLayout.LayoutParams(-1,-2));
-  root.addView(text("Background Voice · หูฟังสาย/USB · หยุดจากแถบแจ้งเตือน"));
+  root.addView(text("Background Voice · หยุดจากแถบแจ้งเตือน"));
   button(root,"เริ่มเสียง AI เบื้องหลัง (ส่วนตัว)",()->startBackground(false));
   button(discordTools,"เริ่มเสียง AI เบื้องหลังสำหรับแชร์",()->confirmCapture(()->startBackground(true)));
   Button stopBackground=new Button(this);stopBackground.setAllCaps(false);stopBackground.setText("หยุดเสียงเบื้องหลัง");stopBackground.setOnClickListener(view->{if(BackgroundVoiceService.busy){try{startService(new Intent(this,BackgroundVoiceService.class).setAction("STOP"));msg("กำลังหยุดเสียงเบื้องหลัง");}catch(Exception e){msg("หยุดจากแถบแจ้งเตือน");}}else msg("ไม่มีเสียงเบื้องหลัง");});StudioStyle.button(stopBackground,false);root.addView(stopBackground,new LinearLayout.LayoutParams(-1,-2));
@@ -190,10 +191,9 @@ public final class VoiceStudioActivity extends Activity{
  private void startLive(boolean shareCapture){
   if(!idle()||!visible||selected==null){msg("เลือกแพ็กเสียงและหยุดงานอื่นก่อน");return;}
   if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},83);return;}
-  AudioDeviceInfo device=LiveVoiceEngine.wiredHeadset(this);if(device==null){msg("ต่อหูฟังแบบสายหรือ USB ก่อน");return;}
   stopPlayer();busy=true;
   LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!closed&&visible&&!AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy,this::msg,()->{live=null;busy=false;});
-  LiveVoiceEngine.LiveSession session=engine.new LiveSession(selected,pitch.getProgress()-12,VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)),device,shareCapture);
+  LiveVoiceEngine.LiveSession session=engine.new LiveSession(selected,pitch.getProgress()-12,VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)),shareCapture);
   live=session;msg("Live Voice · กำลังโหลดโมเดล");
   worker.execute(session::run);
  }
@@ -203,7 +203,6 @@ public final class VoiceStudioActivity extends Activity{
   if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},87);msg("อนุญาตแจ้งเตือนเพื่อหยุดเสียงได้ แล้วกดเริ่มใหม่");return;}
   NotificationManager nm=getSystemService(NotificationManager.class);
   if(nm==null||!nm.areNotificationsEnabled()){msg("เปิดการแจ้งเตือนของแอปก่อน");return;}
-  if(LiveVoiceEngine.wiredHeadset(this)==null){msg("ต่อหูฟังแบบสายหรือ USB ก่อน");return;}
   stopPlayer();
   Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START").putExtra("share_capture",shareCapture).putExtra("pack",selected.getName()).putExtra("pitch",pitch.getProgress()-12).putExtra("profile",VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)));
   BackgroundVoiceService.busy=true;

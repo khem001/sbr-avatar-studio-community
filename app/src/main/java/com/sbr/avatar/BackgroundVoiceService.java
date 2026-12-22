@@ -4,7 +4,6 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
-import android.media.AudioDeviceInfo;
 import android.os.*;
 import java.io.File;
 /** Explicit user-started continuous microphone session; never restarts automatically. */
@@ -58,15 +57,13 @@ public final class BackgroundVoiceService extends Service{
    if(channel==null||channel.getImportance()==NotificationManager.IMPORTANCE_NONE)throw new SecurityException("เปิดช่องแจ้งเตือนเสียง AI ก่อน");
    startForeground(NOTIFICATION,notification("กำลังเตรียมโมเดล · กดหยุดได้"),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE|ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
    File pack=StreamVoice.resolve(getFilesDir(),intent.getStringExtra("pack"));
-   AudioDeviceInfo route=LiveVoiceEngine.wiredHeadset(this);
-   if(route==null)throw new IllegalStateException("ต่อหูฟังสายหรือ USB ก่อน");
    String token=intent.getStringExtra("avatar_token");final String link=token==null?"":token;
    if(!link.isEmpty()&&!link.matches("[0-9a-f-]{36}"))throw new IllegalArgumentException("เซสชันตัวละครไม่ถูกต้อง");
    clearLink();linkedToken=link;
    boolean share=intent.getBooleanExtra("share_capture",false);
    if(share)LiveVoiceEngine.requireShareCapture(this);
    LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(link.isEmpty()||StudioVoiceLink.matches(link,AvatarService.overlayVoiceToken,AvatarService.running,AvatarService.faceSession)),this::report,()->main.post(this::complete),link.isEmpty()?null:value->{if(OWNER.owns(this)&&!destroyed)meter(value);});
-   session=engine.new LiveSession(pack,Math.max(-12,Math.min(12,intent.getIntExtra("pitch",0))),VoiceMath.profile(intent.getIntExtra("profile",0)),route,share);
+   session=engine.new LiveSession(pack,Math.max(-12,Math.min(12,intent.getIntExtra("pitch",0))),VoiceMath.profile(intent.getIntExtra("profile",0)),share);
    LiveVoiceEngine.LiveSession local=session;
    worker=new Thread(()->{
     boolean ran=false;
