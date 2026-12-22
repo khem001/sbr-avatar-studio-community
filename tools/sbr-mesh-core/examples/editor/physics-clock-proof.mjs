@@ -158,5 +158,24 @@ try{
  assert.ok(detail.ratio<0&&Number.isFinite(detail.rest.x)&&Number.isFinite(detail.rest.y));
  assert.equal(checkFolds(faulty,{poses:[{name:"replay",values:detail.pose}]}).offenders[0].worst.ratio,detail.ratio);
  assert.equal(JSON.stringify(faulty),sourceFault);
+ // Test only a synthetic generator-owned sway; source remains unchanged.
+ const {repairGeneratedSway}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const swayModel=structuredClone(foldModel),swayId="extra_head_ribbon",swayParam="SbrSway_"+swayId;
+ swayModel.parameters=[{id:swayParam,name:"Sway",min:-1,max:1,default:0},{id:P.AngleX,name:"Yaw",min:-30,max:30,default:0}];
+ swayModel.parts[0].id=swayId;
+ swayModel.parts[0].warps=[{parameter:swayParam,keyforms:[{value:-1,offsets:[0,0,0,0,0,0]},{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[0,0,-1.4,0,0,0]}]}];
+ swayModel.physics=[{id:"sbrSpring_"+swayId,input:{parameter:P.AngleX,weight:1,mode:"lag"},output:{parameter:swayParam,scale:.75},mass:1,stiffness:60,damping:7}];
+ const originalSway=JSON.stringify(swayModel);
+ const bad=await reviewRigQuality(swayModel,()=>{});
+ assert.ok(bad.issues.length&&bad.details[0].kind==="flip");
+ assert.equal(await repairGeneratedSway(swayModel,bad,new Set(),()=>{}),undefined);
+ const repair=await repairGeneratedSway(swayModel,bad,new Set([swayId]),()=>{});
+ assert.ok(repair&&repair.strength===.5&&repair.review.issues.length===0);
+ assert.equal(JSON.stringify(swayModel),originalSway);
+ assert.deepEqual(repair.candidate.parts[0].mesh,swayModel.parts[0].mesh);
+ assert.deepEqual(repair.candidate.physics,swayModel.physics);
+ assert.deepEqual(repair.candidate.parameters,swayModel.parameters);
+ assert.deepEqual(repair.candidate.parts[0].warps[0].keyforms[1].offsets,[0,0,0,0,0,0]);
+ assert.equal(await repairGeneratedSway(swayModel,{...bad,details:[]},new Set([swayId]),()=>{}),undefined);
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

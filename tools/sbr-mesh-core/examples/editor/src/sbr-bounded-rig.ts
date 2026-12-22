@@ -224,6 +224,34 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   return {poses:poses.length,issues,details};
 }
 
+/** Bounded draft-only repair for generator-owned supplemental sway.
+ * Refuse incomplete evidence, deformers, core features, neutral defects,
+ * and user-authored motion. Never mutate the input model during trials. */
+export async function repairGeneratedSway(model:IkiModel,review:Awaited<ReturnType<typeof reviewRigQuality>>,generated:ReadonlySet<string>,status:(s:string)=>void){
+  if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
+  const ids=new Set<string>();
+  for(const finding of review.details){
+    const id=finding.target.id,parameter="SbrSway_"+id;
+    if(finding.target.kind!=="part"||!generated.has(id)||!finding.pose[parameter])return undefined;
+    const part=model.parts.find(p=>p.id===id),param=model.parameters.find(p=>p.id===parameter);
+    const warp=part?.warps?.find(w=>w.parameter===parameter);
+    if(!part?.mesh||!param||param.default!==0||param.min!==-1||param.max!==1||
+       !warp||warp.keyforms.length!==3||warp.keyforms.some((f,i)=>f.value!==i-1||f.offsets.length!==part.mesh!.vertices.length||f.offsets.some((v,k)=>!Number.isFinite(v)||(i===1||k%2===1)&&v!==0))||
+       !model.physics?.some(r=>r.id==="sbrSpring_"+id&&r.output.parameter===parameter))return undefined;
+    ids.add(id);
+  }
+  // Try largest retained amplitude first. Never disable the spring or
+  // change parameter ranges, source pixels, root attachment or neutral.
+  for(const strength of [.75,.5,.25]){
+    const parts=model.parts.map(p=>!ids.has(p.id)?p:{...p,warps:p.warps!.map(w=>w.parameter!=="SbrSway_"+p.id?w:{...w,keyforms:w.keyforms.map(f=>({...f,offsets:f.offsets.map(v=>v*strength)}))})});
+    const candidate={...model,parts};
+    status("Checking targeted sway repair "+Math.round(strength*100)+"%");
+    const result=await reviewRigQuality(candidate,status);
+    if(!result.issues.length)return {candidate,ids:[...ids],strength,review:result};
+  }
+  return undefined;
+}
+
 // Explicit dangling-piece roles only: an ear, hat, pin or fitted garment is
 // not automatically a flexible object. Keep the original attachment and rest
 // art. Reuse Iki's spring and 1D mesh keyforms, not a second physics engine.
@@ -476,6 +504,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       (legs[i].hd.bindings??=[]).push({parameter,channel:"rotate",from:angle,to:-angle});
     }
   }
+  const generatedSway=new Set<string>();
   const groups=new Map<string,typeof original>();
   for(const layer of measured.extras){
     const b=layer.bbox,kind=layer.role.split("_")[1],chain=chainByRole.get(layer.role);
@@ -521,6 +550,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       part.warps=[limbSeamWarp(part,node.pivot,param,sign)];
     }
     addSupplementalSway(model,part);
+    if(part.warps?.some(w=>w.parameter==="SbrSway_"+part.id))generatedSway.add(part.id);
     // Only explicit flexible head/ear roles. Preserve rest art and independent
     // spring; follow the actual authored mesh at the attachment root.
     if(kind!=="body"&&isFlexibleAccessory(part.id)){
@@ -648,6 +678,20 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   }
   stage("IKI_RIG_QUALITY");
   const review=await reviewRigQuality(candidate,status);
-  if(review.issues.length)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. "+review.issues.slice(0,4).join("; "));
+  if(review.issues.length){
+    const repaired=await repairGeneratedSway(candidate,review,generatedSway,status);
+    if(!repaired)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. "+review.issues.slice(0,4).join("; "));
+    // The document is still an unpublished generation draft. Apply only
+    // proven generator-owned warp keyforms, leaving textures and other nodes intact.
+    for(const id of repaired.ids){
+      const source=repaired.candidate.parts.find(p=>p.id===id)!;
+      const target=doc.findPart(id);
+      target.warps=target.warps!.map(w=>w.parameter==="SbrSway_"+id?structuredClone(source.warps!.find(x=>x.parameter===w.parameter)!):w);
+    }
+    const final=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
+    const checked=await reviewRigQuality(final,status);
+    if(checked.issues.length)throw Error("Targeted repair failed final document review");
+    status("Sway repaired: "+repaired.ids.join(", ")+" · retained "+Math.round(repaired.strength*100)+"%");
+  }
   return doc;
 }
