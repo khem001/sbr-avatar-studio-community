@@ -232,6 +232,12 @@ final class LiveVoiceEngine {
    diagnostics.voice(ticket,DiagnosticLog.Outcome.START,0,coreMs,0,0,0,0,0,0,0,0,0);
    try(RvcPreview.Engine engine=new RvcPreview.Engine(context,new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,this::active,true,stopOnHeat)){
     if(!active())return;
+    // Warm the exact live tensor shape before starting the microphone or playback.
+    // First-inference setup must not consume or discard the user's first words.
+    msg("Live Voice · กำลังเตรียม AI ก่อนเปิดไมค์");
+    RvcPreview.Audio warm=engine.run(new float[coreIn+OVERLAP],semitones,ignored->{});
+    StreamVoiceMath.liveAvailable(warm.samples,warm.rate,coreOut);
+    if(!active())return;
     outputThread=new Thread(this::playback,"SBR-LiveOutput");outputThread.start();
     if(!playbackReady.await(3,TimeUnit.SECONDS))throw new IOException("เปิดเสียงออกไม่ทันเวลา");
     if(!routeReady){if(!playbackError.isEmpty())throw new IOException(playbackError);if(!active())return;throw new IOException("เส้นทางเสียงไม่พร้อม");}

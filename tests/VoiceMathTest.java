@@ -35,6 +35,13 @@ public class VoiceMathTest {
    check(VoiceMath.livePressure(0,ms+1,ms+1,false,ms)==1&&VoiceMath.livePressure(4,ms-1,ms-1,false,ms)==0);
   }
   check(!VoiceMath.liveCoreFrames(4800)&&VoiceMath.liveMinSamples()==3840);
+  long[] times={90,20,70,40,30,10,60,50,80,100};
+  check(VoiceMath.percentile(times,50)==50&&VoiceMath.percentile(times,95)==100&&times[0]==90);
+  float[] sample={1,2,3,4};
+  float[] first=VoiceMath.benchmarkWindow(sample,4,0);
+  check(first.length==644&&first[639]==0&&first[640]==1&&first[643]==4);
+  float[] wrapped=VoiceMath.benchmarkWindow(sample,4,644);
+  check(wrapped[0]==1&&wrapped[639]==4&&wrapped[640]==1&&wrapped[643]==4);
   float[] wave=new float[1024];java.util.Arrays.fill(wave,.1f);
   float[] pitch=VoiceMath.swiftPitch(wave,new double[]{100,200,300,400},new float[]{1,1,0,1});
   check(pitch.length==6&&Math.abs(pitch[0]-100)<.01&&pitch[1]>100&&pitch[1]<200&&pitch[3]==0&&pitch[5]==400);

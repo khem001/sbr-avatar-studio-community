@@ -30,6 +30,22 @@ final class VoiceMath {
  static int liveChunkAt(int index){return index==1?500:index==2?300:index==3?200:1000;}
  static boolean liveCoreFrames(int n){return n==9600||n==14400||n==24000||n==48000;}
  static int liveMinSamples(){return 3200+640;}
+ static long percentile(long[] measurements,int percent){
+  if(measurements.length==0||percent<1||percent>100)throw new IllegalArgumentException("Timing samples");
+  long[] sorted=measurements.clone();java.util.Arrays.sort(sorted);
+  return sorted[(int)(((long)percent*sorted.length+99)/100)-1];
+ }
+ // Repeat the consented recording only for the local compute benchmark.
+ // Retain preceding samples when the sample wraps; never read out of range.
+ static float[] benchmarkWindow(float[] speech,int length,long offset){
+  if(speech.length==0||length<1||offset<0)throw new IllegalArgumentException("Benchmark window");
+  float[] out=new float[length+640];
+  for(int k=0;k<out.length;k++){
+   long at=offset+k-640;
+   if(at>=0)out[k]=speech[(int)(at%speech.length)];
+  }
+  return out;
+ }
  static final String SHORT_CONTEXT="liveVoiceShortContext", ECHO_CANCEL="liveVoiceEchoCancel", NOISE_SUPPRESS="liveVoiceNoiseSuppress";
  static int voicePadSamples(boolean live,boolean shortContext){return live&&shortContext?1600:4000;}
  static final String SWIFT_PITCH="liveVoiceSwiftPitch", INT8_CONTENT="liveVoiceInt8Content";

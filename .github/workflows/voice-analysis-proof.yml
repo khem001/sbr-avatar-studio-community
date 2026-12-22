@@ -81,7 +81,10 @@ jobs:
         if: ${{ !cancelled() && steps.models.outcome == 'success' }}
         run: |
           python tools/voice-pack/quantize_contentvec.py "$RUNNER_TEMP/contentvec.onnx" "$RUNNER_TEMP/contentvec-int8.onnx" --confirm-rights
+      - name: Explore smaller mixed ContentVec without relaxing quality
+        run: |
+          python tools/voice-pack/quantize_contentvec.py "$RUNNER_TEMP/contentvec.onnx" "$RUNNER_TEMP/contentvec-experimental.onnx" --confirm-rights --extended-search
       - name: Clean temporary public weights
         if: always()
-        run: rm -f "$RUNNER_TEMP/contentvec.onnx" "$RUNNER_TEMP/contentvec-int8.onnx" "$RUNNER_TEMP/swift.onnx"
+        run: rm -f "$RUNNER_TEMP/contentvec.onnx" "$RUNNER_TEMP/contentvec-int8.onnx" "$RUNNER_TEMP/contentvec-experimental.onnx" "$RUNNER_TEMP/swift.onnx"
       # No uploaded model artifacts, user recordings, secrets or redistribution.

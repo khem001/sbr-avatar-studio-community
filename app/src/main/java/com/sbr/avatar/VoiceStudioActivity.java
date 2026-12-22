@@ -193,25 +193,26 @@ public final class VoiceStudioActivity extends Activity{
     report="โหลดโมเดล "+loadMs+" ms · "+engine.contentName()+" · "+engine.pitchName()+" · Padding รวม "+(getSharedPreferences("avatar",MODE_PRIVATE).getBoolean(VoiceMath.SHORT_CONTEXT,true)?200:500)+" ms";
     for(int length:new int[]{3200,4800,8000,16000,32000}){
      if(closed||!visible||benchmarkCancelled)throw new IOException("ยกเลิก Benchmark");
-     // First run for each shape is a warm-up; compare the two subsequent runs.
-     float[] warm=new float[length+640];System.arraycopy(speech,0,warm,640,length);
+     // A warm-up followed by at least eight seconds of source windows
+     // (minimum five, maximum forty), with per-window deadline statistics.
+     float[] warm=VoiceMath.benchmarkWindow(speech,length,0);
      RvcPreview.Audio warmed=engine.run(warm,semitones,ignored->{});StreamVoiceMath.liveAvailable(warmed.samples,warmed.rate,length*3);
-     long total=0,worst=0,contentTotal=0,pitchTotal=0,synthTotal=0;
-     for(int n=0;n<2;n++){
+     int count=Math.max(5,Math.min(40,(8*RvcPreview.RATE+length-1)/length));
+     long[] timings=new long[count];
+     long total=0,worst=0,contentTotal=0,pitchTotal=0,synthTotal=0;int misses=0;
+     for(int n=0;n<count;n++){
       if(closed||!visible||benchmarkCancelled)throw new IOException("ยกเลิก Benchmark");
-      int offset=n*length;
-      float[] chunk=new float[length+640];
-      if(offset>=640)System.arraycopy(speech,offset-640,chunk,0,640);
-      System.arraycopy(speech,offset,chunk,640,length);
+      float[] chunk=VoiceMath.benchmarkWindow(speech,length,(long)n*length);
       long started=SystemClock.elapsedRealtime();
       RvcPreview.Audio output=engine.run(chunk,semitones,ignored->{});
       long elapsed=SystemClock.elapsedRealtime()-started;
       StreamVoiceMath.liveAvailable(output.samples,output.rate,length*3);
-      total+=elapsed;worst=Math.max(worst,elapsed);contentTotal+=output.contentMs;pitchTotal+=output.pitchMs;synthTotal+=output.synthMs;
+      timings[n]=elapsed;if(elapsed*RvcPreview.RATE>1000L*length)misses++;total+=elapsed;worst=Math.max(worst,elapsed);contentTotal+=output.contentMs;pitchTotal+=output.pitchMs;synthTotal+=output.synthMs;
      }
-     double chunkMs=1000.0*length/RvcPreview.RATE,average=total/2.0,rtf=average/chunkMs;
-     report+=String.format(Locale.US,"\n%.1f s · เฉลี่ย %.0f ms · สูงสุด %d ms · RTF %.2f · %s",chunkMs/1000,average,worst,rtf,worst<=chunkMs*0.75?"มีเผื่อเวลา":worst<=chunkMs?"เผื่อเวลาน้อย":"ช้ากว่าเสียงเข้า");
-     report+=String.format(Locale.US,"\n  ContentVec %.0f · %s %.0f · Synth %.0f ms",contentTotal/2.0,engine.pitchName(),pitchTotal/2.0,synthTotal/2.0);
+     double chunkMs=1000.0*length/RvcPreview.RATE,average=total/(double)count,rtf=average/chunkMs;
+     long p95=VoiceMath.percentile(timings,95);
+     report+=String.format(Locale.US,"\n%.1f s · เฉลี่ย %.0f ms · P95 %d · สูงสุด %d ms · RTF %.2f · เกินเวลา %d/%d · %s",chunkMs/1000,average,p95,worst,rtf,misses,count,misses==0&&p95<=chunkMs*0.75?"มีเผื่อเวลา":misses==0?"เผื่อเวลาน้อย":"ช้ากว่าเสียงเข้าบางช่วง");
+     report+=String.format(Locale.US,"\n  ContentVec %.0f · %s %.0f · Synth %.0f ms",contentTotal/(double)count,engine.pitchName(),pitchTotal/(double)count,synthTotal/(double)count);
      msg(report+"\nกำลังทดสอบ...");
     }
     if(benchmarkCancelled||closed||!visible)throw new IOException("ยกเลิก Benchmark");

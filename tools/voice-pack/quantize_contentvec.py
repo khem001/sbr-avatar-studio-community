@@ -29,7 +29,7 @@ def check_similarity(reference, candidate):
         raise ValueError(f"Feature drift: cosine={cosine:.4f}, relative error={error:.4f}")
     return cosine, error
 
-def convert(source, dest):
+def convert(source, dest, extended=False):
     import numpy as np
     import onnx
     import onnxruntime as ort
@@ -59,6 +59,21 @@ def convert(source, dest):
         count = max(1,len(preferred)//div)
         plans.extend([(f"last-1/{div}",preferred[-count:]),(f"first-1/{div}",preferred[:count])])
     plans.append(("last-single",preferred[-1:]))
+    if extended:
+        # The verified 12-node plan remains available as the baseline.
+        # Search a bounded set of larger mixed variants, not just all-or-nothing.
+        attention = [name for name in names_all if name not in set(preferred)]
+        extra = []
+        for count in (16,18,20,22):
+            if count < len(preferred):
+                extra.extend([(f"last-{count}",preferred[-count:]),(f"first-{count}",preferred[:count])])
+        for count in (12,24,36):
+            if count <= len(attention):
+                extra.append((f"late-ffn12-attention{count}",preferred[-12:]+attention[-count:]))
+        # Larger compression first. Preserve the previously tested default
+        # conversion path when extended is false.
+        extra.sort(key=lambda p:sum(__import__("math").prod(dict(eligible)[n]) for n in p[1]),reverse=True)
+        plans = plans[:2] + extra + plans[2:]
     unique_plans, seen = [], set()
     for label,nodes in plans:
         key=tuple(nodes)
@@ -158,7 +173,8 @@ if __name__ == "__main__":
     p.add_argument("source",type=Path)
     p.add_argument("output",type=Path)
     p.add_argument("--confirm-rights",action="store_true")
+    p.add_argument("--extended-search",action="store_true",help="Search more mixed variants with the same feature thresholds")
     args = p.parse_args()
     if not args.confirm_rights:
         p.error("Review source model terms before making a local derivative")
-    print(json.dumps(convert(args.source.resolve(),args.output.resolve()),indent=2))
+    print(json.dumps(convert(args.source.resolve(),args.output.resolve(),extended=args.extended_search),indent=2))
