@@ -21,16 +21,65 @@ final class SamLayerBatch{
  }
  private static boolean samePrompt(LayerPromptPlan.Layer a,LayerPromptPlan.Layer b){return Arrays.equals(a.xy,b.xy)&&Arrays.equals(a.tags,b.tags);}
  static Snapshot run(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
-  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,source,background,plan,cache,work,prior,null,cancel,progress);}
+  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,source,background,plan,cache,work,prior,null,null,cancel,progress);}
  }
  static Snapshot acceptHidden(Context context,Snapshot prior,HiddenLayerRepair.Candidate replacement,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   if(!prior.bundleHash.equals(replacement.parent)||!prior.files.containsKey(replacement.role)||!prior.files.containsKey(replacement.occluder))throw new IOException("Stale reconstruction");
   JSONObject old=new JSONObject(prior.reportJson);String image=old.getString("source_sha256"),bg=old.isNull("background_sha256")?null:old.getString("background_sha256");
   JSONObject json=new JSONObject(prior.plan.boundJson(image,bg,prior.plan.parentHash)).put("parent_bundle_sha256",prior.bundleHash);
   LayerPromptPlan plan=LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),prior.plan.width,prior.plan.height);
-  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,prior.source,prior.background,plan,cache,work,prior,replacement,cancel,progress);}
+  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,prior.source,prior.background,plan,cache,work,prior,replacement,null,cancel,progress);}
  }
- private static Snapshot runLocked(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,HiddenLayerRepair.Candidate replacement,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+ // The report is bound to the current layer hash. Older reports lacking
+ // provenance, recovered art and reconstructed art are not eligible.
+ static boolean colorRepairEligible(JSONObject row){
+  JSONObject color=row.optJSONObject("source_color");
+  JSONArray warnings=row.optJSONArray("warnings");
+  if(color==null||!color.has("inferred_or_recovered")||color.optBoolean("inferred_or_recovered",true)||row.has("reconstruction")||row.optBoolean("recovered",true)||warnings==null)return false;
+  for(int j=0;j<warnings.length();j++)if("source_color_changed:review".equals(warnings.optString(j)))return true;
+  return false;
+ }
+ static Snapshot restoreColor(Context context,Snapshot prior,String role,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+  JSONObject old=new JSONObject(prior.reportJson);JSONArray rows=old.getJSONArray("layers");
+  boolean eligible=false;
+  for(int j=0;j<rows.length();j++){
+   JSONObject row=rows.getJSONObject(j);
+   if(role.equals(row.getString("role"))&&row.getString("sha256").equals(prior.hashes.get(role)))eligible=colorRepairEligible(row);
+  }
+  if(!eligible)throw new IOException("No eligible source-color repair");
+  String image=old.getString("source_sha256"),bg=old.isNull("background_sha256")?null:old.getString("background_sha256");
+  JSONObject json=new JSONObject(prior.plan.boundJson(image,bg,prior.plan.parentHash)).put("parent_bundle_sha256",prior.bundleHash);
+  LayerPromptPlan plan=LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),prior.plan.width,prior.plan.height);
+  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,prior.source,prior.background,plan,cache,work,prior,null,role,cancel,progress);}
+ }
+ private static int restoreColorPng(Bitmap source,File original,File out,BooleanSupplier cancel)throws Exception{
+  Bitmap old=BitmapFactory.decodeFile(original.getPath()),candidate=null,decoded=null;
+  try{
+   int w=source.getWidth(),h=source.getHeight();
+   if(old==null||old.getWidth()!=w||old.getHeight()!=h)throw new IOException("Color repair canvas");
+   candidate=old.copy(Bitmap.Config.ARGB_8888,true);
+   if(candidate==null)throw new IOException("Color repair bitmap");
+   int[] src=new int[w],row=new int[w];int changed=0;
+   for(int y=0;y<h;y++){
+    ImageMaskEngine.check(cancel);source.getPixels(src,0,w,0,y,w,1);old.getPixels(row,0,w,0,y,w,1);
+    changed+=LayerAlphaReview.restoreSourceRow(src,row);candidate.setPixels(row,0,w,0,y,w,1);
+   }
+   if(changed==0)throw new IOException("No fully opaque source-color changes");
+   try(FileOutputStream stream=new FileOutputStream(out)){if(!candidate.compress(Bitmap.CompressFormat.PNG,100,stream))throw new IOException("Color PNG encoding");stream.getFD().sync();}
+   candidate.recycle();candidate=null;
+   if(out.length()>PngLayer.MAX_BYTES)throw new IOException("Color PNG budget");
+   decoded=BitmapFactory.decodeFile(out.getPath());
+   if(decoded==null||decoded.getWidth()!=w||decoded.getHeight()!=h)throw new IOException("Color PNG decode");
+   int[] actual=new int[w];
+   for(int y=0;y<h;y++){
+    ImageMaskEngine.check(cancel);source.getPixels(src,0,w,0,y,w,1);old.getPixels(row,0,w,0,y,w,1);
+    LayerAlphaReview.restoreSourceRow(src,row);decoded.getPixels(actual,0,w,0,y,w,1);
+    if(!Arrays.equals(row,actual))throw new IOException("Color repair changed protected pixels");
+   }
+   return changed;
+  }finally{if(old!=null)old.recycle();if(candidate!=null)candidate.recycle();if(decoded!=null)decoded.recycle();}
+ }
+ private static Snapshot runLocked(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,HiddenLayerRepair.Candidate replacement,String colorRole,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   int w=source.getWidth(),h=source.getHeight(),n=ImageMaskEngine.count(w,h);
   if(plan.needsHighResources()&&!IkiCreatorActivity.highResources(context))throw new IOException("ชุด Layer ใหญ่ต้องใช้ RAM tier สูงของ Creator · ลดขนาดภาพหรือจำนวน Layer");
   if(w!=plan.width||h!=plan.height||plan.useBackground&&(background==null||background.length!=n))throw new IOException("Source or background mask changed");
@@ -43,7 +92,7 @@ final class SamLayerBatch{
    if(prior.source!=source||prior.background!=usedBackground||prior.plan.useBackground!=plan.useBackground)throw new IOException("Source/background changed; generate a new batch");
    for(LayerPromptPlan.Layer l:prior.plan.layers)old.put(l.role,l);
    extension=plan.extensionOf(prior.plan,prior.bundleHash);
-   if(extension&&replacement!=null)throw new IOException("Hidden repair cannot extend roles");
+   if(extension&&(replacement!=null||colorRole!=null))throw new IOException("Hidden repair cannot extend roles");
    if(!prior.bundleHash.equals(MeshRevision.hashIkiSource(new FileInputStream(prior.bundle))))throw new IOException("Previous bundle changed");
   }
   if(work.getUsableSpace()<CreatorProjectStore.RESERVE+80L*1024*1024)throw new IOException("Batch storage budget");
@@ -72,8 +121,14 @@ final class SamLayerBatch{
     byte[] restored=checkpoint==null||!checkpoint.tracks(layer.role)?null:checkpoint.load(layer.role,cancel);
     boolean fromCheckpoint=restored!=null;
     boolean reconstructed=replacement!=null&&replacement.role.equals(layer.role);
-    boolean reuse=!reconstructed&&(fromCheckpoint||prior!=null&&old.containsKey(layer.role)&&samePrompt(layer,old.get(layer.role)));
-    if(reconstructed){
+    boolean reuse=!layer.role.equals(colorRole)&&!reconstructed&&(fromCheckpoint||prior!=null&&old.containsKey(layer.role)&&samePrompt(layer,old.get(layer.role)));
+    int restoredColor=0;
+    boolean recolor=layer.role.equals(colorRole);
+    if(recolor){
+     progress.update(step+" · restore source color");File prev=prior.files.get(layer.role);
+     if(prev==null||!prev.isFile()||prev.length()>PngLayer.MAX_BYTES||!prior.hashes.get(layer.role).equals(MeshRevision.hash(new FileInputStream(prev))))throw new IOException("Previous layer changed");
+     restoredColor=restoreColorPng(source,prev,f,cancel);generated++;
+    }else if(reconstructed){
      progress.update(step+" · reconstructed candidate");File input=replacement.file;
      if(!input.isFile()||input.length()>PngLayer.MAX_BYTES||!replacement.sha.equals(MeshRevision.hash(new FileInputStream(input))))throw new IOException("Reconstruction candidate changed");
      try(FileOutputStream out=new FileOutputStream(f)){out.write(Files.readAllBytes(input.toPath()));out.getFD().sync();}generated++;
@@ -115,6 +170,11 @@ final class SamLayerBatch{
     if(reconstructed)row.put("reconstruction",new JSONObject().put("model_sha256",InpaintMath.SHA).put("occluder",replacement.occluder).put("pixels",replacement.pixels).put("radius",replacement.radius).put("parent_bundle_sha256",replacement.parent).put("inferred_art",true));
     else if(reuse&&prior!=null){JSONArray prevRows=new JSONObject(prior.reportJson).getJSONArray("layers");for(int j=0;j<prevRows.length();j++){JSONObject prev=prevRows.getJSONObject(j);if(layer.role.equals(prev.getString("role"))&&sha.equals(prev.getString("sha256"))&&prev.has("reconstruction"))row.put("reconstruction",prev.getJSONObject("reconstruction"));}}
     boolean inferred=row.has("reconstruction")||reconstructed||fromCheckpoint;
+    if(reuse&&prior!=null){JSONArray prevRows=new JSONObject(prior.reportJson).getJSONArray("layers");for(int j=0;j<prevRows.length();j++){JSONObject prev=prevRows.getJSONObject(j);if(layer.role.equals(prev.getString("role"))&&sha.equals(prev.getString("sha256"))){JSONObject oldColor=prev.optJSONObject("source_color");inferred|=prev.optBoolean("recovered",true)||oldColor==null||oldColor.optBoolean("inferred_or_recovered",true);}}}
+    if(recolor){
+     if(color.review())throw new IOException("Source-color warning remains; preserve original");
+     row.put("source_color_repair_pixels",restoredColor);
+    }
     row.put("source_color",new JSONObject().put("compared_pixels",color.compared).put("changed_pixels",color.changed).put("mean_max_channel_delta",color.mean()).put("max_channel_delta",color.maxDelta).put("basis","aligned_alpha_ge_240").put("inferred_or_recovered",inferred));
     // Recovered data may include inferred art; preserve evidence without
     // treating a change from the source as an error in that case.
@@ -134,6 +194,7 @@ final class SamLayerBatch{
      if(review)report.append("Overlap: ").append(a.role).append(" / ").append(b.role).append(" ").append(overlap).append(" px\n");
     }
    }
+   if(colorRole!=null)for(String role:prior.hashes.keySet())if(!role.equals(colorRole)&&!Objects.equals(prior.hashes.get(role),hashes.get(role)))throw new IOException("Unrelated layer changed");
    int uncovered=foregroundKnown?LayerAlphaReview.uncovered(foreground,stats):-1;
    if(foregroundKnown)report.append("Uncovered foreground: ").append(uncovered).append(" / ").append(foreground.cardinality()).append(" px\n");
    else report.append("Foreground coverage unavailable (opaque image without background mask)\n");

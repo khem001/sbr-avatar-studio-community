@@ -22,6 +22,11 @@ public final class LayerAlphaReviewTest{
   Arrays.fill(dst,0,4,0xff323456);dst[4]=0x80323456;colors.row(src,dst);
   ok(colors.compared==39&&colors.changed==4&&colors.maxDelta==32&&colors.review());
   var same=new LayerAlphaReview.ColorComparison();same.row(src,src);ok(same.compared==40&&same.changed==0&&!same.review());
+  int[] source={0xff123456,0xffaabbcc,0x80123456,0xff123456,0};
+  int[] layer={0xff000000,0x80aabbcc,0xff999999,0xff123456,0};
+  ok(LayerAlphaReview.restoreSourceRow(source,layer)==1);
+  ok(Arrays.equals(layer,new int[]{0xff123456,0x80aabbcc,0xff999999,0xff123456,0}));
+  ok(LayerAlphaReview.restoreSourceRow(source,layer)==0);
   ok(LayerAlphaReview.hair("hair_front")&&LayerAlphaReview.hair("hair_back")&&!LayerAlphaReview.hair("extra_head_hat"));
   System.out.println("Layer alpha, prompt consistency, overlap and coverage tests passed");
  }

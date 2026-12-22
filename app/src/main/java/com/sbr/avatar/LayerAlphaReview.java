@@ -44,6 +44,16 @@ final class LayerAlphaReview {
   double mean(){return compared==0?0:sumMaxDelta/(double)compared;}
   boolean review(){return compared>=32&&changed*100>compared*5;}
  }
+ // Only fully opaque pixels: preserve the exact alpha and every soft edge.
+ // A mask extracted from the same bound source has no independent paint.
+ static int restoreSourceRow(int[] source,int[] layer){
+  if(source.length!=layer.length)throw new IllegalArgumentException("Color row shape");
+  int changed=0;
+  for(int x=0;x<layer.length;x++)if((source[x]>>>24)==255&&(layer[x]>>>24)==255&&source[x]!=layer[x]){
+   layer[x]=source[x];changed++;
+  }
+  return changed;
+ }
  static boolean hair(String role){return role.equals("hair_front")||role.equals("hair_back")||role.startsWith("hair_side_")||role.startsWith("extra_head_hair_");}
  static boolean nearDuplicate(Stats a,Stats b,int intersection){
   int ac=a.count(),bc=b.count();return ac>=32&&bc>=32&&intersection*100L>=90L*ac&&intersection*100L>=90L*bc;
