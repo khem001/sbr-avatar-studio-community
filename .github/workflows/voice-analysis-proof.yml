@@ -26,6 +26,7 @@ jobs:
       - name: Install CPU proof dependencies
         run: python -m pip install numpy==1.26.4 onnx==1.17.0 onnxruntime==1.20.1
       - name: Fetch exact public models
+        id: models
         run: |
           cd "$RUNNER_TEMP"
           curl --fail --location --retry 2 --max-time 240 --max-filesize 512000000 -o contentvec.onnx https://huggingface.co/wok000/weights_gpl/resolve/c2f3e4a8884dba0995347dfe24dc0ad40acb9eb7/content-vec/contentvec-f.onnx
@@ -43,18 +44,41 @@ jobs:
           s=ort.InferenceSession("swift.onnx",opts,providers=["CPUExecutionProvider"])
           assert {x.name for x in s.get_inputs()} == {"audio","fmin","fmax"}
           assert {x.name for x in s.get_outputs()} == {"pitch","confidence"}
+          failures=[]
           for n in (7040,8640,11840,19840,40640):
-              t=np.arange(n,dtype=np.float32)/16000
-              signal=(.1*np.sin(2*np.pi*180*t)).astype(np.float32)
-              pitch,conf=s.run(["pitch","confidence"],{"audio":signal[None,:],"fmin":np.asarray(46.875,dtype=np.float32),"fmax":np.asarray(2093.75,dtype=np.float32)})
-              assert pitch.shape==conf.shape==(1,n//256)
-              assert pitch.dtype in (np.float32,np.float64) and conf.dtype in (np.float32,np.float64)
-              assert np.isfinite(pitch).all() and np.isfinite(conf).all()
-              voiced=pitch[conf>=.5]
-              assert voiced.size and abs(float(np.median(voiced))-180)<15
-              print(n,pitch.dtype,conf.dtype,float(np.median(voiced)),flush=True)
+              t=np.arange(n,dtype=np.float64)/16000
+              # Keep the original sine as an out-of-domain diagnostic.
+              # The voiced gate uses harmonic-rich synthetic vowel-like audio,
+              # not a single sinusoid; retain confidence >= .5 and error < 15 Hz.
+              for kind,f0 in (("sine",180),("vowel",120),("vowel",180),("vowel",240)):
+                  if kind=="sine":
+                      signal=.1*np.sin(2*np.pi*f0*t)
+                  else:
+                      signal=np.zeros(n)
+                      for h in range(1,min(35,int(7600/f0))+1):
+                          f=h*f0
+                          weight=(.12+np.exp(-.5*((f-650)/140)**2)+.45*np.exp(-.5*((f-1200)/200)**2)+.2*np.exp(-.5*((f-2600)/300)**2))/np.sqrt(h)
+                          signal+=weight*np.sin(2*np.pi*f*t)
+                      signal*=.25/max(np.max(np.abs(signal)),1e-12)
+                      ramp=np.minimum(1,np.minimum(t,t[-1]-t)/.015)
+                      signal*=ramp
+                  signal=signal.astype(np.float32)
+                  pitch,conf=s.run(["pitch","confidence"],{"audio":signal[None,:],"fmin":np.asarray(46.875,dtype=np.float32),"fmax":np.asarray(2093.75,dtype=np.float32)})
+                  assert pitch.shape==conf.shape==(1,n//256), (n,pitch.shape,conf.shape)
+                  assert pitch.dtype in (np.float32,np.float64) and conf.dtype in (np.float32,np.float64)
+                  assert np.isfinite(pitch).all() and np.isfinite(conf).all()
+                  assert np.all((conf>=0)&(conf<=1))
+                  voiced=pitch[conf>=.5]
+                  median=float(np.median(voiced)) if voiced.size else None
+                  passed=voiced.size>=max(1,int(.5*conf.size)) and median is not None and abs(median-f0)<15
+                  print(dict(samples=n,kind=kind,expected_hz=f0,voiced=int(voiced.size),frames=int(conf.size),median_hz=median,confidence_min=float(conf.min()),confidence_max=float(conf.max()),passed=bool(passed)),flush=True)
+                  if kind=="vowel" and not passed:
+                      failures.append((n,f0,median,int(voiced.size)))
+          if failures:
+              raise AssertionError(f"Synthetic vowel pitch accuracy/coverage failed: {failures}")
           PY
       - name: Quantize actual ContentVec and compare FP32 feature outputs
+        if: ${{ !cancelled() && steps.models.outcome == 'success' }}
         run: |
           python tools/voice-pack/quantize_contentvec.py "$RUNNER_TEMP/contentvec.onnx" "$RUNNER_TEMP/contentvec-int8.onnx" --confirm-rights
       - name: Clean temporary public weights
