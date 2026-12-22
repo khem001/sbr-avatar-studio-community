@@ -54,6 +54,41 @@ final class LayerAlphaReview {
   }
   return changed;
  }
+ // Inverse composite only at a confirmed outer matte boundary. The
+ // mask is the bound foreground mask; the rows cover a clipped 5x5 window.
+ static int demattePixel(int[][] source,int[][] layer,byte[] mask,int w,int firstY,int y,int x){
+  int cy=y-firstY,p=layer[cy][x],s=source[cy][x],a=p>>>24,m=mask[y*w+x]&255;
+  if(a<64||a>224||Math.abs(a-m)>1||(s>>>24)!=255||!closePremultiplied(p,(a<<24)|(s&0xffffff)))return p;
+  int[] loF={255,255,255},hiF={0,0,0},loB={255,255,255},hiB={0,0,0};
+  int nf=0,nb=0;
+  for(int j=0;j<source.length;j++)for(int i=Math.max(0,x-2);i<=Math.min(w-1,x+2);i++){
+   int v=source[j][i],l=layer[j][i],b=mask[(firstY+j)*w+i]&255;
+   if((v>>>24)!=255)continue;
+   boolean fg=b==255&&(l>>>24)==255&&l==v,bg=b==0&&(l>>>24)==0;
+   if(!fg&&!bg)continue;
+   if(fg)nf++;else nb++;
+   int[] lo=fg?loF:loB,hi=fg?hiF:hiB;
+   for(int k=0;k<3;k++){int c=(v>>>(16-k*8))&255;lo[k]=Math.min(lo[k],c);hi[k]=Math.max(hi[k],c);}
+  }
+  if(nf<2||nb<2)return p;
+  int rgb=0;
+  for(int k=0;k<3;k++){
+   if(hiF[k]-loF[k]>16||hiB[k]-loB[k]>16)return p;
+   int f=(loF[k]+hiF[k]+1)/2,b=(loB[k]+hiB[k]+1)/2,c=(s>>>(16-k*8))&255;
+   int estimated=(int)Math.round((255.0*c-(255-a)*b)/a);
+   if(estimated<0||estimated>255||Math.abs(estimated-f)>20)return p;
+   rgb=(rgb<<8)|estimated;
+  }
+  int out=(a<<24)|rgb;
+  return closePremultiplied(p,out)?p:out;
+ }
+ static boolean closePremultiplied(int a,int b){
+  int alpha=a>>>24;if(alpha!=(b>>>24))return false;
+  for(int k=0;k<3;k++){int shift=16-k*8;
+   if(Math.abs((((a>>>shift)&255)*alpha+127)/255-(((b>>>shift)&255)*alpha+127)/255)>1)return false;
+  }
+  return true;
+ }
  static boolean hair(String role){return role.equals("hair_front")||role.equals("hair_back")||role.startsWith("hair_side_")||role.startsWith("extra_head_hair_");}
  static boolean nearDuplicate(Stats a,Stats b,int intersection){
   int ac=a.count(),bc=b.count();return ac>=32&&bc>=32&&intersection*100L>=90L*ac&&intersection*100L>=90L*bc;

@@ -27,6 +27,23 @@ public final class LayerAlphaReviewTest{
   ok(LayerAlphaReview.restoreSourceRow(source,layer)==1);
   ok(Arrays.equals(layer,new int[]{0xff123456,0x80aabbcc,0xff999999,0xff123456,0}));
   ok(LayerAlphaReview.restoreSourceRow(source,layer)==0);
+  int[][] original=new int[5][5],cutout=new int[5][5];byte[] matte=new byte[25];
+  for(int y=0;y<5;y++)for(int x=0;x<5;x++){
+   int aa=x<2?255:x==2?128:0;matte[y*5+x]=(byte)aa;
+   original[y][x]=x<2?0xffff0000:x==2?0xffff7f7f:0xffffffff;
+   cutout[y][x]=x<2?0xffff0000:x==2?0x80ff7f7f:0;
+  }
+  int fixed=LayerAlphaReview.demattePixel(original,cutout,matte,5,0,2,2);
+  ok(fixed==0x80ff0000);
+  ok(LayerAlphaReview.demattePixel(original,cutout,matte,5,0,2,1)==0xffff0000);
+  ok(LayerAlphaReview.demattePixel(original,cutout,matte,5,0,2,3)==0);
+  matte[12]=(byte)200;
+  ok(LayerAlphaReview.demattePixel(original,cutout,matte,5,0,2,2)==0x80ff7f7f);
+  matte[12]=(byte)128;original[0][4]=0xff000000;
+  ok(LayerAlphaReview.demattePixel(original,cutout,matte,5,0,2,2)==0x80ff7f7f);
+  original[0][4]=0xffffffff;cutout[2][2]=fixed;
+  ok(LayerAlphaReview.demattePixel(original,cutout,matte,5,0,2,2)==fixed);
+  ok(!LayerAlphaReview.closePremultiplied(0x80ff0000,0x81ff0000));
   ok(LayerAlphaReview.hair("hair_front")&&LayerAlphaReview.hair("hair_back")&&!LayerAlphaReview.hair("extra_head_hat"));
   System.out.println("Layer alpha, prompt consistency, overlap and coverage tests passed");
  }

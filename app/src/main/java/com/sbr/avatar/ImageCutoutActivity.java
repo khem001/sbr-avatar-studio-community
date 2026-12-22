@@ -795,28 +795,31 @@ public final class ImageCutoutActivity extends Activity {
    ArrayList<String> labels=new ArrayList<>();for(String role:roles)labels.add(role+" · ปรับ Mask");
    int maskCount=roles.size();
    for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(SamLayerBatch.colorRepairEligible(row)){String role=row.getString("role");roles.add(role);labels.add(role+" · คืนสีต้นฉบับ");}}
+   int colorCount=roles.size();
+   if(snap.background!=null)for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(SamLayerBatch.edgeRepairEligible(row)){String role=row.getString("role");roles.add(role);labels.add(role+" · แก้สีพื้นหลังติดขอบ");}}
    if(roles.isEmpty()){status.setText("ไม่มีจุดที่ซ่อมได้จากหลักฐานปัจจุบัน");return;}
    new AlertDialog.Builder(this).setTitle("เสนอซ่อมเฉพาะ Layer").setItems(labels.toArray(new String[0]),(d,v)->{
-    if(idle()&&batchSnapshot==snap){if(v<maskCount)runSemanticRepair(snap,roles.get(v));else runColorRepair(snap,roles.get(v));}
+    if(idle()&&batchSnapshot==snap){if(v<maskCount)runSemanticRepair(snap,roles.get(v));else runColorRepair(snap,roles.get(v),v>=colorCount);}
    }).setNegativeButton("ยกเลิก",null).show();
   }catch(Exception e){status.setText("อ่านรายงานไม่ได้");}
  }
- private void runColorRepair(SamLayerBatch.Snapshot snap,String role){
+ private void runColorRepair(SamLayerBatch.Snapshot snap,String role,boolean edge){
   if(source!=snap.source||snap.plan.useBackground&&backgroundMask!=snap.background)return;
-  job(DiagnosticLog.Event.IMAGE_SAM,"คืนสีต้นฉบับ "+role,()->{
-   SamLayerBatch.Snapshot candidate=SamLayerBatch.restoreColor(this,snap,role,samCache,work,()->closed||cancelled,this::aiProgress);
+  String action=edge?"แก้สีพื้นหลังติดขอบ":"คืนสีต้นฉบับ";
+  job(DiagnosticLog.Event.IMAGE_SAM,action+" "+role,()->{
+   SamLayerBatch.Snapshot candidate=SamLayerBatch.restoreColor(this,snap,role,edge,samCache,work,()->closed||cancelled,this::aiProgress);
    boolean offered=false;
    try{
     check();runOnUiThread(()->{
      if(closed||cancelled||batchSnapshot!=snap||source!=snap.source||snap.plan.useBackground&&backgroundMask!=snap.background){candidate.discard();return;}
      final boolean[] accepted={false};
-     AlertDialog d=new AlertDialog.Builder(this).setTitle("คืนสีต้นฉบับ · "+role).setMessage(candidate.report+"\nแก้เฉพาะสีพิกเซลทึบ ไม่เปลี่ยนขอบหรือภาพที่ AI เติม · ตรวจภาพอีกครั้งก่อนสร้าง Rig")
+     AlertDialog d=new AlertDialog.Builder(this).setTitle(action+" · "+role).setMessage(candidate.report+(edge?"\nแก้สีเฉพาะขอบที่มีหลักฐานจาก Mask และสีข้างเคียง ไม่เปลี่ยน Alpha":"\nแก้เฉพาะสีพิกเซลทึบ ไม่เปลี่ยนขอบหรือภาพที่ AI เติม")+" · ตรวจภาพอีกครั้งก่อนสร้าง Rig")
       .setNegativeButton("เก็บชุดเดิม",null).setPositiveButton("ใช้ผลและตรวจภาพ",(dialog,v)->{
        if(!idle()||batchSnapshot!=snap||source!=snap.source||snap.plan.useBackground&&backgroundMask!=snap.background)return;
        accepted[0]=true;clearBatch();batchSnapshot=candidate;batchReady=candidate.bundle;reviewBatchImages();
       }).create();
      d.setOnDismissListener(dialog->{if(!accepted[0])candidate.discard();});d.show();
-    });offered=true;return "เสนอผลคืนสีแล้ว · รอเลือกผล";
+    });offered=true;return "เสนอผลซ่อมสีแล้ว · รอเลือกผล";
    }finally{if(!offered)candidate.discard();}
   });
  }

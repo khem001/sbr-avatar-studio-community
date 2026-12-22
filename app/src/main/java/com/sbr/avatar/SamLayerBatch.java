@@ -21,36 +21,41 @@ final class SamLayerBatch{
  }
  private static boolean samePrompt(LayerPromptPlan.Layer a,LayerPromptPlan.Layer b){return Arrays.equals(a.xy,b.xy)&&Arrays.equals(a.tags,b.tags);}
  static Snapshot run(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
-  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,source,background,plan,cache,work,prior,null,null,cancel,progress);}
+  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,source,background,plan,cache,work,prior,null,null,false,cancel,progress);}
  }
  static Snapshot acceptHidden(Context context,Snapshot prior,HiddenLayerRepair.Candidate replacement,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   if(!prior.bundleHash.equals(replacement.parent)||!prior.files.containsKey(replacement.role)||!prior.files.containsKey(replacement.occluder))throw new IOException("Stale reconstruction");
   JSONObject old=new JSONObject(prior.reportJson);String image=old.getString("source_sha256"),bg=old.isNull("background_sha256")?null:old.getString("background_sha256");
   JSONObject json=new JSONObject(prior.plan.boundJson(image,bg,prior.plan.parentHash)).put("parent_bundle_sha256",prior.bundleHash);
   LayerPromptPlan plan=LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),prior.plan.width,prior.plan.height);
-  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,prior.source,prior.background,plan,cache,work,prior,replacement,null,cancel,progress);}
+  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,prior.source,prior.background,plan,cache,work,prior,replacement,null,false,cancel,progress);}
  }
  // The report is bound to the current layer hash. Older reports lacking
  // provenance, recovered art and reconstructed art are not eligible.
- static boolean colorRepairEligible(JSONObject row){
+ private static boolean sourceRepairEligible(JSONObject row){
   JSONObject color=row.optJSONObject("source_color");
+  return color!=null&&color.has("inferred_or_recovered")&&!color.optBoolean("inferred_or_recovered",true)&&!row.has("reconstruction")&&!row.optBoolean("recovered",true);
+ }
+ static boolean edgeRepairEligible(JSONObject row){return sourceRepairEligible(row)&&row.optInt("soft_alpha_pixels",0)>0;}
+ static boolean colorRepairEligible(JSONObject row){
   JSONArray warnings=row.optJSONArray("warnings");
-  if(color==null||!color.has("inferred_or_recovered")||color.optBoolean("inferred_or_recovered",true)||row.has("reconstruction")||row.optBoolean("recovered",true)||warnings==null)return false;
+  if(!sourceRepairEligible(row)||warnings==null)return false;
   for(int j=0;j<warnings.length();j++)if("source_color_changed:review".equals(warnings.optString(j)))return true;
   return false;
  }
- static Snapshot restoreColor(Context context,Snapshot prior,String role,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+ static Snapshot restoreColor(Context context,Snapshot prior,String role,boolean edge,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+  if(edge&&prior.background==null)throw new IOException("Edge repair requires bound foreground mask");
   JSONObject old=new JSONObject(prior.reportJson);JSONArray rows=old.getJSONArray("layers");
   boolean eligible=false;
   for(int j=0;j<rows.length();j++){
    JSONObject row=rows.getJSONObject(j);
-   if(role.equals(row.getString("role"))&&row.getString("sha256").equals(prior.hashes.get(role)))eligible=colorRepairEligible(row);
+   if(role.equals(row.getString("role"))&&row.getString("sha256").equals(prior.hashes.get(role)))eligible=edge?edgeRepairEligible(row):colorRepairEligible(row);
   }
   if(!eligible)throw new IOException("No eligible source-color repair");
   String image=old.getString("source_sha256"),bg=old.isNull("background_sha256")?null:old.getString("background_sha256");
   JSONObject json=new JSONObject(prior.plan.boundJson(image,bg,prior.plan.parentHash)).put("parent_bundle_sha256",prior.bundleHash);
   LayerPromptPlan plan=LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),prior.plan.width,prior.plan.height);
-  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,prior.source,prior.background,plan,cache,work,prior,null,role,cancel,progress);}
+  synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,prior.source,prior.background,plan,cache,work,prior,null,role,edge,cancel,progress);}
  }
  private static int restoreColorPng(Bitmap source,File original,File out,BooleanSupplier cancel)throws Exception{
   Bitmap old=BitmapFactory.decodeFile(original.getPath()),candidate=null,decoded=null;
@@ -79,7 +84,46 @@ final class SamLayerBatch{
    return changed;
   }finally{if(old!=null)old.recycle();if(candidate!=null)candidate.recycle();if(decoded!=null)decoded.recycle();}
  }
- private static Snapshot runLocked(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,HiddenLayerRepair.Candidate replacement,String colorRole,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+ // Use the same bounded window calculation for candidate and verification.
+ private static int repairEdgeRows(Bitmap source,Bitmap old,Bitmap output,byte[] mask,boolean verify,BooleanSupplier cancel)throws Exception{
+  int w=source.getWidth(),h=source.getHeight(),changed=0;
+  int[] actual=new int[w],result=new int[w];
+  int[][] sr=new int[5][w],lr=new int[5][w];
+  for(int y=0;y<h;y++){
+   ImageMaskEngine.check(cancel);
+   int lo=Math.max(0,y-2),hi=Math.min(h-1,y+2),n=hi-lo+1;
+   int[][] ss=n==5?sr:Arrays.copyOf(sr,n),ll=n==5?lr:Arrays.copyOf(lr,n);
+   for(int j=0;j<n;j++){source.getPixels(ss[j],0,w,0,lo+j,w,1);old.getPixels(ll[j],0,w,0,lo+j,w,1);}
+   if(verify)output.getPixels(actual,0,w,0,y,w,1);
+   for(int x=0;x<w;x++){
+    int before=ll[y-lo][x],after=LayerAlphaReview.demattePixel(ss,ll,mask,w,lo,y,x);
+    result[x]=after;if(after!=before)changed++;
+    if(verify&&(after==before?actual[x]!=before:!LayerAlphaReview.closePremultiplied(actual[x],after)))throw new IOException("Edge repair changed protected pixels or alpha");
+   }
+   if(!verify)output.setPixels(result,0,w,0,y,w,1);
+  }
+  return changed;
+ }
+ private static int repairEdgePng(Bitmap source,byte[] mask,File original,File out,BooleanSupplier cancel)throws Exception{
+  int w=source.getWidth(),h=source.getHeight();
+  if(mask==null||mask.length!=ImageMaskEngine.count(w,h))throw new IOException("Edge repair mask");
+  Bitmap old=BitmapFactory.decodeFile(original.getPath()),candidate=null,decoded=null;
+  try{
+   if(old==null||old.getWidth()!=w||old.getHeight()!=h)throw new IOException("Edge repair canvas");
+   candidate=old.copy(Bitmap.Config.ARGB_8888,true);
+   if(candidate==null)throw new IOException("Edge repair bitmap");
+   int changed=repairEdgeRows(source,old,candidate,mask,false,cancel);
+   if(changed==0)throw new IOException("No supported matte-edge changes");
+   try(FileOutputStream stream=new FileOutputStream(out)){if(!candidate.compress(Bitmap.CompressFormat.PNG,100,stream))throw new IOException("Edge PNG encoding");stream.getFD().sync();}
+   candidate.recycle();candidate=null;
+   if(out.length()>PngLayer.MAX_BYTES)throw new IOException("Edge PNG budget");
+   decoded=BitmapFactory.decodeFile(out.getPath());
+   if(decoded==null||decoded.getWidth()!=w||decoded.getHeight()!=h)throw new IOException("Edge PNG decode");
+   if(repairEdgeRows(source,old,decoded,mask,true,cancel)!=changed)throw new IOException("Edge repair evidence changed");
+   return changed;
+  }finally{if(old!=null)old.recycle();if(candidate!=null)candidate.recycle();if(decoded!=null)decoded.recycle();}
+ }
+ private static Snapshot runLocked(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,HiddenLayerRepair.Candidate replacement,String colorRole,boolean edgeRepair,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   int w=source.getWidth(),h=source.getHeight(),n=ImageMaskEngine.count(w,h);
   if(plan.needsHighResources()&&!IkiCreatorActivity.highResources(context))throw new IOException("ชุด Layer ใหญ่ต้องใช้ RAM tier สูงของ Creator · ลดขนาดภาพหรือจำนวน Layer");
   if(w!=plan.width||h!=plan.height||plan.useBackground&&(background==null||background.length!=n))throw new IOException("Source or background mask changed");
@@ -125,9 +169,9 @@ final class SamLayerBatch{
     int restoredColor=0;
     boolean recolor=layer.role.equals(colorRole);
     if(recolor){
-     progress.update(step+" · restore source color");File prev=prior.files.get(layer.role);
+     progress.update(step+(edgeRepair?" · remove matte edge":" · restore source color"));File prev=prior.files.get(layer.role);
      if(prev==null||!prev.isFile()||prev.length()>PngLayer.MAX_BYTES||!prior.hashes.get(layer.role).equals(MeshRevision.hash(new FileInputStream(prev))))throw new IOException("Previous layer changed");
-     restoredColor=restoreColorPng(source,prev,f,cancel);generated++;
+     restoredColor=edgeRepair?repairEdgePng(source,usedBackground,prev,f,cancel):restoreColorPng(source,prev,f,cancel);generated++;
     }else if(reconstructed){
      progress.update(step+" · reconstructed candidate");File input=replacement.file;
      if(!input.isFile()||input.length()>PngLayer.MAX_BYTES||!replacement.sha.equals(MeshRevision.hash(new FileInputStream(input))))throw new IOException("Reconstruction candidate changed");
@@ -172,8 +216,8 @@ final class SamLayerBatch{
     boolean inferred=row.has("reconstruction")||reconstructed||fromCheckpoint;
     if(reuse&&prior!=null){JSONArray prevRows=new JSONObject(prior.reportJson).getJSONArray("layers");for(int j=0;j<prevRows.length();j++){JSONObject prev=prevRows.getJSONObject(j);if(layer.role.equals(prev.getString("role"))&&sha.equals(prev.getString("sha256"))){JSONObject oldColor=prev.optJSONObject("source_color");inferred|=prev.optBoolean("recovered",true)||oldColor==null||oldColor.optBoolean("inferred_or_recovered",true);}}}
     if(recolor){
-     if(color.review())throw new IOException("Source-color warning remains; preserve original");
-     row.put("source_color_repair_pixels",restoredColor);
+     if(!edgeRepair&&color.review())throw new IOException("Source-color warning remains; preserve original");
+     row.put(edgeRepair?"matte_edge_repair_pixels":"source_color_repair_pixels",restoredColor);
     }
     row.put("source_color",new JSONObject().put("compared_pixels",color.compared).put("changed_pixels",color.changed).put("mean_max_channel_delta",color.mean()).put("max_channel_delta",color.maxDelta).put("basis","aligned_alpha_ge_240").put("inferred_or_recovered",inferred));
     // Recovered data may include inferred art; preserve evidence without
