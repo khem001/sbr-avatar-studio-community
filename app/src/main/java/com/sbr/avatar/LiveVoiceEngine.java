@@ -137,7 +137,9 @@ final class LiveVoiceEngine {
   }
   void checkRoute(AudioTrack track)throws IOException{
     if(track.getPlayState()!=AudioTrack.PLAYSTATE_PLAYING)throw new IOException("Android ยังไม่เปิดการเล่นเสียง · เปิดเสียง AI จากหน้าต่างแอปอีกครั้ง");
-    observeRoute(track); // Android may temporarily report no device during a route change.}
+    // Android may temporarily report no device during a route change.
+    observeRoute(track);
+  }
   boolean write(AudioTrack track,short[] pcm,int length,long deadline)throws Exception{
    int n=0;while(n<length&&active()){
     checkRoute(track);
