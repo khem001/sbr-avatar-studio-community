@@ -81,10 +81,38 @@ final class StreamVoiceMath {
   if(end<core)throw new IOException("Live AI output missing core");
   requireCoverage(samples,rate,0,end);return end;
  }
+ // Bounded SOLA-style alignment within the existing 40 ms overlap.
+ // Search +/-5 ms using decimated zero-mean normalized correlation.
+ // Never shift the non-overlap core or carry an offset into the next chunk.
+ static final int LIVE_ALIGN_MAX=240;
+ static double overlapCorrelation(float[] tail,int length,float[] incoming,int shift){
+  int from=LIVE_ALIGN_MAX,to=Math.min(length,LIVE_OVERLAP-LIVE_ALIGN_MAX);
+  if(to-from<480)return -2;
+  double x=0,y=0,xx=0,yy=0,xy=0;int n=0;
+  for(int k=from;k<to;k+=8){
+   double a=tail[k],b=incoming[k+shift];
+   x+=a;y+=b;xx+=a*a;yy+=b*b;xy+=a*b;n++;
+  }
+  double va=xx-x*x/n,vb=yy-y*y/n;
+  if(va/n<1e-6||vb/n<1e-6)return -2;
+  return (xy-x*y/n)/Math.sqrt(va*vb);
+ }
+ static int liveAlignment(float[] tail,int length,float[] incoming){
+  if(length<960)return 0;
+  double zero=overlapCorrelation(tail,length,incoming,0),best=zero;
+  int offset=0;
+  for(int shift=-LIVE_ALIGN_MAX;shift<=LIVE_ALIGN_MAX;shift+=8){
+   double score=overlapCorrelation(tail,length,incoming,shift);
+   if(score>best+1e-9||(Math.abs(score-best)<=1e-9&&Math.abs(shift)<Math.abs(offset))){best=score;offset=shift;}
+  }
+  return best>=.65&&best-zero>=.08?offset:0;
+ }
  static final class LiveMixer{
-  private final float[] tail=new float[LIVE_OVERLAP];
+  private final float[] tail=new float[LIVE_OVERLAP],incomingOverlap=new float[LIVE_OVERLAP];
   private int tailLength=0;
   private long last=-1;
+  private int alignment;
+  int alignmentFrames(){return alignment;}
   private final int core;
   LiveMixer(){this(RATE);}
   LiveMixer(int core){
@@ -101,11 +129,22 @@ final class StreamVoiceMath {
    if(sequence<0||sequence<=last||pcm.length<core)throw new IOException("Invalid live audio timeline");
    int available=liveAvailable(samples,rate,core),n=0;
    boolean consecutive=contiguous(sequence);
-   if(consecutive)for(int k=0;k<LIVE_OVERLAP;k++){
-    float incoming=interpolate(samples,samplePosition(k,rate,RATE));
-    if(resumed){pcm[n++]=VoiceMath.pcm(incoming*Math.min(1,k/240f));continue;}
-    float f=k<tailLength?Math.min(1,k/(float)Math.max(1,tailLength-1)):1;
-    pcm[n++]=VoiceMath.pcm(f==1?incoming:tail[k]*(1-f)+incoming*f);
+   alignment=0;
+   if(consecutive){
+    for(int k=0;k<LIVE_OVERLAP;k++)incomingOverlap[k]=interpolate(samples,samplePosition(k,rate,RATE));
+    if(!resumed)alignment=liveAlignment(tail,tailLength,incomingOverlap);
+    for(int k=0;k<LIVE_OVERLAP;k++){
+     float incoming=incomingOverlap[k];
+     if(resumed){pcm[n++]=VoiceMath.pcm(incoming*Math.min(1,k/240f));continue;}
+     float f=k<tailLength?Math.min(1,k/(float)Math.max(1,tailLength-1)):1;
+     // Fade the correction to zero before the original core boundary.
+     // At the start the old tail dominates; the clamped offset cannot read outside the overlap.
+     if(alignment!=0&&f<1){
+      double pos=Math.max(0,Math.min(LIVE_OVERLAP-1,k+alignment*(1-f)));
+      incoming=interpolate(incomingOverlap,pos);
+     }
+     pcm[n++]=VoiceMath.pcm(f==1?incoming:tail[k]*(1-f)+incoming*f);
+    }
    }
    for(int k=LIVE_OVERLAP;k<core;k++){
     float value=interpolate(samples,samplePosition(k,rate,RATE));

@@ -101,6 +101,31 @@ public class StreamVoiceMathTest{
    try{live.render(5,new float[rate/2-1],rate,pcm);throw new AssertionError("missing 500ms core");}catch(java.io.IOException expected){}
    check(live.render(5,full,rate,pcm)==core);
   }
+  // Synthetic shifted harmonic speech-like overlap: find the known lag.
+  int overlap=StreamVoiceMath.LIVE_OVERLAP;
+  float[] reference=new float[overlap],shifted=new float[overlap];
+  for(int k=0;k<overlap;k++){
+   reference[k]=(float)(.25*Math.sin(k*.027)+.15*Math.sin(k*.043)+.1*Math.sin(k*.071));
+   int t=k-96;
+   shifted[k]=(float)(.25*Math.sin(t*.027)+.15*Math.sin(t*.043)+.1*Math.sin(t*.071));
+  }
+  check(StreamVoiceMath.liveAlignment(reference,overlap,shifted)==96);
+  check(StreamVoiceMath.liveAlignment(reference,overlap,reference)==0);
+  check(StreamVoiceMath.liveAlignment(new float[overlap],overlap,shifted)==0);
+  check(StreamVoiceMath.liveAlignment(reference,480,shifted)==0);
+  for(int core:new int[]{24000,48000}){
+   StreamVoiceMath.LiveMixer aligned=new StreamVoiceMath.LiveMixer(core);
+   float[] a=new float[core+overlap],b=new float[core+overlap];
+   System.arraycopy(reference,0,a,core,overlap);
+   System.arraycopy(shifted,0,b,0,overlap);
+   java.util.Arrays.fill(b,overlap,core,.2f);
+   short[] pcm=new short[core];
+   check(aligned.render(0,a,48000,pcm)==core-overlap);
+   check(aligned.render(1,b,48000,pcm)==core&&aligned.alignmentFrames()==96);
+   check(pcm[overlap]==VoiceMath.pcm(.2f)&&pcm[core-1]==VoiceMath.pcm(.2f));
+   check(aligned.render(2,b,48000,pcm,true)==core&&aligned.alignmentFrames()==0);
+   check(aligned.render(4,b,48000,pcm)==core-overlap&&aligned.alignmentFrames()==0);
+  }
   System.out.println("AI stream overlap, resampling, duration, output coverage, live continuity and storage tests passed");
  }
 }
