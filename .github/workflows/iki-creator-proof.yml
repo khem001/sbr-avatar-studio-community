@@ -51,7 +51,7 @@ jobs:
       - name: Check owner-local voice pack tool
         working-directory: tools/voice-pack
         run: |
-          python -m py_compile prepare.py
+          python -m py_compile prepare.py quantize_contentvec.py
           python -m unittest -v test_prepare
       - name: Verify public source boundary
         working-directory: .

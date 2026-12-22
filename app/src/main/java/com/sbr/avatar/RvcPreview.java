@@ -83,6 +83,39 @@ final class RvcPreview {
   guard(context,modelBytes(hubert));try(OrtSession h=open(env,hubert)){spec.checkEmbedder(h);}
   guard(context,modelBytes(pitch));try(OrtSession p=open(env,pitch)){spec.checkPitch(p);}
  }
+ // One-time import validation; do not keep original and variant sessions resident together.
+ static void validateContentVariant(Context context,File original,File candidate,File synth,java.util.function.BooleanSupplier active)throws Exception{
+  if(candidate.length()>=original.length())throw new IOException("INT8 ต้องเล็กกว่าต้นฉบับ");
+  java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
+  try(InputStream in=new FileInputStream(original)){byte[] buf=new byte[65536];for(int n;(n=in.read(buf))!=-1;){if(!active.getAsBoolean())throw new InterruptedIOException("ยกเลิก");md.update(buf,0,n);}}
+  String sourceHash=CoolVoiceInstaller.hex(md.digest());
+  OrtEnvironment env=OrtEnvironment.getEnvironment();Spec spec;
+  guard(context,modelBytes(synth));try(OrtSession v=open(env,synth)){spec=new Spec(v);}
+  float[] probe=new float[11840];for(int k=0;k<probe.length;k++)probe[k]=(float)(.08*Math.sin(2*Math.PI*173*k/16000)+.03*Math.sin(2*Math.PI*347*k/16000));
+  float[] baseline=null;long[] shape=null;
+  for(File f:new File[]{original,candidate}){
+   if(!active.getAsBoolean())throw new InterruptedIOException("ยกเลิก");
+   guard(context,modelBytes(f));
+   try(OrtSession h=open(env,f,1);OnnxTensor input=floats(env,probe,1,probe.length)){
+    spec.checkEmbedder(h);
+    if(f.equals(candidate)){
+     Map<String,String> meta=h.getMetadata().getCustomMetadata();
+     if(!sourceHash.equals(meta.get("sbr.contentvec.source_sha256"))||!"dynamic-matmul-qint8-v1".equals(meta.get("sbr.contentvec.quantization")))throw new IOException("INT8 ไม่ตรงกับ ContentVec ต้นฉบับ");
+    }
+    try(OrtSession.Result out=h.run(Collections.singletonMap("audio",input),Collections.singleton(spec.unit))){
+     OnnxTensor t=output(out,spec.unit);long[] actual=t.getInfo().getShape();
+     if(actual.length!=3||actual[0]!=1||actual[1]<1||actual[1]>400||actual[2]!=spec.channels)throw new IOException("ContentVec shape ไม่ตรง");
+     float[] values=copy(t,400*768);
+     if(baseline==null){baseline=values;shape=actual;}else{
+      if(!Arrays.equals(shape,actual)||baseline.length!=values.length)throw new IOException("INT8 shape เปลี่ยน");
+      double aa=0,bb=0,ab=0,err=0;
+      for(int k=0;k<values.length;k++){double a=baseline[k],b=values[k];aa+=a*a;bb+=b*b;ab+=a*b;err+=(a-b)*(a-b);}
+      if(aa<1e-16||bb<1e-16||ab/Math.sqrt(aa*bb)<.98||Math.sqrt(err/aa)>.20)throw new IOException("INT8 feature ต่างจากต้นฉบับมากเกินไป");
+     }
+    }
+   }
+  }
+ }
  static void convert(Context context,File hubert,File pitch,File synth,float[] speech,int semitones,int profile,File dest,Progress progress)throws Exception{
   try(Engine engine=new Engine(context,hubert,pitch,synth,profile)){Audio audio=engine.run(speech,semitones,progress);writeWav(dest,audio.samples,0,audio.samples.length,audio.rate);}
  }
@@ -96,7 +129,7 @@ final class RvcPreview {
   private OrtSession h,p,voice;
   private final Context context;
   private final BooleanSupplier allowed;
-  private final boolean live,stopOnHeat,swift;
+  private final boolean live,stopOnHeat,swift,int8;
   private final int padSamples;
   private float[] waveformBuffer;
   private Spec spec;
@@ -112,12 +145,15 @@ final class RvcPreview {
    android.content.SharedPreferences prefs=context.getSharedPreferences("avatar",Context.MODE_PRIVATE);
    padSamples=VoiceMath.voicePadSamples(live,prefs.getBoolean(VoiceMath.SHORT_CONTEXT,true));
    swift=live&&prefs.getBoolean(VoiceMath.SWIFT_PITCH,false);
+   int8=live&&prefs.getBoolean(VoiceMath.INT8_CONTENT,false);
+   File contentFile=int8?new File(hubert.getParentFile(),"contentvec-int8.onnx"):hubert;
+   if(int8&&!contentFile.isFile())throw new IOException("นำเข้า ContentVec INT8 ของแพ็กนี้หรือปิด INT8 ก่อน");
    File pitchFile=swift?SwiftPitch.file(context):pitch;
    if(swift&&!SwiftPitch.valid(pitchFile))throw new IOException("ติดตั้ง SwiftF0 หรือเลือก RMVPE ใน Voice Studio ก่อน");
-   stage(modelBytes(hubert,pitchFile,synth));
+   stage(modelBytes(contentFile,pitchFile,synth));
    try{
     voice=open(env,synth,profile,live);spec=new Spec(voice);
-    stage(modelBytes(hubert,pitchFile));h=open(env,hubert,profile,live);spec.checkEmbedder(h);
+    stage(modelBytes(contentFile,pitchFile));h=open(env,contentFile,profile,live);spec.checkEmbedder(h);
     stage(modelBytes(pitchFile));p=open(env,pitchFile,swift?0:profile,live);if(swift)SwiftPitch.check(p);else {spec.checkPitch(p);pitchOutput=p.getOutputNames().iterator().next();}
     stage(0);
    }catch(Exception|LinkageError|OutOfMemoryError e){close();throw e;}
@@ -134,6 +170,7 @@ final class RvcPreview {
   }
   @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;waveformBuffer=null;}
   String pitchName(){return swift?"SwiftF0":"RMVPE";}
+  String contentName(){return int8?"ContentVec INT8":"ContentVec FP32";}
   Audio run(float[] speech,int semitones,Progress progress)throws Exception{
   stage(0);
   if(spec==null)throw new IOException("AI session closed");
@@ -143,7 +180,7 @@ final class RvcPreview {
   if(live)waveformBuffer=waveform;
   {
    int sampleRate=spec.rate,channels=spec.channels;String unit=spec.unit;
-   progress.update("HuBERT · แยกเนื้อหาคำพูด");
+   progress.update(contentName()+" · แยกเนื้อหาคำพูด");
    float[] embeddings;int count;
    long started=android.os.SystemClock.elapsedRealtime();
    try(OnnxTensor input=floats(env,waveform,1,waveform.length)){

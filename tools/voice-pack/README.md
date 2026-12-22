@@ -30,3 +30,10 @@ The public CPU proof [run 48817112003](https://github.com/khem001/sbr-avatar-stu
 python tools/voice-pack/build_cool_voice.py --output SBR-Voice.zip --source-zip "/path/to/original.zip" --license LICENSE.txt --confirm-rights
 ```
 Omit --source-zip to download the identical pinned public archive. The command checks archive, checkpoint and both analysis weight SHA-256 hashes, uses the pinned upstream architecture, exports on CPU, validates actual ONNX inference, and writes the local ZIP only if all checks pass. Keep the license/provenance record for all three weights, including the source's non-identification condition and the GPL weight terms. The local pack is not published. Requires git, the CPU dependencies documented above, internet for the pinned public sources, and at least 4 GiB free storage. This convenience wrapper has not itself completed an end-to-end run; its constituent export and inference functions passed the public proof.
+
+## Experimental local ContentVec INT8
+Use the same original ContentVec file used by the selected installed pack. In a separate Python environment with onnx, numpy and onnxruntime installed:
+```sh
+python tools/voice-pack/quantize_contentvec.py contentvec-f.onnx contentvec-int8.onnx --confirm-rights
+```
+This produces a local derivative with source SHA-256 metadata, dynamic constant-weight MatMul INT8, and FP32 inputs/outputs. It checks smaller size, graph, feature similarity and synthetic inference timings; it does not prove real speech or ARM64 performance. Do not publish model weights. Import through Voice Studio for the exact pack, then opt in and compare benchmark and spoken samples with FP32. No automatic change to offline conversion or existing model files.

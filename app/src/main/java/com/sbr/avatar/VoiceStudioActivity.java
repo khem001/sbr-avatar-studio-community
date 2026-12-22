@@ -62,6 +62,9 @@ public final class VoiceStudioActivity extends Activity{
   LinearLayout quality=fold(root,"ความหน่วงและไมโครโฟน");
   CheckBox swift=new CheckBox(this);swift.setText("SwiftF0 · ทดลอง Pitch แบบเบา");swift.setChecked(computePrefs.getBoolean(VoiceMath.SWIFT_PITCH,false));quality.addView(swift);swift.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.SWIFT_PITCH,on).apply());
   button(quality,"ติดตั้ง SwiftF0 (135 KB)",()->installSwift());
+  CheckBox int8=new CheckBox(this);int8.setText("ContentVec INT8 · ทดลองโมเดลเบา");int8.setChecked(computePrefs.getBoolean(VoiceMath.INT8_CONTENT,false));quality.addView(int8);int8.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.INT8_CONTENT,on).apply());
+  button(quality,"นำเข้า ContentVec INT8 ของแพ็กที่เลือก",this::pickContentVariant);
+  quality.addView(text("ใช้ไฟล์ ONNX ที่สร้างจากเครื่องมือ SBR ของ ContentVec ต้นฉบับเท่านั้น · ไม่เขียนทับโมเดล FP32 · ใช้กับเสียงสดและ Benchmark"));
   quality.addView(text("เลือก SwiftF0 หลังติดตั้ง · ใช้เฉพาะเสียงสดและ Benchmark · ปิดเพื่อใช้ RMVPE เดิม · MIT / Lars Nieradzik"));
   CheckBox shortContext=new CheckBox(this);shortContext.setText("ลด Padding เสียงสด (ทดลอง) · 200 ms รวม");shortContext.setChecked(computePrefs.getBoolean(VoiceMath.SHORT_CONTEXT,true));quality.addView(shortContext);shortContext.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.SHORT_CONTEXT,on).apply());
   quality.addView(text("ปิดเพื่อใช้ Padding เดิม 500 ms · ทดสอบ Benchmark และฟังคุณภาพก่อน"));
@@ -131,6 +134,40 @@ public final class VoiceStudioActivity extends Activity{
  private void install(Uri u,String rights){if(!idle())return;busy=true;msg("กำลังตรวจ ZIP และ ONNX");DiagnosticLog log=DiagnosticLog.get(this);long ticket=log.ticket(),started=SystemClock.elapsedRealtime();worker.execute(()->{File tmp=new File(bank,"tmp-"+UUID.randomUUID());String result;DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.ERROR;try{if(!tmp.mkdir())throw new IOException("สร้างโฟลเดอร์ไม่ได้");VoicePack.extract(getContentResolver().openInputStream(u),tmp,rights,remaining->!closed&&bank.getUsableSpace()>remaining);msg("ตรวจ signature ของ ONNX · ยังไม่ใช่การทดสอบคุณภาพเสียง");RvcPreview.preflight(getApplicationContext(),new File(tmp,"contentvec.onnx"),new File(tmp,"rmvpe.onnx"),new File(tmp,"voice.onnx"));if(closed)throw new IOException("ยกเลิก");File installed=new File(bank,"pack-"+System.currentTimeMillis()+"-"+UUID.randomUUID());if(!tmp.renameTo(installed))throw new IOException("บันทึกแพ็กไม่ได้");saveSelection(installed.getName());outcome=DiagnosticLog.Outcome.OK;result="นำเข้าและตรวจรูปแบบแล้ว · ทดลองแปลงเสียงเพื่อยืนยัน";}catch(OutOfMemoryError e){outcome=DiagnosticLog.Outcome.OOM;result="RAM ไม่พอสำหรับตรวจโมเดล";}catch(Exception|LinkageError e){if(closed)outcome=DiagnosticLog.Outcome.CANCELLED;result="นำเข้าไม่สำเร็จ: "+e.getMessage();}finally{VoicePack.remove(tmp);log.job(ticket,DiagnosticLog.Event.AI_MODEL_IMPORT,outcome,started,0,0);busy=false;}msg(result);runOnUiThread(()->{if(!closed)reload();});});}
  private void record(){if(!idle())return;if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},83);return;}stopPlayer();busy=true;recording=null;new File(work,"original.wav").delete();new File(work,"converted.wav").delete();msg("กำลังอัดเสียง 4 วินาที");worker.execute(()->{AudioRecord ar=null;try{int size=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);if(size<=0)throw new IOException("ไม่รองรับไมค์ 16 kHz");ar=new AudioRecord(MediaRecorder.AudioSource.MIC,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(4096,size*2));if(ar.getState()!=AudioRecord.STATE_INITIALIZED)throw new IOException("เปิดไมค์ไม่ได้");short[] pcm=new short[64000];ar.startRecording();int n=0;while(n<pcm.length&&visible&&!closed){int k=ar.read(pcm,n,Math.min(1024,pcm.length-n));if(k<=0)throw new IOException("อ่านไมค์ไม่ได้");n+=k;}if(n!=pcm.length||!visible||closed)throw new IOException("ยกเลิกการอัด");float[] f=new float[n];for(int i=0;i<n;i++)f[i]=pcm[i]/32768f;RvcPreview.writeWav(new File(work,"original.wav"),f,0,n,16000);recording=f;msg("อัดเสียงเสร็จ");}catch(Exception e){msg("อัดไม่สำเร็จ: "+e.getMessage());}finally{if(ar!=null){try{ar.stop();}catch(Exception ignored){}ar.release();}busy=false;}});}
  private void convert(){if(!idle()||recording==null||selected==null){msg("อัดเสียงและเลือกแพ็กก่อน");return;}stopPlayer();busy=true;float[] f=recording;File pack=selected,dest=new File(work,"converted.wav");dest.delete();int semitones=pitch.getProgress()-12;int profile=VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1));long start=SystemClock.elapsedRealtime();DiagnosticLog log=DiagnosticLog.get(this);long ticket=log.ticket();worker.execute(()->{DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.OK;try{RvcPreview.convert(getApplicationContext(),new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),f,semitones,profile,dest,this::msg);msg(String.format(Locale.US,"แปลงเสร็จ · %.1f วินาที",(SystemClock.elapsedRealtime()-start)/1000.0));}catch(OutOfMemoryError e){outcome=DiagnosticLog.Outcome.OOM;dest.delete();msg("RAM ไม่พอ · ลองโหมดประหยัดหรือปิดแอปอื่น");}catch(Exception|LinkageError e){outcome=DiagnosticLog.Outcome.ERROR;dest.delete();msg("แปลงไม่สำเร็จ: "+e.getMessage());}finally{log.job(ticket,DiagnosticLog.Event.VOICE_CONVERT,outcome,start,0,0);busy=false;}});}
+ private void pickContentVariant(){
+  if(!idle()||selected==null){msg("เลือกแพ็กเสียงก่อน");return;}
+  new AlertDialog.Builder(this).setTitle("นำเข้า ContentVec INT8").setMessage("เลือกเฉพาะไฟล์ที่สร้างจากเครื่องมือ SBR ในเครื่องที่เชื่อถือได้และมีสิทธิ์ใช้งาน · ตรวจ source SHA-256 และเทียบผลกับต้นฉบับ").setNegativeButton("ยกเลิก",null).setPositiveButton("ยืนยันและเลือก",(d,v)->{
+   if(!idle()||selected==null)return;
+   pending="int8:"+selected.getName();startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),85);
+  }).show();
+ }
+ private void importContentVariant(Uri uri,String target){
+  if(!idle()||target==null||!target.startsWith("int8:"))return;
+  File pack=null;for(File f:packs())if(f.getName().equals(target.substring(5)))pack=f;
+  if(pack==null){msg("ไม่พบแพ็กเดิม");return;}
+  final File dir=pack;busy=true;msg("ตรวจ ContentVec INT8 เทียบต้นฉบับ");
+  worker.execute(()->{
+   File tmp=null;
+   try{
+    File original=new File(dir,"contentvec.onnx");
+    tmp=File.createTempFile("int8-import-",".part",dir);
+    try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(tmp)){
+     if(in==null)throw new IOException("เปิดไฟล์ไม่ได้");
+     byte[] buf=new byte[65536];long size=0;for(int n;(n=in.read(buf))!=-1;){
+      if(closed||!visible)throw new InterruptedIOException("ยกเลิก");
+      size+=n;if(size>=original.length()||size>VoicePack.LIMIT||dir.getUsableSpace()<VoicePack.MARGIN)throw new IOException("ขนาดหรือพื้นที่ไม่พอ");
+      out.write(buf,0,n);
+     }
+    }
+    RvcPreview.validateContentVariant(getApplicationContext(),original,tmp,new File(dir,"voice.onnx"),()->!closed&&visible);
+    if(closed||!visible)throw new InterruptedIOException("ยกเลิก");
+    java.nio.file.Files.move(tmp.toPath(),new File(dir,"contentvec-int8.onnx").toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING,java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    msg("นำเข้า INT8 สำเร็จ · เปิดตัวเลือกและทดสอบ Benchmark/ฟังเสียงจริง");
+   }catch(OutOfMemoryError e){msg("RAM ไม่พอสำหรับตรวจ INT8");}
+   catch(Exception|LinkageError e){msg("นำเข้า INT8 ไม่สำเร็จ: "+e.getMessage());}
+   finally{if(tmp!=null)tmp.delete();busy=false;runOnUiThread(()->{if(!closed)reload();});}
+  });
+ }
  private void installSwift(){
   if(!idle()||!visible)return;
   new AlertDialog.Builder(this).setTitle("ติดตั้ง SwiftF0 0.3.0").setMessage("ดาวน์โหลดโมเดลวิเคราะห์ระดับเสียง 135 KB จาก GitHub ของ Lars Nieradzik (MIT) · ไม่ส่งเสียงหรือข้อมูลของคุณ · ไม่ลบ RMVPE").setNegativeButton("ยกเลิก",null).setPositiveButton("ติดตั้ง",(d,v)->{
@@ -153,7 +190,7 @@ public final class VoiceStudioActivity extends Activity{
    String report="";long loading=SystemClock.elapsedRealtime();
    try(RvcPreview.Engine engine=new RvcPreview.Engine(getApplicationContext(),new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,()->!closed&&visible&&!benchmarkCancelled,true)){
     long loadMs=SystemClock.elapsedRealtime()-loading;
-    report="โหลดโมเดล "+loadMs+" ms · "+engine.pitchName()+" · Padding รวม "+(getSharedPreferences("avatar",MODE_PRIVATE).getBoolean(VoiceMath.SHORT_CONTEXT,true)?200:500)+" ms";
+    report="โหลดโมเดล "+loadMs+" ms · "+engine.contentName()+" · "+engine.pitchName()+" · Padding รวม "+(getSharedPreferences("avatar",MODE_PRIVATE).getBoolean(VoiceMath.SHORT_CONTEXT,true)?200:500)+" ms";
     for(int length:new int[]{8000,16000,32000}){
      if(closed||!visible||benchmarkCancelled)throw new IOException("ยกเลิก Benchmark");
      // First run for each shape is a warm-up; compare the two subsequent runs.
@@ -247,7 +284,7 @@ public final class VoiceStudioActivity extends Activity{
   }catch(Exception e){stopPlayer();msg("เล่นเสียงไม่ได้: "+e.getMessage());}
  }
  private void stopPlayer(){if(player!=null){player.release();player=null;}}
- @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(SbrApplication.recoveryBlocked()||isFinishing())return;if(res!=RESULT_OK||data==null||data.getData()==null)return;Uri u=data.getData();if(req==81){String note=pending;pending="";install(u,note);}if(req==84){boolean accepted="cool-style-v1".equals(pending);pending="";if(accepted)installCool(u);}if(req==82&&idle()){busy=true;worker.execute(()->{try(InputStream in=new FileInputStream(new File(work,"converted.wav"));OutputStream out=getContentResolver().openOutputStream(u,"w")){if(out==null)throw new IOException();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);msg("ส่งออก WAV แล้ว");}catch(Exception e){msg("ส่งออกไม่ได้");}finally{busy=false;}});}}
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(SbrApplication.recoveryBlocked()||isFinishing())return;if(res!=RESULT_OK||data==null||data.getData()==null)return;Uri u=data.getData();if(req==85){String target=pending;pending="";importContentVariant(u,target);}if(req==81){String note=pending;pending="";install(u,note);}if(req==84){boolean accepted="cool-style-v1".equals(pending);pending="";if(accepted)installCool(u);}if(req==82&&idle()){busy=true;worker.execute(()->{try(InputStream in=new FileInputStream(new File(work,"converted.wav"));OutputStream out=getContentResolver().openOutputStream(u,"w")){if(out==null)throw new IOException();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);msg("ส่งออก WAV แล้ว");}catch(Exception e){msg("ส่งออกไม่ได้");}finally{busy=false;}});}}
  @Override protected void onSaveInstanceState(Bundle b){b.putString("pending",pending);super.onSaveInstanceState(b);}
  @Override protected void onResume(){super.onResume();visible=true;}
  @Override protected void onPause(){visible=false;benchmarkCancelled=true;if(presetBusy)presetCancelled=true;stopLive();stopPlayer();super.onPause();}

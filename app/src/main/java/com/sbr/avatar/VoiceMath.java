@@ -28,7 +28,7 @@ final class VoiceMath {
  static int liveChunkMillis(int ms){return ms==500?500:1000;}
  static final String SHORT_CONTEXT="liveVoiceShortContext", ECHO_CANCEL="liveVoiceEchoCancel", NOISE_SUPPRESS="liveVoiceNoiseSuppress";
  static int voicePadSamples(boolean live,boolean shortContext){return live&&shortContext?1600:4000;}
- static final String SWIFT_PITCH="liveVoiceSwiftPitch";
+ static final String SWIFT_PITCH="liveVoiceSwiftPitch", INT8_CONTENT="liveVoiceInt8Content";
  // SwiftF0 v0.3.0 timestamps start at zero, hop 256 at 16 kHz.
  // Preserve unvoiced spans; interpolate only across adjacent voiced frames.
  static float[] swiftPitch(float[] waveform,double[] hz,float[] confidence){
