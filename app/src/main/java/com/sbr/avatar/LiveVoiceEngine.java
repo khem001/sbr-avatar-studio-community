@@ -3,6 +3,9 @@ import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.media.*;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.NoiseSuppressor;
+import android.media.audiofx.AudioEffect;
 import android.os.*;
 import java.io.*;
 import java.util.*;
@@ -57,7 +60,7 @@ final class LiveVoiceEngine {
  final class LiveSession{
   static final int IN=16000,OUT=48000,OVERLAP=640;
   final int coreMs,coreIn,coreOut;
-  final File pack;final int semitones,profile;final boolean shareCapture,stopOnPressure,stopOnHeat;
+  final File pack;final int semitones,profile;final boolean shareCapture,stopOnPressure,stopOnHeat,echoCancel,noiseSuppress;
   volatile boolean pressureWarning,heatWarning;
   volatile String outputRoute="เสียงออกตามระบบ Android";
   int lastRouteId=-1;
@@ -67,13 +70,13 @@ final class LiveVoiceEngine {
    if(id!=lastRouteId){lastRouteId=id;outputRoute=outputLabel(route);if(routeReady)msg("Live Voice · "+outputRoute);}
   }
   String warningText(){return (pressureWarning?" · AI ตามไม่ทัน/ข้ามเสียงเก่า":"")+(heatWarning?" · เครื่องร้อน":"");}
-  final ArrayBlockingQueue<LiveChunk> queue=new ArrayBlockingQueue<>(1);
+  final ArrayBlockingQueue<LiveChunk> queue;
   final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();
   final ArrayBlockingQueue<RenderedChunk> rendered=new ArrayBlockingQueue<>(1);
   final CountDownLatch playbackReady=new CountDownLatch(1);
   final java.util.concurrent.atomic.AtomicInteger outputDropped=new java.util.concurrent.atomic.AtomicInteger();
   volatile boolean cancelled=false,routeReady=false;
-  volatile String captureError="",playbackError="";
+  volatile String captureError="",playbackError="",micEffects="";
   volatile int played=0,discontinuities=0,underruns=0,underrunRecoveries=0;
   volatile long maxPendingMs=0;
   volatile int leadWaits=0,lateBeforePlayback=0;
@@ -94,13 +97,27 @@ final class LiveVoiceEngine {
    pack=p;semitones=s;this.profile=profile;shareCapture=share;
    android.content.SharedPreferences prefs=context.getSharedPreferences("avatar",Context.MODE_PRIVATE);
    coreMs=VoiceMath.liveChunkMillis(prefs.getInt("liveVoiceChunkMs",1000));
+   queue=new ArrayBlockingQueue<>(VoiceMath.liveInputCapacity(coreMs));
+   echoCancel=prefs.getBoolean(VoiceMath.ECHO_CANCEL,false);
+   noiseSuppress=prefs.getBoolean(VoiceMath.NOISE_SUPPRESS,false);
    stopOnPressure=prefs.getBoolean(VoiceMath.STOP_ON_PRESSURE,false);
    stopOnHeat=prefs.getBoolean(VoiceMath.STOP_ON_HEAT,false);
    coreIn=IN*coreMs/1000;coreOut=OUT*coreMs/1000;
   }
   boolean active(){return !cancelled&&allowed.getAsBoolean();}
+  private AudioEffect enableEffect(boolean requested,boolean echo,int session){
+   if(!requested)return null;
+   AudioEffect effect=null;
+   try{
+    effect=echo?(AcousticEchoCanceler.isAvailable()?AcousticEchoCanceler.create(session):null):(NoiseSuppressor.isAvailable()?NoiseSuppressor.create(session):null);
+    if(effect!=null&&effect.setEnabled(true)==AudioEffect.SUCCESS&&effect.getEnabled())return effect;
+   }catch(RuntimeException ignored){}
+   if(effect!=null)try{effect.release();}catch(RuntimeException ignored){}
+   return null;
+  }
   void capture(){
    AudioRecord ar=null;
+   AudioEffect aec=null,ns=null;
    try{
     int minimum=AudioRecord.getMinBufferSize(IN,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
     if(minimum<=0)throw new IOException("ไม่รองรับไมค์ 16 kHz");
@@ -108,6 +125,9 @@ final class LiveVoiceEngine {
     ar=new AudioRecord(MediaRecorder.AudioSource.MIC,IN,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(minimum*2,IN*2));
     if(ar.getState()!=AudioRecord.STATE_INITIALIZED)throw new IOException("เปิดไมค์ไม่ได้");
     if(!active())return;
+    aec=enableEffect(echoCancel,true,ar.getAudioSessionId());
+    ns=enableEffect(noiseSuppress,false,ar.getAudioSessionId());
+    micEffects=(echoCancel?(aec!=null?" · AEC เปิด":" · AEC ไม่พร้อม"):"")+(noiseSuppress?(ns!=null?" · NS เปิด":" · NS ไม่พร้อม"):"");
     ar.startRecording();
     if(ar.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("ไมค์ไม่เริ่มทำงาน");
     short[] pcm=new short[coreIn];float[] previous=new float[OVERLAP];long sequence=0;
@@ -133,7 +153,13 @@ final class LiveVoiceEngine {
     }
    }catch(OutOfMemoryError e){captureError="ไมค์: RAM ไม่พอ";}
    catch(Exception|LinkageError e){captureError="ไมค์: "+e.getMessage();}
-   finally{cancelled=true;if(ar!=null){try{ar.stop();}catch(Exception ignored){}try{ar.release();}catch(Exception ignored){}}}
+   finally{
+    cancelled=true;
+    if(ar!=null)try{ar.stop();}catch(Exception ignored){}
+    if(aec!=null)try{aec.release();}catch(RuntimeException ignored){}
+    if(ns!=null)try{ns.release();}catch(RuntimeException ignored){}
+    if(ar!=null)try{ar.release();}catch(Exception ignored){}
+   }
   }
   void checkRoute(AudioTrack track)throws IOException{
     if(track.getPlayState()!=AudioTrack.PLAYSTATE_PLAYING)throw new IOException("Android ยังไม่เปิดการเล่นเสียง · เปิดเสียง AI จากหน้าต่างแอปอีกครั้ง");
@@ -190,7 +216,7 @@ final class LiveVoiceEngine {
      int n=mixer.render(chunk.sequence,output.samples,output.rate,pcm,resume);
      if(!write(track,pcm,n,SystemClock.elapsedRealtime()+1600))break;
      played++;underruns=track.getUnderrunCount();
-     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · "+outputRoute+warningText()+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+"\nหลังรับเสียงครบ "+age+" ms · คิว AudioTrack "+(pendingMs<0?"ไม่ทราบ":pendingMs+" ms")+" (ไม่ใช่ความหน่วงถึง Discord)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
+     msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · "+outputRoute+warningText()+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+micEffects+"\nContentVec "+output.contentMs+" · RMVPE "+output.pitchMs+" · Synth "+output.synthMs+" ms\nหลังรับเสียงครบ "+age+" ms · คิว AudioTrack "+(pendingMs<0?"ไม่ทราบ":pendingMs+" ms")+" (ไม่ใช่ความหน่วงถึง Discord)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
     }
    }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
    catch(Exception|LinkageError e){playbackError="เสียงออก: "+e.getMessage();}

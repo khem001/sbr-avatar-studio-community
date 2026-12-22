@@ -241,6 +241,9 @@ public class MainActivity extends Activity {
         LinearLayout voiceOptions=advanced(panel,"ปรับเสียงและประสิทธิภาพ");
         slider(voiceOptions,"Pitch สำหรับครั้งถัดไป","streamVoicePitch",-12,12,0,-12," semitones");
         selector(voiceOptions,"โปรไฟล์ AI สำหรับครั้งถัดไป","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · 3 threads","เร็ว · 4 threads"},1,false);
+        toggle(voiceOptions,"ลด Padding เสียงสด · 200 ms",VoiceMath.SHORT_CONTEXT,true);
+        toggle(voiceOptions,"ลดเสียงย้อนเข้าไมค์ (AEC)",VoiceMath.ECHO_CANCEL,false);
+        toggle(voiceOptions,"ลดเสียงรบกวน (NS)",VoiceMath.NOISE_SUPPRESS,false);
         toggle(voiceOptions,"หยุดเมื่อ AI ตามไม่ทัน 5 ช่วง",VoiceMath.STOP_ON_PRESSURE,false);
         toggle(voiceOptions,"หยุดเมื่อเครื่องร้อนระดับ Severe",VoiceMath.STOP_ON_HEAT,false);
         add(voiceOptions,text("ค่าเริ่มต้นแจ้งเตือนและข้ามเสียงเก่า · ใช้ค่าเมื่อเริ่มเสียงใหม่",12,MUTED,false),0);

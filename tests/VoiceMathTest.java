@@ -26,6 +26,12 @@ public class VoiceMathTest {
   check(VoiceMath.livePressure(0,1001,1001,false)==1&&VoiceMath.livePressure(4,500,1600,false)==5);
   check(VoiceMath.livePressure(4,900,900,true)==5&&VoiceMath.livePressure(4,900,900,false)==0);
   check(VoiceMath.liveChunkMillis(500)==500&&VoiceMath.liveChunkMillis(1000)==1000&&VoiceMath.liveChunkMillis(250)==1000);
+  check(VoiceMath.voicePadSamples(false,true)==4000&&VoiceMath.voicePadSamples(true,false)==4000&&VoiceMath.voicePadSamples(true,true)==1600);
+  check(VoiceMath.liveInputCapacity(500)==2&&VoiceMath.liveInputCapacity(1000)==1&&VoiceMath.liveInputCapacity(250)==1);
+  for(int rate:new int[]{32000,40000,48000}){
+   check(VoiceMath.outputCropStart(1600,rate)==rate/10);
+   check(VoiceMath.outputCropStart(4000,rate)==rate/4);
+  }
   check(VoiceMath.livePressure(0,501,501,false,500)==1&&VoiceMath.livePressure(4,499,499,false,500)==0);
   check(VoiceMath.livePressure(4,900,900,false,1000)==0);
   check(VoiceMath.liveMeterDue(100,120)&&!VoiceMath.liveMeterDue(100,119)&&!VoiceMath.liveMeterDue(100,99));

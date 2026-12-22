@@ -26,6 +26,10 @@ final class VoiceMath {
   return head>=previousHead&&head<=written?written-head:-1;
  }
  static int liveChunkMillis(int ms){return ms==500?500:1000;}
+ static final String SHORT_CONTEXT="liveVoiceShortContext", ECHO_CANCEL="liveVoiceEchoCancel", NOISE_SUPPRESS="liveVoiceNoiseSuppress";
+ static int voicePadSamples(boolean live,boolean shortContext){return live&&shortContext?1600:4000;}
+ static int liveInputCapacity(int ms){return 1000/liveChunkMillis(ms);}
+ static int outputCropStart(int padSamples,int rate){return resampledFrames(padSamples,rate,16000);}
  static int livePressure(int consecutive,long inferenceMs,long age,boolean dropped){
   return livePressure(consecutive,inferenceMs,age,dropped,1000);
  }

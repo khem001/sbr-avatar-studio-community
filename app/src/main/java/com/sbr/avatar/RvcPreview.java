@@ -86,13 +86,18 @@ final class RvcPreview {
  static void convert(Context context,File hubert,File pitch,File synth,float[] speech,int semitones,int profile,File dest,Progress progress)throws Exception{
   try(Engine engine=new Engine(context,hubert,pitch,synth,profile)){Audio audio=engine.run(speech,semitones,progress);writeWav(dest,audio.samples,0,audio.samples.length,audio.rate);}
  }
- static final class Audio{final float[] samples;final int rate;Audio(float[] s,int r){samples=s;rate=r;}}
+ static final class Audio{
+  final float[] samples;final int rate;final long contentMs,pitchMs,synthMs;
+  Audio(float[] s,int r){this(s,r,0,0,0);}
+  Audio(float[] s,int r,long c,long p,long v){samples=s;rate=r;contentMs=c;pitchMs=p;synthMs=v;}
+ }
  static final class Engine implements AutoCloseable{
   private final OrtEnvironment env=OrtEnvironment.getEnvironment();
   private OrtSession h,p,voice;
   private final Context context;
   private final BooleanSupplier allowed;
   private final boolean live,stopOnHeat;
+  private final int padSamples;
   private float[] waveformBuffer;
   private Spec spec;
   private String pitchOutput;
@@ -104,6 +109,7 @@ final class RvcPreview {
   }
   Engine(Context context,File hubert,File pitch,File synth,int profile,BooleanSupplier allowed,boolean live,boolean stopOnHeat)throws Exception{
    this.context=context.getApplicationContext();this.allowed=allowed;this.live=live;this.stopOnHeat=stopOnHeat;
+   padSamples=VoiceMath.voicePadSamples(live,context.getSharedPreferences("avatar",Context.MODE_PRIVATE).getBoolean(VoiceMath.SHORT_CONTEXT,true));
    stage(modelBytes(hubert,pitch,synth));
    try{
     voice=open(env,synth,profile,live);spec=new Spec(voice);
@@ -128,12 +134,13 @@ final class RvcPreview {
   if(spec==null)throw new IOException("AI session closed");
   if(speech.length<RATE/2||speech.length>MAX_SAMPLES)throw new IOException("เสียงต้องยาว 0.5–5 วินาที");
   // Add quiet boundary context; crop the matching time span from synth output.
-  int pad=RATE/4;float[] waveform=VoiceMath.paddedWaveform(live?waveformBuffer:null,speech,pad);
+  int pad=padSamples;float[] waveform=VoiceMath.paddedWaveform(live?waveformBuffer:null,speech,pad);
   if(live)waveformBuffer=waveform;
   {
    int sampleRate=spec.rate,channels=spec.channels;String unit=spec.unit;
    progress.update("HuBERT · แยกเนื้อหาคำพูด");
    float[] embeddings;int count;
+   long started=android.os.SystemClock.elapsedRealtime();
    try(OnnxTensor input=floats(env,waveform,1,waveform.length)){
     try(OrtSession.Result result=h.run(Collections.singletonMap("audio",input),Collections.singleton(unit))){
      OnnxTensor t=output(result,unit);long[] shape=t.getInfo().getShape();
@@ -141,30 +148,35 @@ final class RvcPreview {
      count=(int)shape[1];embeddings=copy(t,400*768);
     }
    }
+   long contentMs=android.os.SystemClock.elapsedRealtime()-started;
    stage(0);
    progress.update("RMVPE · วิเคราะห์ระดับเสียง");
+   started=android.os.SystemClock.elapsedRealtime();
    float[] f0;
    try(OnnxTensor wav=floats(env,waveform,1,waveform.length);OnnxTensor threshold=floats(env,new float[]{.3f},1)){
     inputs(p,"waveform","threshold");
     Map<String,OnnxTensor> input=new HashMap<>();input.put("waveform",wav);input.put("threshold",threshold);
     try(OrtSession.Result result=p.run(input,Collections.singleton(pitchOutput))){f0=copy(output(result,pitchOutput),800);}
    }
+   long pitchMs=android.os.SystemClock.elapsedRealtime()-started;
    int frames=VoiceMath.frames(waveform.length,count,f0.length);if(frames<25)throw new IOException("จำนวนเฟรมเสียงไม่พอ");
    float[] feats=VoiceMath.upsample(embeddings,count,channels,frames),pitchf=new float[frames];long[] pitchc=new long[frames];
    for(int j=0;j<frames;j++){pitchf[j]=VoiceMath.shift(f0[j],semitones);pitchc[j]=VoiceMath.coarse(pitchf[j]);}
    stage(0);
    progress.update("RVC Synth · สร้างเนื้อเสียงใหม่");
    float[] audio;
+   started=android.os.SystemClock.elapsedRealtime();
    try(OnnxTensor a=floats(env,feats,1,frames,channels);OnnxTensor b=longs(env,new long[]{frames},1);OnnxTensor c=longs(env,pitchc,1,frames);OnnxTensor d=floats(env,pitchf,1,frames);OnnxTensor e=longs(env,new long[]{0},1)){
     Map<String,OnnxTensor> in=new HashMap<>();in.put("feats",a);in.put("p_len",b);in.put("pitch",c);in.put("pitchf",d);in.put("sid",e);
     try(OrtSession.Result result=voice.run(in,Collections.singleton("audio"))){audio=copy(output(result,"audio"),48000*8);}
    }
+   long synthMs=android.os.SystemClock.elapsedRealtime()-started;
    stage(0);
    int expected=VoiceMath.resampledFrames(speech.length,sampleRate,RATE);
-   int start=Math.min(audio.length,sampleRate/4),length=Math.min(audio.length-start,expected);
+   int start=Math.min(audio.length,VoiceMath.outputCropStart(pad,sampleRate)),length=Math.min(audio.length-start,expected);
    if(length<sampleRate/4)throw new IOException("เสียงผลลัพธ์สั้นผิดปกติ");
    if(length<expected-sampleRate/10)throw new IOException("ผลลัพธ์เสียงสั้นเกิน 100 ms");
-   return new Audio(Arrays.copyOfRange(audio,start,start+length),sampleRate);
+   return new Audio(Arrays.copyOfRange(audio,start,start+length),sampleRate,contentMs,pitchMs,synthMs);
   }
  }
  }

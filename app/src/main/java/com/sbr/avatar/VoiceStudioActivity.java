@@ -59,6 +59,12 @@ public final class VoiceStudioActivity extends Activity{
   chunkChoice.setSelection(VoiceMath.liveChunkMillis(computePrefs.getInt("liveVoiceChunkMs",1000))==500?1:0);
   chunkChoice.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int n,long id){computePrefs.edit().putInt("liveVoiceChunkMs",n==1?500:1000).apply();}});
   root.addView(text("500 ms: ทดลองหลัง Benchmark · มีผลกับเซสชันถัดไป"));
+  LinearLayout quality=fold(root,"ความหน่วงและไมโครโฟน");
+  CheckBox shortContext=new CheckBox(this);shortContext.setText("ลด Padding เสียงสด (ทดลอง) · 200 ms รวม");shortContext.setChecked(computePrefs.getBoolean(VoiceMath.SHORT_CONTEXT,true));quality.addView(shortContext);shortContext.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.SHORT_CONTEXT,on).apply());
+  quality.addView(text("ปิดเพื่อใช้ Padding เดิม 500 ms · ทดสอบ Benchmark และฟังคุณภาพก่อน"));
+  CheckBox aec=new CheckBox(this);aec.setText("ลดเสียงย้อนเข้าไมค์ (AEC)");aec.setChecked(computePrefs.getBoolean(VoiceMath.ECHO_CANCEL,false));quality.addView(aec);aec.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.ECHO_CANCEL,on).apply());
+  CheckBox ns=new CheckBox(this);ns.setText("ลดเสียงรบกวน (NS)");ns.setChecked(computePrefs.getBoolean(VoiceMath.NOISE_SUPPRESS,false));quality.addView(ns);ns.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.NOISE_SUPPRESS,on).apply());
+  quality.addView(text("ใช้ค่าใหม่ในเซสชันถัดไป · AEC/NS ขึ้นกับอุปกรณ์ ไม่รับประกันตัดเสียงลำโพงได้ทั้งหมด"));
   LinearLayout livePolicy=fold(root,"เมื่อเสียงตามไม่ทัน / เครื่องร้อน");
   CheckBox stopPressure=new CheckBox(this);stopPressure.setText("หยุดเมื่อ AI ตามไม่ทัน 5 ช่วงติดกัน");stopPressure.setChecked(computePrefs.getBoolean(VoiceMath.STOP_ON_PRESSURE,false));livePolicy.addView(stopPressure);stopPressure.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.STOP_ON_PRESSURE,on).apply());
   CheckBox stopHeat=new CheckBox(this);stopHeat.setText("หยุดเมื่อ Android แจ้งความร้อนระดับ Severe");stopHeat.setChecked(computePrefs.getBoolean(VoiceMath.STOP_ON_HEAT,false));livePolicy.addView(stopHeat);stopHeat.setOnCheckedChangeListener((b,on)->computePrefs.edit().putBoolean(VoiceMath.STOP_ON_HEAT,on).apply());
@@ -132,13 +138,13 @@ public final class VoiceStudioActivity extends Activity{
    String report="";long loading=SystemClock.elapsedRealtime();
    try(RvcPreview.Engine engine=new RvcPreview.Engine(getApplicationContext(),new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,()->!closed&&visible&&!benchmarkCancelled,true)){
     long loadMs=SystemClock.elapsedRealtime()-loading;
-    report="โหลดโมเดล "+loadMs+" ms";
+    report="โหลดโมเดล "+loadMs+" ms · Padding รวม "+(getSharedPreferences("avatar",MODE_PRIVATE).getBoolean(VoiceMath.SHORT_CONTEXT,true)?200:500)+" ms";
     for(int length:new int[]{8000,16000,32000}){
      if(closed||!visible||benchmarkCancelled)throw new IOException("ยกเลิก Benchmark");
      // First run for each shape is a warm-up; compare the two subsequent runs.
      float[] warm=new float[length+640];System.arraycopy(speech,0,warm,640,length);
      RvcPreview.Audio warmed=engine.run(warm,semitones,ignored->{});StreamVoiceMath.liveAvailable(warmed.samples,warmed.rate,length*3);
-     long total=0,worst=0;
+     long total=0,worst=0,contentTotal=0,pitchTotal=0,synthTotal=0;
      for(int n=0;n<2;n++){
       if(closed||!visible||benchmarkCancelled)throw new IOException("ยกเลิก Benchmark");
       int offset=n*length;
@@ -149,10 +155,11 @@ public final class VoiceStudioActivity extends Activity{
       RvcPreview.Audio output=engine.run(chunk,semitones,ignored->{});
       long elapsed=SystemClock.elapsedRealtime()-started;
       StreamVoiceMath.liveAvailable(output.samples,output.rate,length*3);
-      total+=elapsed;worst=Math.max(worst,elapsed);
+      total+=elapsed;worst=Math.max(worst,elapsed);contentTotal+=output.contentMs;pitchTotal+=output.pitchMs;synthTotal+=output.synthMs;
      }
      double chunkMs=1000.0*length/RvcPreview.RATE,average=total/2.0,rtf=average/chunkMs;
      report+=String.format(Locale.US,"\n%.1f s · เฉลี่ย %.0f ms · สูงสุด %d ms · RTF %.2f · %s",chunkMs/1000,average,worst,rtf,worst<=chunkMs*0.75?"มีเผื่อเวลา":worst<=chunkMs?"เผื่อเวลาน้อย":"ช้ากว่าเสียงเข้า");
+     report+=String.format(Locale.US,"\n  ContentVec %.0f · RMVPE %.0f · Synth %.0f ms",contentTotal/2.0,pitchTotal/2.0,synthTotal/2.0);
      msg(report+"\nกำลังทดสอบ...");
     }
     if(benchmarkCancelled||closed||!visible)throw new IOException("ยกเลิก Benchmark");
