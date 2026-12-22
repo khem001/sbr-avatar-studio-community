@@ -143,3 +143,29 @@ test("elbow evidence rejects disconnected islands and supports fractional should
  const gradual=connected.map((r,i)=>[10+Math.floor(i/10),30+Math.floor(i/10)]);
  assert.equal(landmarkElbowRow(gradual,box,10,100,47,{shoulder:[21,20],elbow:[25,65],wrist:[29,100]}),55);
 });
+
+test("ear band search skips an early rise without a supported fall",async()=>{
+ const {earProfileBand}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const raw=Array.from({length:100},(_,i)=>i<20?50:i<55?60:i<68?72:60);
+ assert.deepEqual(earProfileBand(raw,72,10,90,5,20),{top:52,bottom:70});
+ assert.equal(earProfileBand(Array.from({length:100},()=>50),50,10,90,5,20),undefined);
+ assert.equal(earProfileBand(raw,72,10,90,0,1),undefined);
+});
+test("eye lines share measured eye coordinates while preserving crop bounds",async()=>{
+ const {eyeSharedRows}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const eye={y0:10,y1:30};
+ const white=eyeSharedRows([0,20],30,eye);
+ const lash=eyeSharedRows([0,30],35,eye);
+ assert.deepEqual(white,[0,5,10,15,20]);
+ assert.deepEqual(lash,[0,10,15,20,30]);
+ assert.deepEqual(eyeSharedRows([0,5],40,eye),[0,5]);
+});
+test("side-lock contour refinement retains exact ramp rows and endpoints",async()=>{
+ const {lockContourRows}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const base=[100,80,73,60,40],runs=Array.from({length:60},(_,i)=>i<31?[0,30]:[10,20]);
+ const out=lockContourRows(base,100,60,runs);
+ assert.ok(out.length>base.length&&out.length<=base.length+3);
+ for(const y of base)assert.ok(out.includes(y));
+ assert.ok(out.every((y,i)=>!i||y<out[i-1]));
+ assert.deepEqual(lockContourRows(base,100,60,undefined),base);
+});

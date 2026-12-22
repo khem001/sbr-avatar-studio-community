@@ -64,7 +64,7 @@ import { checkHeadEdges, checkLayers, checkStrandEdges } from "./checks";
 import { renderedLander, sideIrises, solveContext } from "./context";
 import { buildHeadFrame, type HeadFrame } from "./head";
 import { buildFaceMesh, type Region } from "./face-mesh";
-import { contourRows, featureKnots, pairedMouthFrame } from "./adaptive-geometry";
+import { contourRows, featureKnots, pairedMouthFrame, eyeSharedRows, lockContourRows } from "./adaptive-geometry";
 import { applyPatches } from "./patches";
 import { applyBakes, parseBakes } from "./bakes";
 import {
@@ -684,7 +684,8 @@ function buildPart(
   } else if (spec.role === "hair_front") {
     mesh = columnMesh(b, frontGrid!);
   } else if (spec.role === "hair_side_L" || spec.role === "hair_side_R") {
-    mesh = columnMesh(b, sideLockGrid(b, frame, spec.role));
+    const lock=sideLockGrid(b, frame, spec.role);
+    mesh = columnMesh(b,{xs:lock.xs,ys:lockContourRows(lock.ys,b.y1,bh(b),byRole.get(spec.role)?.rowRuns)});
   } else if (
     lips !== undefined &&
     (isLipRole(spec.role) || isLipInsideRole(spec.role))
@@ -699,12 +700,13 @@ function buildPart(
     const base = Array.from({length: rows + 1}, (_,r) => bh(b)*r/rows);
     // Only generic meshes: specialized face, lip, arm and hair-front grids
     // keep their coupled semantic knots and topology.
-    const refined = contourRows(base, byRole.get(spec.role)?.rowRuns, bh(b));
+    const contour = contourRows(base, byRole.get(spec.role)?.rowRuns, bh(b));
     const baseX=Array.from({length: cols+1},(_,i)=>b.x0+bw(b)*i/cols);
     const match=/^(?:eye|lash|lash_lower)_([LR])$/.exec(spec.role);
     // White and both lashes sample the same curved closing line in
     // shared eye coordinates, not independently normalized crop positions.
     const eye=match?box("eye_"+match[1]):undefined;
+    const refined=eye?eyeSharedRows(contour,b.y1,eye):contour;
     const xs=eye?featureKnots(baseX,[cx(eye),eye.x0+bw(eye)*.25,eye.x0+bw(eye)*.75],Math.max(2,bw(eye)*.04),3):baseX;
     mesh = refined.length === base.length && xs.length===baseX.length ? gridMesh(cols, rows) : columnMesh(b,{
       xs,

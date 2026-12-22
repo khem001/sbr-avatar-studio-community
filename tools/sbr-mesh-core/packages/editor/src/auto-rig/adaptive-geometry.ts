@@ -215,3 +215,37 @@ export function pairedMouthFrame(closed:{x0:number;x1:number;y0:number;y1:number
  // Preserve the closed drawing's conservative lift; never increase it.
  return {c,half,amp:Math.min(.3*h,.12*2*half)};
 }
+
+/** Candidate ear band in measured half-width profile. Preserve the existing
+ * rise/fall heuristic, but a failed early rise must not hide a later band.
+ * Require a nonzero minimum band; never invent ear paint. */
+export function earProfileBand(raw:number[],wMax:number,firstRow:number,lastRow:number,minRows:number,maxRows:number):{top:number;bottom:number}|undefined{
+ const stride=3,step=Math.max(4,.03*wMax);
+ const lo=Math.max(stride,Math.ceil(firstRow)),hi=Math.min(raw.length-1,Math.floor(lastRow));
+ const minimum=Math.max(stride,Math.ceil(minRows)),maximum=Math.floor(maxRows);
+ if(!Number.isFinite(step)||maximum<minimum)return undefined;
+ for(let t=lo;t<hi;t++){
+  if(raw[t]-raw[t-stride]<step)continue;
+  for(let b=t+minimum;b<=Math.min(hi,t+maximum);b++){
+   if(raw[b-stride]-raw[b]<step)continue;
+   let end=b;
+   for(let k=b+1;k<=Math.min(hi,b+minimum);k++)
+    if(raw[k-stride]-raw[k]>=step)end=k;
+   return {top:t-stride,bottom:end};
+  }
+ }
+ return undefined;
+}
+/** Add the same eye-space horizontal lines to the white/lash meshes when
+ * the lines lie inside each crop. Existing contour and endpoints survive. */
+export function eyeSharedRows(base:number[],top:number,eye:{y0:number;y1:number}):number[]{
+ const height=eye.y1-eye.y0;
+ if(!Number.isFinite(height)||height<=0)return base;
+ return featureKnots(base,[top-(eye.y0+height*.5),top-(eye.y0+height*.25),top-(eye.y0+height*.75)],Math.max(2,height*.04),3);
+}
+/** Add a few measured silhouette rows without displacing the attachment
+ * ramp knots. Input is descending model-space Y; contourRows uses crop Y. */
+export function lockContourRows(ys:number[],top:number,height:number,runs:number[][]|undefined):number[]{
+ const base=ys.map(y=>top-y).sort((a,b)=>a-b);
+ return contourRows(base,runs,height,3).map(y=>top-y);
+}

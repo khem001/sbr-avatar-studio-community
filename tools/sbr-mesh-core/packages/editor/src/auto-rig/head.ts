@@ -7,6 +7,7 @@
 
 import { boxOfLayer, clamp, cx, cy, type Box } from "./layout";
 import { mouthAnchor } from "./mouth";
+import { earProfileBand } from "./adaptive-geometry";
 import type { HeadEdges, LayerInput } from "./types";
 
 export interface Neck {
@@ -148,48 +149,6 @@ function filledProfile(rows: number[] | undefined): number[] | null {
 const smoothProfile = (rows: number[]): number[] =>
   boxSmooth(rows, Math.max(1, Math.round(rows.length * 0.01)));
 
-/** Where an ear juts out: the outline steps out by EAR_STEP of the plate's
- *  widest half-width within EAR_ROWS rows, and back in below. */
-const EAR_STEP = 0.03;
-const EAR_ROWS = 3;
-
-/**
- * An ear on the plate's outline: a step out, a band at least a tenth of the
- * eye→chin span tall, and a step back in, all above the chin. The head's own
- * outline under it is the line between the rows just outside the band. The
- * band ends on the last row that steps back in, not the first: a lobe that
- * slopes toward the head reads as a step in rows before the outline is back
- * on the head, and a line ending there would leave a wedge of the ear on the
- * head's side of it.
- */
-function findEars(
-  raw: number[],
-  wMax: number,
-  firstRow: number,
-  lastRow: number,
-  minRows: number,
-  maxRows: number,
-): { top: number; bottom: number } | undefined {
-  const step = Math.max(4, EAR_STEP * wMax);
-  for (let t = Math.max(firstRow, EAR_ROWS); t < lastRow; t++) {
-    if (raw[t] - raw[t - EAR_ROWS] < step) continue;
-    for (let b = t + minRows; b <= Math.min(lastRow, t + maxRows); b++) {
-      if (raw[b - EAR_ROWS] - raw[b] >= step) {
-        // Any further step in within an ear's least height of the first
-        // is the same ear's end (measured from the first, so a steep jaw
-        // below cannot carry the band on down to the chin).
-        let end = b;
-        for (let k = b + 1; k <= Math.min(lastRow, b + minRows); k++) {
-          if (raw[k - EAR_ROWS] - raw[k] >= step) end = k;
-        }
-        return { top: t - EAR_ROWS, bottom: end };
-      }
-    }
-    return undefined;
-  }
-  return undefined;
-}
-
 function boxSmooth(v: number[], k: number): number[] {
   return v.map((_, i) => {
     let s = 0;
@@ -308,7 +267,7 @@ export function buildHeadFrame(
       const rowOf = (y: number) =>
         Math.round(canvasH / 2 - y - faceLayer.bbox.y - 0.5);
       const span = Math.max(1, eyeY - chin);
-      const found = findEars(
+      const found = earProfileBand(
         rawRows,
         wMax,
         Math.round(0.2 * rawRows.length),
