@@ -48,7 +48,7 @@ def convert(source, dest):
     options.inter_op_num_threads = 1
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     probes = []
-    for n in (11840, 19840, 24640, 40640):
+    for n in (7040, 8640, 11840, 19840, 40640):
         t = np.arange(n, dtype=np.float32) / 16000
         probes.append((.08*np.sin(2*np.pi*173*t)+.03*np.sin(2*np.pi*347*t)).astype(np.float32)[None,:])
     probes.append(np.zeros((1, 11840), dtype=np.float32))

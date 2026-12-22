@@ -54,10 +54,13 @@ final class SwiftPitch {
    int n=waveform.length/256;
    OnnxTensor pitch=(OnnxTensor)result.get("pitch").orElseThrow();
    OnnxTensor confidence=(OnnxTensor)result.get("confidence").orElseThrow();
-   if(n<1||pitch.getInfo().type!=OnnxJavaType.DOUBLE||confidence.getInfo().type!=OnnxJavaType.FLOAT
+   if(n<1||(pitch.getInfo().type!=OnnxJavaType.DOUBLE&&pitch.getInfo().type!=OnnxJavaType.FLOAT)||(confidence.getInfo().type!=OnnxJavaType.FLOAT&&confidence.getInfo().type!=OnnxJavaType.DOUBLE)
       ||!Arrays.equals(pitch.getInfo().getShape(),new long[]{1,n})||!Arrays.equals(confidence.getInfo().getShape(),new long[]{1,n}))throw new IOException("SwiftF0 output ไม่ตรง");
    double[] hz=new double[n];float[] conf=new float[n];
-   pitch.getDoubleBuffer().get(hz);confidence.getFloatBuffer().get(conf);
+   if(pitch.getInfo().type==OnnxJavaType.DOUBLE)pitch.getDoubleBuffer().get(hz);
+   else {FloatBuffer f=pitch.getFloatBuffer();for(int j=0;j<n;j++)hz[j]=f.get();}
+   if(confidence.getInfo().type==OnnxJavaType.FLOAT)confidence.getFloatBuffer().get(conf);
+   else {DoubleBuffer f=confidence.getDoubleBuffer();for(int j=0;j<n;j++)conf[j]=(float)f.get();}
    return VoiceMath.swiftPitch(waveform,hz,conf);
   }
  }

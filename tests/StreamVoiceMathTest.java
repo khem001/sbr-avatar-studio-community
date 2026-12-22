@@ -101,6 +101,17 @@ public class StreamVoiceMathTest{
    try{live.render(5,new float[rate/2-1],rate,pcm);throw new AssertionError("missing 500ms core");}catch(java.io.IOException expected){}
    check(live.render(5,full,rate,pcm)==core);
   }
+  // Short core windows retain the existing overlap and exact timeline.
+  for(int core:new int[]{9600,14400})for(int rate:new int[]{32000,40000,48000}){
+   int frames=(int)((long)(core+StreamVoiceMath.LIVE_OVERLAP)*rate/48000);
+   float[] full=new float[frames];java.util.Arrays.fill(full,.25f);
+   short[] pcm=new short[core];StreamVoiceMath.LiveMixer mixer=new StreamVoiceMath.LiveMixer(core);
+   check(mixer.render(0,full,rate,pcm)==core-1920);
+   check(mixer.render(1,full,rate,pcm)==core);
+   check(mixer.render(2,full,rate,pcm,true)==core);
+   check(mixer.render(4,full,rate,pcm)==core-1920);
+   try{mixer.render(5,new float[(int)((long)core*rate/48000)-1],rate,pcm);throw new AssertionError("short core accepted");}catch(java.io.IOException expected){}
+  }
   // Synthetic shifted harmonic speech-like overlap: find the known lag.
   int overlap=StreamVoiceMath.LIVE_OVERLAP;
   float[] reference=new float[overlap],shifted=new float[overlap];

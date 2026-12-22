@@ -25,7 +25,11 @@ final class VoiceMath {
   long head=unwrapPlaybackHead(previousHead,raw);
   return head>=previousHead&&head<=written?written-head:-1;
  }
- static int liveChunkMillis(int ms){return ms==500?500:1000;}
+ static int liveChunkMillis(int ms){return ms==200||ms==300||ms==500?ms:1000;}
+ static int liveChunkIndex(int ms){switch(liveChunkMillis(ms)){case 500:return 1;case 300:return 2;case 200:return 3;default:return 0;}}
+ static int liveChunkAt(int index){return index==1?500:index==2?300:index==3?200:1000;}
+ static boolean liveCoreFrames(int n){return n==9600||n==14400||n==24000||n==48000;}
+ static int liveMinSamples(){return 3200+640;}
  static final String SHORT_CONTEXT="liveVoiceShortContext", ECHO_CANCEL="liveVoiceEchoCancel", NOISE_SUPPRESS="liveVoiceNoiseSuppress";
  static int voicePadSamples(boolean live,boolean shortContext){return live&&shortContext?1600:4000;}
  static final String SWIFT_PITCH="liveVoiceSwiftPitch", INT8_CONTENT="liveVoiceInt8Content";

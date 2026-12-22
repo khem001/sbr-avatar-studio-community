@@ -76,7 +76,7 @@ final class StreamVoiceMath {
  static final int LIVE_OVERLAP=1920;
  static int liveAvailable(float[] samples,int rate)throws IOException{return liveAvailable(samples,rate,RATE);}
  static int liveAvailable(float[] samples,int rate,int core)throws IOException{
-  if(samples==null||rate<16000||rate>48000||(core!=RATE/2&&core!=RATE&&core!=RATE*2))throw new IOException("Invalid live audio");
+  if(samples==null||rate<16000||rate>48000||(!VoiceMath.liveCoreFrames(core)&&core!=RATE*2))throw new IOException("Invalid live audio");
   int end=(int)Math.min(core+LIVE_OVERLAP,(long)samples.length*RATE/rate);
   if(end<core)throw new IOException("Live AI output missing core");
   requireCoverage(samples,rate,0,end);return end;
@@ -116,7 +116,7 @@ final class StreamVoiceMath {
   private final int core;
   LiveMixer(){this(RATE);}
   LiveMixer(int core){
-   if(core!=RATE/2&&core!=RATE)throw new IllegalArgumentException("Live core frames");
+   if(!VoiceMath.liveCoreFrames(core))throw new IllegalArgumentException("Live core frames");
    this.core=core;
   }
   boolean contiguous(long sequence){return last>=0&&sequence==last+1;}

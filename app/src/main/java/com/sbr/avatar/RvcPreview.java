@@ -174,7 +174,7 @@ final class RvcPreview {
   Audio run(float[] speech,int semitones,Progress progress)throws Exception{
   stage(0);
   if(spec==null)throw new IOException("AI session closed");
-  if(speech.length<RATE/2||speech.length>MAX_SAMPLES)throw new IOException("เสียงต้องยาว 0.5–5 วินาที");
+  if(speech.length<(live?VoiceMath.liveMinSamples():RATE/2)||speech.length>MAX_SAMPLES)throw new IOException("ช่วงเสียงไม่อยู่ในขนาดที่รองรับ");
   // Add quiet boundary context; crop the matching time span from synth output.
   int pad=padSamples;float[] waveform=VoiceMath.paddedWaveform(live?waveformBuffer:null,speech,pad);
   if(live)waveformBuffer=waveform;
@@ -217,7 +217,7 @@ final class RvcPreview {
    stage(0);
    int expected=VoiceMath.resampledFrames(speech.length,sampleRate,RATE);
    int start=Math.min(audio.length,VoiceMath.outputCropStart(pad,sampleRate)),length=Math.min(audio.length-start,expected);
-   if(length<sampleRate/4)throw new IOException("เสียงผลลัพธ์สั้นผิดปกติ");
+   if(length<(live?Math.min(expected,sampleRate/5):sampleRate/4))throw new IOException("เสียงผลลัพธ์สั้นผิดปกติ");
    if(length<expected-sampleRate/10)throw new IOException("ผลลัพธ์เสียงสั้นเกิน 100 ms");
    return new Audio(Arrays.copyOfRange(audio,start,start+length),sampleRate,contentMs,pitchMs,synthMs,pitchName());
   }

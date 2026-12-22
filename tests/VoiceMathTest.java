@@ -28,6 +28,13 @@ public class VoiceMathTest {
   check(VoiceMath.liveChunkMillis(500)==500&&VoiceMath.liveChunkMillis(1000)==1000&&VoiceMath.liveChunkMillis(250)==1000);
   check(VoiceMath.voicePadSamples(false,true)==4000&&VoiceMath.voicePadSamples(true,false)==4000&&VoiceMath.voicePadSamples(true,true)==1600);
   check(VoiceMath.liveInputCapacity(500)==2&&VoiceMath.liveInputCapacity(1000)==1&&VoiceMath.liveInputCapacity(250)==1);
+  check(VoiceMath.liveInputCapacity(200)==5&&VoiceMath.liveInputCapacity(300)==3);
+  for(int ms:new int[]{200,300,500,1000}){
+   check(VoiceMath.liveChunkMillis(ms)==ms&&VoiceMath.liveChunkAt(VoiceMath.liveChunkIndex(ms))==ms);
+   check(VoiceMath.liveCoreFrames(ms*48));
+   check(VoiceMath.livePressure(0,ms+1,ms+1,false,ms)==1&&VoiceMath.livePressure(4,ms-1,ms-1,false,ms)==0);
+  }
+  check(!VoiceMath.liveCoreFrames(4800)&&VoiceMath.liveMinSamples()==3840);
   float[] wave=new float[1024];java.util.Arrays.fill(wave,.1f);
   float[] pitch=VoiceMath.swiftPitch(wave,new double[]{100,200,300,400},new float[]{1,1,0,1});
   check(pitch.length==6&&Math.abs(pitch[0]-100)<.01&&pitch[1]>100&&pitch[1]<200&&pitch[3]==0&&pitch[5]==400);
