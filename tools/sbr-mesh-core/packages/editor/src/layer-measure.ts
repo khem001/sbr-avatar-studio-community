@@ -37,7 +37,7 @@ export const ALPHA_OPAQUE = 128;
  * feather, and the core is the drawing a viewer reads inside it — `@ikijs/mcp`'s
  * composer sizes and places the nose by it, and `createLayerSetMeasurer` reads
  * the same core as the nose's `LayerInput.denseCore`, its turn landmark. It is
- * not the crop: that stays the alpha ≥ 8 box grown by 1 px (`detectAlphaBbox`).
+ * not the crop: that stays the shared alpha ≥ 8 box with its bounded AA/fringe margin (`detectAlphaBbox`).
  * `null` when no pixel reaches the threshold, a part painted wholly
  * translucent. A core that is a speck of its part (`isSpeckCore`) is not the
  * drawing either, and both readers fall back to the whole part, as they do for

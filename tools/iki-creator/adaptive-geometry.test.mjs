@@ -169,3 +169,20 @@ test("side-lock contour refinement retains exact ramp rows and endpoints",async(
  assert.ok(out.every((y,i)=>!i||y<out[i-1]));
  assert.deepEqual(lockContourRows(base,100,60,undefined),base);
 });
+
+test("alpha crop retains bounded adjacent translucent fringe without chasing isolated specks",async()=>{
+ const {detectAlphaBbox}=await import("../sbr-mesh-core/packages/editor/src/alpha-bbox.ts");
+ const w=14,h=14,p=new Uint8Array(w*h*4);
+ const a=(x,y,v)=>p[(y*w+x)*4+3]=v;
+ for(let y=5;y<=7;y++)for(let x=5;x<=7;x++)a(x,y,255);
+ assert.deepEqual(detectAlphaBbox(p,w,h),{x:4,y:4,w:5,h:5});
+ a(1,6,5);a(2,6,5);
+ assert.deepEqual(detectAlphaBbox(p,w,h),{x:4,y:4,w:5,h:5});
+ a(4,6,7);a(3,6,5);
+ assert.deepEqual(detectAlphaBbox(p,w,h),{x:2,y:4,w:7,h:5});
+ a(6,8,5);a(6,9,3);
+ assert.deepEqual(detectAlphaBbox(p,w,h),{x:2,y:4,w:7,h:6});
+ assert.equal(detectAlphaBbox(new Uint8Array(w*h*4).fill(1),w,h),null);
+ const edge=new Uint8Array(4*4*4);edge[3]=255;edge[7]=4;edge[11]=2;
+ assert.deepEqual(detectAlphaBbox(edge,4,4),{x:0,y:0,w:3,h:2});
+});

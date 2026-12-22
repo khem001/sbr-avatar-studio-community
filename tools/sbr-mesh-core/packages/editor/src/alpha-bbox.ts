@@ -21,6 +21,8 @@ export interface AlphaBbox {
 /**
  * Tight bounding box of every pixel with alpha >= {@link ALPHA_BBOX_THRESHOLD},
  * expanded 1px on each side (clamped to the image) for AA / extrude margin.
+ * Retain up to two more pixels of contiguous nonzero-alpha fringe beyond
+ * that margin; isolated low-alpha pixels do not enlarge the crop.
  *
  * Returns `null` when no pixel passes the threshold, leaving the "empty layer"
  * error to the caller: each ingestion path reports it with its own error type
@@ -52,10 +54,27 @@ export function detectAlphaBbox(
 
   // Expand 1px each side, clamped to image bounds; the x2/y2 clamps make w/h
   // implicitly in-bounds (no separate w/h clamp needed).
-  const x = Math.max(0, minX - 1);
-  const y = Math.max(0, minY - 1);
-  const x2 = Math.min(width - 1, maxX + 1);
-  const y2 = Math.min(height - 1, maxY + 1);
+  let x = Math.max(0, minX - 1);
+  let y = Math.max(0, minY - 1);
+  let x2 = Math.min(width - 1, maxX + 1);
+  let y2 = Math.min(height - 1, maxY + 1);
 
+  // Extend only where adjacent painted pixels cross the existing boundary.
+  // Scan strips, not a second full image or flood-fill allocation.
+  const a = (px:number,py:number) => rgba[(py*width+px)*4+3];
+  const joinedColumn = (inner:number,outer:number) => {
+    for(let py=y;py<=y2;py++)if(a(inner,py)>0&&a(outer,py)>0)return true;
+    return false;
+  };
+  const joinedRow = (inner:number,outer:number) => {
+    for(let px=x;px<=x2;px++)if(a(px,inner)>0&&a(px,outer)>0)return true;
+    return false;
+  };
+  for(let step=0;step<2;step++){
+    const left=x>0&&joinedColumn(x,x-1),right=x2+1<width&&joinedColumn(x2,x2+1);
+    const top=y>0&&joinedRow(y,y-1),bottom=y2+1<height&&joinedRow(y2,y2+1);
+    if(!left&&!right&&!top&&!bottom)break;
+    if(left)x--;if(right)x2++;if(top)y--;if(bottom)y2++;
+  }
   return { x, y, w: x2 - x + 1, h: y2 - y + 1 };
 }

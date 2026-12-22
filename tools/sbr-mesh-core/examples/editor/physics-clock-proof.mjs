@@ -32,6 +32,22 @@ try{
   x.set(.2);y.set(.2);x.driver.update(160);y.driver.update(160);
   assert.equal(x.last(),y.last());assert.deepEqual(x.driver.resets,[0]);
  }
+ // Two springs sharing an input get one frame read but independent
+ // spring state, weights and last-finite contributions.
+ const pairedParams=[...params,{id:"sway2",min:-20,max:20,default:0}];
+ const spring2={...spring,id:"spring2",output:{parameter:"sway2",scale:3}};
+ let shared=0,readCount=0;const pairedOut=new Map(),singleOut=new Map();
+ const combined=new PhysicsMotion([spring,spring2],pairedParams,()=>{readCount++;return shared;},(id,v)=>pairedOut.set(id,v));
+ const separate=[spring,spring2].map(r=>new PhysicsMotion([r],pairedParams,()=>shared,(id,v)=>singleOut.set(id,v)));
+ combined.update(100);for(const d of separate)d.update(100);
+ for(let i=1;i<=120;i++){
+  shared=i===7?NaN:Math.sin(i*.16);
+  const now=100+i*1000/60,before=readCount;
+  combined.update(now);for(const d of separate)d.update(now);
+  assert.equal(readCount-before,1);
+  assert.deepEqual([...pairedOut],[...singleOut]);
+ }
+ assert.deepEqual(combined.resets,[0,0]);
  // Generic translated triangle; no owner art or exact source geometry.
  // In Float32 landing a nominal 10% opening measures slightly below 0.1.
  const foldModel={canvas:{width:768,height:768},parameters:[{id:"open",name:"Open",min:-1,max:1,default:1}],deformers:[],parts:[{id:"test_eye",width:24,height:64,order:0,transform:{x:0,y:300},mesh:{vertices:[-.5,-.5,.5,-.5,-.5,.5],uvs:[0,1,1,1,0,0],indices:[0,1,2]},warps:[{parameter:"open",keyforms:[{value:-1,offsets:[0,0,0,0,0,-2]},{value:1,offsets:[0,0,0,0,0,0]}]}]}]};

@@ -88,6 +88,9 @@ export class PhysicsMotion {
   private readonly rigs: readonly IkiPhysics[];
   private readonly inputs: readonly (readonly RigInput[])[];
   private readonly targets: {target:number;lag:number}[];
+  // The regular update samples all targets before emitting any output.
+  // Reuse each shared parameter read within that update, never across frames.
+  private readonly frameReads = new Map<string, number>();
   private readonly read: (id: string) => number;
   private readonly sink: (id: string, value: number) => void;
   private readonly params: Map<string, IkiParameter>;
@@ -162,7 +165,8 @@ export class PhysicsMotion {
 
     // update() is synchronous, so the inputs cannot change mid-loop — read each
     // rig's target ONCE per frame and reuse it across the sub-steps.
-    for (let i = 0; i < this.rigs.length; i++) this.targetFor(i);
+    this.frameReads.clear();
+    for (let i = 0; i < this.rigs.length; i++) this.targetFor(i, this.frameReads);
     const targets = this.targets;
 
     for (let s = 0; s < steps; s++) {
@@ -195,12 +199,14 @@ export class PhysicsMotion {
    * Rig `index`'s spring target `T` = Σ signed-normalized input value × weight,
    * and `L`, the lag inputs' share of it. Reads each input once.
    */
-  private targetFor(index: number): { target: number; lag: number } {
+  private targetFor(index: number, reads?: Map<string,number>): { target: number; lag: number } {
     let target = 0;
     let lag = 0;
     for (const input of this.inputs[index]) {
       const param = this.params.get(input.parameter);
-      const value = this.read(input.parameter);
+      let value:number;
+      if(reads?.has(input.parameter))value=reads.get(input.parameter)!;
+      else{value=this.read(input.parameter);reads?.set(input.parameter,value);}
       // Match ParameterStore's dropped-input behavior: a bad sample holds
       // the last finite contribution, not a sudden neutral or NaN.
       if (Number.isFinite(value)) {
