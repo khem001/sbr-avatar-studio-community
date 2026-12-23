@@ -1766,6 +1766,12 @@ try{
  assert.ok(!rear.physics.some(r=>r.id==="hairSway"||r.id==="hairTilt"));
  const rearPart=rear.parts.find(p=>p.id==="hair_back");assert.ok(rearPart.warps.some(w=>w.parameter==="ParamHairBackSway"));
  assert.ok(rear.parameters.some(p=>p.id==="ParamAmbientSway"));
+ assert.ok(rear.physics.some(r=>r.id==="hairBackPitch"&&r.output.parameter==="SbrHairBackPitch"&&r.input.parameter==="ParamAngleY"));
+ const pitchWarp=rearPart.warps.find(w=>w.parameter==="SbrHairBackPitch");assert.ok(pitchWarp);
+ assert.ok(pitchWarp.keyforms[1].offsets.every(v=>v===0));
+ assert.ok(pitchWarp.keyforms[2].offsets.some((v,i)=>i%2===1&&v!==0));
+ assert.ok(pitchWarp.keyforms[2].offsets.every((v,i)=>i%2===0?v===0:Math.abs(v)<=.0351));
+ assert.ok(!rear.parameters.some(p=>/^SbrHairSide/.test(p.id)));
  assert.ok(rear.parts.some(p=>p.id==="mouth_open"));
  // The aligned two-drawing mouth must close around the authored closed
  // drawing, not the top of the taller open crop. Preserve the full-open Y
@@ -1911,7 +1917,7 @@ try{
   assert.ok(j>=0);retained.push(j,j+1);
  }
  for(const w of newHair.warps??[]){const old=oldHair.warps.find(p=>p.parameter===w.parameter),neutral=old.keyforms.find(f=>f.value===afterReplacement.parameters.find(p=>p.id===w.parameter).default);
-  for(const [i,k] of w.keyforms.entries())assert.deepEqual(k.offsets,retained.map(j=>w.parameter==="ParamHairBackSway"?neutral.offsets[j]+(old.keyforms[i].offsets[j]-neutral.offsets[j])*.5:old.keyforms[i].offsets[j]));
+  for(const [i,k] of w.keyforms.entries())assert.deepEqual(k.offsets,retained.map(j=>["ParamHairBackSway","SbrHairBackPitch"].includes(w.parameter)?neutral.offsets[j]+(old.keyforms[i].offsets[j]-neutral.offsets[j])*.5:old.keyforms[i].offsets[j]));
  }
  await page.getByRole("button",{name:"Undo",exact:true}).click();
  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);

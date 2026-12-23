@@ -1145,7 +1145,7 @@ export async function optimizeHairTexture(partId:string,revision:number,prune:bo
  const result=await bridge({session,revision,id:partId,prune,swayScale});
  if(!result.ok)throw Error(result.error??"Hair optimization rejected");
 }
-const HAIR_SWAY=new Set(["ParamHairSwayX","ParamHairSwayZ","ParamHairBackSway"]);
+const HAIR_SWAY=new Set(["ParamHairSwayX","ParamHairSwayZ","ParamHairBackSway","SbrHairSideL","SbrHairSideR","SbrHairBackPitch"]);
 function hairSwayWarps(part:IkiPart){return (part.warps??[]).filter(w=>HAIR_SWAY.has(w.parameter));}
 type HairCrop={left:number;top:number;right:number;bottom:number};
 type HairFrame={x:number;y:number;width:number;height:number};

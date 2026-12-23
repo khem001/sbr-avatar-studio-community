@@ -29,6 +29,23 @@ try{
    matrixScratch.fill(NaN);assert.equal(toMat3(affine,matrixScratch),matrixScratch);assert.deepEqual(matrixScratch,toMat3(affine));
   }
  }
+ {
+  const {hairDetailWarp}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
+  const mesh={vertices:[-.5,.5,.5,.5,-.5,0,.5,0,-.5,-.5,.5,-.5],uvs:[0,0,1,0,0,.5,1,.5,0,1,1,1],indices:[0,2,1,1,2,3,2,4,3,3,4,5]};
+  const box={x0:0,y0:0,x1:20,y1:100};
+  const free=y=>y>=50?0:1-y/50;
+  for(const axis of ["horizontal","vertical"]){
+   const warp=hairDetailWarp("detail",mesh,box,50,axis,free);
+   assert.deepEqual(warp.keyforms.map(k=>k.value),[-20,0,20]);
+   assert.ok(warp.keyforms[1].offsets.every(v=>v===0));
+   for(const k of [warp.keyforms[0],warp.keyforms[2]]){
+    assert.ok(k.offsets.slice(0,8).every(v=>v===0));
+    assert.ok(k.offsets.every((v,i)=>i%2===(axis==="horizontal"?1:0)?v===0:Math.abs(v)<=.0801));
+    assert.ok(k.offsets.slice(8).some(v=>v!==0));
+   }
+   assert.ok(hairDetailWarp("detail",mesh,box,0,axis,free).keyforms.every(k=>k.offsets.every(v=>v===0)));
+  }
+ }
  const a=new FixedStepClock(),b=new FixedStepClock();
  assert.equal(a.advance(NaN),0);assert.equal(a.isSeedFrame,true);
  a.advance(100);b.advance(100);a.advance(120);b.advance(120);

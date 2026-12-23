@@ -141,6 +141,7 @@ import {
   gazeReach,
   hairHangWeight,
   hairSway,
+  hairDetailWarp,
   lashFold,
   lashShape,
   localWarp,
@@ -231,7 +232,7 @@ export function generateIkiFromLayerSet(
   const plateHalf = byRole.get("face")!.cropW / 2;
 
   checkHeadEdges(options.headEdges, byRole);
-  const physics = has("hair_front")||has("hair_back") ? hairPhysics(has("hair_front"),has("hair_back")) : undefined;
+  const physics = has("hair_front")||has("hair_back") ? hairPhysics(has("hair_front"),has("hair_back"),has("hair_side_L"),has("hair_side_R")) : undefined;
   const arms = new Map<ArmRole, ArmGeometry>();
   for (const spec of ROLE_TABLE) {
     const layer = byRole.get(spec.role);
@@ -910,7 +911,7 @@ function buildPart(
           hairSway(P.HairSwayZ, mesh!, b, swayAmp),
         );
       } else {
-        warps.push(hairSway(P.HairBackSway, mesh!, b, swayAmp));
+        warps.push(hairSway(P.HairBackSway, mesh!, b, swayAmp),hairDetailWarp("SbrHairBackPitch",mesh!,b,swayAmp,"vertical"));
       }
       warps.push(tiltHang(mesh!, b, pivot, hairHangWeight(frame.chinY, b.y0)));
       break;
@@ -923,6 +924,7 @@ function buildPart(
       warps.push(
         lockSway(P.HairSwayX, mesh!, b, swayAmp, attach),
         lockSway(P.HairSwayZ, mesh!, b, swayAmp, attach),
+        hairDetailWarp(spec.role==="hair_side_L"?"SbrHairSideL":"SbrHairSideR",mesh!,b,swayAmp,"horizontal",weight),
         // Under a roll it swings about its root, where it leaves the bangs.
         tiltHang(
           mesh!,
@@ -1141,7 +1143,7 @@ function deformers(
  *  low and the ambient weight high so only the head-driven response is cut:
  *  a -30 to +30 sweep in 200 ms drove a scale-11 back to 23.6. A one-frame jump of `AmbientSway` (a slider) snaps the
  *  back by its bound, as `AngleX` already does. */
-function hairPhysics(hasFront: boolean,hasBack: boolean): IkiPhysics[] {
+function hairPhysics(hasFront: boolean,hasBack: boolean,hasLeft:boolean,hasRight:boolean): IkiPhysics[] {
   const spring = { mass: 1, stiffness: 77, damping: 7 };
   const rigs: IkiPhysics[] = hasFront?[
     {
@@ -1174,6 +1176,15 @@ function hairPhysics(hasFront: boolean,hasBack: boolean): IkiPhysics[] {
       damping: 4.5,
     });
   }
+  // Distal locks can lag independently, while the original shared root
+  // warps remain intact. Rear pitch is a separate vertical response.
+  for(const [side,present] of [["L",hasLeft],["R",hasRight]] as const)if(present){
+    rigs.push({id:"hairSide"+side,inputs:[
+      {parameter:P.AngleX,weight:1,mode:"lag"},
+      {parameter:P.AngleZ,weight:.35,mode:"lag"},
+    ],output:{parameter:"SbrHairSide"+side,scale:7},mass:1,stiffness:side==="L"?46:54,damping:6});
+  }
+  if(hasBack)rigs.push({id:"hairBackPitch",input:{parameter:P.AngleY,weight:1,mode:"lag"},output:{parameter:"SbrHairBackPitch",scale:10},mass:1,stiffness:38,damping:6});
   return rigs;
 }
 
@@ -1242,6 +1253,9 @@ function declareParameters(roles: Set<string>): IkiParameter[] {
   if (roles.has("hair_back")) {
     add(P.HairBackSway, "Hair Back Sway", -SWAY_RANGE, SWAY_RANGE, 0);
   }
+  if(roles.has("hair_side_L"))add("SbrHairSideL","Hair Side L Lag",-SWAY_RANGE,SWAY_RANGE,0);
+  if(roles.has("hair_side_R"))add("SbrHairSideR","Hair Side R Lag",-SWAY_RANGE,SWAY_RANGE,0);
+  if(roles.has("hair_back"))add("SbrHairBackPitch","Hair Back Pitch Lag",-SWAY_RANGE,SWAY_RANGE,0);
   if(roles.has("hair_front")||roles.has("hair_back"))add(P.AmbientSway, "Ambient Sway", -1, 1, 0);
   return out;
 }

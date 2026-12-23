@@ -647,6 +647,21 @@ export function hairSway(
   );
 }
 
+/** Extra distal motion, not a second shared root transform. Bound travel
+ * by the actual crop and the existing rig profile; a zero sway profile
+ * stays zero. All original root samples and the neutral pose stay fixed.
+ */
+export function hairDetailWarp(
+  parameter:string,mesh:IkiMesh,box:Box,amp:number,axis:"horizontal"|"vertical",
+  free:(y:number)=>number=()=>1,
+):IkiWarp{
+  const travel=Math.min(amp*.2,bw(box)*.08,bh(box)*.035);
+  return localWarp(parameter,mesh,box,[-SWAY_RANGE,0,SWAY_RANGE],([,y],v)=>{
+    const d=v/SWAY_RANGE*travel*swayAt(box,y)*free(y);
+    return axis==="horizontal"?[d,0]:[0,d];
+  });
+}
+
 /**
  * A side lock's sway on the bangs' spring: at and above where it leaves the
  * bangs (`attach.weight` 0) it takes the bangs' own sway at that row, so the

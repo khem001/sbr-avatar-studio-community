@@ -15,7 +15,7 @@ import { AddHangingChain } from "./chain-author";
 export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
   const byId=new Map(model.parameters.map(p=>[p.id,p]));
   const head=[P.AngleX,P.AngleY,P.AngleZ],body=[P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ];
-  const hair=new Set<string>([P.HairSwayX,P.HairSwayZ,P.HairBackSway]);
+  const hair=new Set<string>([P.HairSwayX,P.HairSwayZ,P.HairBackSway,"SbrHairSideL","SbrHairSideR","SbrHairBackPitch"]);
   const outputs=(model.physics??[]).map(r=>r.output.parameter).filter(id=>hair.has(id)||id.startsWith("SbrSway_"));
   const chains=(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>({id:s.output.parameter,body:c.anchorDeformer.startsWith("sbrAutoAnchor_")})));
   if(!outputs.length&&!chains.length)return [];
@@ -35,6 +35,13 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
       if(back&&outputs.includes(back.id)&&outputs.some(id=>id===P.HairSwayX||id===P.HairSwayZ)){
         const opposite={...values,[back.id]:back[sh==="min"?"max":"min"]};
         poses.set(JSON.stringify(opposite),opposite);
+      }
+      // Sample independent distal locks and rear pitch against shared
+      // front/back sway, including asymmetric reversal.
+      for(const id of ["SbrHairSideL","SbrHairSideR","SbrHairBackPitch"]){
+        const p=byId.get(id);if(!p||!outputs.includes(id))continue;
+        const phase={...values,[id]:p[sh==="min"?"max":"min"]};
+        poses.set(JSON.stringify(phase),phase);
       }
       // Opposite cloth / body phase and shifted stance are independent
       // sources of deformation, not just the all-positive extreme.
