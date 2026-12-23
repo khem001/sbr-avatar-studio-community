@@ -301,7 +301,7 @@ try{
   const baseline=await page.evaluate(revision=>window.sbrIkiComparisonBegin({revision,pose:{ParamAngleX:15}}),beforeRevision);
   assert.ok(baseline.ok,JSON.stringify({...baseline,image:undefined}));
   const verifyImage=r=>{const png=Buffer.from(r.image.split(",")[1],"base64");assert.equal(png.length,r.bytes);assert.equal(createHash("sha256").update(png).digest("hex"),r.sha256);assert.equal(png.readUInt32BE(16),r.width);assert.equal(png.readUInt32BE(20),r.height);};
-  verifyImage(baseline);
+  verifyImage(baseline);assert.equal(baseline.width,768);assert.equal(baseline.height,768);
   assert.equal((await page.evaluate(q=>window.sbrIkiComparisonFinish(q),{token:baseline.token,revision:beforeRevision})).ok,false);
   assert.equal((await page.evaluate(q=>window.sbrIkiComparisonBegin(q),{revision:beforeRevision,pose:{}})).ok,false);
   const added=await editMotion({type:"motion.set_clip",group:"sbr_test",clip,replace:false});assert.ok(added.ok,JSON.stringify(added));
@@ -309,7 +309,10 @@ try{
   const afterRevision=(await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision;
   assert.equal(afterRevision,beforeRevision+1);
   assert.equal((await page.evaluate(q=>window.sbrIkiComparisonFinish(q),{token:"stale",revision:afterRevision})).ok,false);
+  const originalViewport=page.viewportSize();assert.ok(originalViewport);
+  await page.setViewportSize({width:originalViewport.width+73,height:originalViewport.height+41});
   const compared=await page.evaluate(q=>window.sbrIkiComparisonFinish(q),{token:baseline.token,revision:afterRevision});
+  await page.setViewportSize(originalViewport);
   assert.ok(compared.ok,JSON.stringify({...compared,image:undefined}));verifyImage(compared);
   assert.equal(compared.beforeSha256,baseline.sha256);assert.deepEqual(compared.pose,baseline.pose);assert.deepEqual(compared.view,baseline.view);
   assert.equal(compared.width,baseline.width);assert.equal(compared.height,baseline.height);assert.equal(compared.visualReview,"required");

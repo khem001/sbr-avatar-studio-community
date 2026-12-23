@@ -78,7 +78,7 @@ export function markSbrPreview(revision: number) { readyRevision = revision; }
 export function sbrIsPaused() { return paused; }
 if (androidHost) {
   // One local comparison, retaining metadata only. The caller owns images.
-  type Comparison={token:string;doc:NonNullable<typeof snapshotDoc>;revision:number;pose:Record<string,number>;view:ReturnType<typeof reviewView>;canvasWidth:number;canvasHeight:number;sha256:string};
+  type Comparison={token:string;doc:NonNullable<typeof snapshotDoc>;revision:number;pose:Record<string,number>;view:ReturnType<typeof reviewView>;sha256:string};
   let comparison:Comparison|undefined,comparisonBusy=false;
   useEditorStore.subscribe((next,previous)=>{
     if(comparison&&(next.doc!==comparison.doc||next.revision>comparison.revision+1))comparison=undefined;
@@ -89,7 +89,7 @@ if (androidHost) {
     if(splitBusy())clearSplit();
   });
   installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot&&!splitBusy(),rev=>rev===readyRevision);
-  const capturePose=(input:unknown,enginePose=false,fixedView?:ReturnType<typeof reviewView>):number => {
+  const capturePose=(input:unknown,enginePose=false,fixedView?:ReturnType<typeof reviewView>,captureSize?:{width:number;height:number}):number => {
       previewBytes=undefined;
       const state=useEditorStore.getState(),active=player,canvas=previewCanvas;
       if(!active||!canvas||paused||nativeImportBusy||snapshot||splitBusy()||state.importing||state.capture||state.revision!==readyRevision||!state.doc.getModel().parts.length)return 0;
@@ -100,7 +100,7 @@ if (androidHost) {
       for(const [id,value] of entries){const p=byId.get(id);if(!p||typeof value!=="number"||!Number.isFinite(value)||value<p.min||value>p.max)return 0;}
       // The pinned player has no public synchronous render API. Draw and copy in
       // the same JS turn so WebGL's non-preserved buffer is never read later.
-      const draw=(active as unknown as {renderFrame?:()=>void}).renderFrame;
+      const draw=(active as unknown as {renderFrame?:(size?:{width:number;height:number})=>void}).renderFrame;
       if(typeof draw!=="function")return 0;
       const old=parameters.map(p=>[p.id,active.getParameter(p.id)] as const);
       const copy=document.createElement("canvas"),oldView=active.getView();
@@ -113,8 +113,8 @@ if (androidHost) {
           if(!frame||frame.revision!==state.revision){frame={revision:state.revision,view:reviewView(state.doc.getModel())};reviewViews.set(state.doc,frame);}
           active.setView(frame.view);
         }
-        draw.call(active);
-        if(!canvas.width||!canvas.height)return 0;
+        draw.call(active,captureSize);
+        if(!canvas.width||!canvas.height||captureSize&&(canvas.width!==captureSize.width||canvas.height!==captureSize.height))return 0;
         const scale=Math.min(1,1024/Math.max(canvas.width,canvas.height));
         copy.width=Math.max(1,Math.round(canvas.width*scale));copy.height=Math.max(1,Math.round(canvas.height*scale));
         const ctx=copy.getContext("2d");if(!ctx)return 0;
@@ -138,12 +138,13 @@ if (androidHost) {
     return s;
   };
   async function comparisonImage(pose:Record<string,number>,view:ReturnType<typeof reviewView>){
-    const count=capturePose(pose,true,view);
+    const count=capturePose(pose,true,view,{width:768,height:768});
     const bytes=previewBytes;previewBytes=undefined;
     if(!bytes||count!==bytes.length||count<45||count>2*1024*1024)throw Error("Comparison PNG unavailable");
     const chunks:string[]=[];
     for(let i=0;i<bytes.length;i+=24576)chunks.push(btoa(String.fromCharCode(...bytes.subarray(i,i+24576))));
     const [width,height]=pngSize(bytes.slice(0,33).buffer);
+    if(width!==768||height!==768)throw Error("Comparison capture dimensions changed");
     const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes.slice().buffer)),b=>b.toString(16).padStart(2,"0")).join("");
     return {bytes:count,width,height,sha256,image:"data:image/png;base64,"+chunks.join("")};
   }
@@ -155,10 +156,10 @@ if (androidHost) {
       try{
         if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="pose,revision")throw Error("Invalid comparison request");
         const q=input as {revision:number;pose:Record<string,number>},s=comparisonReady(q.revision);
-        const pose=structuredClone(q.pose),view=reviewView(s.doc.getModel()),canvasWidth=previewCanvas!.width,canvasHeight=previewCanvas!.height;
+        const pose=structuredClone(q.pose),view=reviewView(s.doc.getModel());
         const image=await comparisonImage(pose,view),now=comparisonReady(q.revision);
-        if(now.doc!==s.doc||previewCanvas!.width!==canvasWidth||previewCanvas!.height!==canvasHeight)throw Error("Comparison changed during capture");
-        comparison={token:crypto.randomUUID(),doc:s.doc,revision:q.revision,pose,view,canvasWidth,canvasHeight,sha256:image.sha256};
+        if(now.doc!==s.doc)throw Error("Comparison document changed during capture");
+        comparison={token:crypto.randomUUID(),doc:s.doc,revision:q.revision,pose,view,sha256:image.sha256};
         return {ok:true,localOnly:true,token:comparison.token,revision:q.revision,pose,view,...image,visualReview:"required"};
       }catch(error){return comparisonError(error);}
       finally{comparisonBusy=false;}
@@ -171,9 +172,9 @@ if (androidHost) {
         const q=input as {token:string;revision:number},base=comparison;
         if(!base||q.token!==base.token||q.revision!==base.revision+1)throw Error("Comparison requires exactly one subsequent revision");
         const s=comparisonReady(q.revision);
-        if(s.doc!==base.doc||previewCanvas!.width!==base.canvasWidth||previewCanvas!.height!==base.canvasHeight)throw Error("Comparison document or viewport changed");
+        if(s.doc!==base.doc)throw Error("Comparison document changed");
         const image=await comparisonImage(base.pose,base.view),now=comparisonReady(q.revision);
-        if(comparison!==base||now.doc!==base.doc||previewCanvas!.width!==base.canvasWidth||previewCanvas!.height!==base.canvasHeight)throw Error("Comparison changed during capture");
+        if(comparison!==base||now.doc!==base.doc)throw Error("Comparison changed during capture");
         comparison=undefined;
         return {ok:true,localOnly:true,token:base.token,revision:q.revision,beforeRevision:base.revision,beforeSha256:base.sha256,pose:base.pose,view:base.view,...image,visualReview:"required"};
       }catch(error){return comparisonError(error);}

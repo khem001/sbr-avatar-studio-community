@@ -647,12 +647,15 @@ export class IkiPlayer {
     gl.deleteProgram(this.program);
   }
 
-  private renderFrame(): void {
+  private renderFrame(captureSize?: {width:number;height:number}): void {
     const { gl, canvas } = this;
 
+    // Optional synchronous review capture, independent of responsive UI.
+    // Ordinary animation frames keep their original device-pixel sizing.
+    if(captureSize&&(!Number.isSafeInteger(captureSize.width)||!Number.isSafeInteger(captureSize.height)||captureSize.width<1||captureSize.height<1||captureSize.width>1024||captureSize.height>1024))throw Error("Invalid review capture size");
     const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
-    const height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+    const width = captureSize?.width ?? Math.max(1, Math.floor(canvas.clientWidth * dpr));
+    const height = captureSize?.height ?? Math.max(1, Math.floor(canvas.clientHeight * dpr));
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
