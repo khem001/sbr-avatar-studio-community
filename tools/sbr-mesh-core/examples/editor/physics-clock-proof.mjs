@@ -167,7 +167,17 @@ try{
  for(const id of [P.MouthOpen,P.EyeSmileLeft,P.EyeSmileRight])faceParams.push({id,min:0,max:1,default:0});
  for(const id of [P.EyeOpenLeft,P.EyeOpenRight])faceParams.push({id,min:0,max:1,default:1});
  const faceSource=JSON.stringify(faceParams),transitions=facialTransitionPoses({parameters:faceParams});
- assert.equal(transitions.length,8);
+ assert.equal(transitions.length,16);
+ assert.equal(new Set(transitions.map(p=>JSON.stringify(p))).size,16);
+ for(let i=0;i<transitions.length;i+=2){
+  const base=transitions[i],reversed=transitions[i+1];
+  assert.notEqual(base[P.BrowLeftAngle],0);
+  assert.notEqual(base[P.BrowRightAngle],0);
+  assert.deepEqual(reversed,{...base,[P.BrowLeftAngle]:-base[P.BrowLeftAngle],[P.BrowRightAngle]:-base[P.BrowRightAngle]});
+  assert.equal(base[P.BrowLeftAngle],-base[P.BrowRightAngle]);
+ }
+ const withoutAngles=faceParams.filter(p=>p.id!==P.BrowLeftAngle&&p.id!==P.BrowRightAngle);
+ assert.equal(facialTransitionPoses({parameters:withoutAngles}).length,8);
  for(const pose of transitions){
   assert.equal(Object.hasOwn(pose,P.EyeOpenLeft)!==Object.hasOwn(pose,P.EyeOpenRight),true);
   assert.ok(pose[P.MouthOpen]>0&&pose[P.AngleZ]!==0);
