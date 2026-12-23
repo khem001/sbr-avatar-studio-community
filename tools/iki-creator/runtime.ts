@@ -1,6 +1,6 @@
 import {IkiPlayer,PhysicsMotion,HairChainMotion,IdleMotion,mixExpressionFrame,type ExpressionWeight} from "@ikijs/engine";
 import {loadIkiModel,parseIkiModelWithLocalTextures,StandardParameter as P,DEFAULT_FADE_SECONDS,type IkiModel} from "@ikijs/format";
-import {PoseMotion,nativePoseValues,fingerBindingPlan,fingerParameterValue,upperBodyBindingPlan,upperBodyParameterValue} from "./avatar-motion.mjs";
+import {PoseMotion,nativePoseValues,fingerBindingPlan,fingerParameterValue,upperBodyBindingPlan,upperBodyParameterValue,trackedAperture,eyeExpressionEffect,applyEyeExpression,expressionMixDuration} from "./avatar-motion.mjs";
 import {frameView,overlayBounds} from "./avatar-framing.mjs";
 import {measurePosedFraming} from "./posed-framing.mjs";
 import {RenderClock,frameCap,bindDraw} from "./render-clock.mjs";
@@ -32,11 +32,8 @@ w.sbrSetExpressionMix=(input:unknown)=>{
   seen.add(x.id);next.push({id:x.id,weight:x.weight});
  }
  if(JSON.stringify(next)===JSON.stringify(expressionMix))return true;
- const prior=expressionMix;
- const durations=[...next.map(w=>model!.expressions!.find(e=>e.id===w.id)?.fadeIn??DEFAULT_FADE_SECONDS),
-  ...prior.filter(w=>!next.some(n=>n.id===w.id)).map(w=>model!.expressions!.find(e=>e.id===w.id)?.fadeOut??DEFAULT_FADE_SECONDS)];
  expressionFrom=new Map(expressionEffects);
- expressionStarted=pose.time;expressionDuration=Math.min(2000,Math.max(0,...durations)*1000);
+ expressionStarted=pose.time;expressionDuration=expressionMixDuration(expressionMix,next,model.expressions,DEFAULT_FADE_SECONDS);
  expressionProgress=expressionDuration?0:1;expressionMix=next;return true;
 };
 w.sbrListExpressions=()=>!player||dead?[]:(model?.expressions??[]).filter(e=>e.id.length<=128&&e.parameters.some(term=>expressionAllowed.has(term.parameter)&&!expressionPhysics.has(term.parameter)&&(!eyeChannel(term.parameter)||term.blend==="multiply"))).slice(0,32).map(e=>e.id);
@@ -55,15 +52,23 @@ w.setPose=(...values:number[])=>{
 };
 w.sbrSetTrackingHold=(value:boolean)=>pose.hold(value);
 const ids=[P.AngleX,P.AngleY,P.AngleZ,P.EyeOpenLeft,P.EyeOpenRight,P.MouthOpen,P.MouthForm,P.EyeballX,P.EyeballY,P.BrowLeftY,P.BrowRightY];
+// One mapping for the base writer and expression composition. Model
+// ranges are resolved once on load; all other tracked signals keep their
+// existing units and signs.
+function trackedBase(i:number,v:number[]){
+ const id=ids[i];
+ if(i===3||i===4||i===5)return trackedAperture(expressionParameters.get(id),v[i],i!==5);
+ return i===1||i===8?-v[i]:v[i];
+}
 function tick(now:number){
  if(dead||paused||!player)return;
  const v=pose.step(now);
  if(!pose.held){
-  for(let i=0;i<ids.length;i++)player.setParameter(ids[i],i===1||i===8?-v[i]:i===3||i===4?1-v[i]:v[i]);
+  for(let i=0;i<ids.length;i++)player.setParameter(ids[i],trackedBase(i,v));
   // Virtual active clock: no catch-up spring jump after hide/hold.
   idle?.update(pose.time);
   if(model&&(expressionMix.length||expressionApplied.size||expressionFrom.size||expressionProgress<1)){
-   const base=(id:string)=>{const i=ids.indexOf(id as typeof ids[number]);return i<0?expressionDefaults.get(id)??0:i===1||i===8?-v[i]:i===3||i===4?1-v[i]:v[i];};
+   const base=(id:string)=>{const i=ids.indexOf(id as typeof ids[number]);return i<0?expressionDefaults.get(id)??0:trackedBase(i,v);};
    const byId=expressionParameters;
    const reference=(id:string)=>eyeChannel(id)?byId.get(id)?.max??1:base(id);
    const mixed=mixExpressionFrame(model.expressions,model.parameters,expressionMix,reference,term=>expressionAllowed.has(term.parameter)&&!expressionPhysics.has(term.parameter)&&(!eyeChannel(term.parameter)||term.blend==="multiply"));
@@ -73,11 +78,11 @@ function tick(now:number){
    for(const id of new Set([...expressionFrom.keys(),...mixed.keys()])){
     if(t===1&&!mixed.has(id))continue;
     const b=bounded(id,reference(id)),target=mixed.get(id)??b;
-    const to=eyeChannel(id)?(b>0?Math.max(0,Math.min(1,target/b))-1:0):target-b;
+    const to=eyeChannel(id)?eyeExpressionEffect(byId.get(id)!,b,target):target-b;
     const effect=(expressionFrom.get(id)??0)*(1-eased)+to*eased;
     effects.set(id,effect);
     const live=bounded(id,base(id));
-    player.setParameter(id,bounded(id,eyeChannel(id)?live*(1+effect):live+effect));
+    player.setParameter(id,eyeChannel(id)?applyEyeExpression(byId.get(id)!,live,effect):bounded(id,live+effect));
    }
    for(const id of expressionApplied)if(!effects.has(id))player.setParameter(id,base(id));
    expressionEffects=effects;expressionApplied=new Set(effects.keys());

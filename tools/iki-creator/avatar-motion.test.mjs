@@ -68,3 +68,34 @@ test("shared smoothing coefficients reproduce the original per-channel trajector
   assert.deepEqual(p.step(t),expected);
  }
 });
+
+
+test("tracked aperture follows authored neutral and endpoints without expression reopening a blink",async()=>{
+ const {trackedAperture,eyeExpressionEffect,applyEyeExpression}=await import("./avatar-motion.mjs");
+ const eye={min:.2,max:1.5,default:1.1},mouth={min:-.1,max:2,default:.2};
+ assert.equal(trackedAperture(eye,0,true),1.1);
+ assert.ok(Math.abs(trackedAperture(eye,1,true)-.2)<1e-10);
+ assert.equal(trackedAperture(mouth,0,false),.2);assert.equal(trackedAperture(mouth,1,false),2);
+ assert.equal(trackedAperture(mouth,NaN,false),.2);
+ const e=eyeExpressionEffect(eye,eye.max,.8);
+ assert.ok(e<0&&e>-1);
+ assert.equal(applyEyeExpression(eye,eye.min,e),eye.min);
+ assert.ok(applyEyeExpression(eye,eye.default,e)<eye.default);
+ assert.ok(Math.abs(applyEyeExpression(eye,eye.default,0)-eye.default)<1e-10);
+ for(const x of [0,.1,.3,.5,1]){
+  assert.equal(trackedAperture({min:0,max:1,default:1},x,true),1-x);
+  assert.equal(trackedAperture({min:0,max:1,default:0},x,false),x);
+ }
+});
+test("expression weight decreases use fade out and ordered changes fade in",async()=>{
+ const {expressionMixDuration}=await import("./avatar-motion.mjs");
+ const defs=[{id:"a",fadeIn:.1,fadeOut:.8},{id:"b",fadeIn:.3,fadeOut:.2}];
+ const a=w=>({id:"a",weight:w}),b=w=>({id:"b",weight:w});
+ assert.equal(expressionMixDuration([],[a(1)],defs,.4),100);
+ assert.equal(expressionMixDuration([a(1)],[a(.4)],defs,.4),800);
+ assert.equal(expressionMixDuration([a(.4)],[a(1)],defs,.4),100);
+ assert.equal(expressionMixDuration([a(1)],[b(1)],defs,.4),800);
+ assert.equal(expressionMixDuration([a(1),b(1)],[b(1),a(1)],defs,.4),300);
+ assert.equal(expressionMixDuration([a(1),b(1)],[a(1),b(.5)],defs,.4),200);
+ assert.equal(expressionMixDuration([a(1)],[a(1)],defs,.4),0);
+});

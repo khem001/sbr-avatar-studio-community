@@ -62,6 +62,37 @@ export function upperBodyParameterValue(binding,pose){
  const v=pose[binding.index];
  return clamp(binding.neutral+(Number.isFinite(v)?v:0)*binding.scale,binding.min,binding.max);
 }
+// Native blink/jaw are normalized signals, not authored parameter units.
+ // Keep the exact neutral at no input, and the model's own closed/open stop.
+export function trackedAperture(parameter,signal,eye){
+ const t=Number.isFinite(signal)?clamp(signal,0,1):0;
+ if(!parameter||![parameter.min,parameter.max,parameter.default].every(Number.isFinite)||parameter.min>parameter.default||parameter.default>parameter.max)return eye?1-t:t;
+ const d=parameter.default;
+ return eye?d+(parameter.min-d)*t:d+(parameter.max-d)*t;
+}
+// The eye effect acts on the distance above the closed stop, not the
+// absolute parameter. A full blink stays at min for any expression.
+export function eyeExpressionEffect(parameter,reference,target){
+ const span=reference-parameter.min;
+ return span>0?clamp((target-parameter.min)/span,0,1)-1:0;
+}
+export function applyEyeExpression(parameter,live,effect){
+ return clamp(parameter.min+(live-parameter.min)*clamp(1+effect,0,1),parameter.min,parameter.max);
+}
+// Fade down using fadeOut even when the same expression remains selected.
+// Reordering equally weighted expressions can alter ordered composition;
+// use the affected expressions' fade-in rather than an instant change.
+export function expressionMixDuration(previous,next,expressions,defaultFade){
+ const byId=new Map((expressions??[]).map(e=>[e.id,e])),old=new Map(previous.map(w=>[w.id,w.weight])),fresh=new Map(next.map(w=>[w.id,w.weight]));
+ let seconds=0;
+ const duration=(id,down)=>{const e=byId.get(id),v=(down?e?.fadeOut:e?.fadeIn)??defaultFade;return Number.isFinite(v)?clamp(v,0,2):0;};
+ for(const [id,w] of fresh)if(w>(old.get(id)??0))seconds=Math.max(seconds,duration(id,false));
+ for(const [id,w] of old)if(w>(fresh.get(id)??0))seconds=Math.max(seconds,duration(id,true));
+ const oldOrder=previous.filter(w=>w.weight>0&&fresh.get(w.id)>0).map(w=>w.id);
+ const newOrder=next.filter(w=>w.weight>0&&old.get(w.id)>0).map(w=>w.id);
+ if(oldOrder.some((id,i)=>id!==newOrder[i]))for(const id of newOrder)seconds=Math.max(seconds,duration(id,false));
+ return seconds*1000;
+}
 export class PoseMotion {
  constructor(){this.current=REST.slice();this.target=REST.slice();this.held=false;this.last=null;this.time=0;}
  set(values){if(this.held)return;for(let i=0;i<BOUNDS.length;i++)if(Number.isFinite(values[i]))this.target[i]=clamp(values[i],...BOUNDS[i]);}
