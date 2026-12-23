@@ -118,6 +118,17 @@ public class HubLocalCommandsTest {
    reject(req("iki.edit",wrongReplace,1100));
    wrongReplace=new JSONObject(replaceArgs.toString());wrongReplace.getJSONArray("edits").getJSONObject(0).getJSONObject("frame").put("width",0);
    reject(req("iki.edit",wrongReplace,1100));
+   JSONArray optimizeEdits=new JSONArray().put(new JSONObject().put("type","part.hair_optimize").put("id","hair_back").put("prune",true).put("swayScale",0.5));
+   boolean noOptimize=false;try{HubLocalCommands.requireAdvancedCapability(optimizeEdits,true,true,true,true,true,true,true,true);}catch(IOException e){noOptimize=true;}check(noOptimize);
+   health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_HAIR_OPTIMIZE_PROTOCOL);
+   check(HubLocalCommands.ikiRigLevel(health,"qa")==9&&HubLocalCommands.ikiEditTypes(true,true,true,true,true,true,true,true,true).length()==32);
+   HubLocalCommands.requireAdvancedCapability(optimizeEdits,true,true,true,true,true,true,true,true,true);
+   JSONObject optimizeArgs=new JSONObject().put("model_id","SBR Avatar.sbrmesh3").put("sha256","a".repeat(64)).put("edits",optimizeEdits);
+   check(HubLocalCommands.parse(req("iki.edit",optimizeArgs,1100),1000).op.equals("iki.edit"));
+   JSONObject badOptimize=new JSONObject(optimizeArgs.toString());badOptimize.getJSONArray("edits").getJSONObject(0).put("swayScale",1.5);
+   reject(req("iki.edit",badOptimize,1100));
+   badOptimize=new JSONObject(optimizeArgs.toString());badOptimize.getJSONArray("edits").getJSONObject(0).put("prune","true");
+   reject(req("iki.edit",badOptimize,1100));
    health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_DETAILED_PROTOCOL);
    JSONArray detailedEdits=new JSONArray().put(new JSONObject().put("type","mesh.smooth").put("id","face").put("points",new JSONArray().put(4)).put("strength",0.5));
    boolean noDetailed=false;try{HubLocalCommands.requireAdvancedCapability(detailedEdits,true,false);}catch(IOException e){noDetailed=true;}check(noDetailed);

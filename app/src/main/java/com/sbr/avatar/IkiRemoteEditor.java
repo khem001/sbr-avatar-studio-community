@@ -144,8 +144,8 @@ final class IkiRemoteEditor {
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
   JSONObject opened=ready(base,create);span.ok();return opened;}
  }
- private void run(File dest,JSONArray edits,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,HubAssetInbox inbox)throws Exception{
-  HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics,crop,replace);
+ private void run(File dest,JSONArray edits,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,HubAssetInbox inbox)throws Exception{
+  HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize);
   if(allowSplitRead&&!splitOutput)throw new IOException("Read-only agent renderer");
   JSONObject current=open();
   try(HubDiagnosticTrace.Span rig=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_RIG)){
@@ -158,13 +158,14 @@ final class IkiRemoteEditor {
    // Only two fixed bundled entry points. Remote data is JSON quoted, never executable source.
    String method=useAdvanced?"sbrIkiAgentApply":"sbrIkiLocalCommand";
    Object raw;
-   if(HubLocalCommands.hairCropEdit(type)||HubLocalCommands.hairReplaceEdit(type)){
-    boolean replaceHair=HubLocalCommands.hairReplaceEdit(type);
+   if(HubLocalCommands.hairCropEdit(type)||HubLocalCommands.hairReplaceEdit(type)||HubLocalCommands.hairOptimizeEdit(type)){
+    boolean replaceHair=HubLocalCommands.hairReplaceEdit(type),optimizeHair=HubLocalCommands.hairOptimizeEdit(type);
     JSONObject args=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision")).put("id",edit.getString("id"));
     if(replaceHair){if(inbox==null)throw new IOException("Replacement inbox unavailable");String hash=edit.getString("asset_sha256");args.put("asset_sha256",hash).put("frame",edit.getJSONObject("frame"));replacement=new Replacement(hash,inbox.verifiedPngBytes(hash,()->allowed()));}
+    else if(optimizeHair)args.put("prune",edit.getBoolean("prune")).put("swayScale",edit.getDouble("swayScale"));
     else args.put("margins",edit.getJSONObject("margins"));
     try{
-     String input="JSON.parse("+JSONObject.quote(args.toString())+")",entry=replaceHair?"sbrIkiLocalReplaceHair":"sbrIkiLocalCropHair";
+     String input="JSON.parse("+JSONObject.quote(args.toString())+")",entry=replaceHair?"sbrIkiLocalReplaceHair":optimizeHair?"sbrIkiLocalOptimizeHair":"sbrIkiLocalCropHair";
      Object started=eval("(()=>{if(!window."+entry+")return false;window.sbrNativeCropResult=null;window."+entry+"("+input+").then(r=>{window.sbrNativeCropResult=r},()=>{window.sbrNativeCropResult={ok:false}});return true})()");
      if(!Boolean.TRUE.equals(started))throw new IOException("Hair edit unavailable");
      do{check();raw=eval("window.sbrNativeCropResult");if(raw==null||raw==JSONObject.NULL)Thread.sleep(250);}while(raw==null||raw==JSONObject.NULL);
@@ -313,10 +314,13 @@ final class IkiRemoteEditor {
   render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,template,pose,physics,crop,false,null,permit);
  }
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,HubAssetInbox inbox,BooleanSupplier permit)throws Exception{
+  render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,template,pose,physics,crop,replace,false,inbox,permit);
+ }
+ static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,HubAssetInbox inbox,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
-  if(advanced&&!splitOutput||detailed&&!advanced||transfer&&!detailed||template&&!transfer||pose&&!template||physics&&!pose||crop&&!physics||replace&&(!crop||inbox==null))throw new IOException("Advanced rig requires negotiated split write");
+  if(advanced&&!splitOutput||detailed&&!advanced||transfer&&!detailed||template&&!transfer||pose&&!template||physics&&!pose||crop&&!physics||replace&&(!crop||inbox==null)||optimize&&!replace)throw new IOException("Advanced rig requires negotiated split write");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,splitOutput,splitOutput,permit);
-  try{job.run(dest,edits,advanced,detailed,transfer,template,pose,physics,crop,replace,inbox);}
+  try{job.run(dest,edits,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,inbox);}
   finally{job.dispose();}
  }
 }

@@ -40,7 +40,7 @@ final class HubLocalCommands {
  }
  static final String AGENT_PROTOCOL="sbr-iki-agent/1",AGENT_WRITE_PROTOCOL="sbr-iki-agent-write/1",AGENT_CHECKPOINT_PROTOCOL="sbr-iki-agent-checkpoint/1";
  private static final List<String> IKI_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"));
- static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1",AGENT_DETAILED_PROTOCOL="sbr-iki-agent-rig/2",AGENT_TRANSFER_PROTOCOL="sbr-iki-agent-rig/3",AGENT_TEMPLATE_PROTOCOL="sbr-iki-agent-rig/4",AGENT_POSE_PROTOCOL="sbr-iki-agent-rig/5",AGENT_PHYSICS_PROTOCOL="sbr-iki-agent-rig/6",AGENT_HAIR_CROP_PROTOCOL="sbr-iki-agent-rig/7",AGENT_HAIR_REPLACE_PROTOCOL="sbr-iki-agent-rig/8";
+ static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1",AGENT_DETAILED_PROTOCOL="sbr-iki-agent-rig/2",AGENT_TRANSFER_PROTOCOL="sbr-iki-agent-rig/3",AGENT_TEMPLATE_PROTOCOL="sbr-iki-agent-rig/4",AGENT_POSE_PROTOCOL="sbr-iki-agent-rig/5",AGENT_PHYSICS_PROTOCOL="sbr-iki-agent-rig/6",AGENT_HAIR_CROP_PROTOCOL="sbr-iki-agent-rig/7",AGENT_HAIR_REPLACE_PROTOCOL="sbr-iki-agent-rig/8",AGENT_HAIR_OPTIMIZE_PROTOCOL="sbr-iki-agent-rig/9";
  private static final List<String> DETAILED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.points","mesh.smooth","keyform.points"));
  private static final List<String> ADVANCED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"));
  static JSONArray ikiEditTypes(){return new JSONArray(IKI_EDIT_TYPES);}
@@ -57,7 +57,9 @@ final class HubLocalCommands {
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose,physics);if(advanced&&detailed&&transfer&&template&&pose&&physics&&crop)out.put("part.hair_crop");return out;}
  static boolean hairReplaceEdit(String type){return "part.hair_replace".equals(type);}
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose,physics,crop);if(advanced&&detailed&&transfer&&template&&pose&&physics&&crop&&replace)out.put("part.hair_replace");return out;}
- static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type)||poseEdit(type)||physicsEdit(type)||hairCropEdit(type)||hairReplaceEdit(type);}
+ static boolean hairOptimizeEdit(String type){return "part.hair_optimize".equals(type);}
+ static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose,physics,crop,replace);if(advanced&&detailed&&transfer&&template&&pose&&physics&&crop&&replace&&optimize)out.put("part.hair_optimize");return out;}
+ static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type)||poseEdit(type)||physicsEdit(type)||hairCropEdit(type)||hairReplaceEdit(type)||hairOptimizeEdit(type);}
  // Known wire versions are cumulative only where the published contract says so.
  // Unknown future versions never become supported merely because their number is higher.
  static int ikiRigLevel(JSONObject health,String installation){
@@ -71,6 +73,7 @@ final class HubLocalCommands {
    case AGENT_PHYSICS_PROTOCOL:return 6;
    case AGENT_HAIR_CROP_PROTOCOL:return 7;
    case AGENT_HAIR_REPLACE_PROTOCOL:return 8;
+   case AGENT_HAIR_OPTIMIZE_PROTOCOL:return 9;
    default:return 0;
   }
  }
@@ -94,9 +97,12 @@ final class HubLocalCommands {
   requireAdvancedCapability(edits,negotiated,detailed,transfer,template,pose,physics,crop,false);
  }
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace)throws Exception{
+  requireAdvancedCapability(edits,negotiated,detailed,transfer,template,pose,physics,crop,replace,false);
+ }
+ static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize)throws Exception{
   for(int i=0;i<edits.length();i++){
    String type=string(edits.getJSONObject(i),"type",40);
-   if(advancedEdit(type)&&(!negotiated||(DETAILED_EDIT_TYPES.contains(type)&&!detailed)||("keyform.transfer".equals(type)&&(!detailed||!transfer))||(templateEdit(type)&&(!detailed||!transfer||!template))||(poseEdit(type)&&(!detailed||!transfer||!template||!pose))||(physicsEdit(type)&&(!detailed||!transfer||!template||!pose||!physics))||(hairCropEdit(type)&&(!detailed||!transfer||!template||!pose||!physics||!crop))||(hairReplaceEdit(type)&&(!detailed||!transfer||!template||!pose||!physics||!crop||!replace))))throw new IOException("Rig capability not negotiated");
+   if(advancedEdit(type)&&(!negotiated||(DETAILED_EDIT_TYPES.contains(type)&&!detailed)||("keyform.transfer".equals(type)&&(!detailed||!transfer))||(templateEdit(type)&&(!detailed||!transfer||!template))||(poseEdit(type)&&(!detailed||!transfer||!template||!pose))||(physicsEdit(type)&&(!detailed||!transfer||!template||!pose||!physics))||(hairCropEdit(type)&&(!detailed||!transfer||!template||!pose||!physics||!crop))||(hairReplaceEdit(type)&&(!detailed||!transfer||!template||!pose||!physics||!crop||!replace))||(hairOptimizeEdit(type)&&(!detailed||!transfer||!template||!pose||!physics||!crop||!replace||!optimize))))throw new IOException("Rig capability not negotiated");
   }
  }
  private static void validateTransferLinks(JSONObject edit)throws Exception{JSONArray links=edit.getJSONArray("links");if(links.length()>64)throw new IOException("Transfer links");for(int i=0;i<links.length();i++)keys(links.getJSONObject(i),"source","target","weight");}
@@ -104,6 +110,7 @@ final class HubLocalCommands {
   // Exact transport shape; the shared JS command validates values, bounds,
   // model-specific eligibility, geometry, and rollback before mutation.
   switch(type){
+   case "part.hair_optimize":keys(edit,"type","id","prune","swayScale");if(!string(edit,"id",128).matches("hair_back|hair_front|extra_hair_[A-Za-z0-9_]+"))throw new IOException("Hair optimization identity");Object prune=edit.get("prune"),scale=edit.get("swayScale");if(!(prune instanceof Boolean)||!(scale instanceof Number)||!Double.isFinite(((Number)scale).doubleValue())||((Number)scale).doubleValue()<0||((Number)scale).doubleValue()>1||(!(Boolean)prune&&((Number)scale).doubleValue()==1))throw new IOException("Hair optimization options");break;
    case "part.hair_replace":keys(edit,"type","id","asset_sha256","frame");if(!string(edit,"id",128).matches("hair_back|hair_front|extra_hair_[A-Za-z0-9_]+")||!MeshRevision.validHash(string(edit,"asset_sha256",64)))throw new IOException("Hair replacement identity");JSONObject frame=edit.getJSONObject("frame");keys(frame,"x","y","width","height");for(String side:Arrays.asList("x","y"))HubDraftCommands.integer(frame,side,0,4095);for(String side:Arrays.asList("width","height"))HubDraftCommands.integer(frame,side,1,4096);break;
    case "part.hair_crop":keys(edit,"type","id","margins");if(!string(edit,"id",128).matches("hair_back|hair_front|extra_hair_[A-Za-z0-9_]+"))throw new IOException("Hair crop part");JSONObject margins=edit.getJSONObject("margins");keys(margins,"left","top","right","bottom");int removed=0;for(String side:Arrays.asList("left","top","right","bottom")){HubDraftCommands.integer(margins,side,0,4095);removed+=margins.getInt(side);}if(removed==0)throw new IOException("Empty crop");break;
    case "physics.tune_batch":keys(edit,"type","jobs");JSONArray tuning=edit.getJSONArray("jobs");if(tuning.length()<1||tuning.length()>16)throw new IOException("Physics batch");for(int i=0;i<tuning.length();i++)keys(tuning.getJSONObject(i),"kind","id","segment","field","value");break;

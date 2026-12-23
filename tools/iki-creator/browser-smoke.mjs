@@ -1780,10 +1780,13 @@ try{
  },{before:rear.textures[index].source,after:afterReplacement.textures[index].source,rect,frame:replacementInput.frame});
  assert.equal(replacementProof,true);
  const optimizeState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const optimizePlan=await page.evaluate(q=>window.sbrIkiAgentPlan(q),{session:optimizeState.session,revision:optimizeState.revision});
+ assert.ok(optimizePlan.ok&&optimizePlan.hairOptimizeOperations.includes("part.hair_optimize"));
+ assert.deepEqual(optimizePlan.hairOptimizeTargets.find(p=>p.id==="hair_back"),{id:"hair_back",prune:true,sway:true});
  const optimizeInput={session:optimizeState.session,revision:optimizeState.revision,id:"hair_back",prune:true,swayScale:.5};
  assert.equal((await page.evaluate(q=>window.sbrIkiLocalOptimizeHair(q),{...optimizeInput,swayScale:2})).ok,false);
  const optimized=await page.evaluate(q=>window.sbrIkiLocalOptimizeHair(q),optimizeInput);
- assert.ok(optimized.ok,JSON.stringify(optimized));assert.ok(optimized.removedTriangles>0);
+ assert.ok(optimized.ok,JSON.stringify(optimized));assert.equal(optimized.operation,"part.hair_optimize");assert.equal(optimized.protocol,"sbr-agent-review/1");assert.ok(optimized.removedTriangles>0);
  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
  const optimizedModel=decode(await readExport()),oldHair=afterReplacement.parts.find(p=>p.id==="hair_back"),newHair=optimizedModel.parts.find(p=>p.id==="hair_back");
  assert.deepEqual({...optimizedModel,parts:optimizedModel.parts.filter(p=>p.id!=="hair_back")},{...afterReplacement,parts:afterReplacement.parts.filter(p=>p.id!=="hair_back")});
