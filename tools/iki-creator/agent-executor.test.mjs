@@ -115,7 +115,7 @@ test("visual readback rejects corrupt bytes and pairs only identical parent pose
  f.io.loadImage=async()=>png;
  const baseline={model:{model_id:"Before.iki",sha256:"b".repeat(64)},cases:[{name:"neutral",pose:{}},{name:"pose_1",pose:{ParamAngleX:2}}],captures:s.task.captures};
  const compared=await reviewCreatorVisuals({...s,task:{...s.task,visualBaseline:baseline}},f.io,async r=>{
-  if(r.name==="neutral"){assert.ok(r.previous);assert.equal(r.previousModel.sha256,baseline.model.sha256);}
+  if(r.name==="neutral"){assert.ok(r.previous);assert.equal(r.previousModel.sha256,baseline.model.sha256);assert.equal(r.aligned,false);}
   else assert.equal(r.previous,null);
   return "checked";
  });

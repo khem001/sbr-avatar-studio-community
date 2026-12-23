@@ -147,6 +147,16 @@ final class HubLocalCommands {
  static boolean ikiAgentWriteSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&AGENT_WRITE_PROTOCOL.equals(health.optString("avatar_iki_agent_write_protocol"));}
  static final String FRAMED_PROTOCOL="sbr-iki-framed-layers/1",CAPACITY_PROTOCOL="sbr-iki-capacity/1";
  static final String MOTION_PREVIEW_PROTOCOL="sbr-iki-motion-preview/1",SOURCE_PROOF_PROTOCOL="sbr-iki-source-proof/1";
+ static final String REVIEW_VIEW_PROTOCOL="sbr-iki-review-view/1";
+ static boolean ikiReviewViewSupported(JSONObject health,String installation){return ikiAgentSupported(health,installation)&&REVIEW_VIEW_PROTOCOL.equals(health.optString("avatar_iki_review_view_protocol"));}
+ static void validateReviewView(JSONObject view)throws Exception{
+  keys(view,"x","y","width","height");
+  for(String k:Arrays.asList("x","y","width","height")){
+   Object raw=view.get(k);if(!(raw instanceof Number))throw new IOException("Review view number");
+   double v=((Number)raw).doubleValue();
+   if(!Double.isFinite(v)||Math.abs(v)>131072||(("width".equals(k)||"height".equals(k))&&v<0.01))throw new IOException("Review view bounds");
+  }
+ }
  static boolean ikiMotionPreviewSupported(JSONObject health,String installation){
   return ikiAgentSupported(health,installation)&&MOTION_PREVIEW_PROTOCOL.equals(health.optString("avatar_iki_motion_preview_protocol"));
  }
@@ -209,7 +219,7 @@ final class HubLocalCommands {
    case "iki.inspect":keys(args,"model_id","sha256","offset");offset(args);String name=string(args,"model_id",100);if(!name.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:iki|sbrmesh3)")||name.startsWith(".")||!MeshRevision.validHash(string(args,"sha256",64)))throw new IOException("Iki identity");break;
    case "iki.motion_preview":case "iki.motion_review":validateMotion(op,args);break;
    case "iki.source_verify":keys(args,"source_sha256");if(!MeshRevision.validHash(string(args,"source_sha256",64)))throw new IOException("Source hash");break;
-   case "iki.preview":keys(args,"model_id","sha256","pose");ikiIdentity(args);JSONObject pose=args.getJSONObject("pose");if(pose.length()>32)throw new IOException("Pose count");Iterator<String> namesPose=pose.keys();while(namesPose.hasNext()){String id=namesPose.next();if(!id.matches("[A-Za-z0-9_.:-]{1,128}"))throw new IOException("Parameter ID");Object value=pose.get(id);if(!(value instanceof Number)||!Double.isFinite(((Number)value).doubleValue())||Math.abs(((Number)value).doubleValue())>100000)throw new IOException("Pose value");}break;
+   case "iki.preview":if(args.has("view")){keys(args,"model_id","sha256","pose","view");validateReviewView(args.getJSONObject("view"));}else keys(args,"model_id","sha256","pose");ikiIdentity(args);JSONObject pose=args.getJSONObject("pose");if(pose.length()>32)throw new IOException("Pose count");Iterator<String> namesPose=pose.keys();while(namesPose.hasNext()){String id=namesPose.next();if(!id.matches("[A-Za-z0-9_.:-]{1,128}"))throw new IOException("Parameter ID");Object value=pose.get(id);if(!(value instanceof Number)||!Double.isFinite(((Number)value).doubleValue())||Math.abs(((Number)value).doubleValue())>100000)throw new IOException("Pose value");}break;
    case "iki.preview_read":keys(args,"model_id","sha256","preview_sha256","offset");ikiIdentity(args);if(!MeshRevision.validHash(string(args,"preview_sha256",64)))throw new IOException("Preview hash");Object pos=args.get("offset");if(!(pos instanceof Integer)||((Integer)pos)<0||((Integer)pos)>2*1024*1024)throw new IOException("Preview offset");break;
    case "iki.create":if(args.has("model_slot")){keys(args,"source_sha256","model_slot");if(!HubModelSlot.valid(string(args,"model_slot",100)))throw new IOException("Model slot");}else keys(args,"source_sha256");if(!MeshRevision.validHash(string(args,"source_sha256",64)))throw new IOException("Source hash");break;
    case "iki.edit":if(args.has("model_slot")){keys(args,"model_id","sha256","edits","model_slot");if(!HubModelSlot.valid(string(args,"model_slot",100)))throw new IOException("Model slot");}else keys(args,"model_id","sha256","edits");ikiIdentity(args);

@@ -412,6 +412,7 @@ public final class HubQueueService extends ContextWrapper {
        boolean split=IkiSplitModel.isArchive(file),canEdit=credentials.publishGranted()&&(!split||agentWrite);
        boolean repairReady=repair&&canEdit&&"sbrIkiLocalFoldRepair".equals(report.optString("localFoldRepair"));
        JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes(advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repairReady):new JSONArray()).put("fold_repair_negotiated",repairReady).put("hair_optimize_negotiated",optimize&&canEdit).put("hair_replace_negotiated",replace&&canEdit).put("hair_crop_negotiated",crop&&canEdit).put("physics_rig_negotiated",physics&&canEdit).put("pose_rig_negotiated",pose&&canEdit).put("template_rig_negotiated",template&&canEdit).put("transfer_rig_negotiated",transfer&&canEdit).put("detailed_rig_negotiated",detailed&&canEdit).put("advanced_rig_negotiated",advanced&&canEdit).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true).put("checkpoint_negotiated",checkpoint);
+       if(HubLocalCommands.ikiReviewViewSupported(directHealth,id)&&report.optJSONObject("reviewView")!=null)registry.put("review_view_protocol",HubLocalCommands.REVIEW_VIEW_PROTOCOL);
        if(HubLocalCommands.ikiMotionPreviewSupported(directHealth,id))registry.put("motion_preview_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL);
        if(HubDirectSession.ikiPreviewEnabled(directHealth,id))registry.put("preview_direct_protocol",HubDirectSession.IKI_PREVIEW_PROTOCOL);
        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
@@ -486,9 +487,13 @@ public final class HubQueueService extends ContextWrapper {
        if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Iki revision conflict");
        String key=MeshRevision.hash(model+"\\n"+hash);long now=System.currentTimeMillis()/1000;
        if("iki.preview_read".equals(op))return ikiPreviewCache.read(key,1,args.getString("preview_sha256"),args.getInt("offset"),now).put("model_id",model).put("model_sha256",hash);
-       byte[] png=IkiRemoteEditor.preview(HubQueueService.this,file,args.getJSONObject("pose"),agent,allow);
+       JSONObject view=args.optJSONObject("view");
+       if(view!=null&&!HubLocalCommands.ikiReviewViewSupported(directHealth,id))throw new IOException("Review view not negotiated");
+       byte[] png=IkiRemoteEditor.preview(HubQueueService.this,file,args.getJSONObject("pose"),view,agent,allow);
        if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Preview revision or permission");
-       return ikiPreviewCache.put(key,1,png,System.currentTimeMillis()/1000).put("model_id",model).put("model_sha256",hash).put("pose",args.getJSONObject("pose")).put("physics_simulated",false);
+       JSONObject preview=ikiPreviewCache.put(key,1,png,System.currentTimeMillis()/1000).put("model_id",model).put("model_sha256",hash).put("pose",args.getJSONObject("pose")).put("physics_simulated",false);
+       if(view!=null)preview.put("view",view).put("review_view_protocol",HubLocalCommands.REVIEW_VIEW_PROTOCOL);
+       return preview;
       }
       if(HubLocalCommands.ikiWritesModel(op)){
        if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");

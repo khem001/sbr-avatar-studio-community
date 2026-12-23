@@ -152,3 +152,21 @@ test("local fold repair is independently negotiated and sent as a standalone mut
  assert.deepEqual(decideAgentReview(task,{accept:false,edits:[edit]}).request.args.edits,[edit]);
  assert.throws(()=>decideAgentReview(task,{accept:false,edits:[edit,edit]}),/Standalone/);
 });
+
+test("framed review retains the parent's camera and requires exact native view receipt",()=>{
+ const view={x:10,y:20,width:800,height:900};
+ let {task,request}=nextAgentStep(createAgentTask({id:"qa",model,capabilities:caps}));
+ const framedPlan={...plan,report:{...plan.report,reviewView:view},native_registry:{...plan.native_registry,review_view_protocol:"sbr-iki-review-view/1"}};
+ task=acceptNativeReceipt(task,receipt(request,framedPlan));
+ ({task,request}=nextAgentStep(task));task=acceptNativeReceipt(task,receipt(request,{model_id:model.model_id,model_sha256:hash,report:{ok:true,protocol:"sbr-agent-review/1",geometry:"passed",testedPoses:85,visualReview:"required"}}));
+ for(const c of plan.report.cases){
+  ({task,request}=nextAgentStep(task));assert.deepEqual(request.args.view,view);
+  const b={model_id:model.model_id,model_sha256:hash,mime_type:"image/png",sha256:img,total_bytes:100,pose:c.pose,view,width:768,height:768,review_view_protocol:"sbr-iki-review-view/1"};
+  assert.throws(()=>acceptNativeReceipt(task,receipt(request,{...b,view:{...view,x:11}})),/Framed/);
+  task=recordVerifiedImage(acceptNativeReceipt(task,receipt(request,b)),{sha256:img,bytes:100});
+ }
+ ({task,request}=decideAgentReview(task,{accept:false,edits:[{type:"part.order",id:"face",value:2}]}));
+ task=acceptNativeReceipt(task,receipt(request,{model_id:"New.sbrmesh3",sha256:newHash,storage:"split",parent_model_id:model.model_id,parent_sha256:hash,active_model_changed:false,render_ready:true}));
+ ({task,request}=nextAgentStep(task));task=acceptNativeReceipt(task,receipt(request,{...framedPlan,model_id:"New.sbrmesh3",model_sha256:newHash,report:{...framedPlan.report,reviewView:{...view,x:99}}}));
+ assert.deepEqual(task.reviewView,view);assert.deepEqual(task.visualBaseline.captures[0].view,view);
+});

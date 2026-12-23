@@ -66,6 +66,7 @@ async function capture(s,io){
   const end=Math.min(offset+CHUNK,bytes.length);
   need(b.model_id===m.model_id&&b.model_sha256===m.sha256&&b.sha256===img.sha256&&b.mime_type==="image/png"&&b.total_bytes===bytes.length&&b.offset===offset&&b.next_offset===end&&b.done===(end===bytes.length),"Preview chunk identity/offset mismatch");
   need(HASH.test(b.project_id)&&b.revision===1&&Number.isSafeInteger(b.width)&&Number.isSafeInteger(b.height)&&b.width>0&&b.height>0&&Math.max(b.width,b.height)<=1024,"Preview metadata mismatch");
+  if(img.view)need(b.width===768&&b.height===768,"Framed preview dimensions");
   if(first)need(b.project_id===first.project_id&&b.width===first.width&&b.height===first.height,"Preview metadata changed");else first=b;
   bytes.set(decodeChunk(b.base64,end-offset),offset);offset=end;
  }
@@ -99,9 +100,9 @@ function visualManifest(s){
  const rows=t.cases.map((c,i)=>{
   const image=t.captures[i];
   need(c.name===image?.name&&HASH.test(image.sha256)&&Number.isSafeInteger(image.bytes)&&image.bytes>0&&image.bytes<=MAX,"Invalid captured pose");
-  return {name:c.name,pose:copy(c.pose),sha256:image.sha256,bytes:image.bytes};
+  return {name:c.name,pose:copy(c.pose),sha256:image.sha256,bytes:image.bytes,...(image.view?{view:copy(image.view)}:{})};
  });
- return {taskId:t.id,sequence:t.sequence,model:copy(t.model),rows};
+ return {taskId:t.id,sequence:t.sequence,model:copy(t.model),rows,...(t.visualBaseline?{baseline:copy(t.visualBaseline)}:{})};
 }
 function equalPose(a,b){
  const keys=Object.keys(a??{}).sort();
@@ -133,12 +134,15 @@ export async function reviewCreatorVisuals(state,io,inspectImage){
    const index=baseline.cases.findIndex(c=>c.name===row.name&&equalPose(c.pose,row.pose));
    const old=baseline.captures[index];
    if(index>=0&&old?.name===row.name&&HASH.test(old.sha256)&&Number.isSafeInteger(old.bytes)&&old.bytes>0&&old.bytes<=MAX){
-    previous=await readReviewImage(io,t.id,baseline.model,old);
+    // A legacy pair is usable for qualitative review, but is not aligned.
+    if(!row.view&&!old.view||row.view&&old.view&&equalPose(row.view,old.view))previous=await readReviewImage(io,t.id,baseline.model,old);
    }
   }
-  const observation=await inspectImage({model:copy(t.model),name:row.name,pose:copy(row.pose),current,previous,previousModel:previous?copy(baseline.model):null});
+  const aligned=!!(previous&&row.view&&current.width===768&&current.height===768&&previous.width===768&&previous.height===768);
+  if(row.view)need(current.width===768&&current.height===768&&(!previous||aligned),"Stored framed preview dimensions");
+  const observation=await inspectImage({model:copy(t.model),name:row.name,pose:copy(row.pose),current,previous,previousModel:previous?copy(baseline.model):null,aligned,view:row.view??null});
   need(typeof observation==="string"&&observation.trim().length>0&&new TextEncoder().encode(observation).length<=2048,"Invalid visual observation");
-  observations.push({name:row.name,sha256:row.sha256,previous_sha256:previous?.sha256??null,observation});
+  observations.push({name:row.name,sha256:row.sha256,previous_sha256:previous?.sha256??null,aligned,observation});
  }
  const binding=await digest(new TextEncoder().encode(JSON.stringify(manifest)));
  return {binding,manifest,observations,geometry:t.geometry,registry:copy(t.registry),reviewEvidence:copy(t.reviewEvidence??null),planEvidence:copy(t.planEvidence??null)};

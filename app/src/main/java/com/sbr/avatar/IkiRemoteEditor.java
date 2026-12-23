@@ -211,11 +211,16 @@ final class IkiRemoteEditor {
   }
   eval("window.sbrIkiExportEnd();true");check();IkiBackupGuard.validate(dest);export.ok();}
  }
- private byte[] capture(JSONObject pose)throws Exception{
+ private byte[] capture(JSONObject pose,JSONObject view)throws Exception{
   open();
-  Object size=eval("window.sbrIkiPreviewBegin(JSON.parse("+JSONObject.quote(pose.toString())+"))");
+  if(view!=null)HubLocalCommands.validateReviewView(view);
+  String input=view==null?pose.toString():new JSONObject().put("pose",pose).put("view",view).toString();
+  String entry=view==null?"sbrIkiPreviewBegin":"sbrIkiFramedPreviewBegin";
+  Object size=eval("window."+entry+"?window."+entry+"(JSON.parse("+JSONObject.quote(input)+")):0");
   if(!(size instanceof Number))throw new IOException("Iki preview unavailable");
-  return readPreview(((Number)size).intValue());
+  byte[] png=readPreview(((Number)size).intValue());
+  if(view!=null&&(png.length<24||java.nio.ByteBuffer.wrap(png).getInt(16)!=768||java.nio.ByteBuffer.wrap(png).getInt(20)!=768))throw new IOException("Framed preview dimensions");
+  return png;
  }
  private byte[] readPreview(int n)throws Exception{
   if(n<1||n>2*1024*1024)throw new IOException("Iki preview budget");
@@ -225,10 +230,11 @@ final class IkiRemoteEditor {
   byte[] bytes=out.toByteArray();PngLayer.inspect(bytes);check();return bytes;
  }
  static byte[] preview(Context c,File input,JSONObject pose,BooleanSupplier permit)throws Exception{return preview(c,input,pose,false,permit);}
- static byte[] preview(Context c,File input,JSONObject pose,boolean allowSplitRead,BooleanSupplier permit)throws Exception{
+ static byte[] preview(Context c,File input,JSONObject pose,boolean allowSplitRead,BooleanSupplier permit)throws Exception{return preview(c,input,pose,null,allowSplitRead,permit);}
+ static byte[] preview(Context c,File input,JSONObject pose,JSONObject view,boolean allowSplitRead,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,allowSplitRead,false,permit);
-  try{return job.capture(pose);}finally{job.dispose();}
+  try{return job.capture(pose,view);}finally{job.dispose();}
  }
  static final class MotionFrame {
   final byte[] png;final JSONObject evidence;

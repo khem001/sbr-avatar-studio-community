@@ -1,6 +1,8 @@
 // Pure client-side task planner for the negotiated native Iki contract.
 // Persistence and authenticated transport remain the Hub owner's responsibility.
 const HASH=/^[a-f0-9]{64}$/;
+const REVIEW_VIEW="sbr-iki-review-view/1";
+function validView(v){requireThat(v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")==="height,width,x,y"&&Object.values(v).every(n=>typeof n==="number"&&Number.isFinite(n)&&Math.abs(n)<=131072)&&v.width>=.01&&v.height>=.01,"Invalid review view");return copy(v);}
 const ID=/^[A-Za-z0-9_-]{1,64}$/;
 const WRITES=new Set(["iki.prepare_layers","iki.create","iki.edit"]);
 const EDITS=new Set(["part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"]);
@@ -31,7 +33,7 @@ export function nextAgentStep(task){
  case "review":return command(s,"iki.agent_review",s.model);
  case "preview":{
   const c=s.cases[s.captures.length];requireThat(c,"No pending pose");
-  return command(s,"iki.preview",{...s.model,pose:c.pose});
+  return command(s,"iki.preview",{...s.model,pose:c.pose,...(s.reviewView?{view:s.reviewView}:{})});
  }
  default:return {task:s,request:null};
  }
@@ -59,15 +61,16 @@ export function acceptNativeReceipt(task,receipt){
   else requireThat(b.parent_model_id===s.model.model_id&&b.parent_sha256===s.model.sha256&&b.model_id!==s.model.model_id,"Parent identity conflict");
   // Retain only the immediate reviewed parent image identities, not PNGs.
   // A native edit never makes its parent's visual approval current.
-  if(p.operation==="iki.edit")s.visualBaseline={model:copy(s.model),cases:copy(s.cases),captures:copy(s.captures)};
+  if(p.operation==="iki.edit")s.visualBaseline={model:copy(s.model),cases:copy(s.cases),captures:copy(s.captures),...(s.reviewView?{view:copy(s.reviewView)}:{})};
   else delete s.visualBaseline;
-  s.model=modelRef(b);s.phase="plan";s.cases=[];s.captures=[];s.registry=[];s.geometry=null;delete s.reviewEvidence;delete s.planEvidence;break;
+  delete s.reviewView;s.model=modelRef(b);s.phase="plan";s.cases=[];s.captures=[];s.registry=[];s.geometry=null;delete s.reviewEvidence;delete s.planEvidence;break;
  }
  case "iki.agent_plan":{
   bind(b,s.model);requireThat(b.agent_protocol==="sbr-iki-agent/1"&&b.report?.ok===true&&b.report.protocol==="sbr-agent-review/1"&&b.report.visualReview==="required","Invalid plan receipt");
   s.cases=validCases(b.report.cases);
   s.planEvidence=copy(b.report);requireThat(new TextEncoder().encode(JSON.stringify(s.planEvidence)).length<=65536,"Plan evidence budget");
   const r=b.native_registry;
+  if(r?.review_view_protocol===REVIEW_VIEW)s.reviewView=validView(s.visualBaseline?.view??b.report.reviewView);else delete s.reviewView;
   s.registry=s.writeAllowed===true&&r?.split_write_negotiated===true&&r.publish_granted===true&&Array.isArray(r.edit_operations)?r.edit_operations.filter(x=>EDITS.has(x)||(x==="keyform.repair_local"&&r.fold_repair_negotiated===true)||(x==="part.hair_optimize"&&r.advanced_rig_negotiated===true&&r.detailed_rig_negotiated===true&&r.transfer_rig_negotiated===true&&r.template_rig_negotiated===true&&r.pose_rig_negotiated===true&&r.physics_rig_negotiated===true&&r.hair_crop_negotiated===true&&r.hair_replace_negotiated===true&&r.hair_optimize_negotiated===true)||(x==="part.hair_replace"&&r.advanced_rig_negotiated===true&&r.detailed_rig_negotiated===true&&r.transfer_rig_negotiated===true&&r.template_rig_negotiated===true&&r.pose_rig_negotiated===true&&r.physics_rig_negotiated===true&&r.hair_crop_negotiated===true&&r.hair_replace_negotiated===true)||(x==="part.hair_crop"&&r.advanced_rig_negotiated===true&&r.detailed_rig_negotiated===true&&r.transfer_rig_negotiated===true&&r.template_rig_negotiated===true&&r.pose_rig_negotiated===true&&r.physics_rig_negotiated===true&&r.hair_crop_negotiated===true)||(r.advanced_rig_negotiated===true&&(ADVANCED_EDITS.has(x)||(r.detailed_rig_negotiated===true&&(DETAILED_EDITS.has(x)||(r.transfer_rig_negotiated===true&&(x==="keyform.transfer"||(r.template_rig_negotiated===true&&(["keyform.transfer_batch","keyform.create"].includes(x)||(r.pose_rig_negotiated===true&&(["parameter.create","keyform.create2d","keyform.pose_batch"].includes(x)||(r.physics_rig_negotiated===true&&x==="physics.tune_batch")))))))))))):[];
   s.phase="review";break;
  }
@@ -79,7 +82,8 @@ export function acceptNativeReceipt(task,receipt){
   requireThat(b.mime_type==="image/png"&&HASH.test(b.sha256)&&Number.isSafeInteger(b.total_bytes)&&b.total_bytes>0&&b.total_bytes<=2097152&&samePose(b.pose,p.args.pose),"Invalid preview receipt");
   // A receipt is not a visual judgement. The caller must assemble and hash
   // the actual PNG before recording evidence; no bytes are retained here.
-  s.phase="image_required";s.image={name:s.cases[s.captures.length].name,sha256:b.sha256,bytes:b.total_bytes,request_id:p.request_id};break;
+  if(p.args.view)requireThat(b.review_view_protocol===REVIEW_VIEW&&samePose(validView(b.view),p.args.view)&&b.width===768&&b.height===768,"Framed preview receipt mismatch");
+  s.phase="image_required";s.image={name:s.cases[s.captures.length].name,sha256:b.sha256,bytes:b.total_bytes,request_id:p.request_id,...(p.args.view?{view:copy(p.args.view)}:{})};break;
  }
  default:throw Error("Unexpected operation");
  }

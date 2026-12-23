@@ -302,6 +302,12 @@ try{
   assert.ok(baseline.ok,JSON.stringify({...baseline,image:undefined}));
   const verifyImage=r=>{const png=Buffer.from(r.image.split(",")[1],"base64");assert.equal(png.length,r.bytes);assert.equal(createHash("sha256").update(png).digest("hex"),r.sha256);assert.equal(png.readUInt32BE(16),r.width);assert.equal(png.readUInt32BE(20),r.height);};
   verifyImage(baseline);assert.equal(baseline.width,768);assert.equal(baseline.height,768);
+  const framed=await page.evaluate(q=>{
+   const n=window.sbrIkiFramedPreviewBegin(q),chunks=[];
+   try{for(let i=0;i<n;i+=24576)chunks.push(window.sbrIkiPreviewChunk(i,Math.min(24576,n-i)));return {n,data:chunks.join("")};}finally{window.sbrIkiPreviewEnd();}
+  },{pose:baseline.pose,view:baseline.view});
+  assert.ok(framed.n>0);assert.equal(createHash("sha256").update(Buffer.from(framed.data,"base64")).digest("hex"),baseline.sha256);
+  assert.equal(await page.evaluate(()=>window.sbrIkiFramedPreviewBegin({pose:{},view:{x:0,y:0,width:0,height:100}})),0);
   assert.equal((await page.evaluate(q=>window.sbrIkiComparisonFinish(q),{token:baseline.token,revision:beforeRevision})).ok,false);
   assert.equal((await page.evaluate(q=>window.sbrIkiComparisonBegin(q),{revision:beforeRevision,pose:{}})).ok,false);
   const added=await editMotion({type:"motion.set_clip",group:"sbr_test",clip,replace:false});assert.ok(added.ok,JSON.stringify(added));

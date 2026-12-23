@@ -222,6 +222,10 @@ public class HubLocalCommandsTest {
    check(!HubReplayCache.tracked("iki.motion_preview")&&!HubReplayCache.tracked("iki.source_verify"));
    JSONObject preview=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","a".repeat(64)).put("pose",new JSONObject());
    check(HubLocalCommands.parse(req("iki.preview",preview,1100),1000).op.equals("iki.preview"));
+   JSONObject fixedView=new JSONObject().put("x",0).put("y",0).put("width",800).put("height",1200);
+   JSONObject framedPreview=new JSONObject(preview.toString()).put("view",fixedView);
+   check(HubLocalCommands.parse(req("iki.preview",framedPreview,1100),1000).op.equals("iki.preview"));
+   for(Object badView:new Object[]{0,-1,"800",131073}){JSONObject bad=new JSONObject(framedPreview.toString());bad.getJSONObject("view").put("width",badView);reject(req("iki.preview",bad,1100));}
    preview.getJSONObject("pose").put("AngleX","bad");reject(req("iki.preview",preview,1100));
    JSONObject edit=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","b".repeat(64)).put("edits",new JSONArray().put(new JSONObject().put("type","part.order").put("id","face").put("value",2)));
    check(HubLocalCommands.parse(req("iki.edit",edit,1100),1000).op.equals("iki.edit"));

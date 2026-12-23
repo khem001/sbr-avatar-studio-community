@@ -185,6 +185,13 @@ if (androidHost) {
       comparison=undefined;return true;
     },
     sbrIkiPreviewBegin: (input:unknown)=>capturePose(input),
+    sbrIkiFramedPreviewBegin:(input:unknown)=>{
+      previewBytes=undefined;
+      if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="pose,view")return 0;
+      const q=input as {pose:unknown;view:ReturnType<typeof reviewView>},v=q.view;
+      if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).sort().join(",")!=="height,width,x,y"||[v.x,v.y,v.width,v.height].some(n=>typeof n!=="number"||!Number.isFinite(n)||Math.abs(n)>131072)||v.width<.01||v.height<.01)return 0;
+      return capturePose(q.pose,false,v,{width:768,height:768});
+    },
     sbrIkiMotionPreviewBegin: (input:unknown)=>{
       previewBytes=undefined;
       const state=useEditorStore.getState();
