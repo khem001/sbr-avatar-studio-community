@@ -111,6 +111,35 @@ public class VoiceMathTest {
    try{VoiceMath.copyFinite(java.nio.FloatBuffer.wrap(new float[]{1,2}),1,reusable);throw new AssertionError("tensor budget");}catch(java.io.IOException expected){}
    try{VoiceMath.copyFinite(java.nio.FloatBuffer.allocate(0),3,reusable);throw new AssertionError("empty tensor");}catch(java.io.IOException expected){}
   }catch(java.io.IOException e){throw new AssertionError(e);}
+  // Compare the single-window copy with the original full-copy/crop
+  // semantics at every supported rate and live core size.
+  try{
+   for(int rate:new int[]{32000,40000,48000})for(int core:new int[]{200,300,500,1000}){
+    int prefix=rate/10,expected=rate*(core+40)/1000;
+    float[] all=new float[prefix+expected+prefix+2];
+    for(int i=0;i<all.length;i++)all[i]=(i%211-105)/105f;
+    java.nio.FloatBuffer input=java.nio.FloatBuffer.wrap(all);input.position(1);input.limit(all.length-1);
+    float[] copied=VoiceMath.copySynthWindow(input,384000,prefix,expected,rate,true);
+    check(java.util.Arrays.equals(copied,java.util.Arrays.copyOfRange(all,1+prefix,1+prefix+expected)));
+    check(input.position()==1&&input.limit()==all.length-1);
+    float[] other=VoiceMath.copySynthWindow(input,384000,prefix,expected,rate,true);check(copied!=other);
+    all[1]=Float.NaN;
+    try{VoiceMath.copySynthWindow(input,384000,prefix,expected,rate,true);throw new AssertionError("invalid discarded padding");}catch(java.io.IOException ok){}
+    all[1]=0;all[all.length-2]=Float.POSITIVE_INFINITY;
+    try{VoiceMath.copySynthWindow(input,384000,prefix,expected,rate,true);throw new AssertionError("invalid trailing padding");}catch(java.io.IOException ok){}
+   }
+   float[] truncated=new float[48000];
+   check(VoiceMath.copySynthWindow(java.nio.FloatBuffer.wrap(truncated),384000,4800,48000,48000,true).length==43200);
+   try{VoiceMath.copySynthWindow(java.nio.FloatBuffer.wrap(truncated),384000,4801,48000,48000,true);throw new AssertionError("short output accepted");}catch(java.io.IOException ok){}
+   try{VoiceMath.copySynthWindow(java.nio.FloatBuffer.wrap(truncated),47999,0,48000,48000,true);throw new AssertionError("oversize output");}catch(java.io.IOException ok){}
+  }catch(java.io.IOException e){throw new AssertionError(e);}
+  VoiceMath.LiveUnderruns underrun=new VoiceMath.LiveUnderruns();
+  check(underrun.sample(3,false)==0&&underrun.sample(8,false)==0&&!underrun.takeRecovery());
+  check(underrun.sample(10,true)==2&&underrun.sample(11,true)==3&&underrun.takeRecovery()&&!underrun.takeRecovery());
+  check(underrun.sample(11,true)==3&&!underrun.takeRecovery());
+  check(underrun.sample(0,true)==3&&underrun.takeRecovery());
+  check(underrun.sample(1,true)==4&&underrun.takeRecovery());
+  check(underrun.sample(-1,true)==4&&!underrun.takeRecovery());
   System.out.println("Voice math tests passed");
  }
 }

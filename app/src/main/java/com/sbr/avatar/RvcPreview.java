@@ -218,18 +218,19 @@ final class RvcPreview {
    stage(0);
    progress.update("RVC Synth · สร้างเนื้อเสียงใหม่");
    float[] audio;
+   int expected=VoiceMath.resampledFrames(speech.length,sampleRate,RATE),cropStart=VoiceMath.outputCropStart(pad,sampleRate);
    started=android.os.SystemClock.elapsedRealtime();
    try(OnnxTensor a=floats(env,feats,1,frames,channels);OnnxTensor b=longs(env,new long[]{frames},1);OnnxTensor c=longs(env,pitchc,1,frames);OnnxTensor d=floats(env,pitchf,1,frames);OnnxTensor e=longs(env,new long[]{0},1)){
     Map<String,OnnxTensor> in=new HashMap<>();in.put("feats",a);in.put("p_len",b);in.put("pitch",c);in.put("pitchf",d);in.put("sid",e);
-    try(OrtSession.Result result=voice.run(in,Collections.singleton("audio"))){audio=copy(output(result,"audio"),48000*8);}
+    try(OrtSession.Result result=voice.run(in,Collections.singleton("audio"))){
+     OnnxTensor t=output(result,"audio");
+     if(t.getInfo().type!=OnnxJavaType.FLOAT)throw new IOException("รุ่นนี้รองรับโมเดล FP32 เท่านั้น");
+     audio=VoiceMath.copySynthWindow(t.getFloatBuffer(),48000*8,cropStart,expected,sampleRate,live);
+    }
    }
    long synthMs=android.os.SystemClock.elapsedRealtime()-started;
    stage(0);
-   int expected=VoiceMath.resampledFrames(speech.length,sampleRate,RATE);
-   int start=Math.min(audio.length,VoiceMath.outputCropStart(pad,sampleRate)),length=Math.min(audio.length-start,expected);
-   if(length<(live?Math.min(expected,sampleRate/5):sampleRate/4))throw new IOException("เสียงผลลัพธ์สั้นผิดปกติ");
-   if(length<expected-sampleRate/10)throw new IOException("ผลลัพธ์เสียงสั้นเกิน 100 ms");
-   return new Audio(Arrays.copyOfRange(audio,start,start+length),sampleRate,contentMs,pitchMs,synthMs,pitchName());
+   return new Audio(audio,sampleRate,contentMs,pitchMs,synthMs,pitchName());
   }
  }
  }

@@ -167,5 +167,34 @@ final class VoiceMath {
   for(float value:out)if(!Float.isFinite(value))throw new java.io.IOException("AI output มี NaN หรือ Infinity");
   return out;
  }
+ // Preserve validation of the whole Synth output, including discarded
+ // padding. Allocate only the playback-owned window, never a reusable
+ // output array that could be overwritten while another worker plays it.
+ static float[] copySynthWindow(java.nio.FloatBuffer source,int max,int cropStart,int expected,int rate,boolean live)throws java.io.IOException{
+  if(source==null||source.remaining()<1||source.remaining()>max||cropStart<0||expected<1||rate<=0)throw new java.io.IOException("output มีขนาดไม่รองรับ");
+  int base=source.position(),total=source.remaining(),start=Math.min(total,cropStart),length=Math.min(total-start,expected);
+  // Scan exactly the original output, not only the audible portion.
+  for(int i=base;i<source.limit();i++)if(!Float.isFinite(source.get(i)))throw new java.io.IOException("AI output มี NaN หรือ Infinity");
+  if(length<(live?Math.min(expected,rate/5):rate/4))throw new java.io.IOException("เสียงผลลัพธ์สั้นผิดปกติ");
+  if(length<expected-rate/10)throw new java.io.IOException("ผลลัพธ์เสียงสั้นเกิน 100 ms");
+  float[] out=new float[length];
+  java.nio.FloatBuffer window=source.duplicate();window.position(base+start);window.get(out);
+  return out;
+ }
+ // The platform counts underruns even before the first converted audio.
+ // Record the speech-period delta, keeping recovery pending until the
+ // next actual render. A counter reset must not subtract past failures.
+ static final class LiveUnderruns{
+  private int previous=-1,total;private boolean recovery;
+  int sample(int raw,boolean speechStarted){
+   if(raw<0)return total;
+   if(speechStarted&&previous>=0){
+    if(raw>previous){total=(int)Math.min(Integer.MAX_VALUE,(long)total+raw-previous);recovery=true;}
+    else if(raw<previous)recovery=true;
+   }
+   previous=raw;return total;
+  }
+  boolean takeRecovery(){boolean result=recovery;recovery=false;return result;}
+ }
  static short pcm(float v){if(!Float.isFinite(v))return 0;return (short)Math.round(Math.max(-1,Math.min(1,v))*32767);}
 }

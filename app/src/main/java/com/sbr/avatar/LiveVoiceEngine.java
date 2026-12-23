@@ -206,26 +206,26 @@ final class LiveVoiceEngine {
     while(active()&&track.getRoutedDevice()==null&&SystemClock.elapsedRealtime()<routeDeadline)Thread.sleep(20);
     if(!active())return;
     checkRoute(track);if(track.getRoutedDevice()==null)throw new IOException("Android ยังไม่พร้อมเล่นเสียง");routeReady=true;playbackReady.countDown();
-    int lastRenderUnderruns=track.getUnderrunCount();
+    VoiceMath.LiveUnderruns continuity=new VoiceMath.LiveUnderruns();
+    continuity.sample(track.getUnderrunCount(),false);
     while(active()){
      checkRoute(track);
      checkSharePolicy(SystemClock.elapsedRealtime());
      RenderedChunk chunk=rendered.poll(50,TimeUnit.MILLISECONDS);
-     if(chunk==null){sampleMouth(track);continue;}
+     if(chunk==null){underruns=continuity.sample(track.getUnderrunCount(),played>0);sampleMouth(track);continue;}
      long now=SystemClock.elapsedRealtime();checkSharePolicy(now);
      long age=now-chunk.at,pending=pendingFrames(track);
      long pendingMs=VoiceMath.livePendingMillis(pending);
      if(!VoiceMath.liveOutputFresh(age,pending)){lateBeforePlayback++;outputDropped.incrementAndGet();continue;}
      RvcPreview.Audio output=chunk.audio;
      boolean gap=played>0&&!mixer.contiguous(chunk.sequence);
-     int currentUnderruns=track.getUnderrunCount();
-     boolean resume=played>0&&currentUnderruns>lastRenderUnderruns;
-     lastRenderUnderruns=currentUnderruns;
+     underruns=continuity.sample(track.getUnderrunCount(),played>0);
+     boolean resume=continuity.takeRecovery();
      if(gap)discontinuities++;
      if(resume)underrunRecoveries++;
      int n=mixer.render(chunk.sequence,output.samples,output.rate,pcm,resume);
      if(!write(track,pcm,n,SystemClock.elapsedRealtime()+1600))break;
-     played++;underruns=track.getUnderrunCount();
+     played++;underruns=continuity.sample(track.getUnderrunCount(),true);
      msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · "+outputRoute+warningText()+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+micEffects+"\nContentVec "+output.contentMs+" · "+output.pitchName+" "+output.pitchMs+" · Synth "+output.synthMs+" ms · Align "+String.format(Locale.US,"%.2f",mixer.alignmentFrames()/48.0)+" ms\nหลังรับเสียงครบ "+age+" ms · คิว AudioTrack "+(pendingMs<0?"ไม่ทราบ":pendingMs+" ms")+" (ไม่ใช่ความหน่วงถึง Discord)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
     }
    }catch(OutOfMemoryError e){playbackError="เสียงออก: RAM ไม่พอ";}
