@@ -133,6 +133,7 @@ import {
 } from "./solve";
 import {
   blinkFold,
+  lowerLashFold,
   closedLash,
   browBindings,
   browReach,
@@ -770,7 +771,7 @@ function buildPart(
     case "lash_lower_L":
     case "lash_lower_R":
       warps.push(
-        blinkFold(eyeOpen, mesh!, b, plan.eyes.blink, box(`eye_${side}`)),
+        lowerLashFold(eyeOpen, mesh!, b, box(`eye_${side}`), plan.eyes.blink, lashShape(byRole.get(spec.role)!,b)),
       );
       bendWithSmile();
       break;

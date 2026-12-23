@@ -190,10 +190,8 @@ export function closedLine(eye: Box, travel: number): (x: number) => number {
 /** The eye white folds shut onto the closed line, the upper lid coming
  *  `travel` of the eye's height down at its ends; as its clip region closes,
  *  the iris is cut away rather than squashed. Shut, it has no height at all:
- *  any band left open shows a strip of iris under the lash. A lower lash
- *  (`box`, drawn over the iris) folds onto the same line of its `eye`, so it
- *  moves with the white's rows and closes into the seam under the upper
- *  lash. */
+ *  any band left open shows a strip of iris under the lash. Unlike a
+ *  visible eyelash, this mask deliberately has zero thickness when shut. */
 export function blinkFold(
   param: string,
   mesh: IkiMesh,
@@ -204,6 +202,20 @@ export function blinkFold(
   const line = closedLine(eye, travel);
   return localWarp(param, mesh, box, [0, 1], ([x, y], v) =>
     v === 1 ? [0, 0] : [0, line(x) - y],
+  );
+}
+
+/** A lower lash is visible ink, not a clipping mask. Keep a narrow
+ * ribbon at closure instead of collapsing all vertices onto the line.
+ * Interpolation retains positive thickness throughout blink.
+ * The shared smile interaction still moves it onto the same arch.
+ * The authored open pose remains exactly unchanged. */
+export function lowerLashFold(
+  param:string,mesh:IkiMesh,box:Box,eye:Box,travel:number,shape:LashShape,
+):IkiWarp{
+  const line=closedLine(eye,travel),keep=.25;
+  return localWarp(param,mesh,box,[0,1],([x,y],v)=>
+    v===1?[0,0]:[0,line(x)+keep*(y-shape.mid(x))-y],
   );
 }
 
