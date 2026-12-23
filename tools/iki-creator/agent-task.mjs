@@ -68,7 +68,7 @@ export function acceptNativeReceipt(task,receipt){
   s.cases=validCases(b.report.cases);
   s.planEvidence=copy(b.report);requireThat(new TextEncoder().encode(JSON.stringify(s.planEvidence)).length<=65536,"Plan evidence budget");
   const r=b.native_registry;
-  s.registry=s.writeAllowed===true&&r?.split_write_negotiated===true&&r.publish_granted===true&&Array.isArray(r.edit_operations)?r.edit_operations.filter(x=>EDITS.has(x)||(x==="part.hair_optimize"&&r.advanced_rig_negotiated===true&&r.detailed_rig_negotiated===true&&r.transfer_rig_negotiated===true&&r.template_rig_negotiated===true&&r.pose_rig_negotiated===true&&r.physics_rig_negotiated===true&&r.hair_crop_negotiated===true&&r.hair_replace_negotiated===true&&r.hair_optimize_negotiated===true)||(x==="part.hair_replace"&&r.advanced_rig_negotiated===true&&r.detailed_rig_negotiated===true&&r.transfer_rig_negotiated===true&&r.template_rig_negotiated===true&&r.pose_rig_negotiated===true&&r.physics_rig_negotiated===true&&r.hair_crop_negotiated===true&&r.hair_replace_negotiated===true)||(x==="part.hair_crop"&&r.advanced_rig_negotiated===true&&r.detailed_rig_negotiated===true&&r.transfer_rig_negotiated===true&&r.template_rig_negotiated===true&&r.pose_rig_negotiated===true&&r.physics_rig_negotiated===true&&r.hair_crop_negotiated===true)||(r.advanced_rig_negotiated===true&&(ADVANCED_EDITS.has(x)||(r.detailed_rig_negotiated===true&&(DETAILED_EDITS.has(x)||(r.transfer_rig_negotiated===true&&(x==="keyform.transfer"||(r.template_rig_negotiated===true&&(["keyform.transfer_batch","keyform.create"].includes(x)||(r.pose_rig_negotiated===true&&(["parameter.create","keyform.create2d","keyform.pose_batch"].includes(x)||(r.physics_rig_negotiated===true&&x==="physics.tune_batch")))))))))))):[];
+  s.registry=s.writeAllowed===true&&r?.split_write_negotiated===true&&r.publish_granted===true&&Array.isArray(r.edit_operations)?r.edit_operations.filter(x=>EDITS.has(x)||(x==="keyform.repair_local"&&r.fold_repair_negotiated===true)||(x==="part.hair_optimize"&&r.advanced_rig_negotiated===true&&r.detailed_rig_negotiated===true&&r.transfer_rig_negotiated===true&&r.template_rig_negotiated===true&&r.pose_rig_negotiated===true&&r.physics_rig_negotiated===true&&r.hair_crop_negotiated===true&&r.hair_replace_negotiated===true&&r.hair_optimize_negotiated===true)||(x==="part.hair_replace"&&r.advanced_rig_negotiated===true&&r.detailed_rig_negotiated===true&&r.transfer_rig_negotiated===true&&r.template_rig_negotiated===true&&r.pose_rig_negotiated===true&&r.physics_rig_negotiated===true&&r.hair_crop_negotiated===true&&r.hair_replace_negotiated===true)||(x==="part.hair_crop"&&r.advanced_rig_negotiated===true&&r.detailed_rig_negotiated===true&&r.transfer_rig_negotiated===true&&r.template_rig_negotiated===true&&r.pose_rig_negotiated===true&&r.physics_rig_negotiated===true&&r.hair_crop_negotiated===true)||(r.advanced_rig_negotiated===true&&(ADVANCED_EDITS.has(x)||(r.detailed_rig_negotiated===true&&(DETAILED_EDITS.has(x)||(r.transfer_rig_negotiated===true&&(x==="keyform.transfer"||(r.template_rig_negotiated===true&&(["keyform.transfer_batch","keyform.create"].includes(x)||(r.pose_rig_negotiated===true&&(["parameter.create","keyform.create2d","keyform.pose_batch"].includes(x)||(r.physics_rig_negotiated===true&&x==="physics.tune_batch")))))))))))):[];
   s.phase="review";break;
  }
  case "iki.agent_review":
@@ -99,6 +99,7 @@ export function planCreatorEditBatches(task,edits){
  const size=a=>new TextEncoder().encode(JSON.stringify(a)).length;
  for(const e of edits){
   requireThat(e&&typeof e==="object"&&!Array.isArray(e)&&task.registry.includes(e.type)&&size([e])<=6000,"Edit capability or single operation budget");
+  if(e.type==="keyform.repair_local"){if(batch.length)batches.push(batch);batch=[];batches.push([copy(e)]);continue;}
   if(batch.length===16||size([...batch,e])>6000){batches.push(batch);batch=[];}
   batch.push(copy(e));
  }
@@ -130,6 +131,7 @@ export function decideAgentReview(task,{accept,edits=[]}){
  if(accept){requireThat(s.geometry==="passed"&&edits.length===0,"Geometry issues remain");s.phase="reviewed";event(s,"visual_accepted");return {task:s,request:null};}
  if(!edits.length||s.round>=2){s.phase="manual_review";event(s,"manual_review_required");return {task:s,request:null};}
  requireThat(s.writeAllowed===true&&Array.isArray(edits)&&edits.length<=16&&edits.every(e=>e&&s.registry.includes(e.type)),"Edit capability unavailable");
+ requireThat(!edits.some(e=>e.type==="keyform.repair_local")||edits.length===1,"Standalone fold repair required");
  requireThat(new TextEncoder().encode(JSON.stringify(edits)).length<=6000,"Edit budget");
  s.round++;s.phase="edit";return command(s,"iki.edit",{...s.model,edits});
 }

@@ -59,7 +59,12 @@ final class HubLocalCommands {
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose,physics,crop);if(advanced&&detailed&&transfer&&template&&pose&&physics&&crop&&replace)out.put("part.hair_replace");return out;}
  static boolean hairOptimizeEdit(String type){return "part.hair_optimize".equals(type);}
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose,physics,crop,replace);if(advanced&&detailed&&transfer&&template&&pose&&physics&&crop&&replace&&optimize)out.put("part.hair_optimize");return out;}
- static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type)||poseEdit(type)||physicsEdit(type)||hairCropEdit(type)||hairReplaceEdit(type)||hairOptimizeEdit(type);}
+ // Independent capability, not another cumulative hair rig version.
+ static final String FOLD_REPAIR_PROTOCOL="sbr-iki-fold-repair/1";
+ static boolean foldRepairEdit(String type){return "keyform.repair_local".equals(type);}
+ static boolean ikiFoldRepairSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&FOLD_REPAIR_PROTOCOL.equals(health.optString("avatar_iki_fold_repair_protocol"));}
+ static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,boolean repair){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose,physics,crop,replace,optimize);if(repair)out.put("keyform.repair_local");return out;}
+ static boolean advancedEdit(String type){return foldRepairEdit(type)||ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type)||poseEdit(type)||physicsEdit(type)||hairCropEdit(type)||hairReplaceEdit(type)||hairOptimizeEdit(type);}
  // Known wire versions are cumulative only where the published contract says so.
  // Unknown future versions never become supported merely because their number is higher.
  static int ikiRigLevel(JSONObject health,String installation){
@@ -100,8 +105,12 @@ final class HubLocalCommands {
   requireAdvancedCapability(edits,negotiated,detailed,transfer,template,pose,physics,crop,replace,false);
  }
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize)throws Exception{
+  requireAdvancedCapability(edits,negotiated,detailed,transfer,template,pose,physics,crop,replace,optimize,false);
+ }
+ static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,boolean repair)throws Exception{
   for(int i=0;i<edits.length();i++){
    String type=string(edits.getJSONObject(i),"type",40);
+   if(foldRepairEdit(type)){if(!repair||edits.length()!=1)throw new IOException("Standalone fold repair capability not negotiated");continue;}
    if(advancedEdit(type)&&(!negotiated||(DETAILED_EDIT_TYPES.contains(type)&&!detailed)||("keyform.transfer".equals(type)&&(!detailed||!transfer))||(templateEdit(type)&&(!detailed||!transfer||!template))||(poseEdit(type)&&(!detailed||!transfer||!template||!pose))||(physicsEdit(type)&&(!detailed||!transfer||!template||!pose||!physics))||(hairCropEdit(type)&&(!detailed||!transfer||!template||!pose||!physics||!crop))||(hairReplaceEdit(type)&&(!detailed||!transfer||!template||!pose||!physics||!crop||!replace))||(hairOptimizeEdit(type)&&(!detailed||!transfer||!template||!pose||!physics||!crop||!replace||!optimize))))throw new IOException("Rig capability not negotiated");
   }
  }
@@ -110,6 +119,7 @@ final class HubLocalCommands {
   // Exact transport shape; the shared JS command validates values, bounds,
   // model-specific eligibility, geometry, and rollback before mutation.
   switch(type){
+   case "keyform.repair_local":{ArrayList<String> fields=new ArrayList<>(Arrays.asList("type","id","parameter"));if(edit.has("parameterY"))fields.add("parameterY");if(edit.has("eyeSide"))fields.add("eyeSide");keys(edit,fields.toArray(new String[0]));string(edit,"id",128);String x=string(edit,"parameter",128);if(edit.has("parameterY")&&x.equals(string(edit,"parameterY",128)))throw new IOException("Distinct repair axes required");if(edit.has("eyeSide")&&!Arrays.asList("L","R").contains(string(edit,"eyeSide",1)))throw new IOException("Repair eye side");break;}
    case "part.hair_optimize":keys(edit,"type","id","prune","swayScale");if(!string(edit,"id",128).matches("hair_back|hair_front|extra_hair_[A-Za-z0-9_]+"))throw new IOException("Hair optimization identity");Object prune=edit.get("prune"),scale=edit.get("swayScale");if(!(prune instanceof Boolean)||!(scale instanceof Number)||!Double.isFinite(((Number)scale).doubleValue())||((Number)scale).doubleValue()<0||((Number)scale).doubleValue()>1||(!(Boolean)prune&&((Number)scale).doubleValue()==1))throw new IOException("Hair optimization options");break;
    case "part.hair_replace":keys(edit,"type","id","asset_sha256","frame");if(!string(edit,"id",128).matches("hair_back|hair_front|extra_hair_[A-Za-z0-9_]+")||!MeshRevision.validHash(string(edit,"asset_sha256",64)))throw new IOException("Hair replacement identity");JSONObject frame=edit.getJSONObject("frame");keys(frame,"x","y","width","height");for(String side:Arrays.asList("x","y"))HubDraftCommands.integer(frame,side,0,4095);for(String side:Arrays.asList("width","height"))HubDraftCommands.integer(frame,side,1,4096);break;
    case "part.hair_crop":keys(edit,"type","id","margins");if(!string(edit,"id",128).matches("hair_back|hair_front|extra_hair_[A-Za-z0-9_]+"))throw new IOException("Hair crop part");JSONObject margins=edit.getJSONObject("margins");keys(margins,"left","top","right","bottom");int removed=0;for(String side:Arrays.asList("left","top","right","bottom")){HubDraftCommands.integer(margins,side,0,4095);removed+=margins.getInt(side);}if(removed==0)throw new IOException("Empty crop");break;
@@ -204,7 +214,7 @@ final class HubLocalCommands {
    case "iki.create":if(args.has("model_slot")){keys(args,"source_sha256","model_slot");if(!HubModelSlot.valid(string(args,"model_slot",100)))throw new IOException("Model slot");}else keys(args,"source_sha256");if(!MeshRevision.validHash(string(args,"source_sha256",64)))throw new IOException("Source hash");break;
    case "iki.edit":if(args.has("model_slot")){keys(args,"model_id","sha256","edits","model_slot");if(!HubModelSlot.valid(string(args,"model_slot",100)))throw new IOException("Model slot");}else keys(args,"model_id","sha256","edits");ikiIdentity(args);
     JSONArray edits=args.getJSONArray("edits");if(edits.length()<1||edits.length()>16)throw new IOException("Edit count");
-    for(int i=0;i<edits.length();i++){JSONObject edit=edits.getJSONObject(i);String type=string(edit,"type",40);if(advancedEdit(type))validateAdvancedEdit(edit,type);else if(!IKI_EDIT_TYPES.contains(type))throw new IOException("Iki edit type");}break;
+    for(int i=0;i<edits.length();i++){JSONObject edit=edits.getJSONObject(i);String type=string(edit,"type",40);if(foldRepairEdit(type)&&edits.length()!=1)throw new IOException("Standalone fold repair required");if(advancedEdit(type))validateAdvancedEdit(edit,type);else if(!IKI_EDIT_TYPES.contains(type))throw new IOException("Iki edit type");}break;
    case "iki.prepare_layers":
     if(args.has("canvas")){IkiLayerBundle.framedManifest(args);break;}
     keys(args,"layers");JSONArray list=args.getJSONArray("layers");if(list.length()<1||list.length()>32)throw new IOException("Layer count");

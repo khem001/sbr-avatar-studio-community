@@ -143,3 +143,12 @@ test("settled stage rollover preserves model and monotonic request identity",asy
  assert.throws(()=>nextCreatorStage({...task,pending:{operation:"iki.edit"}},hash),/settled/);
  assert.throws(()=>nextCreatorStage(task,"bad"),/archive/);
 });
+
+test("local fold repair is independently negotiated and sent as a standalone mutation",()=>{
+ const edit={type:"keyform.repair_local",id:"iris_L",parameter:"ParamAngleX",parameterY:"ParamAngleY",eyeSide:"L"};
+ const registry={...plan.native_registry,advanced_rig_negotiated:false,hair_crop_negotiated:false,hair_replace_negotiated:false,hair_optimize_negotiated:false,fold_repair_negotiated:true,edit_operations:[edit.type]};
+ for(const key of ["fold_repair_negotiated","split_write_negotiated","publish_granted"])assert.throws(()=>decideAgentReview(review("issues",{...plan,native_registry:{...registry,[key]:false}}),{accept:false,edits:[edit]}));
+ const task=review("issues",{...plan,native_registry:registry});
+ assert.deepEqual(decideAgentReview(task,{accept:false,edits:[edit]}).request.args.edits,[edit]);
+ assert.throws(()=>decideAgentReview(task,{accept:false,edits:[edit,edit]}),/Standalone/);
+});

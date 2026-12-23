@@ -1588,7 +1588,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
       if(after.issues.length)continue;
       if(apply&&!s.runCommand(new Reviewed(new ReplaceAndRefine(steps),targets.map(t=>t.pose),false)))throw Error(useEditorStore.getState().editError??"Repair rejected");
       const selected=regions.find(r=>r.id===partId)!;
-      return {ok:true,session,revision:useEditorStore.getState().revision,localOnly:true,applied:apply,id:partId,parameter,...(parameterY===undefined?{}:{parameterY}),...(group?{eyeSide,mask:group.mask,groupParts:group.parts,regions}:{}),region:adjacent?"edge_ring":"triangle",triangle:selected.triangle,vertices:selected.vertices,strength,before:{issues:before.issues.length,testedPoses:before.poses},after:{issues:after.issues.length,testedPoses:after.poses},visualReview:"required",deviceQA:"not_verified"};
+      return {ok:true,protocol:"sbr-agent-review/1",operation:"keyform.repair_local",session,revision:useEditorStore.getState().revision,localOnly:true,applied:apply,id:partId,parameter,...(parameterY===undefined?{}:{parameterY}),...(group?{eyeSide,mask:group.mask,groupParts:group.parts,regions}:{}),region:adjacent?"edge_ring":"triangle",triangle:selected.triangle,vertices:selected.vertices,strength,before:{issues:before.issues.length,testedPoses:before.poses},after:{issues:after.issues.length,testedPoses:after.poses},visualReview:"required",deviceQA:"not_verified"};
      }
      throw Error("No safe local repair; retain original motion");
     }finally{reviewBusy=false;}
