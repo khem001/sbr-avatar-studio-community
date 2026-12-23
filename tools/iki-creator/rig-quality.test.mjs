@@ -619,7 +619,16 @@ test("accessory contact uses visible attachment bands, keeps ambiguous legacy ch
  assert.deepEqual(accessoryContact(bands,[["hair_front",b],["hair_back",a]]),{role:"hair_back",root:.125});
  assert.deepEqual(accessoryContact(bands,[["hair_front",a],["hair_back",a]]),{role:"hair_front",root:.125});
  assert.equal(accessoryContact(bands,[["face",b]]),undefined);
- assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_skirt_panel"),[]);
+ // Body panels are now deliberately measured against body alpha, not
+ // head/hair contact. Keep the unsupported-role rejection and prove
+ // that the previously excluded explicit panel is actually sampled.
+ const skirt=accessoryRootSamples(paint,w,h,box,"extra_body_skirt_panel");
+ assert.equal(skirt.length,8);
+ assert.deepEqual(skirt,bands,"Downward garment roots use the same source-space samples");
+ assert.deepEqual(accessoryContact(skirt,[["body",a]],6),{role:"body",root:.125});
+ assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_shirt"),[]);
+ assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_sleeve_L"),[]);
+ assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_tail_down"),[]);
  const ear=accessoryRootSamples(paint,w,h,box,"extra_ear_fox_ear_L");
  assert.ok(ear[0].every(i=>Math.floor(i/w)>=h-2));
  assert.equal(accessoryContact(ear,[["face",a]]),undefined);
