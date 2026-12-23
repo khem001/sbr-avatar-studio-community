@@ -1753,6 +1753,36 @@ try{
  await page.getByRole("button",{name:"Undo",exact:true}).click();
  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
  assert.deepEqual(decode(await readExport()),rear);
+ // Verified small PNG placed in the original hair frame, with authored rig unchanged.
+ const replacementBytes=Buffer.from(await page.evaluate(()=>{const c=document.createElement("canvas");c.width=16;c.height=12;const ctx=c.getContext("2d");ctx.fillStyle="#b14a73";ctx.fillRect(0,0,16,12);return c.toDataURL("image/png").split(",")[1];}),"base64");
+ const replacementHash=createHash("sha256").update(replacementBytes).digest("hex"),wrongHash="0".repeat(64);
+ await page.route("**/local-replacement/*.png",route=>route.fulfill({contentType:"image/png",body:replacementBytes}));
+ const replaceState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const replacementInput={session:replaceState.session,revision:replaceState.revision,id:"hair_back",asset_sha256:replacementHash,frame:{x:Math.floor(rect.w/2)-8,y:Math.floor(rect.h/2)-6,width:16,height:12}};
+ assert.equal((await page.evaluate(q=>window.sbrIkiLocalReplaceHair(q),{...replacementInput,asset_sha256:wrongHash})).ok,false);
+ assert.equal((await page.evaluate(q=>window.sbrIkiLocalReplaceHair(q),{...replacementInput,frame:{...replacementInput.frame,x:rect.w}})).ok,false);
+ const replaced=await page.evaluate(q=>window.sbrIkiLocalReplaceHair(q),replacementInput);
+ assert.ok(replaced.ok,JSON.stringify(replaced));assert.equal(replaced.operation,"part.hair_replace");
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ const afterReplacement=decode(await readExport());
+ assert.deepEqual({...afterReplacement,textures:[]},{...rear,textures:[]});
+ assert.notEqual(afterReplacement.textures[index].source,rear.textures[index].source);
+ const replacementProof=await page.evaluate(async ({before,after,rect,frame})=>{
+  const read=async source=>{const b=await createImageBitmap(await (await fetch(source)).blob());const c=document.createElement("canvas");c.width=b.width;c.height=b.height;const ctx=c.getContext("2d");ctx.drawImage(b,0,0);b.close();return {w:c.width,h:c.height,data:ctx.getImageData(0,0,c.width,c.height).data};};
+  const a=await read(before),b=await read(after);
+  if(a.w!==b.w||a.h!==b.h)return false;
+  for(let y=0;y<a.h;y++)for(let x=0;x<a.w;x++){const i=(y*a.w+x)*4,inside=x>=rect.x&&x<rect.x+rect.w&&y>=rect.y&&y<rect.y+rect.h,padding=x>=rect.x&&x<rect.x+rect.w+2&&y>=rect.y&&y<rect.y+rect.h+2&&!inside;
+   if(padding)continue;
+   if(inside){const painted=x>=rect.x+frame.x&&x<rect.x+frame.x+frame.width&&y>=rect.y+frame.y&&y<rect.y+frame.y+frame.height;
+    if(painted){if(b.data[i]!==177||b.data[i+1]!==74||b.data[i+2]!==115||b.data[i+3]!==255)return false;}else if(b.data[i+3]!==0)return false;
+   }else for(let k=0;k<4;k++)if(a.data[i+k]!==b.data[i+k])return false;
+  }return true;
+ },{before:rear.textures[index].source,after:afterReplacement.textures[index].source,rect,frame:replacementInput.frame});
+ assert.equal(replacementProof,true);
+ await page.getByRole("button",{name:"Undo",exact:true}).click();
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.deepEqual(decode(await readExport()),rear);
+ await page.unroute("**/local-replacement/*.png");
  assert.deepEqual(errors,[]);
  console.log("Synthetic aligned layers, embedded and split runtime, sequential texture decode and hash rejection passed");
  }

@@ -18,6 +18,9 @@ public final class HubAssetInboxTest{
   check(box.status(hash,png.length).getBoolean("ready"));check(box.png(hash,()->true).equals(PngLayer.PREFIX+Base64.getEncoder().encodeToString(png)));
   boolean rejected=false;try{box.png(hash,()->false);}catch(Exception e){rejected=true;}check(rejected);
   HubAssetInbox other=new HubAssetInbox(root,"other-device");check(!other.status(hash,png.length).getBoolean("ready"));
+  check(Arrays.equals(box.verifiedPngBytes(hash,()->true),png));
+  rejected=false;try{other.verifiedPngBytes(hash,()->true);}catch(IOException e){rejected=true;}check(rejected);
+  rejected=false;try{box.verifiedPngBytes(hash,()->false);}catch(IOException e){rejected=true;}check(rejected);
   String bad="0".repeat(64);rejected=false;try{box.append(bad,png.length,1,Base64.getEncoder().encodeToString(new byte[]{1}),()->true);}catch(Exception e){rejected=true;}check(rejected);
   check(box.release(hash,()->true).getBoolean("removed"));check(!box.status(hash,png.length).getBoolean("ready"));check(!box.release(hash,()->true).getBoolean("removed"));
   // Raw direct ingestion candidate: use only already validated response bytes.

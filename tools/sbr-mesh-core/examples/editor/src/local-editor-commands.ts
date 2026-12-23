@@ -1124,6 +1124,12 @@ function hairCropAllowed(doc:EditorDocument,plan:ReturnType<typeof texturePlan>)
   !model.parts.some(p=>p.clip?.masks.includes(part.id)||p.occlusion?.by.includes(part.id));
 }
 type HairCrop={left:number;top:number;right:number;bottom:number};
+type HairFrame={x:number;y:number;width:number;height:number};
+function hairFrame(raw:unknown,w:number,h:number):HairFrame{
+ const q=obj(raw);exact(q,["x","y","width","height"]);
+ const frame={x:int(q.x,0,w-1),y:int(q.y,0,h-1),width:int(q.width,1,w),height:int(q.height,1,h)};
+ if(frame.x+frame.width>w||frame.y+frame.height>h)throw Error("Replacement outside original hair region");return frame;
+}
 function cropMargins(raw:unknown,w:number,h:number):HairCrop{
  const q=obj(raw);exact(q,["left","top","right","bottom"]);
  const c={left:int(q.left,0,w-1),top:int(q.top,0,h-1),right:int(q.right,0,w-1),bottom:int(q.bottom,0,h-1)};
@@ -1357,22 +1363,24 @@ class TrimSilhouette implements EditCommand{
   installMesh(doc.findPart(this.id),structuredClone(this.before));doc.restoreBaseMeshUvs(this.id,this.baseBefore.slice());
  }
 }
-async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File|undefined,doc:EditorDocument,allowShape=false,refineShape=false,trimShape=false,crop?:HairCrop){
+async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File|undefined,doc:EditorDocument,allowShape=false,refineShape=false,trimShape=false,crop?:HairCrop,frame?:HairFrame){
  if(crop?file!==undefined||!allowShape||refineShape||trimShape:!file||file.type!=="image/png"||file.size<1||file.size>LIMITS.file)throw Error("PNG input or crop required");
- const r=plan.rect,[w,h]=file?pngSize(await file.slice(0,33).arrayBuffer()):[r.w,r.h];
- if(w!==r.w||h!==r.h)throw Error("Replacement dimensions must match source crop");
+ const r=plan.rect,[sw,sh]=file?pngSize(await file.slice(0,33).arrayBuffer()):[r.w,r.h],w=r.w,h=r.h;
+ if(!frame&&(sw!==w||sh!==h))throw Error("Replacement dimensions must match source crop");
+ if(frame&&(!file||crop||!allowShape||refineShape||trimShape))throw Error("Invalid framed hair replacement");
+ const part=doc.findPart(plan.owners[0]),fullCoverage=!!frame&&!!part.mesh&&!!part.texture&&rectangularCoverage(part.mesh,part.texture.uv);
  let atlas:ImageBitmap|undefined,replacement:ImageBitmap|undefined;
  const canvas=document.createElement("canvas"),patch=document.createElement("canvas");
  try{
   atlas=await createImageBitmap(plan.asset?.blob??await (await fetch(plan.source)).blob(),{premultiplyAlpha:"none"});
   if(file)replacement=await createImageBitmap(file,{premultiplyAlpha:"none"});
-  if(atlas.width!==plan.w||atlas.height!==plan.h||(replacement&&(replacement.width!==w||replacement.height!==h)))throw Error("Decoded dimensions differ");
+  if(atlas.width!==plan.w||atlas.height!==plan.h||(replacement&&(replacement.width!==sw||replacement.height!==sh)))throw Error("Decoded dimensions differ");
   canvas.width=plan.w;canvas.height=plan.h;patch.width=w;patch.height=h;
   const ctx=canvas.getContext("2d",{willReadFrequently:true}),pc=patch.getContext("2d",{willReadFrequently:true});
   if(!ctx||!pc)throw Error("Canvas unavailable");
   ctx.drawImage(atlas,0,0);
   const old=ctx.getImageData(r.x,r.y,w,h);
-  if(replacement)pc.drawImage(replacement,0,0);
+  if(replacement){if(frame){pc.imageSmoothingQuality="high";pc.drawImage(replacement,frame.x,frame.y,frame.width,frame.height);}else pc.drawImage(replacement,0,0);}
   else {
    if(!crop)throw Error("Missing hair crop");
    // Keep original coordinates and RGBA inside the selected rectangle. No
@@ -1386,6 +1394,7 @@ async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File|undef
   for(let i=0;i<old.data.length;i+=4){
    const alphaChanged=old.data[i+3]!==next.data[i+3];
    if(alphaChanged&&!allowShape)throw Error("Alpha footprint changed; requires partial rig");
+   if(frame&&!fullCoverage&&next.data[i+3]>0&&old.data[i+3]===0)throw Error("New pixels outside existing hair coverage; source-aware re-rig required");
    if(alphaChanged&&refineShape){const x=(i/4)%w,y=Math.floor(i/4/w);if(!bounds)bounds={left:x,top:y,right:x+1,bottom:y+1};else{bounds.left=Math.min(bounds.left,x);bounds.top=Math.min(bounds.top,y);bounds.right=Math.max(bounds.right,x+1);bounds.bottom=Math.max(bounds.bottom,y+1);}}
    if(next.data[i+3]>0)visible=true;
    if(alphaChanged||old.data[i]!==next.data[i]||old.data[i+1]!==next.data[i+1]||old.data[i+2]!==next.data[i+2])changed=true;
@@ -1427,7 +1436,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,motionOperations:motionAgentOps,hairCropOperations:["part.hair_crop"],hairCropTargets:s.doc.getModel().parts.filter(p=>/^(hair_back|hair_front|extra_hair_[A-Za-z0-9_]+)$/.test(p.id)).flatMap(p=>{try{const plan=texturePlan(s.doc,p.id);return hairCropAllowed(s.doc,plan)?[{id:p.id,width:plan.rect.w,height:plan.rect.h}]:[];}catch{return [];}}),motionReview:"sbrIkiMotionReview",...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,motionOperations:motionAgentOps,hairCropOperations:["part.hair_crop"],hairReplaceOperations:["part.hair_replace"],hairCropTargets:s.doc.getModel().parts.filter(p=>/^(hair_back|hair_front|extra_hair_[A-Za-z0-9_]+)$/.test(p.id)).flatMap(p=>{try{const plan=texturePlan(s.doc,p.id);return hairCropAllowed(s.doc,plan)?[{id:p.id,width:plan.rect.w,height:plan.rect.h}]:[];}catch{return [];}}),motionReview:"sbrIkiMotionReview",...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
    }catch(e){return failure(e);}
   },
   sbrIkiMotionReview:(input:unknown)=>{
@@ -1514,23 +1523,36 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    }catch(e){return failure(e);}
   }
  });
- Object.assign(window,{sbrIkiLocalCropHair:async(input:unknown)=>{
+ const editHair=async(input:unknown,replaceHair:boolean)=>{
   if(replacing||reviewBusy)return failure("Editor busy");
   try{
-   const q=obj(input);exact(q,["session","revision","id","margins"]);
+   const q=obj(input);exact(q,replaceHair?["session","revision","id","asset_sha256","frame"]:["session","revision","id","margins"]);
    const s=identity(q),plan=texturePlan(s.doc,id(q.id));
    if(!hairCropAllowed(s.doc,plan))throw Error("Crop requires independent hair without mask dependencies");
-   const margins=cropMargins(q.margins,plan.rect.w,plan.rect.h);
+   const margins=replaceHair?undefined:cropMargins(q.margins,plan.rect.w,plan.rect.h),frame=replaceHair?hairFrame(q.frame,plan.rect.w,plan.rect.h):undefined;
+   const hash=replaceHair?q.asset_sha256:undefined;
+   if(replaceHair&&(typeof hash!=="string"||!/^[a-f0-9]{64}$/.test(hash)))throw Error("Invalid replacement hash");
    const poses=meshPointPoses(s.doc.getModel(),id(q.id));
    replacing=true;
    try{
-    const after=await replacePixels(plan,undefined,s.doc,true,false,false,margins),current=useEditorStore.getState();
+    let file:File|undefined;
+    if(replaceHair){
+     const response=await fetch("./local-replacement/"+hash+".png",{cache:"no-store",redirect:"error"});
+     if(!response.ok||response.headers.get("Content-Type")!=="image/png")throw Error("Replacement unavailable");
+     const blob=await response.blob();
+     if(blob.size<1||blob.size>2*1024*1024)throw Error("Replacement budget");
+     const actual=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
+     if(actual!==hash)throw Error("Replacement hash mismatch");
+     file=new File([blob],"replacement.png",{type:"image/png"});
+    }
+    const after=await replacePixels(plan,file,s.doc,true,false,false,margins,frame),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importSeq!==s.importSeq||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during crop");
     if(!current.runCommand(new Reviewed(new ReplaceAtlas(plan.index,plan.source,after.source),poses)))throw Error(useEditorStore.getState().editError??"Crop rejected");
-    return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,protocol:"sbr-agent-review/1",operation:"part.hair_crop",localOnly:true,visualReview:"required"};
+    return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,protocol:"sbr-agent-review/1",operation:replaceHair?"part.hair_replace":"part.hair_crop",localOnly:true,visualReview:"required"};
    }finally{replacing=false;}
   }catch(e){return failure(e);}
- }});
+ };
+ Object.assign(window,{sbrIkiLocalCropHair:(input:unknown)=>editHair(input,false),sbrIkiLocalReplaceHair:(input:unknown)=>editHair(input,true)});
  Object.assign(window,{sbrIkiLocalReplaceTexture:async(input:unknown,file:File)=>{
   if(replacing)return {ok:false,error:"Editor busy"};
   try{

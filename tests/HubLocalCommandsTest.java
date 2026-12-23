@@ -107,6 +107,17 @@ public class HubLocalCommandsTest {
    reject(req("iki.edit",badCrop,1100));
    badCrop=new JSONObject(cropArgs.toString());badCrop.getJSONArray("edits").getJSONObject(0).put("id","face");
    reject(req("iki.edit",badCrop,1100));
+   JSONArray replaceEdits=new JSONArray().put(new JSONObject().put("type","part.hair_replace").put("id","hair_back").put("asset_sha256","a".repeat(64)).put("frame",new JSONObject().put("x",8).put("y",2).put("width",120).put("height",90)));
+   boolean noReplace=false;try{HubLocalCommands.requireAdvancedCapability(replaceEdits,true,true,true,true,true,true,true);}catch(IOException e){noReplace=true;}check(noReplace);
+   health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_HAIR_REPLACE_PROTOCOL);
+   check(HubLocalCommands.ikiRigLevel(health,"qa")==8&&HubLocalCommands.ikiEditTypes(true,true,true,true,true,true,true,true).length()==31);
+   HubLocalCommands.requireAdvancedCapability(replaceEdits,true,true,true,true,true,true,true,true);
+   JSONObject replaceArgs=new JSONObject().put("model_id","SBR Avatar.sbrmesh3").put("sha256","a".repeat(64)).put("edits",replaceEdits);
+   check(HubLocalCommands.parse(req("iki.edit",replaceArgs,1100),1000).op.equals("iki.edit"));
+   JSONObject wrongReplace=new JSONObject(replaceArgs.toString());wrongReplace.getJSONArray("edits").getJSONObject(0).put("asset_sha256","../other");
+   reject(req("iki.edit",wrongReplace,1100));
+   wrongReplace=new JSONObject(replaceArgs.toString());wrongReplace.getJSONArray("edits").getJSONObject(0).getJSONObject("frame").put("width",0);
+   reject(req("iki.edit",wrongReplace,1100));
    health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_DETAILED_PROTOCOL);
    JSONArray detailedEdits=new JSONArray().put(new JSONObject().put("type","mesh.smooth").put("id","face").put("points",new JSONArray().put(4)).put("strength",0.5));
    boolean noDetailed=false;try{HubLocalCommands.requireAdvancedCapability(detailedEdits,true,false);}catch(IOException e){noDetailed=true;}check(noDetailed);

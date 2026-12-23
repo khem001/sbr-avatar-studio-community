@@ -118,9 +118,10 @@ final class HubAssetInbox {
  JSONObject release(String hash,BooleanSupplier permitted)throws Exception{synchronized(LOCK){check(permitted);boolean removed=Files.deleteIfExists(file(hash,".part").toPath());check(permitted);removed=Files.deleteIfExists(file(hash,".png").toPath())||removed;return new JSONObject().put("sha256",hash).put("released",true).put("removed",removed);}}
  static void clearAll(File parent)throws IOException{synchronized(LOCK){File[] dirs=parent.listFiles();if(dirs==null)return;for(File dir:dirs)if(dir.isDirectory()&&MeshRevision.validHash(dir.getName())&&dir.getCanonicalFile().getParentFile().equals(parent.getCanonicalFile())){File[] files=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.(png|part)"));if(files!=null)for(File file:files)Files.deleteIfExists(file.toPath());dir.delete();}}}
  static JSONObject progress(String hash,int total,int next,boolean ready)throws Exception{return new JSONObject().put("sha256",hash).put("total_bytes",total).put("next_offset",next).put("ready",ready);}
- String png(String hash,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
-  check(permitted);byte[] b=read(file(hash,".png"));if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(b))))throw new IOException("Asset integrity");PngLayer.inspect(b);return PngLayer.PREFIX+Base64.getEncoder().encodeToString(b);
+ byte[] verifiedPngBytes(String hash,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
+  check(permitted);byte[] b=read(file(hash,".png"));if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(b))))throw new IOException("Asset integrity");PngLayer.inspect(b);check(permitted);return b;
  }}
+ String png(String hash,BooleanSupplier permitted)throws Exception{return PngLayer.PREFIX+Base64.getEncoder().encodeToString(verifiedPngBytes(hash,permitted));}
  /** Local candidate only: assemble immutable ready assets without new network commands. */
  void writeIkiBundle(File destination,Map<String,String> manifest,BooleanSupplier permitted)throws Exception{synchronized(LOCK){
   check(permitted);IkiLayerBundle.write(destination,manifest,hash->{check(permitted);return read(file(hash,".png"));},permitted);
