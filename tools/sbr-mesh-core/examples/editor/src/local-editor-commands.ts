@@ -1069,14 +1069,18 @@ export class BrushPartMotion implements EditCommand{
 }
 // A fully reviewed candidate is installed as one undoable part-local edit.
 class InstallLocalFoldRepair implements EditCommand{
- readonly label="Repair selected motion triangle";
- constructor(private id:string,private before:NonNullable<IkiPart["warps"]>,private after:NonNullable<IkiPart["warps"]>){}
+ readonly label="Repair selected motion region";
+ constructor(private id:string,private before:Pick<IkiPart,"warps"|"warp2d">,private after:Pick<IkiPart,"warps"|"warp2d">){}
+ private install(p:IkiPart,state:Pick<IkiPart,"warps"|"warp2d">){
+  if(state.warps===undefined)delete p.warps;else p.warps=structuredClone(state.warps);
+  if(state.warp2d===undefined)delete p.warp2d;else p.warp2d=structuredClone(state.warp2d);
+ }
  apply(doc:EditorDocument){
   const p=doc.findPart(this.id);
-  if(JSON.stringify(p.warps)!==JSON.stringify(this.before))throw Error("Repair channel changed");
-  p.warps=structuredClone(this.after);
+  if(JSON.stringify([p.warps,p.warp2d])!==JSON.stringify([this.before.warps,this.before.warp2d]))throw Error("Repair channel changed");
+  this.install(p,this.after);
  }
- invert(doc:EditorDocument){doc.findPart(this.id).warps=structuredClone(this.before);}
+ invert(doc:EditorDocument){this.install(doc.findPart(this.id),this.before);}
 }
 export class Reviewed implements EditCommand{
  readonly label:string;
@@ -1532,10 +1536,10 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
   sbrIkiLocalFoldRepair:async(input:unknown)=>{
    if(reviewBusy||replacing)return failure("Editor busy");
    try{
-    const q=obj(input);exact(q,["session","revision","id","parameter","apply"]);
-    const s=identity(q),partId=id(q.id),parameter=id(q.parameter),apply=bool(q.apply);
+    const q=obj(input);exact(q,Object.prototype.hasOwnProperty.call(q,"parameterY")?["session","revision","id","parameter","parameterY","apply"]:["session","revision","id","parameter","apply"]);
+    const s=identity(q),partId=id(q.id),parameter=id(q.parameter),parameterY=q.parameterY===undefined?undefined:id(q.parameterY),apply=bool(q.apply);
     const m=s.doc.getModel(),part=m.parts.find(p=>p.id===partId),param=m.parameters.find(p=>p.id===parameter);
-    if(!part?.mesh||!param||!part.warps?.some(w=>w.parameter===parameter))throw Error("Select part-local motion");
+    if(!part?.mesh||!param||(parameterY===undefined?!part.warps?.some(w=>w.parameter===parameter):part.warp2d?.parameter!==parameter||part.warp2d.parameterY!==parameterY||!m.parameters.some(p=>p.id===parameterY)))throw Error("Select part-local motion");
     reviewBusy=true;
     const unchanged=()=>{const now=identity(q);if(now.doc!==s.doc||now.importSeq!==s.importSeq)throw Error("Document changed during repair");};
     try{
@@ -1546,17 +1550,18 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
      unchanged();
      if(before.issues.length!==1||before.details.length!==1)throw Error("Repair requires exactly one measured failing part");
      const issue=before.details[0];
-     if(issue.target.kind!=="part"||issue.target.id!==partId||!("triangle" in issue.where)||issue.pose[parameter]===undefined||issue.pose[parameter]===param.default)throw Error("Selected channel not active in failing triangle");
-     for(const strength of [.75,.5,.25]){
+     const active=[parameter,...(parameterY===undefined?[]:[parameterY])].some(key=>issue.pose[key]!==undefined&&issue.pose[key]!==m.parameters.find(p=>p.id===key)?.default);
+     if(issue.target.kind!=="part"||issue.target.id!==partId||!("triangle" in issue.where)||!active)throw Error("Selected channel not active in failing triangle");
+     for(const adjacent of [false,true])for(const strength of [.75,.5,.25]){
       let trial:ReturnType<typeof localFoldRepairCandidate>;
-      try{trial=localFoldRepairCandidate(m,partId,parameter,issue.where.triangle,strength);}catch(e){throw e;}
+      try{trial=localFoldRepairCandidate(m,partId,parameter,issue.where.triangle,strength,parameterY,adjacent);}catch(e){if(adjacent&&String(e).includes("No bounded adjacent repair region"))break;throw e;}
       const a=landParts(m,{},[partId]).get(partId),b=landParts(trial.candidate,{},[partId]).get(partId);
       if(!a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||Math.abs(v-b[i])>.002))throw Error("Repair changes neutral landing");
       const after=await reviewRigQuality(trial.candidate,()=>unchanged());
       unchanged();
       if(after.issues.length)continue;
-      if(apply&&!s.runCommand(new Reviewed(new InstallLocalFoldRepair(partId,structuredClone(part.warps!),trial.warps),[issue.pose],false)))throw Error(useEditorStore.getState().editError??"Repair rejected");
-      return {ok:true,session,revision:useEditorStore.getState().revision,localOnly:true,applied:apply,id:partId,parameter,triangle:issue.where.triangle,vertices:trial.vertices,strength,before:{issues:before.issues.length,testedPoses:before.poses},after:{issues:after.issues.length,testedPoses:after.poses},visualReview:"required",deviceQA:"not_verified"};
+      if(apply&&!s.runCommand(new Reviewed(new InstallLocalFoldRepair(partId,structuredClone({warps:part.warps,warp2d:part.warp2d}),{warps:trial.warps,warp2d:trial.warp2d}),[issue.pose],false)))throw Error(useEditorStore.getState().editError??"Repair rejected");
+      return {ok:true,session,revision:useEditorStore.getState().revision,localOnly:true,applied:apply,id:partId,parameter,...(parameterY===undefined?{}:{parameterY}),region:adjacent?"edge_ring":"triangle",triangle:issue.where.triangle,vertices:trial.vertices,strength,before:{issues:before.issues.length,testedPoses:before.poses},after:{issues:after.issues.length,testedPoses:after.poses},visualReview:"required",deviceQA:"not_verified"};
      }
      throw Error("No safe local repair; retain original motion");
     }finally{reviewBusy=false;}

@@ -29,7 +29,7 @@ export function motionBrushWeights(points:number[],point:number,radius:number,lo
 export function mirroredBrushPoint(points:number[],point:number,other:number[]):number|null;
 export function edgeSubdivision(mesh:IkiMesh):{mesh:IkiMesh;edges:[number,number][]};
 export function transferEdgeAttributes(values:number[],n:number,edges:[number,number][]):number[];
-export function localFoldRepairCandidate(model:IkiModel,id:string,parameter:string,triangle:number,strength:number):{candidate:IkiModel;vertices:number[];warps:NonNullable<import("@ikijs/format").IkiPart["warps"]>};
+export function localFoldRepairCandidate(model:IkiModel,id:string,parameter:string,triangle:number,strength:number,parameterY?:string,adjacent?:boolean):{candidate:IkiModel;vertices:number[];warps:import("@ikijs/format").IkiPart["warps"];warp2d:import("@ikijs/format").IkiPart["warp2d"]};
 export function rectangularCoverage(mesh:IkiMesh,uv:import("@ikijs/format").IkiUvRect):boolean;
 export function agentModelReviewPlan(model:IkiModel):{counts:Record<string,number>;channels:{name:string;declared:string[]}[];cases:{name:string;pose:Record<string,number>}[]};
 

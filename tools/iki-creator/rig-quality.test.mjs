@@ -696,3 +696,25 @@ test("local fold repair changes only the selected triangle and channel around au
  assert.throws(()=>localFoldRepairCandidate({...model,parts:[part,{...peer,clip:{masks:["a"]}}]},"a","p",0,.5),/independent/);
  assert.throws(()=>localFoldRepairCandidate(model,"a","p",0,0),/Invalid/);
 });
+
+test("local fold repair supports explicit 2D neutral and only one edge-connected ring",async()=>{
+ const {localFoldRepairCandidate}=await import("./rig-quality.mjs");
+ const mesh={vertices:[0,0,1,0,0,1,1,1,-1,0,-1,1,3,0,4,0,3,1],indices:[0,1,2,1,3,2,0,4,5,6,7,8]};
+ const neutral=mesh.vertices.map(()=>.1),extreme=neutral.map((v,i)=>i%2?v:v+1);
+ const grid={parameter:"x",parameterY:"y",valuesX:[-1,0],valuesY:[0,1],keyforms2d:[{offsets:extreme},{offsets:neutral},{offsets:extreme},{offsets:extreme}]};
+ const other={parameter:"z",keyforms:[{value:0,offsets:neutral}]};
+ const part={id:"a",mesh,warps:[other],warp2d:grid},model={parts:[part],parameters:[{id:"x",default:0},{id:"y",default:0},{id:"z",default:0}]};
+ const snapshot=structuredClone(model),r=localFoldRepairCandidate(model,"a","x",0,.5,"y",true);
+ assert.deepEqual(r.vertices,[0,1,2,3]);
+ assert.equal(r.warps,part.warps);
+ assert.deepEqual(r.warp2d.keyforms2d[1].offsets,neutral);
+ const result=r.warp2d.keyforms2d[0].offsets;
+ assert.ok(Math.abs(result[0]-.6)<1e-10);
+ assert.ok(Math.abs(result[6]-.85)<1e-10);
+ assert.deepEqual(result.slice(8),extreme.slice(8));
+ assert.deepEqual(model,snapshot);
+ assert.throws(()=>localFoldRepairCandidate(model,"a","y",0,.5,"x"),/2D channel/);
+ assert.throws(()=>localFoldRepairCandidate(model,"a","x",0,.5),/1D channel/);
+ const detached={...model,parts:[{...part,mesh:{...mesh,indices:[0,1,2,0,4,5,6,7,8]}}]};
+ assert.throws(()=>localFoldRepairCandidate(detached,"a","x",0,.5,"y",true),/adjacent repair region/);
+});

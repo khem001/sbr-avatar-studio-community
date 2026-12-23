@@ -733,23 +733,44 @@ export function partialKeyforms(warp,neutral,operation,strength=1,weights){
 
 // Candidate for one existing local motion channel at a reported bad triangle.
  // Preserve topology, UVs, neutral offsets and every other channel.
-export function localFoldRepairCandidate(model,id,parameter,triangle,strength){
+export function localFoldRepairCandidate(model,id,parameter,triangle,strength,parameterY,adjacent=false){
  const part=model.parts.find(p=>p.id===id),param=model.parameters.find(p=>p.id===parameter);
- if(!part?.mesh||!param||!Number.isFinite(strength)||strength<=0||strength>=1)throw Error("Invalid repair target");
- // Mask sources/consumers and shared visual effects need separate review;
- // do not automatically change their rendered coverage.
+ if(!part?.mesh||!param||!Number.isFinite(strength)||strength<=0||strength>=1||typeof adjacent!=="boolean")throw Error("Invalid repair target");
  if(part.clip||part.occlusion||model.parts.some(p=>p.clip?.masks.includes(id)||p.occlusion?.by.includes(id)))throw Error("Repair requires independent part");
  const mesh=part.mesh,n=mesh.vertices.length/2;
- if(!Number.isSafeInteger(n)||n<3||n>4096||!Number.isSafeInteger(triangle)||triangle<0||triangle>=mesh.indices.length/3)throw Error("Invalid repair triangle");
+ if(!Number.isSafeInteger(n)||n<3||n>4096||mesh.indices.length>24576||mesh.indices.length%3||!Number.isSafeInteger(triangle)||triangle<0||triangle>=mesh.indices.length/3)throw Error("Invalid repair triangle");
  const matches=(part.warps??[]).filter(w=>w.parameter===parameter);
- if(matches.length!==1||part.warp2d&&(part.warp2d.parameter===parameter||part.warp2d.parameterY===parameter))throw Error("Select one existing 1D channel");
+ const two=parameterY!==undefined,grid=part.warp2d,y=two?model.parameters.find(p=>p.id===parameterY):undefined;
+ let old;
+ if(two){
+  if(!y||parameter===parameterY||!grid||grid.parameter!==parameter||grid.parameterY!==parameterY||(part.warps??[]).some(w=>w.parameter===parameter||w.parameter===parameterY))throw Error("Select unambiguous existing 2D channel");
+  old=grid;
+ }else{
+  if(matches.length!==1||grid&&(grid.parameter===parameter||grid.parameterY===parameter))throw Error("Select one existing 1D channel");
+  old=matches[0];
+ }
  const ids=mesh.indices.slice(triangle*3,triangle*3+3);
- if(ids.length!==3||new Set(ids).size!==3||ids.some(i=>!Number.isSafeInteger(i)||i<0||i>=n))throw Error("Invalid repair vertices");
- const weights=Array.from({length:n},(_,i)=>ids.includes(i)?1:0);
- const old=matches[0],next=partialKeyforms(old,{[parameter]:param.default},"strength",strength,weights);
+ const valid=i=>Number.isSafeInteger(i)&&i>=0&&i<n;
+ if(ids.length!==3||new Set(ids).size!==3||ids.some(i=>!valid(i)))throw Error("Invalid repair vertices");
+ const seed=new Set(ids),neighbors=new Set();
+ if(adjacent){
+  // One edge-sharing ring only. A vertex-only contact or another island
+  // is not evidence that its authored motion should change.
+  for(let k=0;k<mesh.indices.length;k+=3){
+   const t=mesh.indices.slice(k,k+3);
+   if(t.some(i=>!valid(i))||new Set(t).size!==3)throw Error("Invalid repair vertices");
+   if(t.filter(i=>seed.has(i)).length>=2)for(const i of t)if(!seed.has(i))neighbors.add(i);
+  }
+  if(!neighbors.size||neighbors.size>61)throw Error("No bounded adjacent repair region");
+ }
+ const weights=Array.from({length:n},(_,i)=>seed.has(i)?1:neighbors.has(i)?.5:0);
+ const neutral=two?{[parameter]:param.default,[parameterY]:y.default}:{[parameter]:param.default};
+ const next=partialKeyforms(old,neutral,"strength",strength,weights);
  if(JSON.stringify(old)===JSON.stringify(next))throw Error("No local motion to repair");
- const warps=part.warps.map(w=>w===old?next:w);
- return {candidate:{...model,parts:model.parts.map(p=>p===part?{...p,warps}:p)},vertices:ids,warps};
+ const warps=two?part.warps:part.warps.map(w=>w===old?next:w);
+ const warp2d=two?next:part.warp2d;
+ const repaired={...part,warps,warp2d};
+ return {candidate:{...model,parts:model.parts.map(p=>p===part?repaired:p)},vertices:[...ids,...[...neighbors].sort((a,b)=>a-b)],warps,warp2d};
 }
 // Conforming subdivision: each shared edge has one new vertex.
 export function edgeSubdivision(mesh){
