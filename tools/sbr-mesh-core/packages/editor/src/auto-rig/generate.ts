@@ -64,7 +64,7 @@ import { checkHeadEdges, checkLayers, checkStrandEdges } from "./checks";
 import { renderedLander, sideIrises, solveContext } from "./context";
 import { buildHeadFrame, type HeadFrame } from "./head";
 import { buildFaceMesh, type Region } from "./face-mesh";
-import { contourRows, featureKnots, pairedMouthFrame, eyeSharedRows, lockContourRows } from "./adaptive-geometry";
+import { contourRows, eyeSharedColumns, pairedMouthFrame, eyeSharedRows, lockContourRows } from "./adaptive-geometry";
 import { applyPatches } from "./patches";
 import { applyBakes, parseBakes } from "./bakes";
 import {
@@ -707,8 +707,8 @@ function buildPart(
     // shared eye coordinates, not independently normalized crop positions.
     const eye=match?box("eye_"+match[1]):undefined;
     const refined=eye?eyeSharedRows(contour,b.y1,eye):contour;
-    const xs=eye?featureKnots(baseX,[cx(eye),eye.x0+bw(eye)*.25,eye.x0+bw(eye)*.75],Math.max(2,bw(eye)*.04),3):baseX;
-    mesh = refined.length === base.length && xs.length===baseX.length ? gridMesh(cols, rows) : columnMesh(b,{
+    const xs=eye?eyeSharedColumns(baseX,eye):baseX;
+    mesh = refined.length === base.length && xs.length===baseX.length && xs.every((v,i)=>v===baseX[i]) ? gridMesh(cols, rows) : columnMesh(b,{
       xs,
       ys: refined.map(y=>b.y1-y),
     });
@@ -799,8 +799,9 @@ function buildPart(
       const iris = byRole.get(`iris_${side}`);
       const irisW =
         iris !== undefined ? iris.cropW : 0.46 * bw(box(`eye_${side}`));
-      bindings.push(...gazeBindings(irisW, share));
-      extra = gazeReach(irisW, share);
+      const eyeBox=box(`eye_${side}`),irisBox=iris?box(`iris_${side}`):undefined;
+      bindings.push(...gazeBindings(irisW, share,eyeBox,irisBox));
+      extra = gazeReach(irisW, share,eyeBox,irisBox);
       break;
     }
     case "brow_L":

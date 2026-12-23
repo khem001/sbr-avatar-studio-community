@@ -152,6 +152,22 @@ try{
  const model=decode(await readExport());
  {const {state,source,trace}=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.deepEqual({state,source},{state:"committed",source:sourceToken});assert.equal(trace.length,12);assert.ok(trace.every(row=>row.state==="ok"));}
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
+ // Generated white and facial borders never inherit iris gaze.
+ for(const p of model.parts){
+  const gaze=(p.bindings??[]).filter(b=>["ParamEyeBallX","ParamEyeBallY"].includes(b.parameter));
+  if(!/^(iris|pupil|highlight)_[LR]$/.test(p.id))assert.equal(gaze.length,0);
+ }
+ for(const side of ["L","R"]){
+  const eye=model.parts.find(p=>p.id==="eye_"+side),iris=model.parts.find(p=>p.id==="iris_"+side);
+  assert.deepEqual(iris.clip.masks,[eye.id]);
+  for(const [axis,dim] of [["X","width"],["Y","height"]]){
+   const key="ParamEyeBall"+axis,b=iris.bindings.find(b=>b.parameter===key);
+   assert.ok(b,"Generated gaze binding "+key);
+   assert.equal(b.from,-b.to);
+   const center=iris.transform[axis.toLowerCase()],origin=eye.transform[axis.toLowerCase()],half=eye[dim]*.4;
+   assert.ok(b.to<=Math.max(0,half-Math.abs(center-origin))+.001,"Gaze must respect measured eye-box centre travel");
+  }
+ }
  // Local framed /2 handoff: retain original canvas and geometry while PNGs
  // contain only their occupied crop. Same Android import bridge and rig engine.
  {

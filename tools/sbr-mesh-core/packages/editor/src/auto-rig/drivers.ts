@@ -463,9 +463,23 @@ export function closedLash(
 
 /** Gaze: the iris (and pupil) travel within the white, a fraction of the
  *  iris's own width; a highlight is a reflection and travels half as far. */
-export function gazeBindings(irisW: number, share = 1): IkiBinding[] {
-  const gx = AMPLITUDE.gazeX * irisW * share;
-  const gy = AMPLITUDE.gazeY * irisW * share;
+/** Limit symmetric travel to the available eye box on both sides of the
+ * iris centre. Symmetry is essential: zero gaze must keep the authored
+ * neutral position because bindings interpolate from min to max.
+ * A mask still handles the curved edge and blink; this is not a contour fit. */
+function gazeTravel(irisW:number,share:number,eye?:Box,iris?:Box):Vec{
+ let gx=AMPLITUDE.gazeX*irisW,gy=AMPLITUDE.gazeY*irisW;
+ if(eye&&iris){
+  const x=cx(iris),y=cy(iris),padX=bw(eye)*.1,padY=bh(eye)*.1;
+  gx=Math.min(gx,Math.max(0,x-eye.x0-padX,0),Math.max(0,eye.x1-padX-x));
+  gy=Math.min(gy,Math.max(0,y-eye.y0-padY,0),Math.max(0,eye.y1-padY-y));
+ }
+ // Round down, not to nearest: retain the measured bound.
+ const bounded=(v:number)=>Math.floor(Math.max(0,v)*share*10+1e-8)/10;
+ return [bounded(gx),bounded(gy)];
+}
+export function gazeBindings(irisW: number, share = 1,eye?:Box,iris?:Box): IkiBinding[] {
+  const [gx,gy]=eye&&iris?gazeTravel(irisW,share,eye,iris):[round1(AMPLITUDE.gazeX*irisW*share),round1(AMPLITUDE.gazeY*irisW*share)];
   return [
     {
       parameter: P.EyeballX,
@@ -482,8 +496,8 @@ export function gazeBindings(irisW: number, share = 1): IkiBinding[] {
   ];
 }
 
-export function gazeReach(irisW: number, share = 1): Vec {
-  return [AMPLITUDE.gazeX * irisW * share, AMPLITUDE.gazeY * irisW * share];
+export function gazeReach(irisW: number, share = 1,eye?:Box,iris?:Box): Vec {
+  return eye&&iris?gazeTravel(irisW,share,eye,iris):[AMPLITUDE.gazeX * irisW * share, AMPLITUDE.gazeY * irisW * share];
 }
 
 // --- brows ----------------------------------------------------------------------
