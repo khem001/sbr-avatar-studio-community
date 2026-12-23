@@ -1704,7 +1704,7 @@ try{
  // the actual import/rig/render path rather than asserting a mock spring.
  const rearLayers=await page.evaluate(()=>{
   const out=[];
-  for(const [name,x,y,rx,ry,color] of [["hair_back",128,91,77,84,"#4b3750"],["mouth_open",128,151,14,9,"#8b4253"],["extra_body_skirt_hem",128,224,18,16,"#7755bb"]]){
+  for(const [name,x,y,rx,ry,color] of [["hair_back",128,91,77,84,"#4b3750"],["mouth_open",128,151,14,9,"#8b4253"],["extra_body_skirt_hem",128,224,18,16,"#7755bb"],["lash_L",158,94,19,3,"#362537"],["lash_R",98,94,19,3,"#362537"],["lash_lower_L",158,112,17,2,"#362537"],["lash_lower_R",98,112,17,2,"#362537"]]){
    const c=document.createElement("canvas");c.width=c.height=256;const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();
    out.push({name:name+".png",png:c.toDataURL("image/png").split(",")[1]});
   }return out;
@@ -1723,6 +1723,26 @@ try{
  const rearPart=rear.parts.find(p=>p.id==="hair_back");assert.ok(rearPart.warps.some(w=>w.parameter==="ParamHairBackSway"));
  assert.ok(rear.parameters.some(p=>p.id==="ParamAmbientSway"));
  assert.ok(rear.parts.some(p=>p.id==="mouth_open"));
+ // Actual source lashes are now present, including separate lower lids.
+ for(const side of ["L","R"]){
+  const key=side==="L"?"ParamEyeLOpen":"ParamEyeROpen";
+  const white=rear.parts.find(p=>p.id==="eye_"+side),iris=rear.parts.find(p=>p.id==="iris_"+side);
+  assert.deepEqual(iris.clip.masks,[white.id]);
+  for(const id of ["lash_"+side,"lash_lower_"+side,"lash_closed_"+side,"lash_smile_"+side]){
+   const p=rear.parts.find(p=>p.id===id);
+   assert.ok(p?.mesh?.indices.length,id+" must have renderable geometry");
+   assert.ok(!p.bindings?.some(b=>["ParamEyeBallX","ParamEyeBallY"].includes(b.parameter)),id+" must not receive gaze");
+   const fold=p.warps.find(w=>w.parameter===key);
+   assert.ok(fold&&fold.keyforms.every(k=>k.offsets.length===p.mesh.vertices.length&&k.offsets.every(Number.isFinite)));
+   assert.ok(fold.keyforms.find(k=>k.value===1).offsets.every(v=>v===0),id+" open pose must retain its original geometry");
+  }
+ }
+ // Capture from the actual renderer with asymmetric blink, smile, gaze and
+ // head rotation together. A valid PNG is evidence of execution, not visual approval.
+ for(const pose of [{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:0.25,ParamEyeROpen:0.75,ParamEyeBallX:1,ParamEyeLSmile:0.5},{ParamAngleX:-15,ParamAngleY:15,ParamEyeLOpen:0,ParamEyeROpen:0,ParamEyeLSmile:1,ParamEyeRSmile:1}]){
+  const png=await page.evaluate(p=>{const n=window.sbrIkiPreviewBegin(p);try{return n>0?window.sbrIkiPreviewChunk(0,Math.min(n,24)):null;}finally{window.sbrIkiPreviewEnd();}},pose);
+  assert.ok(png?.startsWith("iVBORw0KGgo"),"Combined facial pose must render a PNG");
+ }
  const garment=rear.parts.find(p=>p.id==="extra_body_skirt_hem"),garmentId="SbrSway_extra_body_skirt_hem";
  assert.ok(garment?.mesh&&garment.deformer==="bodyWarp");
  const clothSpring=rear.physics.find(r=>r.output.parameter===garmentId);

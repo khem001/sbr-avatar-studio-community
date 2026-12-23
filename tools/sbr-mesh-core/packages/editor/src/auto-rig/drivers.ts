@@ -26,6 +26,7 @@ import {
   type Box,
 } from "./layout";
 import { AMPLITUDE, ROLL_DEG } from "./profile";
+import { eyeSharedColumns } from "./adaptive-geometry";
 import { type LayerInput } from "./types";
 
 /** Hair sway parameters' range: a physics output, in degrees of swing. */
@@ -246,31 +247,47 @@ export function lashShape(layer: LayerInput, b: Box): LashShape {
   // A layer of soft paint alone has runs for no column: its box stands in.
   if (!runs.some((r) => r !== null)) runs.fill([b.y1, b.y0]);
   const painted = runs.flatMap((r, k) => (r === null ? [] : [k]));
-  const near = (k: number) =>
-    painted.reduce((best, q) =>
-      Math.abs(q - k) < Math.abs(best - k) ? q : best,
-    );
+  // Cache the nearest painted column once. The old repeated linear
+  // search made every mesh vertex scan the whole lash again.
+  const nearest = new Int32Array(n);
+  let cursor=0;
+  for(let k=0;k<n;k++){
+    while(cursor+1<painted.length&&Math.abs(painted[cursor+1]-k)<Math.abs(painted[cursor]-k))cursor++;
+    nearest[k]=painted[cursor];
+  }
   const at = (x: number) => Math.max(0, Math.min(n - 1, Math.floor(x - left)));
+  // Small eyes need a proportionally smaller smoothing window. A
+  // fixed nine-column average can flatten most of a tiny drawn arch.
+  const span=painted[painted.length-1]-painted[0]+1;
+  const medianRadius=Math.min(2,Math.floor(span/12));
+  const smoothRadius=Math.min(4,Math.floor(span/8));
   const median = (k: number, i: 0 | 1) => {
     const v: number[] = [];
-    for (let d = -2; d <= 2; d++) {
+    for (let d = -medianRadius; d <= medianRadius; d++) {
       const r = runs[k + d];
       if (r) v.push(r[i]);
     }
     v.sort((p, q) => p - q);
     return v[Math.floor(v.length / 2)];
   };
-  const body = (x: number): [number, number] | null =>
-    runs[at(x)] === null ? null : [median(at(x), 0), median(at(x), 1)];
+  const bodies=runs.map((r,k):[number,number]|null=>r===null?null:[median(k,0),median(k,1)]);
+  const midpoints=new Float64Array(n);
+  for(let k=0;k<n;k++){
+    let sum=0;
+    for(let d=-smoothRadius;d<=smoothRadius;d++){
+      const r=bodies[nearest[Math.max(0,Math.min(n-1,k+d))]]!;
+      sum+=(r[0]+r[1])/2;
+    }
+    midpoints[k]=sum/(2*smoothRadius+1);
+  }
+  const body = (x: number): [number, number] | null =>bodies[at(x)];
   return {
     body,
+    // Pixel centres are samples; interpolate them continuously at mesh
+    // columns rather than jumping at a pixel boundary.
     mid: (x) => {
-      let sum = 0;
-      for (let d = -4; d <= 4; d++) {
-        const k = near(Math.max(0, Math.min(n - 1, at(x) + d)));
-        sum += (median(k, 0) + median(k, 1)) / 2;
-      }
-      return sum / 9;
+      const u=Math.max(0,Math.min(n-1,x-left-.5)),k=Math.floor(u);
+      return midpoints[k]+(midpoints[Math.min(n-1,k+1)]-midpoints[k])*(u-k);
     },
     x0: left + painted[0],
     x1: left + painted[painted.length - 1] + 1,
@@ -418,7 +435,9 @@ export function closedLash(
   const xs: number[] = [];
   for (let x = shape.x0; x < shape.x1; x += CLOSED_LASH_STEP) xs.push(x);
   xs.push(shape.x1);
-  const columns = xs.flatMap((x) => {
+  // Include the eye-white's shared closing-line samples as well as
+  // the existing ribbon samples; preserve painted extent endpoints.
+  const columns = eyeSharedColumns(xs,eye).flatMap((x) => {
     const body = shape.body(Math.min(x, shape.x1 - 1));
     return body === null ? [] : [{ x, body }];
   });
