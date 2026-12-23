@@ -27,6 +27,10 @@ public final class IkiStorageCleanupTest{
    for(Path f:new Path[]{committedPng,marker,unknownStage,work})ok(Files.exists(f));
    for(Path f:new Path[]{keep,pointer,archive,original,handoff,unknown,recovery,link})ok(Files.exists(f));
    IkiStorageCleanup.coldStart(files.toFile(),cache.toFile());
+   // Missing cache directory must not prevent known files-root cleanup.
+   Path another=put(files,"models/iki-remote-999.tmp");
+   IkiStorageCleanup.coldStart(files.toFile(),root.resolve("missing-cache").toFile());
+   ok(!Files.exists(another)&&Files.exists(keep)&&Files.exists(original));
   }finally{try(java.util.stream.Stream<Path> walk=Files.walk(root)){for(Path p:walk.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(p);}}
   System.out.println("Iki cold-start staging cleanup preserves committed assets and unknown files");
  }

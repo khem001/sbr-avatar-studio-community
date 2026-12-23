@@ -10,6 +10,10 @@ final class LiveCreatorPanel extends LinearLayout {
  private final TextView state,current,history,reportHeading,summary;
  private final Button[] tabs=new Button[3];private int tab=0;
  private String eventText="",planText="",reviewText="";
+ private LiveCreatorJournal.Snapshot shownEvents;
+ private LiveCreatorReview shownReview;
+ private LiveRevisionRef shownRef;
+ private boolean shownCreator;
  private final ProgressBar working;
  private final SimpleDateFormat clock=new SimpleDateFormat("HH:mm:ss",Locale.getDefault());
  LiveCreatorPanel(Context c,Runnable settings,Runnable stop,Runnable replay){
@@ -38,15 +42,30 @@ final class LiveCreatorPanel extends LinearLayout {
  }}
  private void showTab(){set(history,tab==0?eventText:tab==1?planText:reviewText);reportHeading.setVisibility(tab==0?GONE:VISIBLE);}
  void render(LiveCreatorJournal.Snapshot s,String connection,boolean allowed,LiveCreatorReview report,LiveRevisionRef ref,boolean creator){
-  HubTaskProgress.View task=HubTaskNotice.snapshot();set(state,allowed?connection:"ยังไม่ได้อนุญาตสิทธิ์อ่าน");working.setVisibility(allowed&&(task.visible?task.active:s.active)?VISIBLE:GONE);working.setIndeterminate(!task.determinate());if(task.determinate())working.setProgress(task.percent());
+  render(s,connection,allowed,report,ref,creator,HubTaskNotice.snapshot());
+ }
+ void render(LiveCreatorJournal.Snapshot s,String connection,boolean allowed,LiveCreatorReview report,LiveRevisionRef ref,boolean creator,HubTaskProgress.View task){
+  set(state,allowed?connection:"ยังไม่ได้อนุญาตสิทธิ์อ่าน");working.setVisibility(allowed&&(task.visible?task.active:s.active)?VISIBLE:GONE);working.setIndeterminate(!task.determinate());if(task.determinate())working.setProgress(task.percent());
   long seconds=s.elapsed(System.currentTimeMillis())/1000;
   summary.setVisibility(allowed&&!s.operation.isEmpty()?VISIBLE:GONE);
   set(summary,!allowed||s.operation.isEmpty()?"":seconds+" วิ · ยืนยัน "+s.acknowledged+" · ค้าง "+s.unconfirmed+" · ผิดพลาด "+s.localErrors);
   set(current,allowed&&task.visible?task.title+"\n"+task.detail:allowed&&!s.operation.isEmpty()?s.operation+" · "+label(s.phase)+(s.detail.isEmpty()?"":"\n"+s.detail):"รอคำสั่งจาก Hub");
-  StringBuilder rows=new StringBuilder();
-  if(allowed)for(int i=s.events.size()-1;i>=0;i--){LiveCreatorJournal.Event e=s.events.get(i);rows.append(clock.format(new Date(e.time))).append("  ").append(e.operation).append("\n").append(label(e.phase)).append(e.detail.isEmpty()?"":"\n"+e.detail).append("\n\n");}
-  eventText=rows.length()==0?"ยังไม่มีเหตุการณ์ในเซสชันนี้":rows.toString();
-  if(!creator){set(reportHeading,"ต้องมีสิทธิ์ Creator");planText=reviewText="ยังไม่ได้อนุญาต Creator";}else{set(reportHeading,report.heading(ref));planText=report.plan.isEmpty()?"รอคำสั่ง draft.creator_plan จาก Hub":report.plan;reviewText=(report.quality.isEmpty()?"รอผล draft.quality_inspect":report.quality)+"\n\n"+(report.dryRun.isEmpty()?"":report.dryRun+"\n\n")+(report.preview.isEmpty()?"รอผล Pose Preview จริง":report.preview);}
+  // Keep only the currently authorized projection, never old event text
+  // after read permission is withdrawn.
+  if(!allowed){shownEvents=null;eventText="ยังไม่มีเหตุการณ์ในเซสชันนี้";}
+  else if(shownEvents!=s){
+   StringBuilder rows=new StringBuilder();
+   for(int i=s.events.size()-1;i>=0;i--){LiveCreatorJournal.Event e=s.events.get(i);rows.append(clock.format(new Date(e.time))).append("  ").append(e.operation).append("\n").append(label(e.phase)).append(e.detail.isEmpty()?"":"\n"+e.detail).append("\n\n");}
+   eventText=rows.length()==0?"ยังไม่มีเหตุการณ์ในเซสชันนี้":rows.toString();
+   shownEvents=s;
+  }
+  if(!creator||!allowed){
+   shownReview=null;shownRef=null;shownCreator=false;
+   set(reportHeading,"ต้องมีสิทธิ์ Creator");planText=reviewText="ยังไม่ได้อนุญาต Creator";
+  }else if(!shownCreator||shownReview!=report||shownRef!=ref){
+set(reportHeading,report.heading(ref));planText=report.plan.isEmpty()?"รอคำสั่ง draft.creator_plan จาก Hub":report.plan;reviewText=(report.quality.isEmpty()?"รอผล draft.quality_inspect":report.quality)+"\n\n"+(report.dryRun.isEmpty()?"":report.dryRun+"\n\n")+(report.preview.isEmpty()?"รอผล Pose Preview จริง":report.preview);
+   shownReview=report;shownRef=ref;shownCreator=true;
+  }
   showTab();
  }
 }

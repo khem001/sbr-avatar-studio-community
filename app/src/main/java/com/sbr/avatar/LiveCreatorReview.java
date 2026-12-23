@@ -4,7 +4,8 @@ import org.json.*;
 final class LiveCreatorReview {
  final String project,plan,quality,preview,dryRun;final long revision;
  private LiveCreatorReview(String p,long r,String pl,String q,String v,String d){project=p;revision=r;plan=pl;quality=q;preview=v;dryRun=d;}
- static LiveCreatorReview empty(){return new LiveCreatorReview("",0,"","","","");}
+ private static final LiveCreatorReview EMPTY=new LiveCreatorReview("",0,"","","","");
+ static LiveCreatorReview empty(){return EMPTY;}
  static boolean supported(String op){return "draft.creator_plan".equals(op)||"draft.quality_inspect".equals(op)||"draft.patch_check".equals(op)||"draft.preview".equals(op)||"draft.preview_suite".equals(op);}
  boolean matches(String p,long r){return project.equals(p)&&revision==r;}
  static LiveCreatorReview accept(LiveCreatorReview old,String op,JSONObject args,JSONObject envelope){

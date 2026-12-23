@@ -43,6 +43,7 @@ public final class HubConnectActivity extends Activity {
  private void unobserveSelectedProject(){if(observingProject){observingProject=false;++selectionEpoch;CreatorProjectStore.unobserveCommits(projectCommit);selectedRef=null;}}
  private TextView taskState;private ProgressBar taskBar;private Switch taskNotifications;
  private TextView queueState;private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
+ private final java.text.SimpleDateFormat taskClock=new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault());
  private final Runnable tick=new Runnable(){public void run(){if(!closed){refresh();ui.postDelayed(this,1000);}}};
  private volatile boolean closed=false;private boolean busy=false;
  private final CreatorProjectStore.CommitListener projectCommit=(path,id,revision)->ui.post(()->{
@@ -152,7 +153,7 @@ public final class HubConnectActivity extends Activity {
   changed(request,fresh?"สร้างคำขอใหม่":"สร้างไฟล์คำขอจับคู่");
   request.setEnabled(!busy&&!paired&&idle());accept.setEnabled(!busy&&!paired&&fresh&&idle());
   visible(connect,paired);visible(receive,paired&&running);if(recoverReceipt!=null)visible(recoverReceipt,paired&&running&&creator);visible(monitorButton,paired);
-  HubTaskProgress.View task=HubTaskNotice.snapshot();boolean showTask=allowed&&running&&task.visible;visible(taskState,showTask);visible(taskBar,showTask&&task.active);if(showTask){changed(taskState,task.title+"\n"+task.detail+"\nอัปเดต "+new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(new java.util.Date(task.updated*1000))+" · แตะเพื่อจัดการบน Hub");taskBar.setIndeterminate(!task.determinate());if(task.determinate())taskBar.setProgress(task.percent());}checked(taskNotifications,HubTaskNotice.enabled(this)&&(Build.VERSION.SDK_INT<33||checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED));
+  HubTaskProgress.View task=HubTaskNotice.snapshot();boolean showTask=allowed&&running&&task.visible;visible(taskState,showTask);visible(taskBar,showTask&&task.active);if(showTask){changed(taskState,task.title+"\n"+task.detail+"\nอัปเดต "+taskClock.format(new java.util.Date(task.updated*1000))+" · แตะเพื่อจัดการบน Hub");taskBar.setIndeterminate(!task.determinate());if(task.determinate())taskBar.setProgress(task.percent());}checked(taskNotifications,HubTaskNotice.enabled(this)&&(Build.VERSION.SDK_INT<33||checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED));
   checked(connect,running);connect.setEnabled(!busy&&(running||allowed));receive.setEnabled(!busy&&running);monitorButton.setEnabled(!busy&&idle());
   health.setEnabled(!busy&&paired);forget.setEnabled(!busy&&!running&&idle()&&(paired||pending!=null));
   visible(permissionsCard,paired);visible(permissionPanel,paired);
@@ -164,7 +165,7 @@ public final class HubConnectActivity extends Activity {
   LiveRevisionRef actual=HubQueueService.monitorRevision(),shown=selectedProject==null?actual:selectedRef;
   LiveCreatorReview review=HubQueueService.monitorReview();
   if(selectedProject!=null&&(shown==null||!review.matches(shown.project,shown.revision)))review=LiveCreatorReview.empty();
-  if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed,review,shown,creator&&running);
+  if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed,review,shown,creator&&running,task);
   if(revisionWorkspace!=null)revisionWorkspace.update(shown,creator&&running,false);
  }
  @Override protected void onResume(){super.onResume();observeSelectedProject();if(revisionWorkspace!=null)revisionWorkspace.resume();ui.removeCallbacks(tick);tick.run();HubQueueService.signal();}

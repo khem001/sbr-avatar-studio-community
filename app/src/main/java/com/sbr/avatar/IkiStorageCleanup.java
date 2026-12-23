@@ -15,9 +15,10 @@ final class IkiStorageCleanup {
  }
  private static void files(File dir,String pattern,boolean split)throws IOException{
   if(!directory(dir))return;
+  java.util.regex.Pattern names=java.util.regex.Pattern.compile(pattern);
   try(DirectoryStream<Path> entries=Files.newDirectoryStream(dir.toPath())){for(Path path:entries){File f=path.toFile();
    String name=f.getName();
-   if(name.matches(pattern)&&regular(f))Files.deleteIfExists(f.toPath());
+   if(names.matcher(name).matches()&&regular(f))Files.deleteIfExists(f.toPath());
    else if(split&&name.matches("iki-split-stage-[0-9]+")&&directory(f)){
     File[] children=f.listFiles();if(children==null)continue;
     boolean owned=true;
@@ -39,6 +40,7 @@ final class IkiStorageCleanup {
   files(new File(root,"pinned-sam-v1"),"sam-[0-9]+\\.tmp",false);
   files(new File(root,"layer-batch-recovery-v1"),"stage-[0-9]+\\.tmp",false);
   files(new File(root,"layer-extension-recovery-v1"),"stage-[0-9]+\\.tmp",false);
+  if(!directory(cacheRoot))return;
   try(DirectoryStream<Path> cutouts=Files.newDirectoryStream(cacheRoot.toPath())){for(Path path:cutouts){File dir=path.toFile();if(dir.getName().matches("cutout-"+UUID))
    files(dir,"iki-bundle-[0-9]+\\.tmp",false);}}
  }
