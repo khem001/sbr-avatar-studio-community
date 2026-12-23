@@ -136,6 +136,10 @@ export class IkiPlayer {
   // bindings between frames, so never carry texture state across frames.
   private frameSerial = 0;
   private frameTexture: WebGLTexture | undefined;
+  // Only valid within a synchronous frame, including stencil passes.
+  private frameTransforms: ReturnType<typeof evaluateTransform>[]=[];
+  private frameMatrices: Affine[]=[];
+  private readonly matrixUniform=new Float32Array(9);
   /**
    * Clip groups resolved once per `load()`: consumer part index (into `this.parts`)
    * → its mask part indices. A part absent from this map is unclipped.
@@ -636,6 +640,7 @@ export class IkiPlayer {
     }
     this.textures = [];
     this.frameTexture = undefined;
+    this.frameTransforms.length=0;this.frameMatrices.length=0;
     deletePartMeshBuffers(gl, this.partMeshes);
     this.partMeshes = new Map();
     this.partClipGroups.clear();
@@ -680,6 +685,7 @@ export class IkiPlayer {
     gl.useProgram(this.program);
     ++this.frameSerial;
     this.frameTexture = undefined;
+    this.frameTransforms.length=0;this.frameMatrices.length=0;
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(this.uTex, 0);
 
@@ -900,14 +906,15 @@ export class IkiPlayer {
     // A textured part whose slot is null (skipped/failed) draws nothing.
     if (part.texture && !texture) return;
 
-    const t = this.evaluate(part);
+    const t = this.frameTransforms[index]??(this.frameTransforms[index]=this.evaluate(part));
     // Warp-child mesh parts bypass the affine dWorld·TRS chain entirely: their
     // vertices are computed by the per-frame grid pipeline below (which bakes
     // part TRS into model-space positions), so u_matrix carries ONLY the view
     // projection.
     const warpChild = this.partMeshes.get(index)?.warpDeformer;
     // clip <- project <- [deformer?] <- translate <- rotate <- scale(size)
-    let m: ReturnType<typeof multiply>;
+    let m=this.frameMatrices[index];
+    if(!m){
     if (warpChild) {
       m = project;
     } else if (part.deformer !== undefined) {
@@ -925,11 +932,13 @@ export class IkiPlayer {
       m = multiply(m, rotate(t.rotation));
       m = multiply(m, scale(part.width * t.scaleX, part.height * t.scaleY));
     }
+    this.frameMatrices[index]=m;
+    }
 
     // Coverage-only stencil writes never run color material passes.
     const mode=coverageOnly?"normal":part.blendMode??"normal";
     const [r, g, b, a] = part.color;
-    gl.uniformMatrix3fv(this.uMatrix, false, toMat3(m));
+    gl.uniformMatrix3fv(this.uMatrix, false, toMat3(m,this.matrixUniform));
     gl.uniform4f(this.uColor, r, g, b, a * t.opacity * fade);
 
     if (part.texture && texture) {

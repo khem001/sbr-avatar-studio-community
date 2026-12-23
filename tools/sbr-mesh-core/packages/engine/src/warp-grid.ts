@@ -98,6 +98,7 @@ export function bindPointToRestGrid(
   x: number,
   y: number,
   restGrid: IkiWarpGrid,
+  out: GridBinding = {cell:0,s:0,t:0},
 ): GridBinding {
   const { cols, rows, points } = restGrid;
   const stride = cols + 1;
@@ -128,7 +129,8 @@ export function bindPointToRestGrid(
   const yBottom = points[(row + 1) * stride * 2 + 1];
   const t = clamp((yTop - y) / (yTop - yBottom), 0, 1);
 
-  return { cell: row * cols + col, s, t };
+  out.cell=row*cols+col;out.s=s;out.t=t;
+  return out;
 }
 
 /**
@@ -145,15 +147,17 @@ export function applyWarpToChild(
   out: Float32Array,
 ): void {
   const n = localVerts.length / 2;
+  // Reuse a binding and sample for the whole mesh, preserving precision.
+  const binding:GridBinding={cell:0,s:0,t:0},sample:[number,number]=[0,0];
   for (let v = 0; v < n; v++) {
     const lx = localVerts[v * 2];
     const ly = localVerts[v * 2 + 1];
     const mx = partAffine[0] * lx + partAffine[2] * ly + partAffine[4];
     const my = partAffine[1] * lx + partAffine[3] * ly + partAffine[5];
-    const binding = bindPointToRestGrid(mx, my, restGrid);
-    const [sx, sy] = sampleWarpGrid(deformedGrid, binding);
-    out[v * 2] = sx;
-    out[v * 2 + 1] = sy;
+    bindPointToRestGrid(mx,my,restGrid,binding);
+    sampleWarpGrid(deformedGrid,binding,sample);
+    out[v*2]=sample[0];
+    out[v*2+1]=sample[1];
   }
 }
 
@@ -166,6 +170,7 @@ export function applyWarpToChild(
 export function sampleWarpGrid(
   grid: ResolvedWarpGrid,
   binding: GridBinding,
+  out:[number,number]=[0,0],
 ): [number, number] {
   const { cols, points } = grid;
   const stride = cols + 1;
@@ -185,7 +190,8 @@ export function sampleWarpGrid(
   const botY = points[i01 + 1] + (points[i11 + 1] - points[i01 + 1]) * s;
 
   // Vertical: lerp top→bottom by t.
-  return [topX + (botX - topX) * t, topY + (botY - topY) * t];
+  out[0]=topX+(botX-topX)*t;out[1]=topY+(botY-topY)*t;
+  return out;
 }
 
 /**

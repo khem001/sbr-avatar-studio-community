@@ -31,6 +31,9 @@ export function multiply(a: Affine, b: Affine): Affine {
 }
 
 /** Expand a 2D affine into a column-major mat3 for `uniformMatrix3fv`. */
-export function toMat3(a: Affine): Float32Array {
-  return new Float32Array([a[0], a[1], 0, a[2], a[3], 0, a[4], a[5], 1]);
+export function toMat3(a: Affine,out=new Float32Array(9)): Float32Array {
+  out[0]=a[0];out[1]=a[1];out[2]=0;
+  out[3]=a[2];out[4]=a[3];out[5]=0;
+  out[6]=a[4];out[7]=a[5];out[8]=1;
+  return out;
 }

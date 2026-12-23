@@ -5,6 +5,28 @@ const vite=await createServer({server:{middlewareMode:true,watch:null},appType:"
 try{
  const {PhysicsMotion,HairChainMotion,checkFolds}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
  const {FixedStepClock}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/frame-clock.ts"));
+ // Compare reusable sampling with the allocating API at boundaries and
+ // outside the grid, with changing transforms.
+ const {bindPointToRestGrid,sampleWarpGrid,applyWarpToChild}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/warp-grid.ts"));
+ const {toMat3}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/affine.ts"));
+ const grid={cols:2,rows:2,points:[-2,3,0,3,4,3,-2,1,0,1,4,1,-2,-4,0,-4,4,-4]};
+ const deformed={cols:2,rows:2,points:Float32Array.from(grid.points,(x,i)=>x+Math.sin(i*.43)*.7)};
+ const local=Float32Array.from([-8,10,-2,3,0,1,4,-4,8,-10,.125,.75,-1.25,-2.5]);
+ const borrowed={cell:-1,s:NaN,t:NaN},pair=[NaN,NaN],matrixScratch=new Float32Array(9);
+ for(let frame=0;frame<100;frame++){
+  const affine=[1+frame*.003,.13,-.2,.9,Math.sin(frame),Math.cos(frame)];
+  const out=new Float32Array(local.length),expected=new Float32Array(local.length);
+  for(let i=0;i<local.length;i+=2){
+   const x=affine[0]*local[i]+affine[2]*local[i+1]+affine[4],y=affine[1]*local[i]+affine[3]*local[i+1]+affine[5];
+   const fresh=bindPointToRestGrid(x,y,grid);
+   assert.equal(bindPointToRestGrid(x,y,grid,borrowed),borrowed);assert.deepEqual(borrowed,fresh);
+   const xy=sampleWarpGrid(deformed,fresh);
+   assert.equal(sampleWarpGrid(deformed,borrowed,pair),pair);assert.deepEqual(pair,xy);
+   expected.set(xy,i);
+  }
+  applyWarpToChild(local,affine,grid,deformed,out);assert.deepEqual(out,expected);
+  matrixScratch.fill(NaN);assert.equal(toMat3(affine,matrixScratch),matrixScratch);assert.deepEqual(matrixScratch,toMat3(affine));
+ }
  const a=new FixedStepClock(),b=new FixedStepClock();
  assert.equal(a.advance(NaN),0);assert.equal(a.isSeedFrame,true);
  a.advance(100);b.advance(100);a.advance(120);b.advance(120);
