@@ -236,16 +236,24 @@ export function buildBodyWarp({
   chin,
   hh,
   pivots,
+  attachment,
 }: {
   body: LayerInput;
   chin: Point;
   hh: number;
   pivots: Point[];
+  /** Optional source-supported neck seam; not an independent deformer. */
+  attachment?:Point;
 }): { deformer: IkiWarpDeformer; mesh: IkiMesh } {
   const top=body.canvasH/2-body.bbox.y;
   const fallback=roundTo(top-defaultBodyRow(body.bbox,body.canvasH),.01);
   const template=bodyRigTemplate(body.rowRuns,body.bbox,body.canvasH,top-fallback,body.bodyHipHint);
   const anchor=roundTo(top-template.row,.01);
+  // Keep a measured seam in the same full-weight band when the existing
+  // analytical fold proof permits it; otherwise retain the old template.
+  if(attachment)try{
+    return buildBodyWarpAt(body,chin,hh,[...pivots,attachment],anchor,template.kind!=="default");
+  }catch(error){if(!(error instanceof LayerGeometryError))throw error;}
   // If a measured template fails the fold proof, retry with neutral/crop
   // geometry, never the rejected split or an older single-row detector.
   // Both paths still pass the original fold proof and landed pose review.

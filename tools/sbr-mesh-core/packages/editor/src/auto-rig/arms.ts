@@ -50,7 +50,7 @@ import {
   type IkiPart,
 } from "@ikijs/format";
 import { BODY_WARP_ID } from "./body";
-import { elbowRow, landmarkElbowRow, wristEvidence, wristShift, type WristEvidence } from "./adaptive-geometry";
+import { elbowRow, landmarkElbowRow, shoulderContactX, wristEvidence, wristShift, type WristEvidence } from "./adaptive-geometry";
 import { bh, boxOfLayer, bw, cx, cy, roundTo } from "./layout";
 import { LayerGeometryError, type LayerInput } from "./types";
 
@@ -221,7 +221,7 @@ function runSpan(layer: LayerInput): (k: number) => [number, number] {
  * short for its width to put the elbow under the shoulder would rig
  * inverted, so it throws `LayerGeometryError`.
  */
-export function armGeometry(layer: LayerInput, bodyAxisX: number): ArmGeometry {
+export function armGeometry(layer: LayerInput, bodyAxisX: number,body?:LayerInput): ArmGeometry {
   const { bbox, canvasW, canvasH, rowRuns } = layer;
   const b = boxOfLayer(layer);
   const span = runSpan(layer);
@@ -237,6 +237,7 @@ export function armGeometry(layer: LayerInput, bodyAxisX: number): ArmGeometry {
   const last = painted.at(-1) ?? bbox.h - 1;
 
   const { point: shoulder, radius: ru, row: ks } = endPivot(layer, "top");
+  if(body){const measured=shoulderContactX(layer,body,bbox.y+ks+.5,shoulder.x+canvasW/2,ru);shoulder.x=roundTo(measured-canvasW/2,.01);}
   const nominal = Math.round(ks + ELBOW_AT * (last - ks));
   const measuredElbow = elbowRow(rowRuns, ks, last, nominal);
   const ke = landmarkElbowRow(rowRuns,bbox,ks,last,measuredElbow,layer.armJointHint);

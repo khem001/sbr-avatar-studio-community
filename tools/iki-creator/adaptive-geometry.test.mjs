@@ -186,3 +186,21 @@ test("alpha crop retains bounded adjacent translucent fringe without chasing iso
  const edge=new Uint8Array(4*4*4);edge[3]=255;edge[7]=4;edge[11]=2;
  assert.deepEqual(detectAlphaBbox(edge,4,4),{x:0,y:0,w:3,h:2});
 });
+
+test("shoulder and neck attachment require stable painted overlap, not bounding boxes",async()=>{
+ const {sharedAttachmentBand,shoulderContactX}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const child={bbox:{x:20,y:10,w:20,h:30},rowRuns:Array.from({length:30},()=>[20,40])};
+ const parent={bbox:{x:0,y:0,w:50,h:60},rowRuns:Array.from({length:60},()=>[31,50])};
+ assert.deepEqual(sharedAttachmentBand(child,parent,20,30),{left:31,right:40});
+ assert.equal(shoulderContactX(child,parent,20,30,8),31.5);
+ assert.equal(shoulderContactX(child,parent,20,35,8),35);
+ assert.equal(shoulderContactX(child,parent,20,24,8),24);
+ const gap={...parent,rowRuns:parent.rowRuns.map((r,i)=>i===20?[]:r)};
+ assert.equal(sharedAttachmentBand(child,gap,20,30),undefined);
+ assert.equal(shoulderContactX(child,gap,20,30,8),30);
+ const split={...child,rowRuns:child.rowRuns.map((r,i)=>i===10?[20,28,30,40]:r)};
+ assert.equal(sharedAttachmentBand(split,parent,20,30),undefined);
+ assert.equal(sharedAttachmentBand(child,{...parent,rowRuns:undefined},20,30),undefined);
+ const shifting={...parent,rowRuns:parent.rowRuns.map((r,i)=>i===19?[20,28]:i===21?[32,40]:r)};
+ assert.equal(sharedAttachmentBand(child,shifting,20,30),undefined);
+});

@@ -64,7 +64,7 @@ import { checkHeadEdges, checkLayers, checkStrandEdges } from "./checks";
 import { renderedLander, sideIrises, solveContext } from "./context";
 import { buildHeadFrame, type HeadFrame } from "./head";
 import { buildFaceMesh, type Region } from "./face-mesh";
-import { contourRows, eyeSharedColumns, sharedFeatureColumns, pairedMouthFrame, eyeSharedRows, lockContourRows } from "./adaptive-geometry";
+import { contourRows, eyeSharedColumns, sharedFeatureColumns, sharedAttachmentBand, pairedMouthFrame, eyeSharedRows, lockContourRows } from "./adaptive-geometry";
 import { applyPatches } from "./patches";
 import { applyBakes, parseBakes } from "./bakes";
 import {
@@ -236,7 +236,7 @@ export function generateIkiFromLayerSet(
   for (const spec of ROLE_TABLE) {
     const layer = byRole.get(spec.role);
     if (layer === undefined || !isArm(spec)) continue;
-    const geometry=armGeometry(layer, cx(box("body")));
+    const geometry=armGeometry(layer, cx(box("body")),byRole.get("body"));
     // An authored swapped pose or separately rigged hand owns wrist motion.
     if(layer.suppressWristMotion || has(POSE_OF_ARM[spec.role])) delete geometry.wrist;
     arms.set(spec.role, geometry);
@@ -344,12 +344,17 @@ export function generateIkiFromLayerSet(
   // --- the body warp the head and the arms hang from ---
   // An arm implies a body (`checkLayers`); its side is read off the body's
   // axis, and its shoulder is a pivot the body warp's band A must hold.
+  const faceLayer=byRole.get("face")!,bodyLayer=byRole.get("body");
+  const neckRow=faceLayer.bbox.y+faceLayer.bbox.h-2,neckX=frame.axisX+faceLayer.canvasW/2;
+  const contact=frame.neck&&bodyLayer?sharedAttachmentBand(faceLayer,bodyLayer,neckRow,neckX):undefined;
+  const attachment=contact&&neckX>=contact.left+.5&&neckX<=contact.right-.5?{x:frame.axisX,y:faceLayer.canvasH/2-neckRow-.5}:undefined;
   const bodyWarp = has("body")
     ? buildBodyWarp({
         body: byRole.get("body")!,
         chin: { x: frame.axisX, y: frame.chinY },
         hh: frame.hh,
         pivots: [...arms.values()].map((g) => g.shoulder),
+        attachment,
       })
     : undefined;
 

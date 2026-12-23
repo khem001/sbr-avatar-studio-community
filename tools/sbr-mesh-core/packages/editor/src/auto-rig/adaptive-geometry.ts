@@ -18,6 +18,43 @@ export function connectedJointBand(runs:number[][],lo:number,hi:number,minimum=3
  }
  return true;
 }
+/** Source-space contact over three consecutive measured alpha rows.
+ * Weak, disconnected or absent evidence is inert. */
+export function sharedAttachmentBand(
+ child:{bbox:{x:number;y:number;w:number;h:number};rowRuns?:number[][]},
+ parent:{bbox:{x:number;y:number;w:number;h:number};rowRuns?:number[][]},
+ row:number,x:number,
+):{left:number;right:number}|undefined{
+ if(!child.rowRuns||!parent.rowRuns||!Number.isFinite(row)||!Number.isFinite(x))return undefined;
+ const y=Math.floor(row);
+ let left=-Infinity,right=Infinity;
+ for(let k=y-1;k<=y+1;k++){
+  const a=child.rowRuns[k-child.bbox.y],b=parent.rowRuns[k-parent.bbox.y];
+  if(!a||a.length!==2||a[1]-a[0]<3||!b||!b.length||b.length%2)return undefined;
+  if(x<a[0]||x>=a[1])return undefined;
+  const overlaps=[];
+  for(let j=0;j<b.length;j+=2){
+   const lo=Math.max(a[0],b[j]),hi=Math.min(a[1],b[j+1]);
+   if(hi-lo>=Math.max(3,(a[1]-a[0])*.35))overlaps.push({left:lo,right:hi});
+  }
+  if(overlaps.length!==1)return undefined;
+  left=Math.max(left,overlaps[0].left);right=Math.min(right,overlaps[0].right);
+ }
+ return right-left>=3?{left,right}:undefined;
+}
+/** Keep supported pivots; correct only small horizontal offsets into
+ * measured contact. No elbow-row or topology change. */
+export function shoulderContactX(
+ child:Parameters<typeof sharedAttachmentBand>[0],
+ parent:Parameters<typeof sharedAttachmentBand>[1],
+ row:number,x:number,radius:number,
+):number{
+ if(!Number.isFinite(radius)||radius<=0)return x;
+ const band=sharedAttachmentBand(child,parent,row,x);
+ if(!band||x>=band.left+.5&&x<=band.right-.5)return x;
+ const target=Math.max(band.left+.5,Math.min(band.right-.5,x));
+ return Math.abs(target-x)<=Math.min(radius*.5,child.bbox.w*.2)?target:x;
+}
 /** Add rows near abrupt silhouette changes, never remove a base row.
  * Base endpoints and special rig knots are preserved. */
 export function contourRows(base: number[], runs: number[][] | undefined, height: number, limit = 4): number[] {
