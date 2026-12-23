@@ -96,6 +96,23 @@ try{
   }
   assert.ok(Math.abs(mouthSpeechReach(w,box)-2.4)<.001);
  }
+ {
+  const {cheekNodDetail,obliqueMouthWidth,obliqueNoseTip}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/fields.ts"));
+  const frame={axisX:0,headMax:60,hh:80,eyeY:40,cheekY:0,jawY:-24,cutAt:()=>-40};
+  const lift=cheekNodDetail(frame,36,0,-30);
+  assert.ok(lift>0&&lift<=1.44);
+  assert.equal(cheekNodDetail(frame,-36,0,-30),lift);
+  assert.equal(cheekNodDetail(frame,36,0,30),-lift);
+  for(const [x,y] of [[0,0],[60,0],[36,40],[36,-24],[36,-40]])assert.equal(Math.abs(cheekNodDetail(frame,x,y,30)),0);
+  assert.equal(cheekNodDetail({...frame,cutAt:()=>0},36,0,30),0);
+  for(const yaw of [-30,-15,0,15,30])for(const pitch of [-30,-15,0,15,30]){
+   const w=obliqueMouthWidth(yaw,pitch),tip=obliqueNoseTip(0,20,0,80,yaw,pitch);
+   assert.ok(w>=-.035&&w<=0&&Math.abs(tip)<=1.6);
+   assert.equal(obliqueNoseTip(20,20,0,80,yaw,pitch),0);
+   if(!yaw||!pitch){assert.equal(Math.abs(w),0);assert.equal(Math.abs(tip),0);}
+   else {assert.ok(w<0);assert.equal(Math.sign(tip),Math.sign(yaw*pitch));}
+  }
+ }
  const a=new FixedStepClock(),b=new FixedStepClock();
  assert.equal(a.advance(NaN),0);assert.equal(a.isSeedFrame,true);
  a.advance(100);b.advance(100);a.advance(120);b.advance(120);

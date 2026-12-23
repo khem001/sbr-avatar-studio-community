@@ -441,6 +441,15 @@ try{
  const faceTurn=model.parts.find(p=>p.id==="face").warps.find(w=>w.parameter==="ParamAngleX");
  assert.deepEqual(faceTurn.keyforms.map(k=>k.value),[-30,-22.5,-15,-7.5,0,7.5,15,22.5,30]);
  assert.ok(faceTurn.keyforms.find(k=>k.value===0).offsets.every(v=>v===0));
+ // The actual mouth feature grid contains a bounded non-additive
+ // yaw/pitch width response. Opposite corners must not just sum axes.
+ {
+  const d=model.deformers.find(d=>d.id==="mouthWarp"),w=d.warp2d;
+  const offsets=(x,y)=>w.keyforms2d[w.valuesY.indexOf(y)*w.valuesX.length+w.valuesX.indexOf(x)].offsets;
+  const mixed=offsets(30,30),yaw=offsets(30,0),pitch=offsets(0,30);
+  assert.ok(mixed.some((v,i)=>i%2===0&&Math.abs(v-yaw[i]-pitch[i])>.15),"Mouth lattice must include actual oblique correction");
+  assert.ok(mixed.every((v,i)=>Math.abs(v-yaw[i]-pitch[i])<10),"Oblique correction must remain bounded");
+ }
  // The generated physical-yaw midpoint is a real nonlinear sample, not
  // a duplicate of linear interpolation. Compare a moving head vertex.
  const end=faceTurn.keyforms.find(k=>k.value===30).offsets,mid=faceTurn.keyforms.find(k=>k.value===15).offsets;

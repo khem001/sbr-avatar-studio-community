@@ -142,6 +142,35 @@ export function faceField(m: TurnModel): Field {
   };
 }
 
+/** Small lower-cheek depth response on the measured head. Leave the
+ * eye row, central features, chin cut, and the outer ear seam unchanged.
+ * This is a smooth local pitch field, not a second face mesh.
+ */
+export function cheekNodDetail(f:HeadFrame,x:number,y:number,ay:number):number{
+ if(!ay||y>=f.eyeY||y<=f.jawY||f.headMax<=0)return 0;
+ const u=Math.abs(x-f.axisX)/f.headMax;
+ const across=smoothstep(.25,.55,u)*(1-smoothstep(.7,.92,u));
+ const cut=f.cutAt(x);
+ const seam=smoothstep(cut,cut+.2*f.hh,y);
+ const vertical=smoothstep(f.eyeY,f.cheekY,y)*(1-smoothstep(f.cheekY,f.jawY,y));
+ // Bound displacement relative to both the head and the actual span.
+ const amp=Math.min(.018*f.hh,.06*Math.max(0,f.eyeY-f.jawY));
+ return -clamp(ay/30,-1,1)*amp*across*seam*vertical;
+}
+
+/** Oblique-view correction sampled by the existing feature lattices.
+ * Both single-axis endpoint poses stay unchanged. No new runtime driver.
+ */
+export function obliqueMouthWidth(ax:number,ay:number):number{
+ return -.035*clamp(Math.abs(ax)/30,0,1)*clamp(Math.abs(ay)/30,0,1);
+}
+export function obliqueNoseTip(y:number,top:number,tip:number,hh:number,ax:number,ay:number):number{
+ const span=top-tip;
+ if(span<=1)return 0;
+ const depth=smoothstep(top,tip,y);
+ return clamp(ax/30,-1,1)*clamp(ay/30,-1,1)*Math.min(.025*hh,.08*span)*depth;
+}
+
 /** The plate without its forehead's hold. */
 function plateField(m: TurnModel): Field {
   const f = m.frame;
@@ -166,7 +195,7 @@ function plateField(m: TurnModel): Field {
       up: NOD.faceTop.up + (NOD.chin.up - NOD.faceTop.up) * t,
       down: NOD.faceTop.down + (NOD.chin.down - NOD.faceTop.down) * t,
     };
-    return [dx, nodDy(v, ay, f.hh)];
+    return [dx, nodDy(v, ay, f.hh)+cheekNodDetail(f,x,y,ay)];
   };
 }
 
@@ -466,7 +495,7 @@ function noseField(m: TurnModel): Field {
       top,
       s * a * m.tilt * NOSE_TILT_DEG * DEG,
     );
-    return [s * a * m.nose + tx, nodDy(NOD.nose, ay, m.frame.hh) + ty];
+    return [s * a * m.nose + tx + obliqueNoseTip(y,top,at.y,m.frame.hh,ax,ay), nodDy(NOD.nose, ay, m.frame.hh) + ty];
   };
 }
 
@@ -477,7 +506,7 @@ function mouthField(m: TurnModel): Field {
     const a = Math.abs(ax) / 30;
     // Narrower about its centre, then the far corner up: a CCW turn lifts
     // the +x corner, which is the far one turning toward +x.
-    const wx = c.x + (x - c.x) * (1 + a * (m.mouthWidth - 1));
+    const wx = c.x + (x - c.x) * (1 + a * (m.mouthWidth - 1)+obliqueMouthWidth(ax,ay));
     const [tx, ty] = spin(
       wx,
       y,
