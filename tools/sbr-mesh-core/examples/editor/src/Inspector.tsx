@@ -35,7 +35,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { decodeImageFile } from "./atlas-image";
 import { useEditorStore } from "./store";
 import { androidHost } from "./sbr-native";
-import { compatibleTextureInfo, replaceCompatibleTexture, cropHairTexture } from "./local-editor-commands";
+import { compatibleTextureInfo, replaceCompatibleTexture, cropHairTexture, optimizeHairTexture } from "./local-editor-commands";
 
 /**
  * Engine transform defaults (verified in the engine's `deform.ts`). DISPLAYED
@@ -1417,6 +1417,7 @@ function TextureField({ partId }: { partId: string }) {
   const [trimShape,setTrimShape]=useState(false);
   const [resizeShape,setResizeShape]=useState(false);
   const [hairMargins,setHairMargins]=useState({left:0,top:0,right:0,bottom:0});
+  const [hairSway,setHairSway]=useState(1);
   const revision = useEditorStore((s) => s.revision);
   const compatible = androidHost && hasModelTexture && !currentImage ? compatibleTextureInfo(partId,revision) : null;
   // Monotonically increasing counter; each handleFile call captures a snapshot
@@ -1485,6 +1486,23 @@ function TextureField({ partId }: { partId: string }) {
             catch(error){setDecodeError(String(error));}
             finally{setReplacing(false);}
           }}>Crop hair</button>
+        </fieldset>}
+        {compatible.allowCrop&&<fieldset disabled={replacing} style={{display:"flex",flexDirection:"column",gap:4}}>
+          <legend>Optimize hair</legend>
+          {compatible.allowSway&&<label>Sway strength <input type="range" min={0} max={1} step={0.05} value={hairSway} onChange={e=>setHairSway(Number(e.currentTarget.value))}/> {Math.round(hairSway*100)}%</label>}
+          <button type="button" onClick={async()=>{
+            if(!window.confirm("Remove only empty margin triangles? Undo before expanding the hair silhouette again."))return;
+            setReplacing(true);setDecodeError(null);
+            try{await optimizeHairTexture(partId,revision,true,compatible.allowSway?hairSway:1);setHairSway(1);}
+            catch(error){setDecodeError(String(error));}
+            finally{setReplacing(false);}
+          }}>Optimize empty mesh margins</button>
+          {compatible.allowSway&&<button type="button" disabled={hairSway===1} onClick={async()=>{
+            setReplacing(true);setDecodeError(null);
+            try{await optimizeHairTexture(partId,revision,false,hairSway);setHairSway(1);}
+            catch(error){setDecodeError(String(error));}
+            finally{setReplacing(false);}
+          }}>Apply sway only</button>}
         </fieldset>}
         {compatible.allowShape&&<label><input type="checkbox" checked={allowShape} disabled={replacing} onChange={e=>setAllowShape(e.currentTarget.checked)}/> Allow shape change within full mesh coverage</label>}
         {compatible.allowResize&&allowShape&&<label><input type="checkbox" checked={resizeShape} disabled={replacing} onChange={e=>setResizeShape(e.currentTarget.checked)}/> Resize layer from new PNG (isolated atlas page)</label>}

@@ -62,3 +62,5 @@ export function rigResourceAudit(model:IkiModel):RigResourceAudit;
 export function garmentSwayRole(role:string):boolean;
 
 export function handGripReviewPoses(model:IkiModel):Record<string,number>[];
+
+export function hairEmptyMarginPlan(mesh:IkiMesh,rgba:ArrayLike<number>,rect:{x:number;y:number;w:number;h:number},atlasWidth:number,atlasHeight:number):{vertices:number[];indices:number[];removedTriangles:number;removedVertices:number};

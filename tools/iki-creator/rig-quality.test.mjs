@@ -626,3 +626,24 @@ test("accessory contact uses visible attachment bands, keeps ambiguous legacy ch
  const full=sourceAlphaFootprint(paint,w,h,128);
  assert.deepEqual(accessoryContact(bands,[["face",full]]),{role:"face",root:0});
 });
+
+test("hair empty-margin pruning keeps original topology and low-alpha edge coverage",async()=>{
+ const {hairEmptyMarginPlan}=await import("./rig-quality.mjs");
+ const w=24,h=48,rect={x:2,y:3,w,h},aw=32,ah=56;
+ // Four horizontal strips, identical to the original mesh at retained vertices.
+ const vertices=[],uvs=[],indices=[];
+ for(let j=0;j<=4;j++)for(const i of [0,1]){
+  vertices.push(i-.5,.5-j/4);uvs.push((rect.x+.5+i*(w-1))/aw,(rect.y+.5+j/4*(h-1))/ah);
+ }
+ for(let j=0;j<4;j++){const a=j*2;indices.push(a,a+2,a+1,a+1,a+2,a+3);}
+ const mesh={vertices,uvs,indices};
+ const rgba=image(w,h,(x,y)=>y<8?255:y===14&&x===6?1:0);
+ const plan=hairEmptyMarginPlan(mesh,rgba,rect,aw,ah);
+ assert.deepEqual(plan.vertices,[0,1,2,3,4,5]);
+ assert.deepEqual(plan.indices,indices.slice(0,12));
+ assert.equal(plan.removedTriangles,4);assert.equal(plan.removedVertices,4);
+ const full=hairEmptyMarginPlan(mesh,image(w,h,()=>255),rect,aw,ah);
+ assert.equal(full.removedTriangles,0);assert.equal(full.removedVertices,0);
+ assert.throws(()=>hairEmptyMarginPlan(mesh,image(w,h,()=>0),rect,aw,ah),/empty/);
+ assert.throws(()=>hairEmptyMarginPlan({...mesh,uvs:uvs.map(()=>0)},rgba,rect,aw,ah),/UV/);
+});

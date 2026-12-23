@@ -1779,6 +1779,27 @@ try{
   }return true;
  },{before:rear.textures[index].source,after:afterReplacement.textures[index].source,rect,frame:replacementInput.frame});
  assert.equal(replacementProof,true);
+ const optimizeState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const optimizeInput={session:optimizeState.session,revision:optimizeState.revision,id:"hair_back",prune:true,swayScale:.5};
+ assert.equal((await page.evaluate(q=>window.sbrIkiLocalOptimizeHair(q),{...optimizeInput,swayScale:2})).ok,false);
+ const optimized=await page.evaluate(q=>window.sbrIkiLocalOptimizeHair(q),optimizeInput);
+ assert.ok(optimized.ok,JSON.stringify(optimized));assert.ok(optimized.removedTriangles>0);
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ const optimizedModel=decode(await readExport()),oldHair=afterReplacement.parts.find(p=>p.id==="hair_back"),newHair=optimizedModel.parts.find(p=>p.id==="hair_back");
+ assert.deepEqual({...optimizedModel,parts:optimizedModel.parts.filter(p=>p.id!=="hair_back")},{...afterReplacement,parts:afterReplacement.parts.filter(p=>p.id!=="hair_back")});
+ assert.equal(newHair.mesh.indices.length,oldHair.mesh.indices.length-optimized.removedTriangles*3);
+ assert.equal(newHair.mesh.vertices.length,oldHair.mesh.vertices.length-optimized.removedVertices*2);
+ const retained=[];
+ for(let i=0;i<newHair.mesh.vertices.length;i+=2){
+  const j=oldHair.mesh.vertices.findIndex((v,k)=>k%2===0&&v===newHair.mesh.vertices[i]&&oldHair.mesh.vertices[k+1]===newHair.mesh.vertices[i+1]&&oldHair.mesh.uvs[k]===newHair.mesh.uvs[i]&&oldHair.mesh.uvs[k+1]===newHair.mesh.uvs[i+1]);
+  assert.ok(j>=0);retained.push(j,j+1);
+ }
+ for(const w of newHair.warps??[]){const old=oldHair.warps.find(p=>p.parameter===w.parameter),neutral=old.keyforms.find(f=>f.value===afterReplacement.parameters.find(p=>p.id===w.parameter).default);
+  for(const [i,k] of w.keyforms.entries())assert.deepEqual(k.offsets,retained.map(j=>w.parameter==="ParamHairBackSway"?neutral.offsets[j]+(old.keyforms[i].offsets[j]-neutral.offsets[j])*.5:old.keyforms[i].offsets[j]));
+ }
+ await page.getByRole("button",{name:"Undo",exact:true}).click();
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.deepEqual(decode(await readExport()),afterReplacement);
  await page.getByRole("button",{name:"Undo",exact:true}).click();
  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
  assert.deepEqual(decode(await readExport()),rear);

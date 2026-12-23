@@ -9,7 +9,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,type SeamMotionLink} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,hairEmptyMarginPlan,type SeamMotionLink} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
@@ -1123,6 +1123,14 @@ function hairCropAllowed(doc:EditorDocument,plan:ReturnType<typeof texturePlan>)
  return !!part?.mesh&&/^(hair_back|hair_front|extra_hair_[A-Za-z0-9_]+)$/.test(part.id)&&!part.clip&&!part.occlusion&&
   !model.parts.some(p=>p.clip?.masks.includes(part.id)||p.occlusion?.by.includes(part.id));
 }
+export async function optimizeHairTexture(partId:string,revision:number,prune:boolean,swayScale:number){
+ const bridge=(window as unknown as {sbrIkiLocalOptimizeHair?:(input:unknown)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalOptimizeHair;
+ if(!bridge)throw Error("Editor bridge unavailable");
+ const result=await bridge({session,revision,id:partId,prune,swayScale});
+ if(!result.ok)throw Error(result.error??"Hair optimization rejected");
+}
+const HAIR_SWAY=new Set(["ParamHairSwayX","ParamHairSwayZ","ParamHairBackSway"]);
+function hairSwayWarps(part:IkiPart){return (part.warps??[]).filter(w=>HAIR_SWAY.has(w.parameter));}
 type HairCrop={left:number;top:number;right:number;bottom:number};
 type HairFrame={x:number;y:number;width:number;height:number};
 function hairFrame(raw:unknown,w:number,h:number):HairFrame{
@@ -1166,7 +1174,7 @@ function resizeAllowed(doc:EditorDocument,plan:ReturnType<typeof texturePlan>){
 export function compatibleTextureInfo(partId:string,revision:number){
  const s=useEditorStore.getState();
  if(s.revision!==revision||s.importing||s.capture||Object.keys(s.partTextures).length)return null;
- try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowCrop:hairCropAllowed(s.doc,p),allowShape:shapeReplacementAllowed(s.doc,p),allowTrim:trimAllowed(s.doc,p),allowResize:resizeAllowed(s.doc,p),requiresRefinement:!!(s.doc.findPart(partId).warps?.length||s.doc.findPart(partId).warp2d)};}catch{return null;}
+ try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowCrop:hairCropAllowed(s.doc,p),allowSway:hairCropAllowed(s.doc,p)&&hairSwayWarps(s.doc.findPart(partId)).length>0,allowShape:shapeReplacementAllowed(s.doc,p),allowTrim:trimAllowed(s.doc,p),allowResize:resizeAllowed(s.doc,p),requiresRefinement:!!(s.doc.findPart(partId).warps?.length||s.doc.findPart(partId).warp2d)};}catch{return null;}
 }
 export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File,allowShape=false,refineShape=false,trimShape=false,resizeShape=false){
  const bridge=(window as unknown as {sbrIkiLocalReplaceTexture?:(input:unknown,file:File)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalReplaceTexture;
@@ -1363,6 +1371,33 @@ class TrimSilhouette implements EditCommand{
   installMesh(doc.findPart(this.id),structuredClone(this.before));doc.restoreBaseMeshUvs(this.id,this.baseBefore.slice());
  }
 }
+// No spring is changed globally. Scale only the selected hair part's
+// existing authored sway curves around their own neutral stop.
+class ScaleHairSway implements EditCommand{
+ readonly label="Adjust selected hair sway";
+ private before?:IkiPart["warps"];
+ constructor(private id:string,private strength:number){}
+ apply(doc:EditorDocument){
+  const part=doc.findPart(this.id),neutral=Object.fromEntries(doc.getModel().parameters.map(p=>[p.id,p.default]));
+  if(!hairSwayWarps(part).length)throw Error("No authored hair sway");
+  const next=part.warps!.map(w=>HAIR_SWAY.has(w.parameter)?partialKeyforms(w,neutral,"strength",this.strength):w);
+  this.before=part.warps;part.warps=next;
+ }
+ invert(doc:EditorDocument){if(!this.before)throw Error("Sway history unavailable");doc.findPart(this.id).warps=this.before;}
+}
+async function hairPruneFromAtlas(doc:EditorDocument,plan:ReturnType<typeof texturePlan>){
+ const part=doc.findPart(plan.owners[0]);
+ if(!part.mesh||part.blendMode&&part.blendMode!=="normal")throw Error("Pruning requires normal blended hair");
+ const bitmap=await createImageBitmap(plan.asset?.blob??await (await fetch(plan.source)).blob(),{premultiplyAlpha:"none"});
+ const canvas=document.createElement("canvas");
+ try{
+  if(bitmap.width!==plan.w||bitmap.height!==plan.h)throw Error("Atlas dimensions changed");
+  const r=plan.rect;canvas.width=r.w;canvas.height=r.h;
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Canvas unavailable");
+  ctx.drawImage(bitmap,r.x,r.y,r.w,r.h,0,0,r.w,r.h);
+  return hairEmptyMarginPlan(part.mesh,ctx.getImageData(0,0,r.w,r.h).data,r,plan.w,plan.h);
+ }finally{bitmap.close();canvas.width=canvas.height=0;}
+}
 async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File|undefined,doc:EditorDocument,allowShape=false,refineShape=false,trimShape=false,crop?:HairCrop,frame?:HairFrame){
  if(crop?file!==undefined||!allowShape||refineShape||trimShape:!file||file.type!=="image/png"||file.size<1||file.size>LIMITS.file)throw Error("PNG input or crop required");
  const r=plan.rect,[sw,sh]=file?pngSize(await file.slice(0,33).arrayBuffer()):[r.w,r.h],w=r.w,h=r.h;
@@ -1553,6 +1588,29 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
   }catch(e){return failure(e);}
  };
  Object.assign(window,{sbrIkiLocalCropHair:(input:unknown)=>editHair(input,false),sbrIkiLocalReplaceHair:(input:unknown)=>editHair(input,true)});
+ Object.assign(window,{sbrIkiLocalOptimizeHair:async(input:unknown)=>{
+  if(replacing||reviewBusy)return failure("Editor busy");
+  try{
+   const q=obj(input);exact(q,["session","revision","id","prune","swayScale"]);
+   const s=identity(q),partId=id(q.id),plan=texturePlan(s.doc,partId);
+   if(!hairCropAllowed(s.doc,plan))throw Error("Optimization requires independent hair");
+   const prune=bool(q.prune),strength=num(q.swayScale,0,1);
+   if(!prune&&strength===1)throw Error("No optimization requested");
+   const poses=meshPointPoses(s.doc.getModel(),partId);
+   replacing=true;
+   try{
+    const cut=prune?await hairPruneFromAtlas(s.doc,plan):undefined;
+    const current=useEditorStore.getState();
+    if(current.doc!==s.doc||current.revision!==s.revision||current.importSeq!==s.importSeq||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during optimization");
+    const steps:EditCommand[]=[];
+    if(strength!==1)steps.push(new ScaleHairSway(partId,strength));
+    if(cut&&(cut.removedTriangles||cut.removedVertices))steps.push(new TrimSilhouette(partId,{vertices:cut.vertices.map(i=>({ids:[i],weights:[1]})),indices:cut.indices}));
+    if(!steps.length)throw Error("No empty hair margins");
+    if(!current.runCommand(new Reviewed(new ReplaceAndRefine(steps),poses)))throw Error(useEditorStore.getState().editError??"Hair optimization rejected");
+    return {ok:true,session,revision:useEditorStore.getState().revision,operation:"part.hair_optimize",protocol:"sbr-agent-review/1",removedTriangles:cut?.removedTriangles??0,removedVertices:cut?.removedVertices??0,swayScale:strength,localOnly:true,visualReview:"required"};
+   }finally{replacing=false;}
+  }catch(e){return failure(e);}
+ }});
  Object.assign(window,{sbrIkiLocalReplaceTexture:async(input:unknown,file:File)=>{
   if(replacing)return {ok:false,error:"Editor busy"};
   try{

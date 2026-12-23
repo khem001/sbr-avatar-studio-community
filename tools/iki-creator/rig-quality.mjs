@@ -765,7 +765,36 @@ export function transferEdgeAttributes(values,n,edges){
 }
 
 // Geometry certificate for repeat source-aware shape edits after subdivision.
-export function rectangularCoverage(mesh,uv){
+// Conservative empty-margin removal: retain original triangles and vertices,
+ // including every triangle whose UV AABB intersects even translucent pixels.
+ // The two-pixel margin covers linear sampling and atlas edge duplication.
+ export function hairEmptyMarginPlan(mesh,rgba,rect,atlasWidth,atlasHeight){
+  const {x,y,w,h}=rect,n=mesh.vertices.length/2;
+  if(![x,y,w,h,atlasWidth,atlasHeight].every(Number.isSafeInteger)||x<0||y<0||w<2||h<2||x+w+2>atlasWidth||y+h+2>atlasHeight||atlasWidth>4096||atlasHeight>4096||rgba.length!==w*h*4||
+     !Number.isSafeInteger(n)||n<3||n>4096||mesh.uvs.length!==n*2||mesh.indices.length<3||mesh.indices.length%3||mesh.indices.length>24576)throw Error("Hair mesh or alpha budget");
+  let left=w,top=h,right=-1,bottom=-1;
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++)if(rgba[(j*w+i)*4+3]!==0){left=Math.min(left,i);right=Math.max(right,i);top=Math.min(top,j);bottom=Math.max(bottom,j);}
+  if(right<0)throw Error("Hair texture is empty");
+  left-=2;top-=2;right+=3;bottom+=3;
+  const points=[];
+  for(let i=0;i<n;i++){
+   const u=mesh.uvs[2*i]*atlasWidth-x,v=mesh.uvs[2*i+1]*atlasHeight-y;
+   if(!Number.isFinite(u)||!Number.isFinite(v)||u<.5-1e-5||v<.5-1e-5||u>w-.5+1e-5||v>h-.5+1e-5)throw Error("Hair UV outside region");
+   points.push([u,v]);
+  }
+  const kept=[],used=new Set();
+  for(let i=0;i<mesh.indices.length;i+=3){
+   const ids=mesh.indices.slice(i,i+3);
+   if(ids.some(j=>!Number.isSafeInteger(j)||j<0||j>=n)||new Set(ids).size!==3)throw Error("Hair mesh index");
+   const xs=ids.map(j=>points[j][0]),ys=ids.map(j=>points[j][1]);
+   if(Math.max(...xs)<left||Math.min(...xs)>right||Math.max(...ys)<top||Math.min(...ys)>bottom)continue;
+   kept.push(...ids);for(const id of ids)used.add(id);
+  }
+  if(!kept.length)throw Error("No visible hair triangles");
+  const vertices=[...used].sort((a,b)=>a-b),remap=new Map(vertices.map((id,i)=>[id,i]));
+  return {vertices,indices:kept.map(id=>remap.get(id)),removedTriangles:(mesh.indices.length-kept.length)/3,removedVertices:n-vertices.length};
+ }
+ export function rectangularCoverage(mesh,uv){
  const v=mesh.vertices,u=mesh.uvs,idx=mesh.indices,n=v.length/2,eps=1e-8;
  if(!Number.isInteger(n)||n<4||n>4096||u.length!==v.length||idx.length<6||idx.length%3||idx.length>24576||![uv.x,uv.y,uv.width,uv.height].every(Number.isFinite)||uv.width<=0||uv.height<=0)return false;
  const near=(a,b)=>Math.abs(a-b)<=eps,edges=new Map(),used=new Set(),coords=new Set();
