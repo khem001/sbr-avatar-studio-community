@@ -103,13 +103,13 @@ try{
   assert.ok(lift>0&&lift<=1.44);
   assert.equal(cheekNodDetail(frame,-36,0,-30),lift);
   assert.equal(cheekNodDetail(frame,36,0,30),-lift);
-  for(const [x,y] of [[0,0],[60,0],[36,40],[36,-24],[36,-40]])assert.equal(Math.abs(cheekNodDetail(frame,x,y,30)),0);
+  for(const [x,y] of [[0,0],[60,0],[36,40],[36,-24],[36,-40]])for(const pitch of [-30,0,30])assert.equal(cheekNodDetail(frame,x,y,pitch),0);
   assert.equal(cheekNodDetail({...frame,cutAt:()=>0},36,0,30),0);
   for(const yaw of [-30,-15,0,15,30])for(const pitch of [-30,-15,0,15,30]){
    const w=obliqueMouthWidth(yaw,pitch),tip=obliqueNoseTip(0,20,0,80,yaw,pitch);
    assert.ok(w>=-.035&&w<=0&&Math.abs(tip)<=1.6);
    assert.equal(obliqueNoseTip(20,20,0,80,yaw,pitch),0);
-   if(!yaw||!pitch){assert.equal(Math.abs(w),0);assert.equal(Math.abs(tip),0);}
+   if(!yaw||!pitch){assert.equal(w,0);assert.equal(tip,0);}
    else {assert.ok(w<0);assert.equal(Math.sign(tip),Math.sign(yaw*pitch));}
   }
  }

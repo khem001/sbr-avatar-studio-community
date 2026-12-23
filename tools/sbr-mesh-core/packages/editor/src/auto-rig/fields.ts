@@ -155,20 +155,24 @@ export function cheekNodDetail(f:HeadFrame,x:number,y:number,ay:number):number{
  const vertical=smoothstep(f.eyeY,f.cheekY,y)*(1-smoothstep(f.cheekY,f.jawY,y));
  // Bound displacement relative to both the head and the actual span.
  const amp=Math.min(.018*f.hh,.06*Math.max(0,f.eyeY-f.jawY));
- return -clamp(ay/30,-1,1)*amp*across*seam*vertical;
+ const delta=-clamp(ay/30,-1,1)*amp*across*seam*vertical;
+ // Keep pinned samples canonical without suppressing nonfinite results.
+ return delta===0?0:delta;
 }
 
 /** Oblique-view correction sampled by the existing feature lattices.
  * Both single-axis endpoint poses stay unchanged. No new runtime driver.
  */
 export function obliqueMouthWidth(ax:number,ay:number):number{
+ if(ax===0||ay===0)return 0;
  return -.035*clamp(Math.abs(ax)/30,0,1)*clamp(Math.abs(ay)/30,0,1);
 }
 export function obliqueNoseTip(y:number,top:number,tip:number,hh:number,ax:number,ay:number):number{
  const span=top-tip;
  if(span<=1)return 0;
  const depth=smoothstep(top,tip,y);
- return clamp(ax/30,-1,1)*clamp(ay/30,-1,1)*Math.min(.025*hh,.08*span)*depth;
+ const delta=clamp(ax/30,-1,1)*clamp(ay/30,-1,1)*Math.min(.025*hh,.08*span)*depth;
+ return delta===0?0:delta;
 }
 
 /** The plate without its forehead's hold. */
