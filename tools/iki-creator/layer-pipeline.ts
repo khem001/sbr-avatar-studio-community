@@ -1,7 +1,7 @@
 import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LocalTextureAsset,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
 import {layerFrame} from "./sbr-import-policy";
-import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole,sourceAlphaFootprint,sourceAlphaOverlap,sourceSeamProfile,accessoryRootSamples,accessoryContact} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole,sourceAlphaFootprint,sourceAlphaOverlap,sourceSeamProfile,accessoryRootSamples,accessoryContact,bodyContactRole} from "./rig-quality.mjs";
 import type {IkiMesh} from "@ikijs/format";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
 import {LIMITS,pngSize,splitTextureBudget} from "./limits.mjs";
@@ -23,7 +23,8 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
  pairs.push(["mouth_tongue","mouth_inner"],["mouth_teeth","mouth_inner"]);
  const needed=new Set(pairs.flat());
  const contactRoles=["hair_front","hair_back","face"];
- const needContacts=roles.some(r=>isFlexibleAccessory(r.role)&&!r.role.startsWith("extra_body_"));
+ const needHeadContacts=roles.some(r=>isFlexibleAccessory(r.role)&&!r.role.startsWith("extra_body_"));
+ const needBodyContacts=roles.some(r=>bodyContactRole(r.role));
  const contactAlpha=new Map<string,ReturnType<typeof sourceAlphaFootprint>>();
  const samples=new Map<string,number[][]>();
  // The measurer and seam/alpha helpers retain derived values, not RGBA.
@@ -48,14 +49,14 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
     rgba=aligned;
    }
    if(needed.has(role))alpha.set(role,sourceAlphaFootprint(rgba,w,h));
-   if(needContacts&&contactRoles.includes(role))contactAlpha.set(role,sourceAlphaFootprint(rgba,w,h,128));
+   if((needHeadContacts&&contactRoles.includes(role))||(needBodyContacts&&role==="body"))contactAlpha.set(role,sourceAlphaFootprint(rgba,w,h,128));
    if(articulatedLimbRole(role)||/^arm_[LR]$/.test(role)){
     const bbox=detectAlphaBbox(rgba,w,h);if(!bbox)throw Error("Empty layer: "+file.name);
     seams.set(role,sourceSeamProfile(rgba,w,h,bbox));
    }
    if(role.startsWith("extra_")){
     const bbox=detectAlphaBbox(rgba,w,h);if(!bbox)throw Error("Empty layer: "+file.name);
-    if(needContacts&&isFlexibleAccessory(role)&&!role.startsWith("extra_body_"))samples.set(role,accessoryRootSamples(rgba,w,h,bbox,role));
+    if((needHeadContacts&&isFlexibleAccessory(role)&&!role.startsWith("extra_body_"))||(needBodyContacts&&bodyContactRole(role)))samples.set(role,accessoryRootSamples(rgba,w,h,bbox,role));
     extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h,...((isFlexibleAccessory(role)||namedChainRole(role)||articulatedLimbRole(role))?{mesh:accessoryMesh(rgba,w,h,bbox,isFlexibleAccessory(role)&&!namedChainRole(role)&&!articulatedLimbRole(role))}:{})});
    }else if(!measurer.add({fileName:file.name,role,rgba}))throw Error("Empty layer: "+file.name);
   }finally{bitmap.close();}
@@ -74,9 +75,9 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
  alpha.clear();
  for(const extra of extras){
   const bands=samples.get(extra.role);if(!bands)continue;
-  const candidates=(extra.role.startsWith("extra_ear_")||/^extra_head_(?:animal|fox|cat|wolf|rabbit)_ear_[LR]$/.test(extra.role))?["face"]:contactRoles;
+  const candidates=bodyContactRole(extra.role)?["body"]:(extra.role.startsWith("extra_ear_")||/^extra_head_(?:animal|fox|cat|wolf|rabbit)_ear_[LR]$/.test(extra.role))?["face"]:contactRoles;
   const parents=candidates.flatMap(role=>{const mask=contactAlpha.get(role);return mask?[[role,mask] as [string,typeof mask]]:[];});
-  const contact=accessoryContact(bands,parents);
+  const contact=accessoryContact(bands,parents,bodyContactRole(extra.role)?6:4);
   if(contact)extra.contact=contact;
  }
  contactAlpha.clear();samples.clear();

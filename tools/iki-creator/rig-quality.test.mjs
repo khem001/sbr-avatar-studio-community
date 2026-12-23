@@ -647,3 +647,23 @@ test("hair empty-margin pruning keeps original topology and low-alpha edge cover
  assert.throws(()=>hairEmptyMarginPlan(mesh,image(w,h,()=>0),rect,aw,ah),/empty/);
  assert.throws(()=>hairEmptyMarginPlan({...mesh,uvs:uvs.map(()=>0)},rgba,rect,aw,ah),/UV/);
 });
+
+test("body attachment samples extend garment lock only for sustained source contact",async()=>{
+ const {accessoryRootSamples,accessoryContact,sourceAlphaFootprint,bodyContactRole,swayProgress}=await import("./rig-quality.mjs");
+ const w=32,h=64,box={x:0,y:0,w,h};
+ const paint=new Uint8Array(w*h*4);for(let i=3;i<paint.length;i+=4)paint[i]=255;
+ const parent=(rows)=>{const p=new Uint8Array(w*h*4);for(let y=0;y<rows;y++)for(let x=0;x<w;x++)p[(y*w+x)*4+3]=255;return sourceAlphaFootprint(p,w,h,128);};
+ for(const role of ["extra_body_skirt_hem","extra_body_thigh_L"]){
+  assert.equal(bodyContactRole(role),true);
+  const bands=accessoryRootSamples(paint,w,h,box,role);
+  assert.equal(bands.length,8);
+  const measured=accessoryContact(bands,[["body",parent(24)]],6);
+  assert.deepEqual(measured,{role:"body",root:.375});
+  assert.equal(accessoryContact(bands,[["body",parent(64)]],6)?.root,0,"No observed release must not imply an extended lock");
+  assert.equal(accessoryContact(bands,[["body",parent(0)]],6),undefined);
+ }
+ assert.equal(bodyContactRole("extra_body_shirt"),false);
+ assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_shirt"),[]);
+ assert.equal(swayProgress("extra_body_skirt_hem",.125,.375),0);
+ assert.equal(swayProgress("extra_body_skirt_hem",-.5,.375),1);
+});

@@ -924,10 +924,11 @@ export function sourceAlphaFootprint(rgba,width,height,minAlpha=1){
 // Sample the visible attachment end of a flexible source layer. The
 // measured crop already includes transparency padding. Eight depth bands,
 // four rows per band and at most 48 columns: no retained source RGBA.
+export function bodyContactRole(role){return garmentSwayRole(role)||/^extra_body_thigh_[LR]$/.test(role);}
 export function accessoryRootSamples(rgba,width,height,bbox,role){
  const {x,y,w,h}=bbox;
  if(![width,height,x,y,w,h].every(Number.isSafeInteger)||width<1||height<1||width>4096||height>4096||x<0||y<0||w<1||h<1||x+w>width||y+h>height||rgba.length!==width*height*4)throw Error("Invalid attachment sample source");
- if(!isFlexibleAccessory(role)||role.startsWith("extra_body_")||h<16)return [];
+ if((!bodyContactRole(role)&&(!isFlexibleAccessory(role)||role.startsWith("extra_body_")))||h<16)return [];
  const up=animalSwayKind(role)==="ear",bands=[];
  for(let b=0;b<8;b++){
   const pixels=new Set();
@@ -946,8 +947,8 @@ export function accessoryRootSamples(rgba,width,height,bbox,role){
 // A tie retains the existing role preference. Weak/missing evidence
 // produces no recommendation. Lock a small root band only when the
 // first bands consistently touch and subsequent measured bands release.
-export function accessoryContact(bands,parents){
- if(bands.length!==8)return undefined;
+export function accessoryContact(bands,parents,maxAttached=4){
+ if(bands.length!==8||![4,6].includes(maxAttached))return undefined;
  const root=bands.slice(0,4).flat(),unique=new Set(root);
  if(unique.size<8)return undefined;
  let best,score=0;
@@ -958,8 +959,8 @@ export function accessoryContact(bands,parents){
   if(fraction<.5||fraction<=score)continue;
   const coverage=bands.map(p=>p.length>=3?count(p)/p.length:-1);
   let attached=0;
-  for(let k=0;k<4&&coverage[k]>=.75;k++)attached++;
-  const released=coverage.slice(attached,attached+2).every(v=>v>=0&&v<=.25);
+  for(let k=0;k<maxAttached&&coverage[k]>=.75;k++)attached++;
+  const released=attached+2<=coverage.length&&coverage.slice(attached,attached+2).every(v=>v>=0&&v<=.25);
   const lock=attached>=2&&released?attached/16:0;
   best={role,root:lock};score=fraction;
  }

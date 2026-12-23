@@ -35,7 +35,8 @@ export function agentModelReviewPlan(model:IkiModel):{counts:Record<string,numbe
 export interface SourceAlphaFootprint {width:number;height:number;bits:Uint8Array;count:number;solid:number}
 export function sourceAlphaFootprint(rgba:ArrayLike<number>,width:number,height:number,minAlpha?:number):SourceAlphaFootprint;
 export function accessoryRootSamples(rgba:ArrayLike<number>,width:number,height:number,bbox:{x:number;y:number;w:number;h:number},role:string):number[][];
-export function accessoryContact(bands:number[][],parents:[string,SourceAlphaFootprint][]):{role:string;root:number}|undefined;
+export function bodyContactRole(role:string):boolean;
+export function accessoryContact(bands:number[][],parents:[string,SourceAlphaFootprint][],maxAttached?:4|6):{role:string;root:number}|undefined;
 export function sourceAlphaOverlap(part:SourceAlphaFootprint,mask:SourceAlphaFootprint):{pixels:number;coverage:number};
 
 export interface SourceSeamProfile {x:number;w:number;band:number;top:Uint8Array;bottom:Uint8Array;topInset:number;bottomInset:number}

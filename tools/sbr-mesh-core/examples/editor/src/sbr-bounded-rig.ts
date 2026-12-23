@@ -326,7 +326,7 @@ function addSupplementalSway(model:IkiModel,part:IkiPart,root=0){
     const body=model.deformers?.find(d=>d.id==="bodyWarp");
     if(body?.kind!=="warp"||part.deformer!==body.id)return;
   }
-  const frames=fitSupplementalSway(model,part,garment?.25:root);
+  const frames=fitSupplementalSway(model,part,garment?Math.max(.25,root):root);
   if(!frames)return;
   if(model.parameters.length>=LIMITS.parameters)throw Error("Supplemental motion parameter budget");
   const parameter="SbrSway_"+part.id;
@@ -554,7 +554,10 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     }
     const part:typeof original[number]={id:layer.role,width:b.w,height:b.h,color:[1,1,1,1],transform:{x,y},order:0,deformer,
       mesh:layer.mesh??createGridMesh(Math.max(1,Math.min(24,Math.ceil(b.w/24))),Math.max(1,Math.min(24,Math.ceil(b.h/24))) )};
-    if(limb&&!layer.role.includes("_thigh_")){
+    // A supported hip seam can use the same inverse joint compensation as
+    // knee/ankle/wrist. Do not constrain a detached or ambiguous thigh.
+    const hipContact=layer.role.includes("_thigh_")&&layer.contact?.role==="body"&&layer.contact.root>0;
+    if(limb&&(!layer.role.includes("_thigh_")||hipContact)){
       const node=model.deformers?.find(d=>d.id===limb.deformer);
       const param=model.parameters.find(p=>p.id===limb.parameter);
       if(!node||node.kind==="warp"||!param)throw Error("Missing limb joint");
