@@ -91,11 +91,11 @@ final class DiagnosticLog {
   schedule();
  }
  private JSONObject base(Event event,Outcome outcome)throws Exception{JSONObject j=new JSONObject().put("schema",1).put("time_ms",System.currentTimeMillis()).put("elapsed_ms",SystemClock.elapsedRealtime()).put("app_version",BuildConfig.VERSION_NAME).put("event",event.name()).put("outcome",outcome.name());String correlation=HubDiagnosticTrace.correlation();if(!correlation.isEmpty())j.put("request_sha256",correlation);return j;}
- void bindRequest(String request){long t=ticket();if(t<0){HubDiagnosticTrace.clear();return;}HubDiagnosticTrace.bind(request,r->{try{JSONObject j=base(Event.HUB_TRACE_STAGE,r.start?Outcome.START:r.ok?Outcome.OK:Outcome.ERROR).put("request_sha256",r.correlation).put("phase",r.phase.name());if(!r.start)j.put("duration_ms",r.millis);if(r.bytes>=0)j.put("bytes",r.bytes);if(r.http>=0)j.put("http_status",r.http);enqueue(t,j);}catch(Exception ignored){}});}
+ void bindRequest(String request){long t=ticket();if(t<0||(policy.groups&DiagnosticStore.Policy.CONNECT)==0){HubDiagnosticTrace.clear();return;}HubDiagnosticTrace.bind(request,r->{try{JSONObject j=base(Event.HUB_TRACE_STAGE,r.start?Outcome.START:r.ok?Outcome.OK:Outcome.ERROR).put("request_sha256",r.correlation).put("phase",r.phase.name());if(!r.start)j.put("duration_ms",r.millis);if(r.bytes>=0)j.put("bytes",r.bytes);if(r.http>=0)j.put("http_status",r.http);enqueue(t,j);}catch(Exception ignored){}});}
  enum Recovery {SERVER_REQUIRED,LEASE_EXPIRED,LOCAL_HOLD,DIRECT_FAILED,RECEIPT_UNAVAILABLE,RECEIPT_MISSING,DIRECT_COMPLETE,QUEUE_DRAIN}
- void recovery(Recovery reason,long delay){long t=ticket();if(t<0)return;try{enqueue(t,base(Event.HUB_RECOVERY,Outcome.SAMPLE).put("reason",reason.name()).put("next_wake_seconds",Math.max(-1,Math.min(601,delay))));}catch(Exception ignored){}}
+ void recovery(Recovery reason,long delay){long t=ticket();if(t<0||(policy.groups&DiagnosticStore.Policy.CONNECT)==0)return;try{enqueue(t,base(Event.HUB_RECOVERY,Outcome.SAMPLE).put("reason",reason.name()).put("next_wake_seconds",Math.max(-1,Math.min(601,delay))));}catch(Exception ignored){}}
  // Numeric counts only; never open model files or read journal contents.
- void resourceSnapshot(String installation){long t=ticket();if(t<0)return;try{
+ void resourceSnapshot(String installation){long t=ticket();if(t<0||(policy.groups&DiagnosticStore.Policy.CONNECT)==0)return;try{
   JSONObject j=base(Event.HUB_RESOURCE_SNAPSHOT,Outcome.SAMPLE);memory(j);
   File data=context.getFilesDir(),root=new File(data,"connect-assets-v1"),inbox=new File(root,MeshRevision.hash(installation));
   File receipts=new File(context.getNoBackupFilesDir(),"hub-direct-receipts-v1");

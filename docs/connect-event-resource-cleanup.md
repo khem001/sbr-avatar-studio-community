@@ -1,0 +1,3 @@
+# Connect event-only resource cleanup
+
+No new network polling or timers. Existing JobScheduler and FCM wake semantics, permissions, retry/receipt contracts, source handoff, retention, and local UI refresh remain unchanged. Immutable monitor snapshots are reused until journal mutation; elapsed display is computed separately. Disabled Connect diagnostics skip trace binding and resource directory scans. Expired preview buffers are reclaimed on real queue wakes, and stop clears both caches promptly, with the existing worker-finally cleanup retained. Unexpired pending previews remain available. No deletion of persistent models, source, receipts, pairing or logs. Storage and UI audits remain incomplete; no physical device resource measurements or APK.

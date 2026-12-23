@@ -48,7 +48,7 @@ public final class HubQueueService extends ContextWrapper {
  }
  static synchronized void stop(Context context){
   Context c=context.getApplicationContext();HubQueueService old=active;
-  if(old!=null)old.stopped=true;
+  if(old!=null){old.stopped=true;old.previewCache.clear();old.ikiPreviewCache.clear();}
   resourceChanged();
   // Deny all work in this process immediately, even if disk revocation fails.
   active=null;state();delivery=HubWakePolicy.Delivery.OFF;receivedFcm=false;clearRevision();status="Connect ปิดอยู่";
@@ -83,6 +83,8 @@ public final class HubQueueService extends ContextWrapper {
   String kind=hint.getStringExtra("kind");jobAllowed=allowed;
   try{
    if(!permitted())return;
+   // Reclaim only expired previews on an actual event, not an idle timer.
+   long previewNow=System.currentTimeMillis()/1000;previewCache.expire(previewNow);ikiPreviewCache.expire(previewNow);
    // Finite retry budget belongs to this actual wake, not an earlier failed drain.
    failures=0;
    sourceHandoff.clear();

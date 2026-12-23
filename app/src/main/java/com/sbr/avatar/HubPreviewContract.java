@@ -32,7 +32,7 @@ final class HubPreviewContract {
   }
   private final LinkedHashMap<String,Entry> entries=new LinkedHashMap<>();private String project="";private long revision;
   private String key(String project,long revision,String hash){return renewReads?project+"\n"+revision+"\n"+hash:hash;}
-  private void expire(long now){entries.entrySet().removeIf(e->now>=e.getValue().expires);}
+  synchronized void expire(long now){entries.entrySet().removeIf(e->now>=e.getValue().expires);}
   synchronized JSONObject put(String project,long revision,byte[] png,long now)throws Exception{
    PngLayer.inspect(png);if(!renewReads&&(!this.project.equals(project)||this.revision!=revision)){entries.clear();this.project=project;this.revision=revision;}
    expire(now);String hash=MeshRevision.hash(new ByteArrayInputStream(png)),key=key(project,revision,hash);

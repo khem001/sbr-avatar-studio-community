@@ -29,6 +29,8 @@ public final class HubPreviewContractTest {
   denied=false;try{iki.read("qa0",5,newer[0],0,507);}catch(Exception e){denied=true;}check(denied);
   iki.delivered("qa0",4,newer[0]);check(iki.read("qa0",4,newer[0],0,508).getString("sha256").equals(newer[0]));
   iki.clear();
-  cache.clear();System.out.println("Pose validation, actual renderer units, revision-bound PNG chunks and expiry");
+  String early=iki.put("old",1,png,100).getString("sha256");String late=iki.put("new",1,png,200).getString("sha256");iki.expire(400);
+  denied=false;try{iki.read("old",1,early,0,400);}catch(Exception e){denied=true;}check(denied);check(iki.read("new",1,late,0,400).getString("sha256").equals(late));
+  iki.clear();cache.clear();System.out.println("Pose validation, actual renderer units, revision-bound PNG chunks and expiry");
  }
 }

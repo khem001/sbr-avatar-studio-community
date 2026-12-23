@@ -23,6 +23,7 @@ final class LiveCreatorJournal {
   long elapsed(long now){return startedAt<=0?0:Math.max(0,(active?now:updatedAt)-startedAt);}
  }
  private final ArrayDeque<Event> events=new ArrayDeque<>();
+ private Snapshot cachedSnapshot;
  private long sequence,active,startedAt,updatedAt;private String operation="",phase="idle";
  synchronized long begin(String op,long now){if(active!=0)interrupt(now);operation=op!=null&&op.matches("[a-zA-Z0-9_.-]{1,64}")?op:"unknown";active=++sequence;startedAt=now;add("received",now);return active;}
  synchronized void running(long t,boolean cached,long now){if(t!=0&&t==active&&"received".equals(phase))add(cached?"cached":"running",now);}
@@ -30,12 +31,12 @@ final class LiveCreatorJournal {
   if(t==0||t!=active||!"running".equals(phase)||total<1||total>16||index<1||index>total||type==null||!type.matches("[a-z][a-z0-9_.-]{0,39}"))return;
   String safe=layer!=null&&layer.matches("[A-Za-z][A-Za-z0-9_-]{0,39}")?" · "+layer:"";
   String detail=index+"/"+total+" · "+type+safe+(finished?" · ประมวลผลแล้ว (ยังไม่บันทึก)":" · กำลังประมวลผล");
-  updatedAt=now;if(events.size()==LIMIT)events.removeFirst();events.addLast(new Event(now,operation,phase,detail));
+  cachedSnapshot=null;updatedAt=now;if(events.size()==LIMIT)events.removeFirst();events.addLast(new Event(now,operation,phase,detail));
  }
  synchronized void local(long t,boolean ok,long now){if(t!=0&&t==active)add(ok?"local_ok":"local_error",now);}
  synchronized void acknowledged(long t,long now){if(t!=0&&t==active){add("acknowledged",now);active=0;}}
  synchronized void interrupt(long now){if(active!=0){add("unconfirmed",now);active=0;}}
- synchronized void clear(){events.clear();active=0;startedAt=updatedAt=0;operation="";phase="idle";}
- synchronized Snapshot snapshot(){return new Snapshot(new ArrayList<>(events),operation,phase,active!=0,startedAt,updatedAt);}
- private void add(String value,long now){phase=value;updatedAt=now;if(events.size()==LIMIT)events.removeFirst();events.addLast(new Event(now,operation,value));}
+ synchronized void clear(){if(events.isEmpty()&&active==0&&startedAt==0&&updatedAt==0&&operation.isEmpty()&&"idle".equals(phase))return;cachedSnapshot=null;events.clear();active=0;startedAt=updatedAt=0;operation="";phase="idle";}
+ synchronized Snapshot snapshot(){if(cachedSnapshot==null)cachedSnapshot=new Snapshot(java.util.Collections.unmodifiableList(new ArrayList<>(events)),operation,phase,active!=0,startedAt,updatedAt);return cachedSnapshot;}
+ private void add(String value,long now){cachedSnapshot=null;phase=value;updatedAt=now;if(events.size()==LIMIT)events.removeFirst();events.addLast(new Event(now,operation,value));}
 }
