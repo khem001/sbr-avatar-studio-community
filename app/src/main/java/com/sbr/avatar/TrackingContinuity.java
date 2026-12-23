@@ -17,6 +17,7 @@ final class TrackingContinuity {
    }
    length=pose.length;held=hold;return changed;
   }
+  int value(int index){if(index<0||index>=length)throw new IllegalArgumentException("Pose packet index");return last[index];}
   void clear(){length=-1;}
  }
  // Camera frame identity is local to one analyzer generation. Compare sensor

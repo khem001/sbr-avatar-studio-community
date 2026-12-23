@@ -56,6 +56,22 @@ public final class UpperTrackingMathTest{
   ok(Float.isNaN(UpperTrackingMath.wristBend(0,.2f,.5f,x,y,1)));
   ok(Float.isNaN(UpperTrackingMath.wristBend(Float.NaN,.5f,.5f,x,y,1)));
   y[9]=.4f;x[9]=.5f;ok(Float.isNaN(UpperTrackingMath.wristBend(0,.5f,.5f,x,y,1)));
+  UpperTrackingMath.Association reuse=new UpperTrackingMath.Association();
+  float[][] two={{.24f,.6f},{.76f,.6f}};
+  int[] borrowed=reuse.assign(two,2,wrists,1,true);
+  ok(Arrays.equals(borrowed,new int[]{0,1}));
+  ok(reuse.assign(two,1,wrists,1,true)==borrowed&&Arrays.equals(borrowed,new int[]{0,-1}));
+  ok(Arrays.equals(reuse.assign(two,0,wrists,1,true),new int[]{-1,-1}));
+  for(int n=0;n<1000;n++){
+   int count=n%3;float[][] actual=Arrays.copyOf(two,count);
+   ok(Arrays.equals(reuse.assign(two,count,wrists,1,n%2==0),UpperTrackingMath.assign(actual,wrists,1,n%2==0)));
+  }
+  float[] fingerWorkspace=new float[UpperTrackingMath.DIGITS_PER_HAND];
+  ok(UpperTrackingMath.fingerBends(x,y,1,fingerWorkspace)==fingerWorkspace);
+  ok(Arrays.equals(fingerWorkspace,UpperTrackingMath.fingerBends(x,y,1)));
+  Arrays.fill(fingerWorkspace,1f);
+  UpperTrackingMath.fingerBends(x,y,Float.NaN,fingerWorkspace);
+  for(float v:fingerWorkspace)ok(Float.isNaN(v));
   System.out.println("Tracking freshness, geometry, wrist assignment, grip and digit bends passed");
  }
 }

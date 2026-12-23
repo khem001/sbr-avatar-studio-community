@@ -66,7 +66,7 @@ public class AvatarService extends LifecycleService {
     private final Runnable deliver=new Runnable(){public void run(){
         float[] p;String msg;int token;boolean held;
         synchronized(deliveryLock){p=deliveryPose;msg=deliveryStatus;token=deliveryGeneration;held=deliveryHeld;deliveryPose=null;deliveryPosted=false;}
-        if(!dead&&token==generation&&p!=null){status=msg;trackingHeld=held;pose(p);}
+        if(!dead&&token==generation&&p!=null){status=msg;trackingHeld=held;poseOwned(p);}
     }};
     private void publish(int token,float[] p,String msg,boolean held){
         synchronized(deliveryLock){if(dead||token!=generation)return;deliveryPose=p;deliveryHeld=held;deliveryStatus=msg;deliveryGeneration=token;if(!deliveryPosted){deliveryPosted=true;main.post(deliver);}}
@@ -364,15 +364,18 @@ public class AvatarService extends LifecycleService {
         }
         refreshBounds(false);
     }
-    private void pose(float[] p){
-        if(dead)return;float[] next=p.clone();if(!streamMode&&BackgroundVoiceService.linkedTo(overlayVoiceToken)){next[5]=BackgroundVoiceService.playedMouth();if(next.length>12){next[11]=0;next[12]=0;}mouthOutput=next[5];}latestPose=next;pendingPose=next;flushPose();
+    private void pose(float[] p){if(!dead)poseOwned(p.clone());}
+    // Camera delivery owns its snapshot exclusively; it was already copied
+    // from the worker's mutable smoothing buffer. Publish only after edits.
+    private void poseOwned(float[] next){
+        if(dead)return;if(!streamMode&&BackgroundVoiceService.linkedTo(overlayVoiceToken)){next[5]=BackgroundVoiceService.playedMouth();if(next.length>12){next[11]=0;next[12]=0;}mouthOutput=next[5];}latestPose=next;pendingPose=next;flushPose();
     }
     private void flushPose(){
         if(dead||hidden||!ready||web==null||jsBusy||pendingPose==null)return;
         float[] p=pendingPose;pendingPose=null;WebView target=web;
         if(!sentPose.changed(p,trackingHeld))return;
         StringBuilder js=new StringBuilder("if(window.sbrSetTrackingHold)window.sbrSetTrackingHold(").append(trackingHeld).append(");window.setPose(");
-        for(int i=0;i<p.length;i++){if(i>0)js.append(',');js.append(TrackingContinuity.wireValue(p[i])/1000f);}
+        for(int i=0;i<p.length;i++){if(i>0)js.append(',');js.append(sentPose.value(i)/1000f);}
         jsBusy=true;
         try{target.evaluateJavascript(js.append(')').toString(),result->{if(target!=web)return;jsBusy=false;flushPose();});}catch(Exception e){jsBusy=false;sentPose.clear();fail(generation,"แสดงตัวละครไม่สำเร็จ");}
     }

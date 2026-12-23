@@ -7,13 +7,17 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker;
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker;
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark;
 import java.util.List;
-import java.util.ArrayList;
 
 /** Owned by the camera worker; optional models share the same rotated frame. */
 final class UpperTracking implements AutoCloseable {
  private PoseLandmarker pose;private HandLandmarker hands;
  private long lastPose=-1000,lastHands=-1000;
  private final TrackingFreshness body=new TrackingFreshness(5),grip=new TrackingFreshness(2),wrists=new TrackingFreshness(4),handWristHistory=new TrackingFreshness(4),digits=new TrackingFreshness(2*UpperTrackingMath.DIGITS_PER_HAND),forearms=new TrackingFreshness(6),wristBends=new TrackingFreshness(2);
+ // Fixed camera-worker workspace; only the accepted prefix belongs to
+ // the current hand result. Nothing here escapes to the UI or renderer.
+ private final float[][] positions=new float[2][2],handX=new float[2][21],handY=new float[2][21],bends=new float[2][UpperTrackingMath.DIGITS_PER_HAND],current=new float[2][2];
+ private final float[] grips=new float[2];
+ private final UpperTrackingMath.Association association=new UpperTrackingMath.Association();
  private boolean bodyFailed=false,handFailed=false;
  private int screenLeftShoulder=-1;private long shoulderOrderAt=-1;
  UpperTracking(Context c,boolean bodyOn,boolean handOn){
@@ -68,28 +72,28 @@ final class UpperTracking implements AutoCloseable {
     lastHands=now;
     try{
      var result=hands.detectForVideo(image,now);
-     ArrayList<float[]> positions=new ArrayList<>(),bends=new ArrayList<>(),handX=new ArrayList<>(),handY=new ArrayList<>();ArrayList<Float> grips=new ArrayList<>();
+     int count=0;
      for(var p:result.landmarks()){
-      if(p.size()<21||positions.size()>=2)continue;
-      float[] x=new float[21],y=new float[21];for(int i=0;i<21;i++){x[i]=p.get(i).x();y[i]=p.get(i).y();}
+      if(p.size()<21||count>=2)continue;
+      float[] x=handX[count],y=handY[count];for(int i=0;i<21;i++){x[i]=p.get(i).x();y[i]=p.get(i).y();}
       float g=UpperTrackingMath.grip(x,y,aspect);if(!UpperTrackingMath.point(x[0],y[0]))continue;
-      float[] finger=UpperTrackingMath.fingerBends(x,y,aspect);
+      float[] finger=UpperTrackingMath.fingerBends(x,y,aspect,bends[count]);
       boolean valid=Float.isFinite(g);for(float v:finger)if(Float.isFinite(v)){valid=true;break;}
       if(!valid)continue;
-      positions.add(new float[]{x[0],y[0]});grips.add(g);bends.add(finger);handX.add(x);handY.add(y);
+      positions[count][0]=x[0];positions[count][1]=y[0];grips[count]=g;count++;
      }
      TrackingFreshness anchors=pose!=null?wrists:handWristHistory;
-     float[][] current=new float[2][2];for(int s=0;s<2;s++){current[s][0]=anchors.value(s*2,now,Float.NaN);current[s][1]=anchors.value(s*2+1,now,Float.NaN);}
-     int[] assigned=UpperTrackingMath.assign(positions.toArray(new float[0][]),current,aspect,pose==null);
-     for(int i=0;i<positions.size();i++)if(assigned[i]>=0){
-      int slot=assigned[i];grip.observe(slot,grips.get(i),now);
-      handWristHistory.observe(slot*2,positions.get(i)[0],now);handWristHistory.observe(slot*2+1,positions.get(i)[1],now);
-      float[] finger=bends.get(i);
+     for(int s=0;s<2;s++){current[s][0]=anchors.value(s*2,now,Float.NaN);current[s][1]=anchors.value(s*2+1,now,Float.NaN);}
+     int[] assigned=association.assign(positions,count,current,aspect,pose==null);
+     for(int i=0;i<count;i++)if(assigned[i]>=0){
+      int slot=assigned[i];grip.observe(slot,grips[i],now);
+      handWristHistory.observe(slot*2,positions[i][0],now);handWristHistory.observe(slot*2+1,positions[i][1],now);
+      float[] finger=bends[i];
       for(int j=0;j<finger.length;j++)digits.observe(slot*UpperTrackingMath.DIGITS_PER_HAND+j,finger[j],now);
       // Direction and matching wrist coordinates come from one valid
       // forearm observation; neither grip nor hand location invents it.
       int k=slot*3;
-      float bend=UpperTrackingMath.wristBend(forearms.value(k,now,Float.NaN),forearms.value(k+1,now,Float.NaN),forearms.value(k+2,now,Float.NaN),handX.get(i),handY.get(i),aspect);
+      float bend=UpperTrackingMath.wristBend(forearms.value(k,now,Float.NaN),forearms.value(k+1,now,Float.NaN),forearms.value(k+2,now,Float.NaN),handX[i],handY[i],aspect);
       wristBends.observe(slot,bend,now);
      }
     }catch(Exception e){handFailed=true;try{hands.close();}catch(Exception ignored){}hands=null;}

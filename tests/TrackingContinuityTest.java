@@ -38,7 +38,9 @@ public class TrackingContinuityTest {
   packet[0]=.124f;check(wire.changed(packet,false));check(!wire.changed(packet,false));
   check(wire.changed(packet,true));check(!wire.changed(packet,true));
   packet[51]=Float.NaN;check(!wire.changed(packet,true));packet[51]=.001f;check(wire.changed(packet,true));
-  wire.clear();check(wire.changed(packet,true));check(wire.changed(new float[20],true));
+  check(wire.value(0)==124&&wire.value(51)==1);packet[0]=999;check(wire.value(0)==124);
+  wire.clear();try{wire.value(0);throw new AssertionError("cleared wire");}catch(IllegalArgumentException expected){}
+  check(wire.changed(packet,true));check(wire.changed(new float[20],true));
   for(float x:new float[]{-30,-.1235f,0,.1235f,1,Float.NaN,Float.POSITIVE_INFINITY})check(TrackingContinuity.wireValue(x)==Math.round((Float.isFinite(x)?x:0f)*1000f));
   TrackingContinuity.CameraFrames frames=new TrackingContinuity.CameraFrames();
   check(!frames.accept(-1)&&frames.accept(100)&&!frames.accept(100)&&!frames.accept(99)&&frames.accept(101));
