@@ -294,7 +294,27 @@ try{
   assert.equal((await editMotion({type:"motion.set_clip",group:"Nod",clip,replace:true})).ok,false);
   assert.equal((await editMotion({type:"motion.set_clip",group:"sbr_test",clip:{...clip,curves:[{...clip.curves[0],keys:[[0,p.max+1]]}]},replace:false})).ok,false);
   assert.equal((await editMotion({type:"motion.set_clip",group:"sbr_test",clip:{...clip,curves:[{...clip.curves[0],interpolation:"invalid"}]},replace:false})).ok,false);
+  // Capture a real baseline and compare exactly one reviewed revision
+  // using identical pose, view and viewport. No second renderer.
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  const beforeRevision=(await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision;
+  const baseline=await page.evaluate(revision=>window.sbrIkiComparisonBegin({revision,pose:{ParamAngleX:15}}),beforeRevision);
+  assert.ok(baseline.ok,JSON.stringify({...baseline,image:undefined}));
+  const verifyImage=r=>{const png=Buffer.from(r.image.split(",")[1],"base64");assert.equal(png.length,r.bytes);assert.equal(createHash("sha256").update(png).digest("hex"),r.sha256);assert.equal(png.readUInt32BE(16),r.width);assert.equal(png.readUInt32BE(20),r.height);};
+  verifyImage(baseline);
+  assert.equal((await page.evaluate(q=>window.sbrIkiComparisonFinish(q),{token:baseline.token,revision:beforeRevision})).ok,false);
+  assert.equal((await page.evaluate(q=>window.sbrIkiComparisonBegin(q),{revision:beforeRevision,pose:{}})).ok,false);
   const added=await editMotion({type:"motion.set_clip",group:"sbr_test",clip,replace:false});assert.ok(added.ok,JSON.stringify(added));
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  const afterRevision=(await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision;
+  assert.equal(afterRevision,beforeRevision+1);
+  assert.equal((await page.evaluate(q=>window.sbrIkiComparisonFinish(q),{token:"stale",revision:afterRevision})).ok,false);
+  const compared=await page.evaluate(q=>window.sbrIkiComparisonFinish(q),{token:baseline.token,revision:afterRevision});
+  assert.ok(compared.ok,JSON.stringify({...compared,image:undefined}));verifyImage(compared);
+  assert.equal(compared.beforeSha256,baseline.sha256);assert.deepEqual(compared.pose,baseline.pose);assert.deepEqual(compared.view,baseline.view);
+  assert.equal(compared.width,baseline.width);assert.equal(compared.height,baseline.height);assert.equal(compared.visualReview,"required");
+  assert.equal((await page.evaluate(q=>window.sbrIkiComparisonFinish(q),{token:baseline.token,revision:afterRevision})).ok,false);
+  assert.equal(await page.evaluate(()=>window.sbrIkiPreviewChunk(0,8)),null);
   assert.deepEqual(decode(await readExport()).motions.sbr_test,[clip]);
   assert.equal((await editMotion({type:"motion.set_clip",group:"sbr_test",clip,replace:false})).ok,false);
   await page.locator("summary").filter({hasText:"Motion timeline"}).click();

@@ -77,7 +77,11 @@ export function bindSbrPlayer(value: IkiPlayer | null, canvas: HTMLCanvasElement
 export function markSbrPreview(revision: number) { readyRevision = revision; }
 export function sbrIsPaused() { return paused; }
 if (androidHost) {
+  // One local comparison, retaining metadata only. The caller owns images.
+  type Comparison={token:string;doc:NonNullable<typeof snapshotDoc>;revision:number;pose:Record<string,number>;view:ReturnType<typeof reviewView>;canvasWidth:number;canvasHeight:number;sha256:string};
+  let comparison:Comparison|undefined,comparisonBusy=false;
   useEditorStore.subscribe((next,previous)=>{
+    if(comparison&&(next.doc!==comparison.doc||next.revision>comparison.revision+1))comparison=undefined;
     if(next.doc===previous.doc)return;
     if(parentDoc!==next.doc)parentDoc=undefined;
     if(sourceDoc!==next.doc){sourceDoc=undefined;sourceToken=null;}
@@ -85,7 +89,7 @@ if (androidHost) {
     if(splitBusy())clearSplit();
   });
   installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot&&!splitBusy(),rev=>rev===readyRevision);
-  const capturePose=(input:unknown,enginePose=false):number => {
+  const capturePose=(input:unknown,enginePose=false,fixedView?:ReturnType<typeof reviewView>):number => {
       previewBytes=undefined;
       const state=useEditorStore.getState(),active=player,canvas=previewCanvas;
       if(!active||!canvas||paused||nativeImportBusy||snapshot||splitBusy()||state.importing||state.capture||state.revision!==readyRevision||!state.doc.getModel().parts.length)return 0;
@@ -103,9 +107,12 @@ if (androidHost) {
       try{
         for(const p of parameters)active.setParameter(p.id,p.default);
         for(const [id,value] of entries)active.setParameter(id,value as number);
-        let frame=reviewViews.get(state.doc);
-        if(!frame||frame.revision!==state.revision){frame={revision:state.revision,view:reviewView(state.doc.getModel())};reviewViews.set(state.doc,frame);}
-        active.setView(frame.view);
+        if(fixedView)active.setView(fixedView);
+        else{
+          let frame=reviewViews.get(state.doc);
+          if(!frame||frame.revision!==state.revision){frame={revision:state.revision,view:reviewView(state.doc.getModel())};reviewViews.set(state.doc,frame);}
+          active.setView(frame.view);
+        }
         draw.call(active);
         if(!canvas.width||!canvas.height)return 0;
         const scale=Math.min(1,1024/Math.max(canvas.width,canvas.height));
@@ -123,7 +130,59 @@ if (androidHost) {
       }catch{previewBytes=undefined;return 0;}
       finally{copy.width=copy.height=0;active.setView(oldView);for(const [id,value] of old)active.setParameter(id,value);draw.call(active);}
   };
+  // Capture from the same actual player, with the baseline camera fixed.
+  // Neither the live authored model nor its current pose is modified.
+  const comparisonReady=(revision:number)=>{
+    const s=useEditorStore.getState();
+    if(!Number.isSafeInteger(revision)||s.revision!==revision||readyRevision!==revision||!player||!previewCanvas||paused||nativeImportBusy||snapshot||splitBusy()||s.importing||s.capture)throw Error("Comparison editor not ready");
+    return s;
+  };
+  async function comparisonImage(pose:Record<string,number>,view:ReturnType<typeof reviewView>){
+    const count=capturePose(pose,true,view);
+    const bytes=previewBytes;previewBytes=undefined;
+    if(!bytes||count!==bytes.length||count<45||count>2*1024*1024)throw Error("Comparison PNG unavailable");
+    const chunks:string[]=[];
+    for(let i=0;i<bytes.length;i+=24576)chunks.push(btoa(String.fromCharCode(...bytes.subarray(i,i+24576))));
+    const [width,height]=pngSize(bytes.slice(0,33).buffer);
+    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes.slice().buffer)),b=>b.toString(16).padStart(2,"0")).join("");
+    return {bytes:count,width,height,sha256,image:"data:image/png;base64,"+chunks.join("")};
+  }
+  const comparisonError=(error:unknown)=>({ok:false,localOnly:true,error:String(error).slice(0,240)});
   Object.assign(window, {
+    sbrIkiComparisonBegin:async(input:unknown)=>{
+      if(comparisonBusy||comparison)return comparisonError("Comparison already active");
+      comparisonBusy=true;
+      try{
+        if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="pose,revision")throw Error("Invalid comparison request");
+        const q=input as {revision:number;pose:Record<string,number>},s=comparisonReady(q.revision);
+        const pose=structuredClone(q.pose),view=reviewView(s.doc.getModel()),canvasWidth=previewCanvas!.width,canvasHeight=previewCanvas!.height;
+        const image=await comparisonImage(pose,view),now=comparisonReady(q.revision);
+        if(now.doc!==s.doc||previewCanvas!.width!==canvasWidth||previewCanvas!.height!==canvasHeight)throw Error("Comparison changed during capture");
+        comparison={token:crypto.randomUUID(),doc:s.doc,revision:q.revision,pose,view,canvasWidth,canvasHeight,sha256:image.sha256};
+        return {ok:true,localOnly:true,token:comparison.token,revision:q.revision,pose,view,...image,visualReview:"required"};
+      }catch(error){return comparisonError(error);}
+      finally{comparisonBusy=false;}
+    },
+    sbrIkiComparisonFinish:async(input:unknown)=>{
+      if(comparisonBusy)return comparisonError("Comparison busy");
+      comparisonBusy=true;
+      try{
+        if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="revision,token")throw Error("Invalid comparison request");
+        const q=input as {token:string;revision:number},base=comparison;
+        if(!base||q.token!==base.token||q.revision!==base.revision+1)throw Error("Comparison requires exactly one subsequent revision");
+        const s=comparisonReady(q.revision);
+        if(s.doc!==base.doc||previewCanvas!.width!==base.canvasWidth||previewCanvas!.height!==base.canvasHeight)throw Error("Comparison document or viewport changed");
+        const image=await comparisonImage(base.pose,base.view),now=comparisonReady(q.revision);
+        if(comparison!==base||now.doc!==base.doc||previewCanvas!.width!==base.canvasWidth||previewCanvas!.height!==base.canvasHeight)throw Error("Comparison changed during capture");
+        comparison=undefined;
+        return {ok:true,localOnly:true,token:base.token,revision:q.revision,beforeRevision:base.revision,beforeSha256:base.sha256,pose:base.pose,view:base.view,...image,visualReview:"required"};
+      }catch(error){return comparisonError(error);}
+      finally{comparisonBusy=false;}
+    },
+    sbrIkiComparisonCancel:(token:unknown)=>{
+      if(comparisonBusy||!comparison||token!==comparison.token)return false;
+      comparison=undefined;return true;
+    },
     sbrIkiPreviewBegin: (input:unknown)=>capturePose(input),
     sbrIkiMotionPreviewBegin: (input:unknown)=>{
       previewBytes=undefined;
@@ -267,8 +326,9 @@ if (androidHost) {
     sbrIkiPause: (value: boolean) => {
       if (paused === value) return;
       paused = value;
+      if(paused)comparison=undefined;
       if (value) player?.stop(); else player?.start();
     },
   });
-  window.addEventListener("pagehide", () => { previewBytes=undefined;snapshot = undefined; clearSplit();paused = true; player?.stop(); });
+  window.addEventListener("pagehide", () => { comparison=undefined;previewBytes=undefined;snapshot = undefined; clearSplit();paused = true; player?.stop(); });
 }
