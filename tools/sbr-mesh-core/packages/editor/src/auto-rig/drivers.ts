@@ -623,6 +623,27 @@ export function mouthForm(
   });
 }
 
+/** Open/form interaction, separate from the original expression and fold.
+ * Use the shared mouth centre in model coordinates for every layer. Horizontal
+ * affine motion leaves the selected straight teeth edge and vertical lip
+ * closure untouched. Closed mouth and neutral form have exactly zero offset.
+ * The moderate middle stop makes the shape respond before full opening.
+ */
+export function mouthSpeechShape(mesh:IkiMesh,box:Box,frame:MouthFrame=mouthFrameOf(box)):IkiGrid2DWarp{
+ const pts=meshPoints(mesh,box),open=[0,.5,1],form=[-1,0,1],w=bw(box);
+ return {
+  parameter:P.MouthOpen,parameterY:P.MouthForm,valuesX:open,valuesY:form,
+  keyforms2d:form.flatMap(v=>open.map(o=>({
+   offsets:pts.flatMap(([x])=>[roundTo((x-frame.c)*(v<0?.12*v:.08*v)*(o===.5?.65:o)/w,1e-4),0]),
+  }))),
+ };
+}
+export function mouthSpeechReach(warp:IkiGrid2DWarp,box:Box):number{
+ let reach=0;
+ for(const k of warp.keyforms2d)for(let i=0;i<k.offsets.length;i+=2)reach=Math.max(reach,Math.abs(k.offsets[i])*bw(box));
+ return reach;
+}
+
 /** The open drawing grows out of the closed lips: shut, it is a line along
  *  its own top lip; open, it is as wide as the profile's mouth gets. */
 export function mouthOpenGrow(mesh: IkiMesh, box: Box,frame: MouthFrame = mouthFrameOf(box),closedAnchorY?:number): IkiWarp {

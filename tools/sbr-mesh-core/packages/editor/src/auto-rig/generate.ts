@@ -155,6 +155,8 @@ import {
   smileReach,
   smileLashFold,
   mouthForm,
+  mouthSpeechShape,
+  mouthSpeechReach,
   mouthOpenGrow,
   mouthWiden,
   SWAY_RANGE,
@@ -941,6 +943,19 @@ function buildPart(
         ),
       );
       break;
+    }
+  }
+  // One shared coupled speech/form field for the aligned drawing pair
+  // and for the full lip stack. For an unaligned pair retain independent
+  // authored fallback rather than guessing a common seam.
+  if(mesh&&(spec.role==="mouth"||spec.role==="mouth_open"||isLipRole(spec.role)||isLipInsideRole(spec.role))){
+    const pairPresent=byRole.has("mouth")&&byRole.has("mouth_open");
+    if(!pairPresent||mouthPair){
+      const speech=mouthSpeechShape(mesh,b,lips?.frame??mouthPair);
+      part.warp2d=speech;
+      // Single-drawing width binding also scales the local offset.
+      const scale=spec.role==="mouth"&&!pairPresent?Math.max(1,plan.profile.AMPLITUDE.mouthOpenWidth):1;
+      extra[0]+=mouthSpeechReach(speech,b)*scale+.001*bw(b);
     }
   }
   const mask = clipMaskOf(spec.role, byRole);

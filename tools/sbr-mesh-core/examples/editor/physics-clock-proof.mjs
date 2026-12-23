@@ -78,6 +78,24 @@ try{
    assert.ok(smileReach(w,eye)>=openSmileLift(eye,20)-.002);
   }
  }
+ {
+  const {mouthSpeechShape,mouthSpeechReach}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
+  const mesh={vertices:[-.5,.5,0,.5,.5,.5,-.5,-.5,0,-.5,.5,-.5],uvs:[0,0,.5,0,1,0,0,1,.5,1,1,1],indices:[0,3,1,1,3,4,1,4,2,2,4,5]};
+  const box={x0:-20,x1:20,y0:-5,y1:5},inner={x0:-10,x1:10,y0:-8,y1:0},frame={c:0,half:20,amp:3};
+  const w=mouthSpeechShape(mesh,box,frame),n=mouthSpeechShape(mesh,inner,frame);
+  assert.deepEqual(w.valuesX,[0,.5,1]);assert.deepEqual(w.valuesY,[-1,0,1]);
+  for(const i of [0,3,4,5,6])assert.ok(w.keyforms2d[i].offsets.every(v=>v===0));
+  assert.ok(w.keyforms2d[2].offsets[0]>0&&w.keyforms2d[8].offsets[0]<0);
+  assert.ok(Math.abs(w.keyforms2d[1].offsets[0])>Math.abs(w.keyforms2d[2].offsets[0])*.5);
+  for(let k=0;k<9;k++){
+   const v=w.keyforms2d[k].offsets;
+   assert.ok(v.every((x,i)=>i%2===1?x===0:Math.abs(x)<=.0601));
+   for(let i=0;i<6;i++)assert.equal(v[i],v[i+6]);
+   assert.equal(v[2],0);
+   assert.equal(v[0],n.keyforms2d[k].offsets[0]);
+  }
+  assert.ok(Math.abs(mouthSpeechReach(w,box)-2.4)<.001);
+ }
  const a=new FixedStepClock(),b=new FixedStepClock();
  assert.equal(a.advance(NaN),0);assert.equal(a.isSeedFrame,true);
  a.advance(100);b.advance(100);a.advance(120);b.advance(120);
