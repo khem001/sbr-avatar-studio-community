@@ -57,6 +57,10 @@ export function acceptNativeReceipt(task,receipt){
   requireThat(b.active_model_changed===false&&b.render_ready===true&&b.storage==="split","Invalid split write receipt");
   if(p.operation==="iki.create")requireThat(b.source_sha256===s.input.source_sha256,"Source identity conflict");
   else requireThat(b.parent_model_id===s.model.model_id&&b.parent_sha256===s.model.sha256&&b.model_id!==s.model.model_id,"Parent identity conflict");
+  // Retain only the immediate reviewed parent image identities, not PNGs.
+  // A native edit never makes its parent's visual approval current.
+  if(p.operation==="iki.edit")s.visualBaseline={model:copy(s.model),cases:copy(s.cases),captures:copy(s.captures)};
+  else delete s.visualBaseline;
   s.model=modelRef(b);s.phase="plan";s.cases=[];s.captures=[];s.registry=[];s.geometry=null;delete s.reviewEvidence;delete s.planEvidence;break;
  }
  case "iki.agent_plan":{

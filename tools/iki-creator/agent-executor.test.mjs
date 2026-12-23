@@ -92,3 +92,33 @@ test("stage archive must be verified before rollover",async()=>{
  assert.equal(next.task.phase,"plan");assert.equal(next.task.captures.length,0);
  assert.equal((await driveCreator(next,f.io)).task.phase,"visual_required");
 });
+
+
+test("reviewer receives readback PNGs and exact pose identity; only explicit decision can edit",async()=>{
+ const {reviewCreatorVisuals,applyCreatorVisualDecision}=await import("./agent-executor.mjs");
+ const f=fixture(),s=await driveCreator(initial(),f.io);
+ f.io.loadImage=async key=>f.images.find(i=>i.name===key.name&&i.sha256===key.sha256&&i.model.sha256===key.model.sha256).bytes;
+ const calls=[];const inspect=async r=>{calls.push(r.name);assert.deepEqual(Buffer.from(r.current.bytes),png);assert.equal(r.previous,null);return "checked "+r.name;};
+ const review=await reviewCreatorVisuals(s,f.io,inspect);
+ assert.deepEqual(calls,["neutral","pose_1"]);assert.equal(review.observations.length,2);
+ assert.equal(review.geometry,"passed");assert.equal(f.state.task.phase,"visual_required");
+ assert.equal(f.requests.filter(q=>q.operation==="iki.edit").length,0);
+ await assert.rejects(applyCreatorVisualDecision({...s,task:{...s.task,sequence:s.task.sequence+1}},review,{accept:true},f.io),/Stale/);
+ await assert.rejects(applyCreatorVisualDecision(s,{...review,observations:[]},{accept:true},f.io),/incomplete/);
+ const result=await applyCreatorVisualDecision(s,review,{accept:true},f.io);assert.equal(result.task.phase,"reviewed");
+});
+test("visual readback rejects corrupt bytes and pairs only identical parent poses",async()=>{
+ const {reviewCreatorVisuals}=await import("./agent-executor.mjs");
+ const f=fixture(),s=await driveCreator(initial(),f.io);
+ f.io.loadImage=async()=>{const b=Buffer.from(png);b[30]^=1;return b;};
+ await assert.rejects(reviewCreatorVisuals(s,f.io,async()=>{throw Error("must not inspect");}),/SHA-256/);
+ f.io.loadImage=async()=>png;
+ const baseline={model:{model_id:"Before.iki",sha256:"b".repeat(64)},cases:[{name:"neutral",pose:{}},{name:"pose_1",pose:{ParamAngleX:2}}],captures:s.task.captures};
+ const compared=await reviewCreatorVisuals({...s,task:{...s.task,visualBaseline:baseline}},f.io,async r=>{
+  if(r.name==="neutral"){assert.ok(r.previous);assert.equal(r.previousModel.sha256,baseline.model.sha256);}
+  else assert.equal(r.previous,null);
+  return "checked";
+ });
+ assert.equal(compared.observations[0].previous_sha256,hash);assert.equal(compared.observations[1].previous_sha256,null);
+ assert.equal(f.requests.filter(q=>q.operation==="iki.edit").length,0);
+});

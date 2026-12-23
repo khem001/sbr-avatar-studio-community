@@ -37,6 +37,9 @@ test("bounded edit and immutable lineage; missing receipt never retries",()=>{
  const recovered=reconcileAgentTask(task,{...base,state:"native_completed",native_receipt:receipt(request,output)});
  assert.equal(recovered.phase,"plan");assert.equal(recovered.model.sha256,newHash);
  assert.equal(recovered.captures.length,0);assert.equal(recovered.round,1);
+ assert.deepEqual(recovered.visualBaseline.model,model);
+ assert.equal(recovered.visualBaseline.captures.length,2);
+ assert.equal(recovered.visualBaseline.cases[1].name,"yaw_left");
  assert.throws(()=>decideAgentReview(review(),{accept:false,edits:[{type:"eval"}]}));
 });
 test("creation requires grants and matching source; checkpoint survives serialization",()=>{

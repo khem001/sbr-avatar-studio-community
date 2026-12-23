@@ -92,6 +92,65 @@ export async function driveCreator(state,io){
  // explicit continuation is safe because no pending request remains.
  return s;
 }
+// Exact model, pose and PNG identities for an explicit visual review.
+function visualManifest(s){
+ assertState(s);const t=s.task;
+ need(!s.original&&t.phase==="visual_required"&&t.model&&t.cases.length>0&&t.cases.length<=12&&t.captures.length===t.cases.length,"Visual review incomplete");
+ const rows=t.cases.map((c,i)=>{
+  const image=t.captures[i];
+  need(c.name===image?.name&&HASH.test(image.sha256)&&Number.isSafeInteger(image.bytes)&&image.bytes>0&&image.bytes<=MAX,"Invalid captured pose");
+  return {name:c.name,pose:copy(c.pose),sha256:image.sha256,bytes:image.bytes};
+ });
+ return {taskId:t.id,sequence:t.sequence,model:copy(t.model),rows};
+}
+function equalPose(a,b){
+ const keys=Object.keys(a??{}).sort();
+ return !!a&&!!b&&keys.length===Object.keys(b).length&&keys.every(k=>a[k]===b[k]);
+}
+async function readReviewImage(io,taskId,model,image){
+ const b=await io.loadImage({taskId,model:copy(model),name:image.name,sha256:image.sha256});
+ need(b instanceof Uint8Array&&b.byteLength===image.bytes&&b.byteLength>=45&&b.byteLength<=MAX,"Stored preview size mismatch");
+ // Own the bytes handed to the reviewer; no shared mutable storage view.
+ const raw=new Uint8Array(b);
+ const d=new DataView(raw.buffer),width=d.getUint32(16),height=d.getUint32(20);
+ need(width>0&&height>0&&Math.max(width,height)<=1024,"Stored preview dimensions");
+ pngHeader(raw,width,height);
+ need(await digest(raw)===image.sha256,"Stored preview SHA-256 mismatch");
+ return {name:image.name,sha256:image.sha256,width,height,bytes:raw};
+}
+/** Read-only reviewer adapter. An explicitly supplied local/authorized
+ * reviewer sees verified PNG pairs, one pose at a time. It is not an AI
+ * service or an automatic acceptance mechanism. No network is added here.
+ * The caller is responsible for current state, reviewer and storage. */
+export async function reviewCreatorVisuals(state,io,inspectImage){
+ need(typeof io?.loadImage==="function"&&typeof inspectImage==="function","Preview readback and reviewer required");
+ const s=copy(state),manifest=visualManifest(s),t=s.task,baseline=t.visualBaseline;
+ const observations=[];
+ for(const row of manifest.rows){
+  const current=await readReviewImage(io,t.id,t.model,row);
+  let previous=null;
+  if(baseline){
+   const index=baseline.cases.findIndex(c=>c.name===row.name&&equalPose(c.pose,row.pose));
+   const old=baseline.captures[index];
+   if(index>=0&&old?.name===row.name&&HASH.test(old.sha256)&&Number.isSafeInteger(old.bytes)&&old.bytes>0&&old.bytes<=MAX){
+    previous=await readReviewImage(io,t.id,baseline.model,old);
+   }
+  }
+  const observation=await inspectImage({model:copy(t.model),name:row.name,pose:copy(row.pose),current,previous,previousModel:previous?copy(baseline.model):null});
+  need(typeof observation==="string"&&observation.trim().length>0&&new TextEncoder().encode(observation).length<=2048,"Invalid visual observation");
+  observations.push({name:row.name,sha256:row.sha256,previous_sha256:previous?.sha256??null,observation});
+ }
+ const binding=await digest(new TextEncoder().encode(JSON.stringify(manifest)));
+ return {binding,manifest,observations,geometry:t.geometry,registry:copy(t.registry),reviewEvidence:copy(t.reviewEvidence??null),planEvidence:copy(t.planEvidence??null)};
+}
+/** Explicit decision against the exact inspected revision. The binding
+ * prevents stale UI/reviewer submissions, not a proof of AI judgement.
+ * Reuse existing permission checks and pending-write reconciliation. */
+export async function applyCreatorVisualDecision(state,review,decision,io){
+ const manifest=visualManifest(state),binding=await digest(new TextEncoder().encode(JSON.stringify(manifest)));
+ need(review?.binding===binding&&JSON.stringify(review.manifest)===JSON.stringify(manifest)&&Array.isArray(review.observations)&&review.observations.length===manifest.rows.length&&review.observations.every((o,i)=>o?.name===manifest.rows[i].name&&o.sha256===manifest.rows[i].sha256&&typeof o.observation==="string"&&o.observation.trim().length>0&&new TextEncoder().encode(o.observation).length<=2048),"Stale or incomplete visual review");
+ return applyCreatorDecision(state,decision,io);
+}
 export async function applyCreatorDecision(state,decision,io){
  checkIO(io);assertState(state);need(!state.original,"Pending original");
  const {task,request}=decideAgentReview(state.task,decision);
