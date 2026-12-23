@@ -1723,6 +1723,28 @@ try{
  const rearPart=rear.parts.find(p=>p.id==="hair_back");assert.ok(rearPart.warps.some(w=>w.parameter==="ParamHairBackSway"));
  assert.ok(rear.parameters.some(p=>p.id==="ParamAmbientSway"));
  assert.ok(rear.parts.some(p=>p.id==="mouth_open"));
+ // The aligned two-drawing mouth must close around the authored closed
+ // drawing, not the top of the taller open crop. Preserve the full-open Y
+ // drawing and positive local thickness at every interpolated opening.
+ {
+  const closed=rear.parts.find(p=>p.id==="mouth"),open=rear.parts.find(p=>p.id==="mouth_open");
+  const fold=open.warps.find(w=>w.parameter==="ParamMouthOpenY");
+  const form=open.warps.find(w=>w.parameter==="ParamMouthForm");
+  const shut=fold.keyforms.find(k=>k.value===0).offsets,wide=fold.keyforms.find(k=>k.value===1).offsets;
+  const ys=open.mesh.vertices.flatMap((v,i)=>i%2?[open.transform.y+open.height*(v+shut[i])]:[]);
+  assert.ok(Math.abs((Math.max(...ys)+Math.min(...ys))/2-closed.transform.y)<.01,"Aligned mouth closure must land at closed drawing centre");
+  assert.ok(Math.abs(Math.max(...ys)-Math.min(...ys)-open.height*.2)<.01);
+  assert.ok(wide.every((v,i)=>i%2===0||v===0),"Full open retains authored height");
+  assert.ok(form.keyforms.find(k=>k.value===0).offsets.every(v=>v===0));
+  const columns=p=>p.mesh.vertices.flatMap((v,i)=>i%2===0?[p.transform.x+p.width*v]:[]);
+  const shared=columns(closed).filter(x=>columns(open).some(y=>Math.abs(x-y)<.001));
+  assert.ok(shared.some(x=>Math.abs(x-closed.transform.x)<.001),"Both drawings sample the shared centre");
+  for(const mouthOpen of [0,.25,.5,.75,1]){
+   const v=open.mesh.vertices.map((x,i)=>x+(1-mouthOpen)*shut[i]+mouthOpen*wide[i]);
+   const {indices}=open.mesh,area=(v,a,b,c)=>(v[b*2]-v[a*2])*(v[c*2+1]-v[a*2+1])-(v[b*2+1]-v[a*2+1])*(v[c*2]-v[a*2]);
+   for(let k=0;k<indices.length;k+=3){const [a,b,c]=indices.slice(k,k+3);assert.ok(area(v,a,b,c)/area(open.mesh.vertices,a,b,c)>.19,"Mouth opening must preserve local triangle orientation and thickness");}
+  }
+ }
  // Actual source lashes are now present, including separate lower lids.
  for(const side of ["L","R"]){
   const key=side==="L"?"ParamEyeLOpen":"ParamEyeROpen";
@@ -1750,7 +1772,7 @@ try{
  }
  // Capture from the actual renderer with asymmetric blink, smile, gaze and
  // head rotation together. A valid PNG is evidence of execution, not visual approval.
- for(const pose of [{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:0.25,ParamEyeROpen:0.75,ParamEyeBallX:1,ParamEyeLSmile:0.5},{ParamAngleX:-15,ParamAngleY:15,ParamEyeLOpen:0,ParamEyeROpen:0,ParamEyeLSmile:1,ParamEyeRSmile:1},{ParamAngleX:30,ParamAngleZ:30,ParamEyeBallX:1,ParamAngleY:-30,ParamBodyAngleX:-10,ParamEyeBallY:-1,ParamBodyAngleZ:10,ParamMouthOpenY:1,ParamMouthForm:1,ParamEyeLOpen:.1,ParamEyeLSmile:1,ParamBrowLY:1,ParamBrowLAngle:-1,ParamBrowRY:-1}]){
+ for(const pose of [{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:0.25,ParamEyeROpen:0.75,ParamEyeBallX:1,ParamEyeLSmile:0.5},{ParamAngleX:-15,ParamAngleY:15,ParamEyeLOpen:0,ParamEyeROpen:0,ParamEyeLSmile:1,ParamEyeRSmile:1},{ParamAngleX:30,ParamAngleZ:30,ParamEyeBallX:1,ParamAngleY:-30,ParamBodyAngleX:-10,ParamEyeBallY:-1,ParamBodyAngleZ:10,ParamMouthOpenY:1,ParamMouthForm:1,ParamEyeLOpen:.1,ParamEyeLSmile:1,ParamBrowLY:1,ParamBrowLAngle:-1,ParamBrowRY:-1},{ParamAngleX:-22.5,ParamAngleY:15,ParamMouthOpenY:.35,ParamMouthForm:-1},{ParamAngleX:22.5,ParamAngleY:-15,ParamMouthOpenY:.65,ParamMouthForm:1}]){
   const png=await page.evaluate(p=>{const n=window.sbrIkiPreviewBegin(p);try{return n>0?window.sbrIkiPreviewChunk(0,Math.min(n,24)):null;}finally{window.sbrIkiPreviewEnd();}},pose);
   assert.ok(png?.startsWith("iVBORw0KGgo"),"Combined facial pose must render a PNG");
  }

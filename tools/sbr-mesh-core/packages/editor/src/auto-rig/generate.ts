@@ -64,7 +64,7 @@ import { checkHeadEdges, checkLayers, checkStrandEdges } from "./checks";
 import { renderedLander, sideIrises, solveContext } from "./context";
 import { buildHeadFrame, type HeadFrame } from "./head";
 import { buildFaceMesh, type Region } from "./face-mesh";
-import { contourRows, eyeSharedColumns, pairedMouthFrame, eyeSharedRows, lockContourRows } from "./adaptive-geometry";
+import { contourRows, eyeSharedColumns, sharedFeatureColumns, pairedMouthFrame, eyeSharedRows, lockContourRows } from "./adaptive-geometry";
 import { applyPatches } from "./patches";
 import { applyBakes, parseBakes } from "./bakes";
 import {
@@ -676,6 +676,7 @@ function buildPart(
   let knotXs: number[] | undefined;
   let region: Region[] | undefined;
   let headStart = 0;
+  const mouthPair=byRole.has("mouth")&&byRole.has("mouth_open")?pairedMouthFrame(box("mouth"),box("mouth_open")):undefined;
   if (spec.role === "face") {
     const px = faceCellPx(frame);
     const fm = buildFaceMesh(frame, b, { ...MESH_CELLS.face, px }, NECK_CELLS);
@@ -708,7 +709,8 @@ function buildPart(
     // shared eye coordinates, not independently normalized crop positions.
     const eye=match?box("eye_"+match[1]):undefined;
     const refined=eye?eyeSharedRows(contour,b.y1,eye):contour;
-    const xs=eye?eyeSharedColumns(baseX,eye):baseX;
+    const mouth=mouthPair&&(spec.role==="mouth"||spec.role==="mouth_open")?{x0:mouthPair.c-mouthPair.half,x1:mouthPair.c+mouthPair.half}:undefined;
+    const xs=eye?eyeSharedColumns(baseX,eye):mouth?sharedFeatureColumns(baseX,mouth):baseX;
     mesh = refined.length === base.length && xs.length===baseX.length && xs.every((v,i)=>v===baseX[i]) ? gridMesh(cols, rows) : columnMesh(b,{
       xs,
       ys: refined.map(y=>b.y1-y),
@@ -733,7 +735,6 @@ function buildPart(
     );
   };
   const hh = frame.hh;
-  const mouthPair=byRole.has("mouth")&&byRole.has("mouth_open")?pairedMouthFrame(box("mouth"),box("mouth_open")):undefined;
   const swayAmp = plan.hair.sway * plan.profile.AMPLITUDE.sway * hh;
   switch (spec.role) {
     case "face":
@@ -857,7 +858,7 @@ function buildPart(
       }
       break;
     case "mouth_open":
-      warps.push(mouthForm(mesh!, b,mouthPair), mouthOpenGrow(mesh!, b,mouthPair));
+      warps.push(mouthForm(mesh!, b,mouthPair), mouthOpenGrow(mesh!, b,mouthPair,mouthPair?cy(box("mouth")):undefined));
       bindings.push({
         parameter: P.MouthOpen,
         channel: "opacity",

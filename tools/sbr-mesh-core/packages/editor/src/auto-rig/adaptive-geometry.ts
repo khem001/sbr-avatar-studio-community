@@ -239,11 +239,11 @@ export function earProfileBand(raw:number[],wMax:number,firstRow:number,lastRow:
 /** Shared model-space columns for the curved closing line. Replace a nearby
  * interior grid sample rather than skipping the shared knot on one crop.
  * Keep each crop boundary, avoid subpixel slivers, and cap added columns. */
-export function eyeSharedColumns(base:number[],eye:{x0:number;x1:number}):number[]{
- const w=eye.x1-eye.x0;
+export function sharedFeatureColumns(base:number[],feature:{x0:number;x1:number}):number[]{
+ const w=feature.x1-feature.x0;
  if(!Number.isFinite(w)||w<=0||base.length<2||!base.every(Number.isFinite)||base.some((v,i)=>i>0&&v<=base[i-1]))return base;
  const lo=base[0],hi=base[base.length-1],out=base.slice();
- const shared=[.5,.25,.75,0,1].map(t=>eye.x0+w*t);
+ const shared=[.5,.25,.75,0,1].map(t=>feature.x0+w*t);
  const spacing=Math.min(2,w*.075);
  for(const x of shared){
   if(x-lo<spacing||hi-x<spacing)continue;
@@ -256,6 +256,7 @@ export function eyeSharedColumns(base:number[],eye:{x0:number;x1:number}):number
  }
  return out;
 }
+export const eyeSharedColumns=sharedFeatureColumns;
 /** Add the same eye-space horizontal lines to the white/lash meshes when
  * the lines lie inside each crop. Existing contour and endpoints survive. */
 export function eyeSharedRows(base:number[],top:number,eye:{y0:number;y1:number}):number[]{

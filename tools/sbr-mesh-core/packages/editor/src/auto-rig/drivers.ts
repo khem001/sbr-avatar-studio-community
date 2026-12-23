@@ -596,12 +596,16 @@ export function mouthForm(
 
 /** The open drawing grows out of the closed lips: shut, it is a line along
  *  its own top lip; open, it is as wide as the profile's mouth gets. */
-export function mouthOpenGrow(mesh: IkiMesh, box: Box,frame: MouthFrame = mouthFrameOf(box)): IkiWarp {
+export function mouthOpenGrow(mesh: IkiMesh, box: Box,frame: MouthFrame = mouthFrameOf(box),closedAnchorY?:number): IkiWarp {
   const c = frame.c;
+  // With an aligned source pair, compress about the closed drawing's
+  // measured centre line. Full-open art and the legacy fallback remain exact.
+  // At closure this is a translation plus positive uniform vertical scale.
+  const shutTop=closedAnchorY===undefined?box.y1:closedAnchorY+bh(box)*.1;
   return localWarp(P.MouthOpen, mesh, box, [0, 1], ([x, y], v) =>
     v === 1
       ? [(AMPLITUDE.mouthOpenWidth - 1) * (x - c), 0]
-      : [0, box.y1 + (y - box.y1) * 0.2 - y],
+      : [0, shutTop + (y - box.y1) * 0.2 - y],
   );
 }
 
