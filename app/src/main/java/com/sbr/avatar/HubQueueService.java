@@ -367,7 +367,7 @@ public final class HubQueueService extends ContextWrapper {
       boolean agent=HubLocalCommands.ikiAgentSupported(directHealth,id);
       boolean agentWrite=HubLocalCommands.ikiAgentWriteSupported(directHealth,id);
       int rigLevel=HubLocalCommands.ikiRigLevel(directHealth,id);
-      boolean advanced=rigLevel>=1,detailed=rigLevel>=2,transfer=rigLevel>=3,template=rigLevel>=4,pose=rigLevel>=5,physics=rigLevel>=6;
+      boolean advanced=rigLevel>=1,detailed=rigLevel>=2,transfer=rigLevel>=3,template=rigLevel>=4,pose=rigLevel>=5,physics=rigLevel>=6,crop=rigLevel>=7;
       boolean checkpoint=HubLocalCommands.ikiAgentCheckpointSupported(directHealth,id);
       if(HubLocalCommands.ikiAgentOperation(op)){
        if(!agent)throw new IOException("Iki agent capability not negotiated");
@@ -409,7 +409,7 @@ public final class HubQueueService extends ContextWrapper {
        JSONObject report=IkiRemoteEditor.agent(HubQueueService.this,file,"iki.agent_review".equals(op),allow);
        if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model changed or permission revoked");
        boolean split=IkiSplitModel.isArchive(file),canEdit=credentials.publishGranted()&&(!split||agentWrite);
-       JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes(advanced,detailed,transfer,template,pose,physics):new JSONArray()).put("physics_rig_negotiated",physics&&canEdit).put("pose_rig_negotiated",pose&&canEdit).put("template_rig_negotiated",template&&canEdit).put("transfer_rig_negotiated",transfer&&canEdit).put("detailed_rig_negotiated",detailed&&canEdit).put("advanced_rig_negotiated",advanced&&canEdit).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true).put("checkpoint_negotiated",checkpoint);
+       JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes(advanced,detailed,transfer,template,pose,physics,crop):new JSONArray()).put("hair_crop_negotiated",crop&&canEdit).put("physics_rig_negotiated",physics&&canEdit).put("pose_rig_negotiated",pose&&canEdit).put("template_rig_negotiated",template&&canEdit).put("transfer_rig_negotiated",transfer&&canEdit).put("detailed_rig_negotiated",detailed&&canEdit).put("advanced_rig_negotiated",advanced&&canEdit).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true).put("checkpoint_negotiated",checkpoint);
        if(HubLocalCommands.ikiMotionPreviewSupported(directHealth,id))registry.put("motion_preview_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL);
        if(HubDirectSession.ikiPreviewEnabled(directHealth,id))registry.put("preview_direct_protocol",HubDirectSession.IKI_PREVIEW_PROTOCOL);
        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
@@ -494,7 +494,7 @@ public final class HubQueueService extends ContextWrapper {
        if(!publish.getAsBoolean())throw new IOException("Publication permission required");
        boolean create="iki.create".equals(op);String parent=create?null:args.getString("model_id"),parentHash=create?null:args.getString("sha256");
        JSONArray edits=create?new JSONArray():args.getJSONArray("edits");
-       HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics);
+       HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics,crop);
        String source=create?args.getString("source_sha256"):ModelLibrary.ikiSourceHash(HubQueueService.this,parent);
        File input;taskNotice.phase(taskTicket,"ตรวจ Source / Model");
        try(HubDiagnosticTrace.Span inputTrace=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_SOURCE)){input=create?IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source):ModelLibrary.ikiFile(HubQueueService.this,parent);inputTrace.ok();}
@@ -505,7 +505,7 @@ public final class HubQueueService extends ContextWrapper {
        File temp=File.createTempFile("iki-remote-",".tmp",dir);
        try{
         taskNotice.phase(taskTicket,"นำเข้า Layer / สร้างและส่งออกโมเดล");
-        IkiRemoteEditor.render(HubQueueService.this,input,create,edits,temp,agentWrite,advanced,detailed,transfer,template,pose,physics,publish);
+        IkiRemoteEditor.render(HubQueueService.this,input,create,edits,temp,agentWrite,advanced,detailed,transfer,template,pose,physics,crop,publish);
         if(IkiSplitModel.isArchive(temp)!=agentWrite||!publish.getAsBoolean())throw new IOException("Unexpected output or publication permission");
         String hash=MeshRevision.hashIkiFile(temp);
         ModelLibrary.IkiCommitIntent intent=durable?(model,actualHash)->{

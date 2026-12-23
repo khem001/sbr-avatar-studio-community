@@ -92,6 +92,13 @@ test("physics batch requires explicit negotiated capability",()=>{
  assert.deepEqual(decideAgentReview(review("passed",nativePlan(true)),{accept:false,edits:[edit]}).request.args.edits,[edit]);
 });
 
+test("hair crop requires explicit negotiated level seven",()=>{
+ const edit={type:"part.hair_crop",id:"hair_back",margins:{left:0,top:0,right:0,bottom:100}};
+ const registry={...plan.native_registry,advanced_rig_negotiated:true,detailed_rig_negotiated:true,transfer_rig_negotiated:true,template_rig_negotiated:true,pose_rig_negotiated:true,physics_rig_negotiated:true,hair_crop_negotiated:true,edit_operations:[edit.type]};
+ for(const key of ["hair_crop_negotiated","physics_rig_negotiated","split_write_negotiated","publish_granted"])assert.throws(()=>decideAgentReview(review("passed",{...plan,native_registry:{...registry,[key]:false}}),{accept:false,edits:[edit]}));
+ assert.deepEqual(decideAgentReview(review("passed",{...plan,native_registry:registry}),{accept:false,edits:[edit]}).request.args.edits,[edit]);
+});
+
 test("expired read can be abandoned without resetting sequence or allowing mutation retry",async()=>{
  const {abandonCreatorRead}=await import("./agent-task.mjs");
  const first=nextAgentStep(createAgentTask({id:"qa",model,capabilities:caps}));

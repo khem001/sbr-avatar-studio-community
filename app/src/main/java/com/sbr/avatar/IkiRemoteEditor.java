@@ -138,8 +138,8 @@ final class IkiRemoteEditor {
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
   JSONObject opened=ready(base,create);span.ok();return opened;}
  }
- private void run(File dest,JSONArray edits,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics)throws Exception{
-  HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics);
+ private void run(File dest,JSONArray edits,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop)throws Exception{
+  HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics,crop);
   if(allowSplitRead&&!splitOutput)throw new IOException("Read-only agent renderer");
   JSONObject current=open();
   try(HubDiagnosticTrace.Span rig=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_RIG)){
@@ -151,7 +151,15 @@ final class IkiRemoteEditor {
    if(!useAdvanced)q.put("op","apply");
    // Only two fixed bundled entry points. Remote data is JSON quoted, never executable source.
    String method=useAdvanced?"sbrIkiAgentApply":"sbrIkiLocalCommand";
-   Object raw=eval("window."+method+"?window."+method+"(JSON.parse("+JSONObject.quote(q.toString())+")):null");
+   Object raw;
+   if(HubLocalCommands.hairCropEdit(type)){
+    JSONObject cropArgs=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision")).put("id",edit.getString("id")).put("margins",edit.getJSONObject("margins"));
+    String input="JSON.parse("+JSONObject.quote(cropArgs.toString())+")";
+    Object started=eval("(()=>{if(!window.sbrIkiLocalCropHair)return false;window.sbrNativeCropResult=null;window.sbrIkiLocalCropHair("+input+").then(r=>{window.sbrNativeCropResult=r},()=>{window.sbrNativeCropResult={ok:false}});return true})()");
+    if(!Boolean.TRUE.equals(started))throw new IOException("Hair crop unavailable");
+    do{check();raw=eval("window.sbrNativeCropResult");if(raw==null||raw==JSONObject.NULL)Thread.sleep(250);}while(raw==null||raw==JSONObject.NULL);
+    eval("delete window.sbrNativeCropResult;true");
+   }else raw=eval("window."+method+"?window."+method+"(JSON.parse("+JSONObject.quote(q.toString())+")):null");
    if(!(raw instanceof JSONObject)||!((JSONObject)raw).optBoolean("ok"))throw new IOException("Iki edit rejected");
    JSONObject result=(JSONObject)raw;
    if(!current.getString("session").equals(result.optString("session"))||result.optLong("revision",-1)<=current.getLong("revision")||!result.optBoolean("localOnly"))throw new IOException("Iki edit receipt mismatch");
@@ -288,10 +296,13 @@ final class IkiRemoteEditor {
   render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,template,pose,false,permit);
  }
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,BooleanSupplier permit)throws Exception{
+  render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,template,pose,physics,false,permit);
+ }
+ static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
-  if(advanced&&!splitOutput||detailed&&!advanced||transfer&&!detailed||template&&!transfer||pose&&!template||physics&&!pose)throw new IOException("Advanced rig requires negotiated split write");
+  if(advanced&&!splitOutput||detailed&&!advanced||transfer&&!detailed||template&&!transfer||pose&&!template||physics&&!pose||crop&&!physics)throw new IOException("Advanced rig requires negotiated split write");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,splitOutput,splitOutput,permit);
-  try{job.run(dest,edits,advanced,detailed,transfer,template,pose,physics);}
+  try{job.run(dest,edits,advanced,detailed,transfer,template,pose,physics,crop);}
   finally{job.dispose();}
  }
 }

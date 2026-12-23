@@ -1720,13 +1720,16 @@ try{
  const rearState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
  const rearRegion=await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"read",session:rearState.session,revision:rearState.revision,section:"texture.region",id:"hair_back",offset:0,axis:0,frame:0});
  assert.ok(rearRegion.ok,JSON.stringify(rearRegion));
+ const cropPlan=await page.evaluate(q=>window.sbrIkiAgentPlan(q),{session:rearState.session,revision:rearState.revision});
+ assert.ok(cropPlan.ok&&cropPlan.hairCropOperations.includes("part.hair_crop"));
+ assert.deepEqual(cropPlan.hairCropTargets.find(p=>p.id==="hair_back"),{id:"hair_back",width:rearRegion.data.rect.w,height:rearRegion.data.rect.h});
  const cropInput={session:rearState.session,revision:rearState.revision,id:"hair_back",margins:{left:0,top:0,right:0,bottom:Math.floor(rearRegion.data.rect.h/3)}};
  const rejected=await page.evaluate(q=>window.sbrIkiLocalCropHair(q),{...cropInput,id:"face"});
  assert.equal(rejected.ok,false);
  const invalid=await page.evaluate(q=>window.sbrIkiLocalCropHair(q),{...cropInput,margins:{left:0,top:0,right:0,bottom:rearRegion.data.rect.h}});
  assert.equal(invalid.ok,false);
  const cropped=await page.evaluate(q=>window.sbrIkiLocalCropHair(q),cropInput);
- assert.ok(cropped.ok,JSON.stringify(cropped));
+ assert.ok(cropped.ok,JSON.stringify(cropped));assert.equal(cropped.protocol,"sbr-agent-review/1");assert.equal(cropped.operation,"part.hair_crop");
  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
  const cut=decode(await readExport());
  assert.deepEqual({...cut,textures:[]},{...rear,textures:[]},"Crop must preserve all mesh, UV, keyform, parameter and physics data");

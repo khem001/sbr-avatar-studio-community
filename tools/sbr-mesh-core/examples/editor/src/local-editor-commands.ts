@@ -1427,7 +1427,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,motionOperations:motionAgentOps,motionReview:"sbrIkiMotionReview",...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,motionOperations:motionAgentOps,hairCropOperations:["part.hair_crop"],hairCropTargets:s.doc.getModel().parts.filter(p=>/^(hair_back|hair_front|extra_hair_[A-Za-z0-9_]+)$/.test(p.id)).flatMap(p=>{try{const plan=texturePlan(s.doc,p.id);return hairCropAllowed(s.doc,plan)?[{id:p.id,width:plan.rect.w,height:plan.rect.h}]:[];}catch{return [];}}),motionReview:"sbrIkiMotionReview",...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
    }catch(e){return failure(e);}
   },
   sbrIkiMotionReview:(input:unknown)=>{
@@ -1527,7 +1527,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const after=await replacePixels(plan,undefined,s.doc,true,false,false,margins),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importSeq!==s.importSeq||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during crop");
     if(!current.runCommand(new Reviewed(new ReplaceAtlas(plan.index,plan.source,after.source),poses)))throw Error(useEditorStore.getState().editError??"Crop rejected");
-    return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,localOnly:true,visualReview:"required"};
+    return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,protocol:"sbr-agent-review/1",operation:"part.hair_crop",localOnly:true,visualReview:"required"};
    }finally{replacing=false;}
   }catch(e){return failure(e);}
  }});

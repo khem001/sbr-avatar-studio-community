@@ -40,7 +40,7 @@ final class HubLocalCommands {
  }
  static final String AGENT_PROTOCOL="sbr-iki-agent/1",AGENT_WRITE_PROTOCOL="sbr-iki-agent-write/1",AGENT_CHECKPOINT_PROTOCOL="sbr-iki-agent-checkpoint/1";
  private static final List<String> IKI_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"));
- static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1",AGENT_DETAILED_PROTOCOL="sbr-iki-agent-rig/2",AGENT_TRANSFER_PROTOCOL="sbr-iki-agent-rig/3",AGENT_TEMPLATE_PROTOCOL="sbr-iki-agent-rig/4",AGENT_POSE_PROTOCOL="sbr-iki-agent-rig/5",AGENT_PHYSICS_PROTOCOL="sbr-iki-agent-rig/6";
+ static final String AGENT_ADVANCED_PROTOCOL="sbr-iki-agent-rig/1",AGENT_DETAILED_PROTOCOL="sbr-iki-agent-rig/2",AGENT_TRANSFER_PROTOCOL="sbr-iki-agent-rig/3",AGENT_TEMPLATE_PROTOCOL="sbr-iki-agent-rig/4",AGENT_POSE_PROTOCOL="sbr-iki-agent-rig/5",AGENT_PHYSICS_PROTOCOL="sbr-iki-agent-rig/6",AGENT_HAIR_CROP_PROTOCOL="sbr-iki-agent-rig/7";
  private static final List<String> DETAILED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.points","mesh.smooth","keyform.points"));
  private static final List<String> ADVANCED_EDIT_TYPES=Collections.unmodifiableList(Arrays.asList("mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"));
  static JSONArray ikiEditTypes(){return new JSONArray(IKI_EDIT_TYPES);}
@@ -53,7 +53,9 @@ final class HubLocalCommands {
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template);if(advanced&&detailed&&transfer&&template&&pose)out.put("parameter.create").put("keyform.create2d").put("keyform.pose_batch");return out;}
  static boolean physicsEdit(String type){return "physics.tune_batch".equals(type);}
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose);if(advanced&&detailed&&transfer&&template&&pose&&physics)out.put("physics.tune_batch");return out;}
- static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type)||poseEdit(type)||physicsEdit(type);}
+ static boolean hairCropEdit(String type){return "part.hair_crop".equals(type);}
+ static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose,physics);if(advanced&&detailed&&transfer&&template&&pose&&physics&&crop)out.put("part.hair_crop");return out;}
+ static boolean advancedEdit(String type){return ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type)||poseEdit(type)||physicsEdit(type)||hairCropEdit(type);}
  // Known wire versions are cumulative only where the published contract says so.
  // Unknown future versions never become supported merely because their number is higher.
  static int ikiRigLevel(JSONObject health,String installation){
@@ -65,6 +67,7 @@ final class HubLocalCommands {
    case AGENT_TEMPLATE_PROTOCOL:return 4;
    case AGENT_POSE_PROTOCOL:return 5;
    case AGENT_PHYSICS_PROTOCOL:return 6;
+   case AGENT_HAIR_CROP_PROTOCOL:return 7;
    default:return 0;
   }
  }
@@ -82,9 +85,12 @@ final class HubLocalCommands {
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template)throws Exception{requireAdvancedCapability(edits,negotiated,detailed,transfer,template,false);}
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template,boolean pose)throws Exception{requireAdvancedCapability(edits,negotiated,detailed,transfer,template,pose,false);}
  static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics)throws Exception{
+  requireAdvancedCapability(edits,negotiated,detailed,transfer,template,pose,physics,false);
+ }
+ static void requireAdvancedCapability(JSONArray edits,boolean negotiated,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop)throws Exception{
   for(int i=0;i<edits.length();i++){
    String type=string(edits.getJSONObject(i),"type",40);
-   if(advancedEdit(type)&&(!negotiated||(DETAILED_EDIT_TYPES.contains(type)&&!detailed)||("keyform.transfer".equals(type)&&(!detailed||!transfer))||(templateEdit(type)&&(!detailed||!transfer||!template))||(poseEdit(type)&&(!detailed||!transfer||!template||!pose))||(physicsEdit(type)&&(!detailed||!transfer||!template||!pose||!physics))))throw new IOException("Rig capability not negotiated");
+   if(advancedEdit(type)&&(!negotiated||(DETAILED_EDIT_TYPES.contains(type)&&!detailed)||("keyform.transfer".equals(type)&&(!detailed||!transfer))||(templateEdit(type)&&(!detailed||!transfer||!template))||(poseEdit(type)&&(!detailed||!transfer||!template||!pose))||(physicsEdit(type)&&(!detailed||!transfer||!template||!pose||!physics))||(hairCropEdit(type)&&(!detailed||!transfer||!template||!pose||!physics||!crop))))throw new IOException("Rig capability not negotiated");
   }
  }
  private static void validateTransferLinks(JSONObject edit)throws Exception{JSONArray links=edit.getJSONArray("links");if(links.length()>64)throw new IOException("Transfer links");for(int i=0;i<links.length();i++)keys(links.getJSONObject(i),"source","target","weight");}
@@ -92,6 +98,7 @@ final class HubLocalCommands {
   // Exact transport shape; the shared JS command validates values, bounds,
   // model-specific eligibility, geometry, and rollback before mutation.
   switch(type){
+   case "part.hair_crop":keys(edit,"type","id","margins");if(!string(edit,"id",128).matches("hair_back|hair_front|extra_hair_[A-Za-z0-9_]+"))throw new IOException("Hair crop part");JSONObject margins=edit.getJSONObject("margins");keys(margins,"left","top","right","bottom");int removed=0;for(String side:Arrays.asList("left","top","right","bottom")){HubDraftCommands.integer(margins,side,0,4095);removed+=margins.getInt(side);}if(removed==0)throw new IOException("Empty crop");break;
    case "physics.tune_batch":keys(edit,"type","jobs");JSONArray tuning=edit.getJSONArray("jobs");if(tuning.length()<1||tuning.length()>16)throw new IOException("Physics batch");for(int i=0;i<tuning.length();i++)keys(tuning.getJSONObject(i),"kind","id","segment","field","value");break;
    case "parameter.create":keys(edit,"type","id","name","min","max","default");break;
    case "keyform.create2d":keys(edit,"type","kind","id","parameterX","parameterY","stopsX","stopsY");JSONArray sx=edit.getJSONArray("stopsX"),sy=edit.getJSONArray("stopsY");if(sx.length()<2||sx.length()>9||sy.length()<2||sy.length()>9)throw new IOException("Lattice stops");break;

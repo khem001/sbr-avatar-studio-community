@@ -95,6 +95,18 @@ public class HubLocalCommandsTest {
    JSONArray physicsEdits=new JSONArray().put(new JSONObject().put("type","physics.tune_batch"));
    boolean noPhysics=false;try{HubLocalCommands.requireAdvancedCapability(physicsEdits,true,true,true,true,true,false);}catch(IOException e){noPhysics=true;}check(noPhysics);
    HubLocalCommands.requireAdvancedCapability(physicsEdits,true,true,true,true,true,true);
+   JSONArray cropEdits=new JSONArray().put(new JSONObject().put("type","part.hair_crop").put("id","hair_back").put("margins",new JSONObject().put("left",0).put("top",0).put("right",0).put("bottom",100)));
+   boolean noCrop=false;try{HubLocalCommands.requireAdvancedCapability(cropEdits,true,true,true,true,true,true);}catch(IOException e){noCrop=true;}check(noCrop);
+   health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_HAIR_CROP_PROTOCOL);
+   check(HubLocalCommands.ikiRigLevel(health,"qa")==7&&HubLocalCommands.ikiRigLevel(health,"other")==0);
+   check(HubLocalCommands.ikiEditTypes(true,true,true,true,true,true,true).length()==30);
+   HubLocalCommands.requireAdvancedCapability(cropEdits,true,true,true,true,true,true,true);
+   JSONObject cropArgs=new JSONObject().put("model_id","SBR Avatar.sbrmesh3").put("sha256","a".repeat(64)).put("edits",cropEdits);
+   check(HubLocalCommands.parse(req("iki.edit",cropArgs,1100),1000).op.equals("iki.edit"));
+   JSONObject badCrop=new JSONObject(cropArgs.toString());badCrop.getJSONArray("edits").getJSONObject(0).getJSONObject("margins").put("bottom",-1);
+   reject(req("iki.edit",badCrop,1100));
+   badCrop=new JSONObject(cropArgs.toString());badCrop.getJSONArray("edits").getJSONObject(0).put("id","face");
+   reject(req("iki.edit",badCrop,1100));
    health.put("avatar_iki_agent_rig_protocol",HubLocalCommands.AGENT_DETAILED_PROTOCOL);
    JSONArray detailedEdits=new JSONArray().put(new JSONObject().put("type","mesh.smooth").put("id","face").put("points",new JSONArray().put(4)).put("strength",0.5));
    boolean noDetailed=false;try{HubLocalCommands.requireAdvancedCapability(detailedEdits,true,false);}catch(IOException e){noDetailed=true;}check(noDetailed);
