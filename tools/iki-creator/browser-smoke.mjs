@@ -310,10 +310,19 @@ try{
   assert.equal(await page.evaluate(()=>window.sbrIkiFramedPreviewBegin({pose:{},view:{x:0,y:0,width:0,height:100}})),0);
   assert.equal((await page.evaluate(q=>window.sbrIkiComparisonFinish(q),{token:baseline.token,revision:beforeRevision})).ok,false);
   assert.equal((await page.evaluate(q=>window.sbrIkiComparisonBegin(q),{revision:beforeRevision,pose:{}})).ok,false);
+  await page.evaluate(()=>{
+   const proto=WebGL2RenderingContext.prototype,original=proto.texImage2D;
+   window.sbrMotionTextureUploads=0;
+   proto.texImage2D=function(...args){window.sbrMotionTextureUploads++;return original.apply(this,args);};
+   window.sbrRestoreTextureProbe=()=>{proto.texImage2D=original;};
+  });
   const added=await editMotion({type:"motion.set_clip",group:"sbr_test",clip,replace:false});assert.ok(added.ok,JSON.stringify(added));
   await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
   const afterRevision=(await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision;
   assert.equal(afterRevision,beforeRevision+1);
+  const textureUploads=await page.evaluate(()=>{window.sbrRestoreTextureProbe();return window.sbrMotionTextureUploads;});
+  assert.ok(model.textures.length>0);
+  assert.equal(textureUploads,0,"Motion-only edit must retain identical GPU textures");
   assert.equal((await page.evaluate(q=>window.sbrIkiComparisonFinish(q),{token:"stale",revision:afterRevision})).ok,false);
   const originalViewport=page.viewportSize();assert.ok(originalViewport);
   await page.setViewportSize({width:originalViewport.width+73,height:originalViewport.height+41});

@@ -117,6 +117,9 @@ export class IkiPlayer {
   private rafId?: number;
   /** Uploaded textures, index-aligned with `model.textures`; `null` = unusable. */
   private textures: (WebGLTexture | null)[] = [];
+  // Only the installed model's immutable image identities, never a global
+  // cache. Local sources must resolve again before a Blob identity can match.
+  private textureKeys=new Map<string|Blob,WebGLTexture>();
   /**
    * Bumped by every `load`, `cancelLoad` and `destroy`; lets a stale async
    * load bail.
@@ -225,11 +228,12 @@ export class IkiPlayer {
     // `finally` rather than a reset before each `return`: a fatal mesh-buffer
     // throw must not latch this on and make every later getParameters() a
     // false alarm.
+    const generation=++this.loadGeneration;
     this.loadPending = true;
     try {
-      return await this.adoptModel(model, resolveLocalTexture);
+      return await this.adoptModel(model, resolveLocalTexture,generation);
     } finally {
-      this.loadPending = false;
+      if(generation===this.loadGeneration)this.loadPending = false;
     }
   }
 
@@ -242,16 +246,23 @@ export class IkiPlayer {
    */
   cancelLoad(): void {
     ++this.loadGeneration;
+    this.loadPending=false;
   }
 
-  private async adoptModel(model: IkiModel, resolveLocalTexture?: (source: string, index: number) => Promise<Blob>): Promise<IkiLoadResult> {
+  private async adoptModel(model: IkiModel, resolveLocalTexture: ((source: string,index:number)=>Promise<Blob>)|undefined,generation:number): Promise<IkiLoadResult> {
     const { gl } = this;
-    const generation = ++this.loadGeneration;
+    if(this.destroyed)return {failedTextures:[],superseded:true};
     if(model.parts.some(p=>p.clip?.nested)&&(!this.stencilAvailable||this.stencilBits<4))
       throw new Error("Nested masks require four stencil bits");
 
     const sources = model.textures ?? [];
     const uploaded: (WebGLTexture | null)[] = [];
+    const nextKeys=new Map<string|Blob,WebGLTexture>();
+    const installed=new Set(this.textures.filter((t):t is WebGLTexture=>t!==null));
+    const previousKeys=this.textureKeys;
+    // A stale load can only release textures it created, not borrowed
+    // installed handles (which a newer load may already have retired).
+    const discard=()=>deleteUploadedTextures(gl,uploaded,installed);
     const superseded = () => generation !== this.loadGeneration || this.destroyed;
 
     // Queried once per load, not per texture: a GL parameter read is a driver
@@ -342,21 +353,34 @@ export class IkiPlayer {
     try {
       for (let i = 0; i < sources.length; i++) {
         if (superseded()) break;
-        let bitmap: ImageBitmap | null = null;
+        let bitmap: ImageBitmap | null = null,key:string|Blob|undefined;
         try {
-          bitmap = await decodeTexture(sources[i].source, i, resolveLocalTexture);
+          const source=sources[i].source;
+          if(source.startsWith("data:"))key=source;
+          else if(/^sbr-texture:[a-f0-9]{64}$/.test(source)&&resolveLocalTexture)key=await resolveLocalTexture(source,i);
+          else console.warn("Iki: external texture sources are unsupported in v1; skipping",source.slice(0,32));
+          if(superseded())break;
+          const reused=key!==undefined&&!gl.isContextLost()?(nextKeys.get(key)??previousKeys.get(key)):undefined;
+          if(reused&&key!==undefined){uploaded.push(reused);nextKeys.set(key,reused);continue;}
+          if(key!==undefined){
+            const blob=typeof key==="string"?await(await fetch(key)).blob():key;
+            if(superseded())break;
+            bitmap=await decodeTexture(blob);
+          }
         } catch (error) {
           if (!superseded()) console.error(`Iki: failed to decode textures[${i}]`, error);
         }
         if (superseded()) { bitmap?.close(); break; }
-        uploaded.push(bitmap ? upload(bitmap, i) : null);
+        const texture=bitmap?upload(bitmap,i):null;
+        uploaded.push(texture);
+        if(texture&&key!==undefined)nextKeys.set(key,texture);
       }
     } catch (error) {
-      deleteUploadedTextures(gl, uploaded);
+      discard();
       throw error;
     }
     if (superseded()) {
-      deleteUploadedTextures(gl, uploaded);
+      discard();
       return { failedTextures: [], superseded: true };
     }
 
@@ -366,43 +390,32 @@ export class IkiPlayer {
     // old parts keyed by the new loop's indices.
     const nextParts = [...model.parts].sort((a, b) => a.order - b.order);
     const nextPartMeshes = new Map<number, PartMesh>();
-
+    const currentPartBuffers:WebGLBuffer[]=[];
+    try{
     for (let i = 0; i < nextParts.length; i++) {
       const part = nextParts[i];
       if (!part.mesh) continue;
 
       const { mesh } = part;
       // Collect buffers as they are created so we can clean up on partial failure.
-      const currentPartBuffers: WebGLBuffer[] = [];
-
       const positionBuf = gl.createBuffer();
       if (!positionBuf) {
-        // Nothing created yet for this part — clean up prior parts + textures.
-        deletePartMeshBuffers(gl, nextPartMeshes);
-        deleteUploadedTextures(gl, uploaded);
         throw new Error("Iki: failed to allocate mesh buffer");
       }
       currentPartBuffers.push(positionBuf);
 
       const uvBuf = gl.createBuffer();
       if (!uvBuf) {
-        // position VBO created but uv VBO failed — delete position to avoid leak.
-        for (const b of currentPartBuffers) gl.deleteBuffer(b);
-        deletePartMeshBuffers(gl, nextPartMeshes);
-        deleteUploadedTextures(gl, uploaded);
         throw new Error("Iki: failed to allocate mesh buffer");
       }
       currentPartBuffers.push(uvBuf);
 
       const indexBuf = gl.createBuffer();
       if (!indexBuf) {
-        // position + uv created but index failed — delete both.
-        for (const b of currentPartBuffers) gl.deleteBuffer(b);
-        deletePartMeshBuffers(gl, nextPartMeshes);
-        deleteUploadedTextures(gl, uploaded);
         throw new Error("Iki: failed to allocate mesh buffer");
       }
 
+      currentPartBuffers.push(indexBuf);
       // All three buffers allocated — upload data.
       const rest = new Float32Array(mesh.vertices);
       // A mesh part whose `deformer` references a kind:"warp" deformer is a warp
@@ -462,9 +475,6 @@ export class IkiPlayer {
       // surface — which only holds if the failure is detected here.
       const meshUploadError = gl.getError();
       if (meshUploadError !== gl.NO_ERROR) {
-        for (const b of currentPartBuffers) gl.deleteBuffer(b);
-        deletePartMeshBuffers(gl, nextPartMeshes);
-        deleteUploadedTextures(gl, uploaded);
         throw new Error(
           `Iki: failed to upload mesh buffers for part "${part.id}" (GL error 0x${meshUploadError.toString(16)})`,
         );
@@ -482,6 +492,7 @@ export class IkiPlayer {
         warpDeformer,
         local,
       });
+      currentPartBuffers.length=0;
     }
 
     // Resolve clip groups once: consumer part index → mask part indices. The
@@ -528,23 +539,27 @@ export class IkiPlayer {
     // Atomic adoption: release the previous model's part-mesh buffers and textures,
     // then adopt the new model's state in a single block so the render loop
     // never sees a half-adopted model.
+    const nextParams=new ParameterStore(model.parameters);
     deletePartMeshBuffers(gl, this.partMeshes);
-    for (const texture of this.textures) {
-      if (texture) gl.deleteTexture(texture);
-    }
+    deleteUploadedTextures(gl,this.textures,new Set(uploaded.filter((t):t is WebGLTexture=>t!==null)));
 
     this.model = model;
-    this.params = new ParameterStore(model.parameters);
+    this.params = nextParams;
     this.parts = nextParts;
     this.partMeshes = nextPartMeshes;
     this.partClipGroups = nextClipGroups;
     this.partOcclusions = nextOcclusions;
     this.textures = uploaded;
+    this.textureKeys=nextKeys;
 
     return {
       failedTextures: uploaded.flatMap((t, i) => (t === null ? [i] : [])),
       superseded: false,
     };
+    }catch(error){
+      for(const b of currentPartBuffers)gl.deleteBuffer(b);
+      deletePartMeshBuffers(gl,nextPartMeshes);discard();throw error;
+    }
   }
 
   /**
@@ -630,15 +645,15 @@ export class IkiPlayer {
   }
 
   destroy(): void {
+    if(this.destroyed)return;
     this.stop();
     // Invalidate any in-flight load so it bails before touching GL state.
     this.destroyed = true;
     ++this.loadGeneration;
     const { gl } = this;
-    for (const texture of this.textures) {
-      if (texture) gl.deleteTexture(texture);
-    }
+    deleteUploadedTextures(gl,this.textures);
     this.textures = [];
+    this.textureKeys.clear();this.loadPending=false;
     this.frameTexture = undefined;
     this.frameTransforms.length=0;this.frameMatrices.length=0;
     deletePartMeshBuffers(gl, this.partMeshes);
@@ -1136,16 +1151,7 @@ void main() {
  * Decode a texture source into an ImageBitmap, or `null` for an unsupported
  * (non-`data:`) source. v1 fetches `data:` URIs only — never arbitrary URLs.
  */
-async function decodeTexture(source: string, index: number, resolveLocalTexture?: (source: string, index: number) => Promise<Blob>): Promise<ImageBitmap | null> {
-  const local = /^sbr-texture:[a-f0-9]{64}$/.test(source);
-  if (!source.startsWith("data:") && !(local && resolveLocalTexture)) {
-    console.warn(
-      "Iki: external texture sources are unsupported in v1; skipping",
-      source.slice(0, 32),
-    );
-    return null;
-  }
-  const blob = local && resolveLocalTexture ? await resolveLocalTexture(source, index) : await (await fetch(source)).blob();
+async function decodeTexture(blob:Blob):Promise<ImageBitmap> {
   // Premultiplied HERE, not (only) at upload: for an ImageBitmap source the
   // bitmap's own premultiplication is what texImage2D takes, and the
   // UNPACK_PREMULTIPLY_ALPHA_WEBGL flag alone left the texels straight — with
@@ -1204,9 +1210,10 @@ function deletePartMeshBuffers(
 function deleteUploadedTextures(
   gl: WebGL2RenderingContext,
   textures: (WebGLTexture | null)[],
+  retain:ReadonlySet<WebGLTexture>=new Set(),
 ): void {
-  for (const texture of textures) {
-    if (texture) gl.deleteTexture(texture);
+  for (const texture of new Set(textures)) {
+    if (texture&&!retain.has(texture)) gl.deleteTexture(texture);
   }
 }
 

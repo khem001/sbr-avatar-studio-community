@@ -40,6 +40,7 @@ export function useReloadPreview(
     // (toIkiModel throws) still supersedes any older in-flight valid load.
     // Only the no-player guard above is allowed to return without bumping.
     const generation = ++generationRef.current;
+    player.cancelLoad();
 
     let model;
     try {
