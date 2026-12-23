@@ -9,7 +9,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,hairEmptyMarginPlan,localFoldRepairCandidate,type SeamMotionLink} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,hairEmptyMarginPlan,localFoldRepairCandidate,eyeRepairGroup,type SeamMotionLink} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
@@ -1536,10 +1536,14 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
   sbrIkiLocalFoldRepair:async(input:unknown)=>{
    if(reviewBusy||replacing)return failure("Editor busy");
    try{
-    const q=obj(input);exact(q,Object.prototype.hasOwnProperty.call(q,"parameterY")?["session","revision","id","parameter","parameterY","apply"]:["session","revision","id","parameter","apply"]);
-    const s=identity(q),partId=id(q.id),parameter=id(q.parameter),parameterY=q.parameterY===undefined?undefined:id(q.parameterY),apply=bool(q.apply);
+    const q=obj(input),keys=["session","revision","id","parameter","apply"];
+    for(const optional of ["parameterY","eyeSide"])if(Object.prototype.hasOwnProperty.call(q,optional))keys.push(optional);
+    exact(q,keys);
+    const s=identity(q),partId=id(q.id),parameter=id(q.parameter),parameterY=q.parameterY===undefined?undefined:id(q.parameterY),eyeSide=q.eyeSide===undefined?undefined:one(q.eyeSide,["L","R"] as const),apply=bool(q.apply);
     const m=s.doc.getModel(),part=m.parts.find(p=>p.id===partId),param=m.parameters.find(p=>p.id===parameter);
     if(!part?.mesh||!param||(parameterY===undefined?!part.warps?.some(w=>w.parameter===parameter):part.warp2d?.parameter!==parameter||part.warp2d.parameterY!==parameterY||!m.parameters.some(p=>p.id===parameterY)))throw Error("Select part-local motion");
+    const group=eyeSide===undefined?undefined:eyeRepairGroup(m,eyeSide);
+    if(group&&!group.parts.includes(partId))throw Error("Select an eye consumer or lash");
     reviewBusy=true;
     const unchanged=()=>{const now=identity(q);if(now.doc!==s.doc||now.importSeq!==s.importSeq)throw Error("Document changed during repair");};
     try{
@@ -1548,20 +1552,43 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
      if(rest.offenders.length)throw Error("Neutral geometry needs manual repair");
      const before=await reviewRigQuality(m,()=>unchanged());
      unchanged();
-     if(before.issues.length!==1||before.details.length!==1)throw Error("Repair requires exactly one measured failing part");
-     const issue=before.details[0];
-     const active=[parameter,...(parameterY===undefined?[]:[parameterY])].some(key=>issue.pose[key]!==undefined&&issue.pose[key]!==m.parameters.find(p=>p.id===key)?.default);
-     if(issue.target.kind!=="part"||issue.target.id!==partId||!("triangle" in issue.where)||!active)throw Error("Selected channel not active in failing triangle");
+     if(!group&&(before.issues.length!==1||before.details.length!==1))throw Error("Repair requires exactly one measured failing part");
+     if(group&&(!before.issues.length||before.issues.length>6||before.details.length!==before.issues.length||!before.details.some(d=>d.target.id===partId)))throw Error("Eye repair requires complete measured group failures");
+     const targets:{id:string;triangle:number;pose:Record<string,number>}[]=[];
+     for(const issue of before.details){
+      const active=[parameter,...(parameterY===undefined?[]:[parameterY])].some(key=>issue.pose[key]!==undefined&&issue.pose[key]!==m.parameters.find(p=>p.id===key)?.default);
+      if(issue.target.kind!=="part"||!(group?group.parts.includes(issue.target.id):issue.target.id===partId)||!("triangle" in issue.where)||!active)throw Error("Selected channel not active in failing triangle or failure outside group");
+      targets.push({id:issue.target.id,triangle:issue.where.triangle,pose:issue.pose});
+     }
      for(const adjacent of [false,true])for(const strength of [.75,.5,.25]){
-      let trial:ReturnType<typeof localFoldRepairCandidate>;
-      try{trial=localFoldRepairCandidate(m,partId,parameter,issue.where.triangle,strength,parameterY,adjacent);}catch(e){if(adjacent&&String(e).includes("No bounded adjacent repair region"))break;throw e;}
-      const a=landParts(m,{},[partId]).get(partId),b=landParts(trial.candidate,{},[partId]).get(partId);
-      if(!a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||Math.abs(v-b[i])>.002))throw Error("Repair changes neutral landing");
-      const after=await reviewRigQuality(trial.candidate,()=>unchanged());
+      let candidate=m;const steps:EditCommand[]=[],regions:{id:string;triangle:number;vertices:number[]}[]=[];
+      let changed=false;
+      for(const target of targets){
+       const original=m.parts.find(p=>p.id===target.id)!;
+       let trial:ReturnType<typeof localFoldRepairCandidate>;
+       try{trial=localFoldRepairCandidate(candidate,target.id,parameter,target.triangle,strength,parameterY,adjacent,eyeSide);}catch(e){
+        if(adjacent&&String(e).includes("No bounded adjacent repair region")){
+         trial=localFoldRepairCandidate(candidate,target.id,parameter,target.triangle,strength,parameterY,false,eyeSide);
+        }else throw e;
+       }
+       candidate=trial.candidate;changed=true;
+       steps.push(new InstallLocalFoldRepair(target.id,structuredClone({warps:original.warps,warp2d:original.warp2d}),{warps:trial.warps,warp2d:trial.warp2d}));
+       regions.push({id:target.id,triangle:target.triangle,vertices:trial.vertices});
+      }
+      if(!changed)throw Error("No local motion to repair");
+      // The same neutral landing must hold for the entire affected eye,
+      // including the unchanged mask and nonfailing consumers.
+      const ids=group?[group.mask,...group.parts]:targets.map(t=>t.id),a=landParts(m,{},ids),b=landParts(candidate,{},ids);
+      for(const id of ids){
+       const x=a.get(id),y=b.get(id);
+       if(!x||!y||x.length!==y.length||x.some((v,i)=>!Number.isFinite(y[i])||Math.abs(v-y[i])>.002))throw Error("Repair changes neutral landing");
+      }
+      const after=await reviewRigQuality(candidate,()=>unchanged());
       unchanged();
       if(after.issues.length)continue;
-      if(apply&&!s.runCommand(new Reviewed(new InstallLocalFoldRepair(partId,structuredClone({warps:part.warps,warp2d:part.warp2d}),{warps:trial.warps,warp2d:trial.warp2d}),[issue.pose],false)))throw Error(useEditorStore.getState().editError??"Repair rejected");
-      return {ok:true,session,revision:useEditorStore.getState().revision,localOnly:true,applied:apply,id:partId,parameter,...(parameterY===undefined?{}:{parameterY}),region:adjacent?"edge_ring":"triangle",triangle:issue.where.triangle,vertices:trial.vertices,strength,before:{issues:before.issues.length,testedPoses:before.poses},after:{issues:after.issues.length,testedPoses:after.poses},visualReview:"required",deviceQA:"not_verified"};
+      if(apply&&!s.runCommand(new Reviewed(new ReplaceAndRefine(steps),targets.map(t=>t.pose),false)))throw Error(useEditorStore.getState().editError??"Repair rejected");
+      const selected=regions.find(r=>r.id===partId)!;
+      return {ok:true,session,revision:useEditorStore.getState().revision,localOnly:true,applied:apply,id:partId,parameter,...(parameterY===undefined?{}:{parameterY}),...(group?{eyeSide,mask:group.mask,groupParts:group.parts,regions}:{}),region:adjacent?"edge_ring":"triangle",triangle:selected.triangle,vertices:selected.vertices,strength,before:{issues:before.issues.length,testedPoses:before.poses},after:{issues:after.issues.length,testedPoses:after.poses},visualReview:"required",deviceQA:"not_verified"};
      }
      throw Error("No safe local repair; retain original motion");
     }finally{reviewBusy=false;}

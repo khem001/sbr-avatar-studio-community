@@ -718,3 +718,27 @@ test("local fold repair supports explicit 2D neutral and only one edge-connected
  const detached={...model,parts:[{...part,mesh:{...mesh,indices:[0,1,2,0,4,5,6,7,8]}}]};
  assert.throws(()=>localFoldRepairCandidate(detached,"a","x",0,.5,"y",true),/adjacent repair region/);
 });
+
+test("eye group repair permits measured consumer motion without changing mask, blink or other eye",async()=>{
+ const {eyeRepairGroup,localFoldRepairCandidate}=await import("./rig-quality.mjs");
+ const mesh={vertices:[0,0,1,0,0,1],uvs:[0,0,1,0,0,1],indices:[0,1,2]},neutral=Array(6).fill(0);
+ const warp=parameter=>({parameter,keyforms:[{value:0,offsets:neutral},{value:1,offsets:[0,0,-2,0,0,0]}]});
+ const white={id:"eye_L",mesh,warps:[warp("ParamEyeLOpen")]};
+ const iris={id:"iris_L",mesh,clip:{masks:["eye_L"]},warps:[warp("ParamEyeBallX")]};
+ const lash={id:"lash_lower_L",mesh,warps:[warp("ParamEyeLOpen"),warp("ParamEyeBallX")]};
+ const other={id:"iris_R",mesh,clip:{masks:["eye_R"]},warps:[warp("ParamEyeBallX")]};
+ const model={parts:[white,iris,lash,other],parameters:["ParamEyeLOpen","ParamEyeBallX"].map(id=>({id,default:0}))};
+ const snapshot=structuredClone(model);
+ assert.deepEqual(eyeRepairGroup(model,"L"),{mask:"eye_L",parts:["iris_L","lash_lower_L"]});
+ const a=localFoldRepairCandidate(model,"iris_L","ParamEyeBallX",0,.25,undefined,false,"L");
+ const b=localFoldRepairCandidate(a.candidate,"lash_lower_L","ParamEyeBallX",0,.25,undefined,false,"L");
+ assert.equal(b.candidate.parts[0],white);assert.equal(b.candidate.parts[3],other);
+ assert.equal(b.candidate.parts[1].clip,iris.clip);assert.equal(b.candidate.parts[2].warps[0],lash.warps[0]);
+ assert.equal(b.candidate.parts[1].warps[0].keyforms[1].offsets[2],-.5);
+ assert.deepEqual(model,snapshot);
+ assert.throws(()=>localFoldRepairCandidate(model,"eye_L","ParamEyeLOpen",0,.5,undefined,false,"L"),/preserves/);
+ assert.throws(()=>localFoldRepairCandidate(model,"lash_lower_L","ParamEyeLOpen",0,.5,undefined,false,"L"),/preserves/);
+ assert.throws(()=>localFoldRepairCandidate(model,"iris_R","ParamEyeBallX",0,.5,undefined,false,"L"),/preserves/);
+ assert.throws(()=>eyeRepairGroup({...model,parts:[...model.parts,{id:"foreign",mesh,clip:{masks:["eye_L"]}}]},"L"),/dependencies/);
+ assert.throws(()=>eyeRepairGroup({...model,parts:[white,{...iris,clip:{masks:["eye_L","eye_R"]}},lash,other]},"L"),/dependencies/);
+});

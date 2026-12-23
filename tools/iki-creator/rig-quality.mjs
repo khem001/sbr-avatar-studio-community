@@ -733,10 +733,28 @@ export function partialKeyforms(warp,neutral,operation,strength=1,weights){
 
 // Candidate for one existing local motion channel at a reported bad triangle.
  // Preserve topology, UVs, neutral offsets and every other channel.
-export function localFoldRepairCandidate(model,id,parameter,triangle,strength,parameterY,adjacent=false){
+// A flat, explicitly named eye group. The white remains the mask source;
+ // no nested masks, occlusion, foreign consumers or cross-eye guesses.
+export function eyeRepairGroup(model,side){
+ if(!["L","R"].includes(side))throw Error("Invalid eye side");
+ const maskId="eye_"+side,mask=model.parts.find(p=>p.id===maskId);
+ if(!mask?.mesh||mask.clip||mask.occlusion)throw Error("Eye mask must be independent");
+ const consumers=model.parts.filter(p=>p.clip?.masks.includes(maskId)||p.occlusion?.by.includes(maskId));
+ const allowed=new Set(["iris","pupil","highlight"].map(r=>r+"_"+side));
+ if(!consumers.length||consumers.some(p=>!allowed.has(p.id)||!p.mesh||p.occlusion||p.clip?.nested||p.clip?.masks.length!==1||model.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id))))throw Error("Unsupported eye mask dependencies");
+ const lashes=model.parts.filter(p=>["lash_","lash_lower_","lash_closed_","lash_smile_"].some(r=>p.id===r+side)&&p.mesh&&!p.clip&&!p.occlusion&&!model.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id)));
+ return {mask:maskId,parts:[...consumers,...lashes].map(p=>p.id)};
+}
+export function localFoldRepairCandidate(model,id,parameter,triangle,strength,parameterY,adjacent=false,eyeSide){
  const part=model.parts.find(p=>p.id===id),param=model.parameters.find(p=>p.id===parameter);
  if(!part?.mesh||!param||!Number.isFinite(strength)||strength<=0||strength>=1||typeof adjacent!=="boolean")throw Error("Invalid repair target");
- if(part.clip||part.occlusion||model.parts.some(p=>p.clip?.masks.includes(id)||p.occlusion?.by.includes(id)))throw Error("Repair requires independent part");
+ if(eyeSide!==undefined){
+  const group=eyeRepairGroup(model,eyeSide);
+  // Only existing non-blink motion can be attenuated. Preserve the mask,
+  // closing/smile fields and visibility bindings exactly as authored.
+  const permitted=new Set(["ParamAngleX","ParamAngleY","ParamEyeBallX","ParamEyeBallY"]);
+  if(!group.parts.includes(id)||!permitted.has(parameter)||parameterY!==undefined&&!permitted.has(parameterY))throw Error("Eye repair preserves mask and blink channels");
+ }else if(part.clip||part.occlusion||model.parts.some(p=>p.clip?.masks.includes(id)||p.occlusion?.by.includes(id)))throw Error("Repair requires independent part");
  const mesh=part.mesh,n=mesh.vertices.length/2;
  if(!Number.isSafeInteger(n)||n<3||n>4096||mesh.indices.length>24576||mesh.indices.length%3||!Number.isSafeInteger(triangle)||triangle<0||triangle>=mesh.indices.length/3)throw Error("Invalid repair triangle");
  const matches=(part.warps??[]).filter(w=>w.parameter===parameter);
