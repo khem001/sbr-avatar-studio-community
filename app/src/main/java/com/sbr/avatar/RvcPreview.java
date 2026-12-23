@@ -131,7 +131,8 @@ final class RvcPreview {
   private final BooleanSupplier allowed;
   private final boolean live,stopOnHeat,swift,int8;
   private final int padSamples;
-  private float[] waveformBuffer;
+  private float[] waveformBuffer,featureBuffer,pitchFloatBuffer;
+  private long[] pitchCoarseBuffer;
   private Spec spec;
   private String pitchOutput;
   Engine(Context context,File hubert,File pitch,File synth,int profile)throws Exception{
@@ -168,7 +169,7 @@ final class RvcPreview {
    // independent. Offline/benchmark safety behavior is unchanged.
    guard(context,upcoming,!live);
   }
-  @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;waveformBuffer=null;}
+  @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;waveformBuffer=null;featureBuffer=null;pitchFloatBuffer=null;pitchCoarseBuffer=null;}
   String pitchName(){return swift?"SwiftF0":"RMVPE";}
   String contentName(){return int8?"ContentVec INT8":"ContentVec FP32";}
   Audio run(float[] speech,int semitones,Progress progress)throws Exception{
@@ -203,7 +204,12 @@ final class RvcPreview {
    }
    long pitchMs=android.os.SystemClock.elapsedRealtime()-started;
    int frames=VoiceMath.frames(waveform.length,count,f0.length);if(frames<25)throw new IOException("จำนวนเฟรมเสียงไม่พอ");
-   float[] feats=VoiceMath.upsample(embeddings,count,channels,frames),pitchf=new float[frames];long[] pitchc=new long[frames];
+   // These arrays belong only to the serial engine worker. All tensors
+   // using them are closed before another run. Each element is overwritten.
+   float[] feats=VoiceMath.upsample(live?featureBuffer:null,embeddings,count,channels,frames);
+   float[] pitchf=live&&pitchFloatBuffer!=null&&pitchFloatBuffer.length==frames?pitchFloatBuffer:new float[frames];
+   long[] pitchc=live&&pitchCoarseBuffer!=null&&pitchCoarseBuffer.length==frames?pitchCoarseBuffer:new long[frames];
+   if(live){featureBuffer=feats;pitchFloatBuffer=pitchf;pitchCoarseBuffer=pitchc;}
    for(int j=0;j<frames;j++){pitchf[j]=VoiceMath.shift(f0[j],semitones);pitchc[j]=VoiceMath.coarse(pitchf[j]);}
    stage(0);
    progress.update("RVC Synth · สร้างเนื้อเสียงใหม่");

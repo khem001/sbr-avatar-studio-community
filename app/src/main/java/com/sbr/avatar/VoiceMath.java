@@ -71,6 +71,33 @@ final class VoiceMath {
   return out;
  }
  static int liveInputCapacity(int ms){return 1000/liveChunkMillis(ms);}
+ // Single-producer/single-consumer bounded FIFO. Eviction and insertion
+ // share the same lock as dequeue: no poll of a second chunk after a
+ // consumer already made space. No processing under the queue lock.
+ static final class LiveQueue<T>{
+  private final int capacity;
+  private final java.util.ArrayDeque<T> entries;
+  LiveQueue(int capacity){
+   if(capacity<1||capacity>5)throw new IllegalArgumentException("Live queue capacity");
+   this.capacity=capacity;entries=new java.util.ArrayDeque<>(capacity);
+  }
+  synchronized boolean offerLatest(T value){
+   java.util.Objects.requireNonNull(value);
+   boolean dropped=entries.size()==capacity;
+   if(dropped)entries.removeFirst();
+   entries.addLast(value);notifyAll();return dropped;
+  }
+  synchronized T poll(long timeout,java.util.concurrent.TimeUnit unit)throws InterruptedException{
+   long remaining=unit.toNanos(timeout),start=System.nanoTime();
+   while(entries.isEmpty()){
+    if(remaining<=0)return null;
+    java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(this,remaining);
+    remaining=unit.toNanos(timeout)-(System.nanoTime()-start);
+   }
+   return entries.removeFirst();
+  }
+  synchronized void clear(){entries.clear();}
+ }
  static int outputCropStart(int padSamples,int rate){return resampledFrames(padSamples,rate,16000);}
  static int livePressure(int consecutive,long inferenceMs,long age,boolean dropped){
   return livePressure(consecutive,inferenceMs,age,dropped,1000);
@@ -123,9 +150,11 @@ final class VoiceMath {
   return out;
  }
  static int frames(int audio,int units,int pitches){return Math.min(audio/160,Math.min(units*2,pitches));}
- static float[] upsample(float[] features,int units,int channels,int frames){
-  if(units<=0||channels<=0||frames<=0||frames>units*2||features.length!=units*channels)throw new IllegalArgumentException("Feature shape");
-  float[] out=new float[frames*channels];
+ static float[] upsample(float[] features,int units,int channels,int frames){return upsample(null,features,units,channels,frames);}
+ static float[] upsample(float[] reuse,float[] features,int units,int channels,int frames){
+  if(units<=0||channels<=0||frames<=0||frames>(long)units*2||features.length!=(long)units*channels||(long)frames*channels>Integer.MAX_VALUE||reuse==features)throw new IllegalArgumentException("Feature shape");
+  int length=frames*channels;
+  float[] out=reuse!=null&&reuse.length==length?reuse:new float[length];
   for(int t=0;t<frames;t++)System.arraycopy(features,(t/2)*channels,out,t*channels,channels);
   return out;
  }

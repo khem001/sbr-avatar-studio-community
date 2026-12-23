@@ -15,6 +15,34 @@ public class VoiceMathTest {
   try{VoiceMath.resampledFrames(Integer.MAX_VALUE,48000,16000);throw new AssertionError("output count overflow");}catch(IllegalArgumentException expected){}
   float[] a=VoiceMath.upsample(new float[]{1,2,3,4},2,2,3);
   check(a.length==6&&a[0]==1&&a[2]==1&&a[4]==3);
+  java.util.Arrays.fill(a,99);
+  check(VoiceMath.upsample(a,new float[]{5,6,7,8},2,2,3)==a);
+  check(java.util.Arrays.equals(a,new float[]{5,6,5,6,7,8}));
+  check(VoiceMath.upsample(a,new float[]{5,6,7,8},2,2,4).length==8);
+  try{VoiceMath.upsample(a,a,3,2,3);throw new AssertionError("feature alias");}catch(IllegalArgumentException expected){}
+  try{
+   java.util.concurrent.TimeUnit ms=java.util.concurrent.TimeUnit.MILLISECONDS;
+   VoiceMath.LiveQueue<Integer> q=new VoiceMath.LiveQueue<>(2);
+   check(!q.offerLatest(1)&&!q.offerLatest(2));
+   check(q.poll(0,ms)==1&&!q.offerLatest(3));
+   check(q.poll(0,ms)==2&&q.poll(0,ms)==3&&q.poll(0,ms)==null);
+   check(!q.offerLatest(4)&&!q.offerLatest(5)&&q.offerLatest(6));
+   check(q.poll(0,ms)==5&&q.poll(0,ms)==6);
+   VoiceMath.LiveQueue<Integer> output=new VoiceMath.LiveQueue<>(1);
+   check(!output.offerLatest(7)&&output.offerLatest(8)&&output.poll(0,ms)==8);
+   java.util.concurrent.FutureTask<Integer> read=new java.util.concurrent.FutureTask<>(()->output.poll(1000,ms));
+   Thread t=new Thread(read);t.start();
+   check(!output.offerLatest(9)&&read.get(2,java.util.concurrent.TimeUnit.SECONDS)==9);t.join();
+   check(!output.offerLatest(10));output.clear();check(output.poll(1,ms)==null);
+   // Under concurrent consumption, every submitted item is either
+   // consumed once or accounted for as a full-queue eviction.
+   VoiceMath.LiveQueue<Integer> stress=new VoiceMath.LiveQueue<>(5);
+   java.util.concurrent.atomic.AtomicInteger consumed=new java.util.concurrent.atomic.AtomicInteger();
+   java.util.concurrent.FutureTask<Void> reader=new java.util.concurrent.FutureTask<>(()->{int last=-1;while(true){Integer v=stress.poll(2000,ms);if(v==null)throw new AssertionError("queue timeout");if(v==10000)break;if(v<=last)throw new AssertionError("queue order");last=v;consumed.incrementAndGet();}return null;});
+   Thread worker=new Thread(reader);worker.start();int evicted=0;
+   for(int i=0;i<=10000;i++)if(stress.offerLatest(i))evicted++;
+   reader.get(3,java.util.concurrent.TimeUnit.SECONDS);worker.join();check(consumed.get()+evicted==10000);
+  }catch(Exception e){throw new AssertionError("Live queue",e);}
   check(VoiceMath.pcm(Float.NaN)==0&&VoiceMath.pcm(2)==32767);
   check(VoiceMath.liveInputFresh(1500)&&!VoiceMath.liveInputFresh(1501)&&!VoiceMath.liveInputFresh(-1));
   check(VoiceMath.liveOutputFresh(2500)&&!VoiceMath.liveOutputFresh(2501));

@@ -70,9 +70,9 @@ final class LiveVoiceEngine {
    if(id!=lastRouteId){lastRouteId=id;outputRoute=outputLabel(route);if(routeReady)msg("Live Voice · "+outputRoute);}
   }
   String warningText(){return (pressureWarning?" · AI ตามไม่ทัน/ข้ามเสียงเก่า":"")+(heatWarning?" · เครื่องร้อน":"");}
-  final ArrayBlockingQueue<LiveChunk> queue;
+  final VoiceMath.LiveQueue<LiveChunk> queue;
   final java.util.concurrent.atomic.AtomicInteger dropped=new java.util.concurrent.atomic.AtomicInteger();
-  final ArrayBlockingQueue<RenderedChunk> rendered=new ArrayBlockingQueue<>(1);
+  final VoiceMath.LiveQueue<RenderedChunk> rendered=new VoiceMath.LiveQueue<>(1);
   final CountDownLatch playbackReady=new CountDownLatch(1);
   final java.util.concurrent.atomic.AtomicInteger outputDropped=new java.util.concurrent.atomic.AtomicInteger();
   volatile boolean cancelled=false,routeReady=false;
@@ -97,7 +97,7 @@ final class LiveVoiceEngine {
    pack=p;semitones=s;this.profile=profile;shareCapture=share;
    android.content.SharedPreferences prefs=context.getSharedPreferences("avatar",Context.MODE_PRIVATE);
    coreMs=VoiceMath.liveChunkMillis(prefs.getInt("liveVoiceChunkMs",1000));
-   queue=new ArrayBlockingQueue<>(VoiceMath.liveInputCapacity(coreMs));
+   queue=new VoiceMath.LiveQueue<>(VoiceMath.liveInputCapacity(coreMs));
    echoCancel=prefs.getBoolean(VoiceMath.ECHO_CANCEL,false);
    noiseSuppress=prefs.getBoolean(VoiceMath.NOISE_SUPPRESS,false);
    stopOnPressure=prefs.getBoolean(VoiceMath.STOP_ON_PRESSURE,false);
@@ -130,6 +130,10 @@ final class LiveVoiceEngine {
     micEffects=(echoCancel?(aec!=null?" · AEC เปิด":" · AEC ไม่พร้อม"):"")+(noiseSuppress?(ns!=null?" · NS เปิด":" · NS ไม่พร้อม"):"");
     ar.startRecording();
     if(ar.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("ไมค์ไม่เริ่มทำงาน");
+    if(!active())return;
+    AudioRecordingConfiguration initial=ar.getActiveRecordingConfiguration();
+    if(initial!=null&&initial.isClientSilenced())throw new IOException("Android ระงับไมค์ · อาจมีแอปอื่นใช้ไมค์อยู่");
+    msg((shareCapture?"Live Voice · เปิดให้จับเสียง · เริ่มพูดได้":"Live Voice · เริ่มพูดได้")+" · "+outputRoute);
     short[] pcm=new short[coreIn];float[] previous=new float[OVERLAP];long sequence=0;
     long lastRead=SystemClock.elapsedRealtime();
     // User-owned continuous session; no arbitrary duration deadline.
@@ -149,7 +153,7 @@ final class LiveVoiceEngine {
      for(int j=0;j<coreIn;j++)input[OVERLAP+j]=pcm[j]/32768f;
      System.arraycopy(input,coreIn,previous,0,OVERLAP);
      LiveChunk chunk=new LiveChunk(sequence++,SystemClock.elapsedRealtime(),input);
-     if(!queue.offer(chunk)){if(queue.poll()!=null)dropped.incrementAndGet();queue.offer(chunk);}
+     if(queue.offerLatest(chunk))dropped.incrementAndGet();
     }
    }catch(OutOfMemoryError e){captureError="ไมค์: RAM ไม่พอ";}
    catch(Exception|LinkageError e){captureError="ไมค์: "+e.getMessage();}
@@ -243,7 +247,6 @@ final class LiveVoiceEngine {
     if(!routeReady){if(!playbackError.isEmpty())throw new IOException(playbackError);if(!active())return;throw new IOException("เส้นทางเสียงไม่พร้อม");}
     if(!active())return;
     input=new Thread(this::capture,"SBR-LiveMic");input.start();
-    msg((shareCapture?"Live Voice · เปิดให้จับเสียง · เริ่มพูดได้":"Live Voice · เริ่มพูดได้")+" · "+outputRoute);
     VoiceMath.LivePressureState pressure=new VoiceMath.LivePressureState();
     int lastDrops=0,invalidConsecutive=0;
     PowerManager power=context.getSystemService(PowerManager.class);
@@ -281,7 +284,7 @@ final class LiveVoiceEngine {
      if(pressure.stop(stopOnPressure))throw new IOException("เสียง AI ตามไม่ทัน 5 ช่วงติดกัน · หยุดตามที่ตั้งไว้");
      if(!VoiceMath.liveOutputFresh(age)){dropped.incrementAndGet();continue;}
      RenderedChunk converted=new RenderedChunk(chunk,output,elapsed);
-     if(!rendered.offer(converted)){if(rendered.poll()!=null)outputDropped.incrementAndGet();rendered.offer(converted);}
+     if(rendered.offerLatest(converted))outputDropped.incrementAndGet();
     }
    }catch(OutOfMemoryError e){failed=true;result="หยุด Live Voice · RAM ไม่พอ";}
    catch(Exception|LinkageError e){if(active()){failed=true;result="หยุด Live Voice · "+e.getMessage();}}
