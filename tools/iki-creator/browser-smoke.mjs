@@ -1715,6 +1715,41 @@ try{
  assert.ok(clothWarp.keyforms[2].offsets.some(v=>Math.abs(v)>.001));
  assert.ok(clothWarp.keyforms[1].offsets.every(v=>v===0));
  assert.ok(garment.mesh.vertices.every((v,i)=>i%2!==0||garment.mesh.vertices[i+1]<.25||clothWarp.keyforms[2].offsets[i]===0));
+ // Subtractive crop on authored rear hair: no new source, no mesh or physics rebuild.
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ const rearState=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+ const rearRegion=await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"read",session:rearState.session,revision:rearState.revision,section:"texture.region",id:"hair_back",offset:0,axis:0,frame:0});
+ assert.ok(rearRegion.ok,JSON.stringify(rearRegion));
+ const cropInput={session:rearState.session,revision:rearState.revision,id:"hair_back",margins:{left:0,top:0,right:0,bottom:Math.floor(rearRegion.data.rect.h/3)}};
+ const rejected=await page.evaluate(q=>window.sbrIkiLocalCropHair(q),{...cropInput,id:"face"});
+ assert.equal(rejected.ok,false);
+ const invalid=await page.evaluate(q=>window.sbrIkiLocalCropHair(q),{...cropInput,margins:{left:0,top:0,right:0,bottom:rearRegion.data.rect.h}});
+ assert.equal(invalid.ok,false);
+ const cropped=await page.evaluate(q=>window.sbrIkiLocalCropHair(q),cropInput);
+ assert.ok(cropped.ok,JSON.stringify(cropped));
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ const cut=decode(await readExport());
+ assert.deepEqual({...cut,textures:[]},{...rear,textures:[]},"Crop must preserve all mesh, UV, keyform, parameter and physics data");
+ const {index,rect}=rearRegion.data;
+ assert.notEqual(cut.textures[index].source,rear.textures[index].source);
+ const pixelProof=await page.evaluate(async ({before,after,rect,bottom})=>{
+  const read=async source=>{const b=await createImageBitmap(await (await fetch(source)).blob(),{premultiplyAlpha:"none"});const c=document.createElement("canvas");c.width=b.width;c.height=b.height;const ctx=c.getContext("2d");ctx.drawImage(b,0,0);b.close();return {w:c.width,h:c.height,data:ctx.getImageData(0,0,c.width,c.height).data};};
+  const a=await read(before),b=await read(after);let removed=0;
+  if(a.w!==b.w||a.h!==b.h)return false;
+  for(let y=0;y<a.h;y++)for(let x=0;x<a.w;x++){
+   const i=(y*a.w+x)*4,inPadding=x>=rect.x&&x<rect.x+rect.w+2&&y>=rect.y&&y<rect.y+rect.h+2&&!(x<rect.x+rect.w&&y<rect.y+rect.h);
+   if(inPadding)continue;
+   const erased=x>=rect.x&&x<rect.x+rect.w&&y>=rect.y+rect.h-bottom&&y<rect.y+rect.h;
+   if(erased){if(b.data[i+3]!==0)return false;if(a.data[i+3])removed++;}
+   else for(let k=0;k<4;k++)if(a.data[i+k]!==b.data[i+k])return false;
+  }
+  return removed>0;
+ },{before:rear.textures[index].source,after:cut.textures[index].source,rect,bottom:cropInput.margins.bottom});
+ assert.equal(pixelProof,true,"Only selected hair pixels and padding may change");
+ assert.equal((await page.evaluate(q=>window.sbrIkiLocalCropHair(q),cropInput)).ok,false,"Stale crop request");
+ await page.getByRole("button",{name:"Undo",exact:true}).click();
+ await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+ assert.deepEqual(decode(await readExport()),rear);
  assert.deepEqual(errors,[]);
  console.log("Synthetic aligned layers, embedded and split runtime, sequential texture decode and hash rejection passed");
  }

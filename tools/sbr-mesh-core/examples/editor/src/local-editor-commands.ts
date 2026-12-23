@@ -1116,6 +1116,26 @@ function texturePlan(doc:EditorDocument,partId:string){
  for(const peer of m.parts){if(peer.texture?.index!==index)continue;const r=region(peer,w,h);if(same(rect,r))owners.push(peer.id);else if(intersects(rect,r))throw Error("Overlapping regions");}
  return {index,source,asset,w,h,rect,owners:owners.sort()};
 }
+// A subtractive hair crop changes only atlas alpha, not topology or placement.
+function hairCropAllowed(doc:EditorDocument,plan:ReturnType<typeof texturePlan>){
+ if(plan.owners.length!==1)return false;
+ const model=doc.getModel(),part=model.parts.find(p=>p.id===plan.owners[0]);
+ return !!part?.mesh&&/^(hair_back|hair_front|extra_hair_[A-Za-z0-9_]+)$/.test(part.id)&&!part.clip&&!part.occlusion&&
+  !model.parts.some(p=>p.clip?.masks.includes(part.id)||p.occlusion?.by.includes(part.id));
+}
+type HairCrop={left:number;top:number;right:number;bottom:number};
+function cropMargins(raw:unknown,w:number,h:number):HairCrop{
+ const q=obj(raw);exact(q,["left","top","right","bottom"]);
+ const c={left:int(q.left,0,w-1),top:int(q.top,0,h-1),right:int(q.right,0,w-1),bottom:int(q.bottom,0,h-1)};
+ if(c.left+c.right>=w||c.top+c.bottom>=h||!Object.values(c).some(Boolean))throw Error("Invalid hair crop margins");
+ return c;
+}
+export async function cropHairTexture(partId:string,revision:number,margins:HairCrop){
+ const bridge=(window as unknown as {sbrIkiLocalCropHair?:(input:unknown)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalCropHair;
+ if(!bridge)throw Error("Editor bridge unavailable");
+ const result=await bridge({session,revision,id:partId,margins});
+ if(!result.ok)throw Error(result.error??"Hair crop rejected");
+}
 function shapeReplacementAllowed(doc:EditorDocument,plan:ReturnType<typeof texturePlan>){
  if(plan.owners.length!==1)return false;
  const model=doc.getModel(),part=model.parts.find(p=>p.id===plan.owners[0]),mesh=part?.mesh,uv=part?.texture?.uv;
@@ -1140,7 +1160,7 @@ function resizeAllowed(doc:EditorDocument,plan:ReturnType<typeof texturePlan>){
 export function compatibleTextureInfo(partId:string,revision:number){
  const s=useEditorStore.getState();
  if(s.revision!==revision||s.importing||s.capture||Object.keys(s.partTextures).length)return null;
- try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowShape:shapeReplacementAllowed(s.doc,p),allowTrim:trimAllowed(s.doc,p),allowResize:resizeAllowed(s.doc,p),requiresRefinement:!!(s.doc.findPart(partId).warps?.length||s.doc.findPart(partId).warp2d)};}catch{return null;}
+ try{const p=texturePlan(s.doc,partId);return {width:p.rect.w,height:p.rect.h,owners:p.owners,allowCrop:hairCropAllowed(s.doc,p),allowShape:shapeReplacementAllowed(s.doc,p),allowTrim:trimAllowed(s.doc,p),allowResize:resizeAllowed(s.doc,p),requiresRefinement:!!(s.doc.findPart(partId).warps?.length||s.doc.findPart(partId).warp2d)};}catch{return null;}
 }
 export async function replaceCompatibleTexture(partId:string,revision:number,owners:string[],file:File,allowShape=false,refineShape=false,trimShape=false,resizeShape=false){
  const bridge=(window as unknown as {sbrIkiLocalReplaceTexture?:(input:unknown,file:File)=>Promise<{ok:boolean;error?:string}>}).sbrIkiLocalReplaceTexture;
@@ -1337,21 +1357,31 @@ class TrimSilhouette implements EditCommand{
   installMesh(doc.findPart(this.id),structuredClone(this.before));doc.restoreBaseMeshUvs(this.id,this.baseBefore.slice());
  }
 }
-async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File,doc:EditorDocument,allowShape=false,refineShape=false,trimShape=false){
- if(file.type!=="image/png"||file.size<1||file.size>LIMITS.file)throw Error("PNG input required");
- const [w,h]=pngSize(await file.slice(0,33).arrayBuffer()),r=plan.rect;
+async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File|undefined,doc:EditorDocument,allowShape=false,refineShape=false,trimShape=false,crop?:HairCrop){
+ if(crop?file!==undefined||!allowShape||refineShape||trimShape:!file||file.type!=="image/png"||file.size<1||file.size>LIMITS.file)throw Error("PNG input or crop required");
+ const r=plan.rect,[w,h]=file?pngSize(await file.slice(0,33).arrayBuffer()):[r.w,r.h];
  if(w!==r.w||h!==r.h)throw Error("Replacement dimensions must match source crop");
  let atlas:ImageBitmap|undefined,replacement:ImageBitmap|undefined;
  const canvas=document.createElement("canvas"),patch=document.createElement("canvas");
  try{
   atlas=await createImageBitmap(plan.asset?.blob??await (await fetch(plan.source)).blob(),{premultiplyAlpha:"none"});
-  replacement=await createImageBitmap(file,{premultiplyAlpha:"none"});
-  if(atlas.width!==plan.w||atlas.height!==plan.h||replacement.width!==w||replacement.height!==h)throw Error("Decoded dimensions differ");
+  if(file)replacement=await createImageBitmap(file,{premultiplyAlpha:"none"});
+  if(atlas.width!==plan.w||atlas.height!==plan.h||(replacement&&(replacement.width!==w||replacement.height!==h)))throw Error("Decoded dimensions differ");
   canvas.width=plan.w;canvas.height=plan.h;patch.width=w;patch.height=h;
   const ctx=canvas.getContext("2d",{willReadFrequently:true}),pc=patch.getContext("2d",{willReadFrequently:true});
   if(!ctx||!pc)throw Error("Canvas unavailable");
-  ctx.drawImage(atlas,0,0);pc.drawImage(replacement,0,0);
-  const old=ctx.getImageData(r.x,r.y,w,h),next=pc.getImageData(0,0,w,h);
+  ctx.drawImage(atlas,0,0);
+  const old=ctx.getImageData(r.x,r.y,w,h);
+  if(replacement)pc.drawImage(replacement,0,0);
+  else {
+   if(!crop)throw Error("Missing hair crop");
+   // Keep original coordinates and RGBA inside the selected rectangle. No
+   // resampling, new opaque pixels, UV changes or deformation changes.
+   pc.putImageData(old,0,0);
+   pc.clearRect(0,0,w,crop.top);pc.clearRect(0,h-crop.bottom,w,crop.bottom);
+   pc.clearRect(0,0,crop.left,h);pc.clearRect(w-crop.right,0,crop.right,h);
+  }
+  const next=pc.getImageData(0,0,w,h);
   let changed=false,visible=false;let bounds:PixelBounds|undefined;
   for(let i=0;i<old.data.length;i+=4){
    const alphaChanged=old.data[i+3]!==next.data[i+3];
@@ -1484,6 +1514,23 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
    }catch(e){return failure(e);}
   }
  });
+ Object.assign(window,{sbrIkiLocalCropHair:async(input:unknown)=>{
+  if(replacing||reviewBusy)return failure("Editor busy");
+  try{
+   const q=obj(input);exact(q,["session","revision","id","margins"]);
+   const s=identity(q),plan=texturePlan(s.doc,id(q.id));
+   if(!hairCropAllowed(s.doc,plan))throw Error("Crop requires independent hair without mask dependencies");
+   const margins=cropMargins(q.margins,plan.rect.w,plan.rect.h);
+   const poses=meshPointPoses(s.doc.getModel(),id(q.id));
+   replacing=true;
+   try{
+    const after=await replacePixels(plan,undefined,s.doc,true,false,false,margins),current=useEditorStore.getState();
+    if(current.doc!==s.doc||current.revision!==s.revision||current.importSeq!==s.importSeq||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during crop");
+    if(!current.runCommand(new Reviewed(new ReplaceAtlas(plan.index,plan.source,after.source),poses)))throw Error(useEditorStore.getState().editError??"Crop rejected");
+    return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,localOnly:true,visualReview:"required"};
+   }finally{replacing=false;}
+  }catch(e){return failure(e);}
+ }});
  Object.assign(window,{sbrIkiLocalReplaceTexture:async(input:unknown,file:File)=>{
   if(replacing)return {ok:false,error:"Editor busy"};
   try{

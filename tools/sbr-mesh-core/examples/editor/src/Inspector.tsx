@@ -35,7 +35,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { decodeImageFile } from "./atlas-image";
 import { useEditorStore } from "./store";
 import { androidHost } from "./sbr-native";
-import { compatibleTextureInfo, replaceCompatibleTexture } from "./local-editor-commands";
+import { compatibleTextureInfo, replaceCompatibleTexture, cropHairTexture } from "./local-editor-commands";
 
 /**
  * Engine transform defaults (verified in the engine's `deform.ts`). DISPLAYED
@@ -1416,6 +1416,7 @@ function TextureField({ partId }: { partId: string }) {
   const [refineShape,setRefineShape]=useState(false);
   const [trimShape,setTrimShape]=useState(false);
   const [resizeShape,setResizeShape]=useState(false);
+  const [hairMargins,setHairMargins]=useState({left:0,top:0,right:0,bottom:0});
   const revision = useEditorStore((s) => s.revision);
   const compatible = androidHost && hasModelTexture && !currentImage ? compatibleTextureInfo(partId,revision) : null;
   // Monotonically increasing counter; each handleFile call captures a snapshot
@@ -1475,6 +1476,16 @@ function TextureField({ partId }: { partId: string }) {
       <span style={labelStyle}>texture</span>
       {compatible ? <>
         <small>Replace PNG {compatible.width}×{compatible.height}. Preserves mesh, keyforms and physics. Shared parts: {compatible.owners.join(", ")}</small>
+        {compatible.allowCrop&&<fieldset disabled={replacing} style={{display:"flex",flexDirection:"column",gap:4}}>
+          <legend>Crop hair (pixels, original rig kept)</legend>
+          {(["left","top","right","bottom"] as const).map(side=><label key={side}>{side} <input type="number" min={0} max={(side==="left"||side==="right"?compatible.width:compatible.height)-1} step={1} value={hairMargins[side]} onChange={e=>setHairMargins(old=>({...old,[side]:Number(e.currentTarget.value)}))}/></label>)}
+          <button type="button" disabled={!Object.values(hairMargins).some(Boolean)} onClick={async()=>{
+            setReplacing(true);setDecodeError(null);
+            try{await cropHairTexture(partId,revision,hairMargins);setHairMargins({left:0,top:0,right:0,bottom:0});}
+            catch(error){setDecodeError(String(error));}
+            finally{setReplacing(false);}
+          }}>Crop hair</button>
+        </fieldset>}
         {compatible.allowShape&&<label><input type="checkbox" checked={allowShape} disabled={replacing} onChange={e=>setAllowShape(e.currentTarget.checked)}/> Allow shape change within full mesh coverage</label>}
         {compatible.allowResize&&allowShape&&<label><input type="checkbox" checked={resizeShape} disabled={replacing} onChange={e=>setResizeShape(e.currentTarget.checked)}/> Resize layer from new PNG (isolated atlas page)</label>}
         {compatible.allowTrim&&allowShape&&!(compatible.allowResize&&resizeShape)&&<label><input type="checkbox" checked={trimShape} disabled={replacing} onChange={e=>setTrimShape(e.currentTarget.checked)}/> Rebuild mesh around visible pixels (undo to restore full-grid coverage)</label>}
