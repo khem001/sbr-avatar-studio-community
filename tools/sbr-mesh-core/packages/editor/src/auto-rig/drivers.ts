@@ -553,6 +553,32 @@ export function browBindings(side: "L" | "R", reach: number): IkiBinding[] {
 }
 export const BROW_TILT = 15;
 
+/** Preserve the painted neutral shape. A lifted brow arches and a lowered
+ * brow flattens; tilt changes which end of the arch carries the expression.
+ * The added displacement depends only on x, so the two rows at any x retain
+ * their original thickness. Both endpoints stay on the original rigid pose.
+ */
+export function browShapeReach(box:Box):number{
+ return Math.min(bh(box)*.24,bw(box)*.045);
+}
+export function browShape(side:"L"|"R",mesh:IkiMesh,box:Box):IkiGrid2DWarp{
+ const stops=[-1,0,1],pts=meshPoints(mesh,box),amp=browShapeReach(box);
+ return {
+  parameter:side==="L"?P.BrowLeftY:P.BrowRightY,
+  parameterY:side==="L"?P.BrowLeftAngle:P.BrowRightAngle,
+  valuesX:[...stops],valuesY:[...stops],
+  keyforms2d:stops.flatMap(tilt=>stops.map(lift=>({
+   offsets:pts.flatMap(([x])=>{
+    const u=Math.max(-1,Math.min(1,2*(x-cx(box))/bw(box)));
+    // Mirrored anatomical bias; the unmodified rigid angle remains separate.
+    const inner=side==="L"?-u:u;
+    const bend=(1-u*u)*(lift*(.75+.25*tilt*inner)+.25*tilt*inner);
+    return [0,roundTo(amp*bend/bh(box),1e-4)];
+   }),
+  }))),
+ };
+}
+
 // --- mouth ----------------------------------------------------------------------
 
 /** Where a mouth's Form bend and widen are centred, and how far they reach:

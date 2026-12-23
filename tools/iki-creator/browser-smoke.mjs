@@ -1772,6 +1772,23 @@ try{
  assert.ok(pitchWarp.keyforms[2].offsets.some((v,i)=>i%2===1&&v!==0));
  assert.ok(pitchWarp.keyforms[2].offsets.every((v,i)=>i%2===0?v===0:Math.abs(v)<=.0351));
  assert.ok(!rear.parameters.some(p=>/^SbrHairSide/.test(p.id)));
+ // Actual native-generated brows have the same neutral geometry, an
+ // authored 3x3 grid and local curvature independent of rigid tilt.
+ for(const side of ["L","R"]){
+  const brow=rear.parts.find(p=>p.id==="brow_"+side);assert.ok(brow?.warp2d);
+  const w=brow.warp2d;
+  assert.deepEqual(w.valuesX,[-1,0,1]);assert.deepEqual(w.valuesY,[-1,0,1]);
+  assert.equal(w.keyforms2d.length,9);
+  assert.ok(w.keyforms2d[4].offsets.every(v=>v===0));
+  assert.ok(w.keyforms2d[5].offsets.some((v,i)=>i%2===1&&v>0));
+  assert.ok(w.keyforms2d[3].offsets.some((v,i)=>i%2===1&&v<0));
+  assert.ok(brow.bindings.some(b=>b.channel==="rotate"));
+  for(const k of w.keyforms2d)for(let i=0;i<brow.mesh.vertices.length;i+=2){
+   assert.equal(k.offsets[i],0);
+   assert.ok(Math.abs(k.offsets[i+1])<=.3001);
+   if(Math.abs(brow.mesh.vertices[i])>=.4999)assert.equal(k.offsets[i+1],0);
+  }
+ }
  assert.ok(rear.parts.some(p=>p.id==="mouth_open"));
  // The aligned two-drawing mouth must close around the authored closed
  // drawing, not the top of the taller open crop. Preserve the full-open Y

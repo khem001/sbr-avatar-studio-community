@@ -46,6 +46,22 @@ try{
    assert.ok(hairDetailWarp("detail",mesh,box,0,axis,free).keyforms.every(k=>k.offsets.every(v=>v===0)));
   }
  }
+ {
+  const {browShape}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
+  const mesh={vertices:[-.5,.5,0,.5,.5,.5,-.5,-.5,0,-.5,.5,-.5],uvs:[0,0,.5,0,1,0,0,1,.5,1,1,1],indices:[0,3,1,1,3,4,1,4,2,2,4,5]};
+  const box={x0:0,x1:40,y0:0,y1:8};
+  for(const side of ["L","R"]){
+   const w=browShape(side,mesh,box);
+   assert.deepEqual(w.valuesX,[-1,0,1]);assert.deepEqual(w.valuesY,[-1,0,1]);
+   assert.ok(w.keyforms2d[4].offsets.every(v=>v===0));
+   assert.ok(w.keyforms2d[5].offsets[3]>0&&w.keyforms2d[3].offsets[3]<0);
+   for(const k of w.keyforms2d){
+    assert.ok(k.offsets.every((v,i)=>i%2===0?v===0:Math.abs(v)<=.3001));
+    assert.equal(k.offsets[1],0);assert.equal(k.offsets[5],0);
+    for(let i=0;i<6;i++)assert.equal(k.offsets[i],k.offsets[i+6]);
+   }
+  }
+ }
  const a=new FixedStepClock(),b=new FixedStepClock();
  assert.equal(a.advance(NaN),0);assert.equal(a.isSeedFrame,true);
  a.advance(100);b.advance(100);a.advance(120);b.advance(120);

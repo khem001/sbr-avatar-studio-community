@@ -82,7 +82,17 @@ export function facialTransitionPoses(model:Pick<IkiModel,"parameters">):Record<
     set(side==="L"?P.BrowLeftY:P.BrowRightY,phase);
     set(side==="L"?P.BrowLeftAngle:P.BrowRightAngle,opposite);
     set(side==="L"?P.BrowRightY:P.BrowLeftY,opposite);
-    if(Object.keys(values).length)poses.push(values);
+    set(side==="L"?P.BrowRightAngle:P.BrowLeftAngle,phase);
+    if(Object.keys(values).length){
+      poses.push(values);
+      // Same head and mouth pose, but reverse the brow tilt relative to
+      // the elevation. Exercise the mixed 2D grid, not only its corners.
+      const mixed={...values};
+      for(const id of [P.BrowLeftAngle,P.BrowRightAngle]){
+        const p=parameters.get(id);if(p&&id in mixed)mixed[id]=Math.max(p.min,Math.min(p.max,2*p.default-mixed[id]));
+      }
+      if(Object.keys(mixed).some(id=>mixed[id]!==values[id]))poses.push(mixed);
+    }
   }
   return poses;
 }

@@ -137,6 +137,8 @@ import {
   closedLash,
   browBindings,
   browReach,
+  browShape,
+  browShapeReach,
   gazeBindings,
   gazeReach,
   hairHangWeight,
@@ -716,7 +718,8 @@ function buildPart(
     const eye=match?box("eye_"+match[1]):undefined;
     const refined=eye?eyeSharedRows(contour,b.y1,eye):contour;
     const mouth=mouthPair&&(spec.role==="mouth"||spec.role==="mouth_open")?{x0:mouthPair.c-mouthPair.half,x1:mouthPair.c+mouthPair.half}:undefined;
-    const xs=eye?eyeSharedColumns(baseX,eye):mouth?sharedFeatureColumns(baseX,mouth):baseX;
+    const brow=spec.role==="brow_L"||spec.role==="brow_R";
+    const xs=eye?eyeSharedColumns(baseX,eye):mouth?sharedFeatureColumns(baseX,mouth):brow?sharedFeatureColumns(baseX,b):baseX;
     mesh = refined.length === base.length && xs.length===baseX.length && xs.every((v,i)=>v===baseX[i]) ? gridMesh(cols, rows) : columnMesh(b,{
       xs,
       ys: refined.map(y=>b.y1-y),
@@ -816,7 +819,11 @@ function buildPart(
     case "brow_R": {
       const r = browReach(hh);
       bindings.push(...browBindings(side, r));
-      extra = [0.15 * bw(b), r + 0.15 * bw(b)];
+      part.warp2d=browShape(side,mesh!,b);
+      // motionReach handles 1D warps only; reserve conservative room
+      // for the local expression even after the original rigid rotation.
+      const shape=browShapeReach(b)*1.25+.001*bh(b);
+      extra = [0.15 * bw(b)+shape, r + 0.15 * bw(b)+shape];
       break;
     }
     case "mouth":
