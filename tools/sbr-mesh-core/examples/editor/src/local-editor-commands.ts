@@ -9,7 +9,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,hairEmptyMarginPlan,type SeamMotionLink} from "./rig-quality.mjs";
+import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,hairEmptyMarginPlan,localFoldRepairCandidate,type SeamMotionLink} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
@@ -1067,6 +1067,17 @@ export class BrushPartMotion implements EditCommand{
   for(const c of this.before)installMesh(doc.findPart(c.id),structuredClone(c.state));
  }
 }
+// A fully reviewed candidate is installed as one undoable part-local edit.
+class InstallLocalFoldRepair implements EditCommand{
+ readonly label="Repair selected motion triangle";
+ constructor(private id:string,private before:NonNullable<IkiPart["warps"]>,private after:NonNullable<IkiPart["warps"]>){}
+ apply(doc:EditorDocument){
+  const p=doc.findPart(this.id);
+  if(JSON.stringify(p.warps)!==JSON.stringify(this.before))throw Error("Repair channel changed");
+  p.warps=structuredClone(this.after);
+ }
+ invert(doc:EditorDocument){doc.findPart(this.id).warps=structuredClone(this.before);}
+}
 export class Reviewed implements EditCommand{
  readonly label:string;
  constructor(private inner:EditCommand,private extra:Record<string,number>[]=[],private native=true){this.label=inner.label;}
@@ -1471,7 +1482,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     const q=obj(input);exact(q,["session","revision"]);const s=identity(q);
     return {ok:true,protocol:"sbr-agent-review/1",session,revision:s.revision,localOnly:true,
      capabilities:{reviewGeometry:"available",renderPose:"available",edit:"local_allowlist",imageInference:"not_verified",remote:"not_negotiated",publish:"not_permitted_by_this_contract"},
-     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,motionOperations:motionAgentOps,hairCropOperations:["part.hair_crop"],hairReplaceOperations:["part.hair_replace"],hairOptimizeOperations:["part.hair_optimize"],hairOptimizeTargets:s.doc.getModel().parts.flatMap(p=>{if(!/^(hair_back|hair_front|extra_hair_[A-Za-z0-9_]+)$/.test(p.id))return [];try{const plan=texturePlan(s.doc,p.id);if(!hairCropAllowed(s.doc,plan))return [];return [{id:p.id,prune:!p.blendMode||p.blendMode==="normal",sway:hairSwayWarps(p).length>0}];}catch{return [];}}),hairCropTargets:s.doc.getModel().parts.filter(p=>/^(hair_back|hair_front|extra_hair_[A-Za-z0-9_]+)$/.test(p.id)).flatMap(p=>{try{const plan=texturePlan(s.doc,p.id);return hairCropAllowed(s.doc,plan)?[{id:p.id,width:plan.rect.w,height:plan.rect.h}]:[];}catch{return [];}}),motionReview:"sbrIkiMotionReview",...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+     operations:agentOps,legacyOperations:ops,advancedOperations:advancedAgentOps,detailedOperations:detailedAgentOps,transferOperations:transferAgentOps,templateOperations:templateAgentOps,poseOperations:poseAgentOps,physicsOperations:physicsAgentOps,motionOperations:motionAgentOps,hairCropOperations:["part.hair_crop"],hairReplaceOperations:["part.hair_replace"],hairOptimizeOperations:["part.hair_optimize"],hairOptimizeTargets:s.doc.getModel().parts.flatMap(p=>{if(!/^(hair_back|hair_front|extra_hair_[A-Za-z0-9_]+)$/.test(p.id))return [];try{const plan=texturePlan(s.doc,p.id);if(!hairCropAllowed(s.doc,plan))return [];return [{id:p.id,prune:!p.blendMode||p.blendMode==="normal",sway:hairSwayWarps(p).length>0}];}catch{return [];}}),hairCropTargets:s.doc.getModel().parts.filter(p=>/^(hair_back|hair_front|extra_hair_[A-Za-z0-9_]+)$/.test(p.id)).flatMap(p=>{try{const plan=texturePlan(s.doc,p.id);return hairCropAllowed(s.doc,plan)?[{id:p.id,width:plan.rect.w,height:plan.rect.h}]:[];}catch{return [];}}),localFoldRepair:"sbrIkiLocalFoldRepair",motionReview:"sbrIkiMotionReview",...agentModelReviewPlan(s.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
    }catch(e){return failure(e);}
   },
   sbrIkiMotionReview:(input:unknown)=>{
@@ -1513,6 +1524,41 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
       geometry:result.issues.length?"issues":"passed",testedPoses:result.poses,issueCount:result.issues.length,issues:result.issues.slice(0,24).map(v=>v.slice(0,240)),
       issueDetails:result.details,issueDetailsTruncated:result.details.length<result.issues.length,
       resourceAudit:rigResourceAudit(before.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
+    }finally{reviewBusy=false;}
+   }catch(e){return failure(e);}
+  },
+  // Local-only proposal/apply. Reuse the full authoring sweep; no remote
+  // capability or automatic publication. Never weaken a neutral defect.
+  sbrIkiLocalFoldRepair:async(input:unknown)=>{
+   if(reviewBusy||replacing)return failure("Editor busy");
+   try{
+    const q=obj(input);exact(q,["session","revision","id","parameter","apply"]);
+    const s=identity(q),partId=id(q.id),parameter=id(q.parameter),apply=bool(q.apply);
+    const m=s.doc.getModel(),part=m.parts.find(p=>p.id===partId),param=m.parameters.find(p=>p.id===parameter);
+    if(!part?.mesh||!param||!part.warps?.some(w=>w.parameter===parameter))throw Error("Select part-local motion");
+    reviewBusy=true;
+    const unchanged=()=>{const now=identity(q);if(now.doc!==s.doc||now.importSeq!==s.importSeq)throw Error("Document changed during repair");};
+    try{
+     validateSbrDocument(s.doc,false);
+     const rest=checkFolds(m,{poses:[{name:"rest",values:{}}],...reviewFoldPolicy(m)});
+     if(rest.offenders.length)throw Error("Neutral geometry needs manual repair");
+     const before=await reviewRigQuality(m,()=>unchanged());
+     unchanged();
+     if(before.issues.length!==1||before.details.length!==1)throw Error("Repair requires exactly one measured failing part");
+     const issue=before.details[0];
+     if(issue.target.kind!=="part"||issue.target.id!==partId||!("triangle" in issue.where)||issue.pose[parameter]===undefined||issue.pose[parameter]===param.default)throw Error("Selected channel not active in failing triangle");
+     for(const strength of [.75,.5,.25]){
+      let trial:ReturnType<typeof localFoldRepairCandidate>;
+      try{trial=localFoldRepairCandidate(m,partId,parameter,issue.where.triangle,strength);}catch(e){throw e;}
+      const a=landParts(m,{},[partId]).get(partId),b=landParts(trial.candidate,{},[partId]).get(partId);
+      if(!a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||Math.abs(v-b[i])>.002))throw Error("Repair changes neutral landing");
+      const after=await reviewRigQuality(trial.candidate,()=>unchanged());
+      unchanged();
+      if(after.issues.length)continue;
+      if(apply&&!s.runCommand(new Reviewed(new InstallLocalFoldRepair(partId,structuredClone(part.warps!),trial.warps),[issue.pose],false)))throw Error(useEditorStore.getState().editError??"Repair rejected");
+      return {ok:true,session,revision:useEditorStore.getState().revision,localOnly:true,applied:apply,id:partId,parameter,triangle:issue.where.triangle,vertices:trial.vertices,strength,before:{issues:before.issues.length,testedPoses:before.poses},after:{issues:after.issues.length,testedPoses:after.poses},visualReview:"required",deviceQA:"not_verified"};
+     }
+     throw Error("No safe local repair; retain original motion");
     }finally{reviewBusy=false;}
    }catch(e){return failure(e);}
   },

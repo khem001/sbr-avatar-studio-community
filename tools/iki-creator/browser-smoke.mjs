@@ -278,6 +278,12 @@ try{
   assert.equal(await localReviewPanel.locator("figure img").count(),1,"Retain only selected pose");
   if(!localReviewOpen)await localReviewPanel.locator(":scope > summary").click();
   if(!reviewToolsOpen)await reviewToolsPanel.locator(":scope > summary").click();
+  // A passing model must not be weakened merely because repair was requested.
+  const repairTarget=model.parts.find(p=>p.id==="hair_front");
+  const repairChannel=repairTarget.warps[0].parameter;
+  const repair=await page.evaluate(q=>window.sbrIkiLocalFoldRepair(q),{...q,id:repairTarget.id,parameter:repairChannel,apply:true});
+  assert.equal(repair.ok,false);assert.match(repair.error,/exactly one measured failing part/);
+  assert.equal((await page.evaluate(q=>window.sbrIkiLocalFoldRepair(q),{...q,revision:q.revision+1,id:repairTarget.id,parameter:repairChannel,apply:false})).ok,false);
   assert.deepEqual(decode(await readExport()),model,"Agent review must not mutate the model");
  }
  // Authored motion uses the existing format and one reviewed local command.

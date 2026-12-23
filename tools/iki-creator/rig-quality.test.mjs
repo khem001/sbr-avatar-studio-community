@@ -676,3 +676,23 @@ test("body attachment samples extend garment lock only for sustained source cont
  assert.equal(swayProgress("extra_body_skirt_hem",.125,.375),0);
  assert.equal(swayProgress("extra_body_skirt_hem",-.5,.375),1);
 });
+
+test("local fold repair changes only the selected triangle and channel around authored neutral",async()=>{
+ const {localFoldRepairCandidate}=await import("./rig-quality.mjs");
+ const mesh={vertices:[0,0,1,0,0,1,1,1],uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2]};
+ const neutral=[.1,0,.1,0,.1,0,.1,0],extreme=[.1,0,-1.9,0,.1,0,.4,.2];
+ const warp={parameter:"p",keyforms:[{value:0,offsets:neutral},{value:1,offsets:extreme}]};
+ const other={parameter:"q",keyforms:[{value:0,offsets:Array(8).fill(0)},{value:1,offsets:Array(8).fill(.01)}]};
+ const part={id:"a",mesh,warps:[warp,other]},peer={id:"b",mesh,warps:[other]};
+ const model={parts:[part,peer],parameters:[{id:"p",default:0},{id:"q",default:0}]},snapshot=structuredClone(model);
+ const {candidate,vertices,warps}=localFoldRepairCandidate(model,"a","p",0,.25);
+ assert.deepEqual(vertices,[0,1,2]);
+ assert.deepEqual(warps[0].keyforms[0].offsets,neutral);
+ assert.ok(Math.abs(warps[0].keyforms[1].offsets[2]+.4)<1e-12);
+ assert.deepEqual(warps[0].keyforms[1].offsets.slice(6),extreme.slice(6));
+ assert.equal(warps[1],other);assert.equal(candidate.parts[0].mesh,mesh);assert.equal(candidate.parts[1],peer);
+ assert.deepEqual(model,snapshot);
+ assert.throws(()=>localFoldRepairCandidate(model,"a","p",99,.5),/triangle/);
+ assert.throws(()=>localFoldRepairCandidate({...model,parts:[part,{...peer,clip:{masks:["a"]}}]},"a","p",0,.5),/independent/);
+ assert.throws(()=>localFoldRepairCandidate(model,"a","p",0,0),/Invalid/);
+});
