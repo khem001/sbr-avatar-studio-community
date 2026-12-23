@@ -1817,6 +1817,9 @@ try{
   const key=side==="L"?"ParamEyeLOpen":"ParamEyeROpen";
   const white=rear.parts.find(p=>p.id==="eye_"+side),iris=rear.parts.find(p=>p.id==="iris_"+side);
   assert.deepEqual(iris.clip.masks,[white.id]);
+  assert.ok(!iris.warp2d,"Iris keeps its own shape under the eyelid mask");
+  const grin=white.warp2d;assert.ok(grin&&grin.keyforms2d[1].offsets.every(v=>v===0));
+  assert.ok(grin.keyforms2d[3].offsets.some((v,i)=>i%2===1&&v>0));
   for(const id of ["lash_"+side,"lash_lower_"+side,"lash_closed_"+side,"lash_smile_"+side]){
    const p=rear.parts.find(p=>p.id===id);
    assert.ok(p?.mesh?.indices.length,id+" must have renderable geometry");
@@ -1824,6 +1827,7 @@ try{
    const fold=p.warps.find(w=>w.parameter===key);
    assert.ok(fold&&fold.keyforms.every(k=>k.offsets.length===p.mesh.vertices.length&&k.offsets.every(Number.isFinite)));
    assert.ok(fold.keyforms.find(k=>k.value===1).offsets.every(v=>v===0),id+" open pose must retain its original geometry");
+   assert.ok(p.warp2d?.keyforms2d[3].offsets.some((v,i)=>i%2===1&&v>0),id+" shares open smile lift");
    if(id.startsWith("lash_lower_")){
     const {vertices,indices}=p.mesh,closed=fold.keyforms.find(k=>k.value===0).offsets;
     const area=(v,a,b,c)=>(v[b*2]-v[a*2])*(v[c*2+1]-v[a*2+1])-(v[b*2+1]-v[a*2+1])*(v[c*2]-v[a*2]);
@@ -1839,7 +1843,7 @@ try{
  }
  // Capture from the actual renderer with asymmetric blink, smile, gaze and
  // head rotation together. A valid PNG is evidence of execution, not visual approval.
- for(const pose of [{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:0.25,ParamEyeROpen:0.75,ParamEyeBallX:1,ParamEyeLSmile:0.5},{ParamAngleX:-15,ParamAngleY:15,ParamEyeLOpen:0,ParamEyeROpen:0,ParamEyeLSmile:1,ParamEyeRSmile:1},{ParamAngleX:30,ParamAngleZ:30,ParamEyeBallX:1,ParamAngleY:-30,ParamBodyAngleX:-10,ParamEyeBallY:-1,ParamBodyAngleZ:10,ParamMouthOpenY:1,ParamMouthForm:1,ParamEyeLOpen:.1,ParamEyeLSmile:1,ParamBrowLY:1,ParamBrowLAngle:-1,ParamBrowRY:-1},{ParamAngleX:-22.5,ParamAngleY:15,ParamMouthOpenY:.35,ParamMouthForm:-1},{ParamAngleX:22.5,ParamAngleY:-15,ParamMouthOpenY:.65,ParamMouthForm:1}]){
+ for(const pose of [{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:1,ParamEyeROpen:1,ParamEyeLSmile:1,ParamEyeRSmile:1,ParamEyeBallX:1},{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:0.25,ParamEyeROpen:0.75,ParamEyeBallX:1,ParamEyeLSmile:0.5},{ParamAngleX:-15,ParamAngleY:15,ParamEyeLOpen:0,ParamEyeROpen:0,ParamEyeLSmile:1,ParamEyeRSmile:1},{ParamAngleX:30,ParamAngleZ:30,ParamEyeBallX:1,ParamAngleY:-30,ParamBodyAngleX:-10,ParamEyeBallY:-1,ParamBodyAngleZ:10,ParamMouthOpenY:1,ParamMouthForm:1,ParamEyeLOpen:.1,ParamEyeLSmile:1,ParamBrowLY:1,ParamBrowLAngle:-1,ParamBrowRY:-1},{ParamAngleX:-22.5,ParamAngleY:15,ParamMouthOpenY:.35,ParamMouthForm:-1},{ParamAngleX:22.5,ParamAngleY:-15,ParamMouthOpenY:.65,ParamMouthForm:1}]){
   const png=await page.evaluate(p=>{const n=window.sbrIkiPreviewBegin(p);try{return n>0?window.sbrIkiPreviewChunk(0,Math.min(n,24)):null;}finally{window.sbrIkiPreviewEnd();}},pose);
   assert.ok(png?.startsWith("iVBORw0KGgo"),"Combined facial pose must render a PNG");
  }

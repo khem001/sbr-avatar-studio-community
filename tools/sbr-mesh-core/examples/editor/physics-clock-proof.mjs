@@ -62,6 +62,22 @@ try{
    }
   }
  }
+ {
+  const {smileBend,openSmileLift,smileReach}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
+  const mesh={vertices:[-.5,.5,0,.5,.5,.5,-.5,-.5,0,-.5,.5,-.5],uvs:[0,0,.5,0,1,0,0,1,.5,1,1,1],indices:[0,3,1,1,3,4,1,4,2,2,4,5]};
+  const eye={x0:0,x1:40,y0:0,y1:20},lash={x0:0,x1:40,y0:19,y1:23};
+  for(const kind of ["closed","arch"]){
+   const w=smileBend("open","smile",mesh,eye,eye,.65,kind),l=smileBend("open","smile",mesh,lash,eye,.65,kind);
+   assert.ok(w.keyforms2d[1].offsets.every(v=>v===0));
+   assert.equal(w.keyforms2d[3].offsets[1],0);assert.equal(w.keyforms2d[3].offsets[5],0);
+   assert.ok(w.keyforms2d[3].offsets[3]>0);
+   for(let i=0;i<6;i++){
+    assert.equal(w.keyforms2d[3].offsets[i],w.keyforms2d[3].offsets[i+6]);
+    assert.ok(Math.abs(w.keyforms2d[3].offsets[i]*20-l.keyforms2d[3].offsets[i]*4)<.002);
+   }
+   assert.ok(smileReach(w,eye)>=openSmileLift(eye,20)-.002);
+  }
+ }
  const a=new FixedStepClock(),b=new FixedStepClock();
  assert.equal(a.advance(NaN),0);assert.equal(a.isSeedFrame,true);
  a.advance(100);b.advance(100);a.advance(120);b.advance(120);

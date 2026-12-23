@@ -360,19 +360,17 @@ const smileLift = (eye: Box, travel: number): ((x: number) => number) => {
 };
 
 /**
- * What lets an eye's parts shut onto one line that bends with EyeSmile: at
- * eye-open `o` and smile `s` they lie on (1 - o)(closed line + s lift) + o
- * (their own rest line). The 1D warps already take each part to the closed
- * line at open 0, so this is a `warp2d` on (eye-open, smile) whose only
- * non-zero corner is the interaction: the lift at (open 0, smile 1) for the
- * white, the lower lash, the drawn lash and the closed lash, which then lie on
- * the arch (the closed lash's body straddling it), and, for the smiling lash,
- * whose 1D warp already goes to the arch, the lift taken back at (open 0,
- * smile 0). `shutsOn` is what the part's own 1D warp shuts it onto: the closed
- * line, which the smile then lifts, or the arch, which a smile 0 lowers.
- * Every other corner is an exact zero, so smile 0 and an open eye are the
- * part's 1D warps alone. Offsets are y only, at each vertex's rest x.
+ * At full opening the smiling eye receives a small shared cheek lift,
+ * strongest in the middle of the eye and zero at the corners. This is
+ * a shear in y, not a squeeze: retain the original mask aperture and
+ * lash thickness. At closure retain the original shared smile line.
+ * The open-end offset is identical in model space for white and lashes.
+ * Interpolate on the existing two-dimensional open/smile grid.
  */
+export function openSmileLift(eye:Box,x:number):number{
+ const u=Math.max(-1,Math.min(1,(x-cx(eye))/(bw(eye)/2)));
+ return Math.min(.10*bh(eye),.04*bw(eye))*(1-u*u);
+}
 export function smileBend(
   eyeOpen: string,
   eyeSmile: string,
@@ -387,19 +385,24 @@ export function smileBend(
   const at = shutsOn === "closed" ? 2 : 0;
   const sign = shutsOn === "closed" ? 1 : -1;
   const pts = meshPoints(mesh, box);
-  const zeros = () => pts.flatMap(() => [0, 0]);
   return {
     parameter: eyeOpen,
     parameterY: eyeSmile,
     valuesX: [0, 1],
     valuesY: [0, 1],
     keyforms2d: [0, 1, 2, 3].map((k) => ({
-      offsets:
-        k === at
-          ? pts.flatMap(([x]) => [0, roundTo((sign * lift(x)) / h, 1e-4)])
-          : zeros(),
+      offsets:pts.flatMap(([x])=>[0,roundTo((k===at?sign*lift(x):k===3?openSmileLift(eye,x):0)/h,1e-4)]),
     })),
   };
+}
+
+/** Conservative extra room for the shared expression grid. Keep all
+ * authored samples, including the hidden lash, within the feature lattice.
+ */
+export function smileReach(warp:IkiGrid2DWarp,box:Box):number{
+ let reach=0;
+ for(const k of warp.keyforms2d)for(let i=1;i<k.offsets.length;i+=2)reach=Math.max(reach,Math.abs(k.offsets[i])*bh(box));
+ return reach;
 }
 
 /**

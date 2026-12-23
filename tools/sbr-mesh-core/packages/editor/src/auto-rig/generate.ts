@@ -152,6 +152,7 @@ import {
   motionReach,
   shutLashFades,
   smileBend,
+  smileReach,
   smileLashFold,
   mouthForm,
   mouthOpenGrow,
@@ -432,11 +433,8 @@ export function generateIkiFromLayerSet(
       (p) => roleSpec(roleOfPart(p.id)).family === family,
     );
     if (members.length === 0) continue;
-    // `reach` is the 1D warps' and bindings' (`motionReach`): a part's
-    // `warp2d` is not in it. The smile's bend stays inside the eye's own box;
-    // toward smile 0 the smiling lash's lowest rows can pass the lattice's
-    // bottom and are clamped there. That is accepted: at smile 0 its opacity
-    // is 0 (`shutLashFades`), so the clamp is largest where it is invisible.
+    // Each feature reserves room for authored expression offsets as well
+    // as 1D motion and bindings. No intentional clamping of lash geometry.
     const area = unionBoxes(
       members.map((p) => {
         const r = reach.get(p.id)!;
@@ -629,6 +627,7 @@ function shutLashParts(
   const smile = smileLashFold(eyeOpen, lash.mesh!, b, eye, travel, shape);
   const bend = (mesh: IkiMesh, shutsOn: "closed" | "arch") =>
     smileBend(eyeOpen, eyeSmile, mesh, b, eye, travel, shutsOn);
+  const closedBend=bend(closed.mesh,"closed"),smileBendGrid=bend(lash.mesh!,"arch");
   return [
     {
       part: {
@@ -637,10 +636,10 @@ function shutLashParts(
         order,
         mesh: closed.mesh,
         warps: [closed.warp],
-        warp2d: bend(closed.mesh, "closed"),
+        warp2d: closedBend,
         bindings: shutLashFades(eyeOpen, eyeSmile, false),
       },
-      reach: motionReach([closed.warp], closed.mesh, b),
+      reach: motionReach([closed.warp], closed.mesh, b,[0,smileReach(closedBend,b)]),
     },
     {
       part: {
@@ -649,10 +648,10 @@ function shutLashParts(
         order: order + 1,
         mesh: structuredClone(lash.mesh!),
         warps: [smile],
-        warp2d: bend(lash.mesh!, "arch"),
+        warp2d: smileBendGrid,
         bindings: shutLashFades(eyeOpen, eyeSmile, true),
       },
-      reach: motionReach([smile], lash.mesh!, b),
+      reach: motionReach([smile], lash.mesh!, b,[0,smileReach(smileBendGrid,b)]),
     },
   ];
 }
@@ -742,6 +741,7 @@ function buildPart(
       plan.eyes.blink,
       "closed",
     );
+    extra[1]+=smileReach(part.warp2d,b);
   };
   const hh = frame.hh;
   const swayAmp = plan.hair.sway * plan.profile.AMPLITUDE.sway * hh;
