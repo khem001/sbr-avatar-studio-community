@@ -115,7 +115,12 @@ final class LiveVoiceEngine {
    if(effect!=null)try{effect.release();}catch(RuntimeException ignored){}
    return null;
   }
+  // Only the dedicated I/O threads receive audio scheduling priority;
+  // inference keeps the explicitly selected CPU profile. OEM restrictions
+  // may refuse the hint; that must not stop the audio session.
+  private void audioPriority(){try{android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);}catch(RuntimeException ignored){}}
   void capture(){
+   audioPriority();
    AudioRecord ar=null;
    AudioEffect aec=null,ns=null;
    try{
@@ -184,6 +189,7 @@ final class LiveVoiceEngine {
    }return n==length;
   }
   void playback(){
+   audioPriority();
    AudioTrack track=null;
    try{
     StreamVoiceMath.LiveMixer mixer=new StreamVoiceMath.LiveMixer(coreOut);short[] pcm=new short[coreOut];

@@ -47,8 +47,14 @@ final class SwiftPitch {
   if(!p.getInputNames().equals(Set.of("audio","fmin","fmax"))||!p.getOutputNames().equals(Set.of("pitch","confidence")))throw new IOException("SwiftF0 ONNX contract ไม่ตรง");
  }
  static float[] run(OrtEnvironment env,OrtSession p,float[] waveform)throws Exception{
-  try(OnnxTensor audio=OnnxTensor.createTensor(env,FloatBuffer.wrap(waveform),new long[]{1,waveform.length});
-      OnnxTensor min=OnnxTensor.createTensor(env,FloatBuffer.wrap(new float[]{46.875f}),new long[0]);
+  try(OnnxTensor audio=OnnxTensor.createTensor(env,FloatBuffer.wrap(waveform),new long[]{1,waveform.length})){
+   return run(env,p,waveform,audio);
+  }
+ }
+ // Borrow the serial analysis tensor. Its owner releases it after this run.
+ static float[] run(OrtEnvironment env,OrtSession p,float[] waveform,OnnxTensor audio)throws Exception{
+  if(audio.getInfo().type!=OnnxJavaType.FLOAT||!Arrays.equals(audio.getInfo().getShape(),new long[]{1,waveform.length}))throw new IOException("SwiftF0 input ไม่ตรง");
+  try(OnnxTensor min=OnnxTensor.createTensor(env,FloatBuffer.wrap(new float[]{46.875f}),new long[0]);
       OnnxTensor max=OnnxTensor.createTensor(env,FloatBuffer.wrap(new float[]{2093.75f}),new long[0]);
       OrtSession.Result result=p.run(Map.of("audio",audio,"fmin",min,"fmax",max))){
    int n=waveform.length/256;

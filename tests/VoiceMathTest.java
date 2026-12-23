@@ -99,6 +99,18 @@ public class VoiceMathTest {
   check(VoiceMath.paddedWaveform(padded,new float[]{4,5,6},2)==padded);
   check(java.util.Arrays.equals(padded,new float[]{0,0,4,5,6,0,0}));
   check(VoiceMath.paddedWaveform(padded,new float[]{1},2).length==5);
+  try{
+   float[] reusable={9,9,9};
+   java.nio.FloatBuffer slice=java.nio.FloatBuffer.wrap(new float[]{99,1,2,3,99});slice.position(1);slice.limit(4);
+   check(VoiceMath.copyFinite(slice,3,reusable)==reusable&&java.util.Arrays.equals(reusable,new float[]{1,2,3}));
+   check(java.util.Arrays.equals(VoiceMath.copyFinite(java.nio.FloatBuffer.wrap(new float[]{7,8}),3,reusable),new float[]{7,8}));
+   for(float invalid:new float[]{Float.NaN,Float.POSITIVE_INFINITY,Float.NEGATIVE_INFINITY}){
+    try{VoiceMath.copyFinite(java.nio.FloatBuffer.wrap(new float[]{1,invalid,3}),3,reusable);throw new AssertionError("invalid tensor");}catch(java.io.IOException expected){}
+   }
+   check(VoiceMath.copyFinite(java.nio.FloatBuffer.wrap(new float[]{4,5,6}),3,reusable)==reusable&&java.util.Arrays.equals(reusable,new float[]{4,5,6}));
+   try{VoiceMath.copyFinite(java.nio.FloatBuffer.wrap(new float[]{1,2}),1,reusable);throw new AssertionError("tensor budget");}catch(java.io.IOException expected){}
+   try{VoiceMath.copyFinite(java.nio.FloatBuffer.allocate(0),3,reusable);throw new AssertionError("empty tensor");}catch(java.io.IOException expected){}
+  }catch(java.io.IOException e){throw new AssertionError(e);}
   System.out.println("Voice math tests passed");
  }
 }

@@ -52,10 +52,10 @@ final class RvcPreview {
   OnnxValue v=r.get(key).orElseThrow(()->new IOException("ไม่พบ output "+key));
   if(!(v instanceof OnnxTensor))throw new IOException("output ไม่ใช่ tensor");return (OnnxTensor)v;
  }
- private static float[] copy(OnnxTensor t,int max)throws Exception{
+ private static float[] copy(OnnxTensor t,int max)throws Exception{return copy(t,max,null);}
+ private static float[] copy(OnnxTensor t,int max,float[] reuse)throws Exception{
   if(t.getInfo().type!=OnnxJavaType.FLOAT)throw new IOException("รุ่นนี้รองรับโมเดล FP32 เท่านั้น");
-  FloatBuffer b=t.getFloatBuffer();if(b==null||b.remaining()<1||b.remaining()>max)throw new IOException("output มีขนาดไม่รองรับ");
-  float[] f=new float[b.remaining()];b.get(f);for(float value:f)if(!Float.isFinite(value))throw new IOException("AI output มี NaN หรือ Infinity");return f;
+  return VoiceMath.copyFinite(t.getFloatBuffer(),max,reuse);
  }
  private static void inputs(OrtSession session,String... keys)throws Exception{
   if(!session.getInputNames().equals(new HashSet<>(Arrays.asList(keys))))throw new IOException("ONNX ไม่ตรงรูปแบบ: "+session.getInputNames());
@@ -131,7 +131,7 @@ final class RvcPreview {
   private final BooleanSupplier allowed;
   private final boolean live,stopOnHeat,swift,int8;
   private final int padSamples;
-  private float[] waveformBuffer,featureBuffer,pitchFloatBuffer;
+  private float[] waveformBuffer,featureBuffer,pitchFloatBuffer,embeddingBuffer,f0Buffer;
   private long[] pitchCoarseBuffer;
   private Spec spec;
   private String pitchOutput;
@@ -169,7 +169,7 @@ final class RvcPreview {
    // independent. Offline/benchmark safety behavior is unchanged.
    guard(context,upcoming,!live);
   }
-  @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;waveformBuffer=null;featureBuffer=null;pitchFloatBuffer=null;pitchCoarseBuffer=null;}
+  @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;waveformBuffer=null;featureBuffer=null;pitchFloatBuffer=null;pitchCoarseBuffer=null;embeddingBuffer=null;f0Buffer=null;}
   String pitchName(){return swift?"SwiftF0":"RMVPE";}
   String contentName(){return int8?"ContentVec INT8":"ContentVec FP32";}
   Audio run(float[] speech,int semitones,Progress progress)throws Exception{
@@ -182,27 +182,31 @@ final class RvcPreview {
   {
    int sampleRate=spec.rate,channels=spec.channels;String unit=spec.unit;
    progress.update(contentName()+" · แยกเนื้อหาคำพูด");
-   float[] embeddings;int count;
-   long started=android.os.SystemClock.elapsedRealtime();
-   try(OnnxTensor input=floats(env,waveform,1,waveform.length)){
-    try(OrtSession.Result result=h.run(Collections.singletonMap("audio",input),Collections.singleton(unit))){
+   float[] embeddings,f0;int count;
+   long started=android.os.SystemClock.elapsedRealtime(),contentMs,pitchMs;
+   // The two analysis graphs have the same [1, samples] FP32 input.
+   // Both runs are synchronous and read-only. Keep one tensor alive across
+   // both, then release it before synthesis; no mutable buffer crosses jobs.
+   try(OnnxTensor analysis=floats(env,waveform,1,waveform.length)){
+    try(OrtSession.Result result=h.run(Collections.singletonMap("audio",analysis),Collections.singleton(unit))){
      OnnxTensor t=output(result,unit);long[] shape=t.getInfo().getShape();
      if(shape.length!=3||shape[0]!=1||shape[2]!=channels||shape[1]<1||shape[1]>400)throw new IOException("HuBERT shape ไม่ตรงกับ Synth");
-     count=(int)shape[1];embeddings=copy(t,400*768);
+     count=(int)shape[1];embeddings=copy(t,400*768,live?embeddingBuffer:null);
+     if(live)embeddingBuffer=embeddings;
     }
+    contentMs=android.os.SystemClock.elapsedRealtime()-started;
+    stage(0);
+    progress.update(pitchName()+" · วิเคราะห์ระดับเสียง");
+    started=android.os.SystemClock.elapsedRealtime();
+    if(swift)f0=SwiftPitch.run(env,p,waveform,analysis);
+    else try(OnnxTensor threshold=floats(env,new float[]{.3f},1)){
+     // Input names were already validated when the session was opened.
+     Map<String,OnnxTensor> input=new HashMap<>();input.put("waveform",analysis);input.put("threshold",threshold);
+     try(OrtSession.Result result=p.run(input,Collections.singleton(pitchOutput))){f0=copy(output(result,pitchOutput),800,live?f0Buffer:null);}
+     if(live)f0Buffer=f0;
+    }
+    pitchMs=android.os.SystemClock.elapsedRealtime()-started;
    }
-   long contentMs=android.os.SystemClock.elapsedRealtime()-started;
-   stage(0);
-   progress.update(pitchName()+" · วิเคราะห์ระดับเสียง");
-   started=android.os.SystemClock.elapsedRealtime();
-   float[] f0;
-   if(swift)f0=SwiftPitch.run(env,p,waveform);
-   else try(OnnxTensor wav=floats(env,waveform,1,waveform.length);OnnxTensor threshold=floats(env,new float[]{.3f},1)){
-    inputs(p,"waveform","threshold");
-    Map<String,OnnxTensor> input=new HashMap<>();input.put("waveform",wav);input.put("threshold",threshold);
-    try(OrtSession.Result result=p.run(input,Collections.singleton(pitchOutput))){f0=copy(output(result,pitchOutput),800);}
-   }
-   long pitchMs=android.os.SystemClock.elapsedRealtime()-started;
    int frames=VoiceMath.frames(waveform.length,count,f0.length);if(frames<25)throw new IOException("จำนวนเฟรมเสียงไม่พอ");
    // These arrays belong only to the serial engine worker. All tensors
    // using them are closed before another run. Each element is overwritten.

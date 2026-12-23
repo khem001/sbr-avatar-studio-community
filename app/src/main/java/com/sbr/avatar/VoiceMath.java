@@ -158,5 +158,14 @@ final class VoiceMath {
   for(int t=0;t<frames;t++)System.arraycopy(features,(t/2)*channels,out,t*channels,channels);
   return out;
  }
+ // Own the returned float array, independent of the ONNX result lifetime.
+ static float[] copyFinite(java.nio.FloatBuffer source,int max,float[] reuse)throws java.io.IOException{
+  if(source==null||source.remaining()<1||source.remaining()>max)throw new java.io.IOException("output มีขนาดไม่รองรับ");
+  int n=source.remaining();
+  float[] out=reuse!=null&&reuse.length==n?reuse:new float[n];
+  source.get(out);
+  for(float value:out)if(!Float.isFinite(value))throw new java.io.IOException("AI output มี NaN หรือ Infinity");
+  return out;
+ }
  static short pcm(float v){if(!Float.isFinite(v))return 0;return (short)Math.round(Math.max(-1,Math.min(1,v))*32767);}
 }
