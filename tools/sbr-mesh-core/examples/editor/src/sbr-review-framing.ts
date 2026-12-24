@@ -56,7 +56,8 @@ export type PreviewPixelMetrics={visible:number;edge:number};
 export type PreviewRegion={name:string;bounds:PixelRect;pixels:number;visible:number;solid:number;changed?:number;comparisonPixels?:number;clipped:boolean};
 type PixelRect={x0:number;y0:number;x1:number;y1:number};
 export type LayerPixelEvidence={pose:string;id:string;rawPixels:number;maskedPixels:number;maskReducedPixels:number;effectPixels:number;resolution:"sampled"|"small";observation:"no_raw_coverage"|"fully_masked"|"no_detectable_effect"|"partial_mask"|"detectable_effect"|"insufficient_resolution"};
-export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[]};
+export type VisualOrderFallback={ids:[string,string];switchPose:Record<string,number>;switchDifference:number;matchedPoses:number;applied?:boolean};
+export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[];orderFallback?:VisualOrderFallback};
 export function summarizePreviewPixels(rgba:ArrayLike<number>,width:number,height:number):PreviewPixelMetrics{
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4)throw Error("Invalid preview pixels");
  let visible=0,edge=0;
@@ -156,4 +157,55 @@ export function layerEvidenceTargets(model:IkiModel,pose:string){
   const id=eye(pose==="yaw_left"?"L":"R");return id?[id]:[];
  }
  return [];
+}
+
+// A visual discontinuity is measured by comparing two painter orders at
+// EXACTLY the same pose. Never compare adjacent motion frames to infer it.
+export function previewPixelDifference(a:ArrayLike<number>,b:ArrayLike<number>){
+ if(a.length!==b.length||a.length<4||a.length%4||a.length>1024*1024*4)throw Error("Invalid order comparison pixels");
+ let changed=0,exact=0;
+ for(let i=0;i<a.length;i+=4){
+  const x=a[i+3],y=b[i+3];
+  if(!x&&!y)continue;
+  if(x!==y||[0,1,2].some(k=>a[i+k]*x!==b[i+k]*y))exact++;
+  if(Math.abs(x-y)>=12||[0,1,2].some(k=>Math.abs(a[i+k]*x-b[i+k]*y)>=12*255))changed++;
+ }
+ return {changed,exact};
+}
+/** Only the exact original bilateral generator track shape is eligible.
+ * A fallback is considered for one pair per creation, when its early
+ * switch visibly changes pixels yet neutral and full-turn sampled views
+ * are pixel-identical with static order. No mask or geometry mutation. */
+export function planVisualOrderFallback(model:IkiModel,compare:(ids:[string,string],pose:Record<string,number>)=>{changed:number;exact:number}):VisualOrderFallback|undefined{
+ const yaw=model.parameters.find(p=>p.id===P.AngleX),pitch=model.parameters.find(p=>p.id===P.AngleY);
+ if(!yaw||yaw.default!==0||yaw.min>=0||yaw.max<=0)return undefined;
+ const parts=[...model.parts].sort((a,b)=>a.order-b.order);
+ const safe=(p:IkiModel["parts"][number])=>!p.clip&&!p.occlusion&&(!p.blendMode||p.blendMode==="normal")&&!parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id));
+ for(let i=0;i+1<parts.length;i++){
+  const a=parts[i],b=parts[i+1],x=a.orderTrack,y=b.orderTrack,gap=b.order-a.order;
+  if(!x||!y||gap<=0||parts[i-1]?.order===a.order||parts[i+2]?.order===b.order||!safe(a)||!safe(b)||
+     a.id.slice(0,-2)!==b.id.slice(0,-2)||!/_L$/.test(a.id)&&!/_R$/.test(a.id)||!/_L$/.test(b.id)&&!/_R$/.test(b.id)||a.id.slice(-2)===b.id.slice(-2)||
+     !/^(hair_side_|extra_(?:ear|head)_)/.test(a.id)||x.parameter!==yaw.id||y.parameter!==yaw.id)continue;
+  const end=[yaw.min,yaw.max].find(v=>{
+   const expected=(offset:number)=>[{value:yaw.min,offset:v<0?offset:0},{value:v/8,offset},{value:0,offset:0},{value:yaw.max,offset:v>0?offset:0}].sort((p,q)=>p.value-q.value);
+   const matches=(track:typeof x,offset:number)=>track.stops.length===4&&track.stops.every((s,j)=>s.value===expected(offset)[j].value&&s.offset===expected(offset)[j].offset);
+   return matches(x,gap)&&matches(y,-gap);
+  });
+  if(end===undefined)continue;
+  const ids:[string,string]=[a.id,b.id];
+  // The generator's crossing lies halfway from zero to end/8. Probe just
+  // after it, including pitch extremes (if present). Static order is the
+  // conservative fallback only when the intended full-turn effect is absent.
+  const at=end/16+end/1024;
+  const poses:Record<string,number>[]=[{[yaw.id]:at}];
+  if(pitch&&pitch.min<pitch.max)for(const v of [pitch.min,pitch.max])if(v!==pitch.default)poses.push({[yaw.id]:at,[pitch.id]:v});
+  let switchPose:Record<string,number>|undefined,switchDifference=0;
+  for(const pose of poses){const d=compare(ids,pose);if(d.changed>=8){switchPose=pose;switchDifference=d.changed;break;}}
+  if(!switchPose)return undefined;
+  const anchors:Record<string,number>[]=[{}, {[yaw.id]:end},{[yaw.id]:end===yaw.max?yaw.min:yaw.max}];
+  if(pitch&&pitch.min<pitch.max)for(const v of [pitch.min,pitch.max])if(v!==pitch.default)anchors.push({[yaw.id]:end,[pitch.id]:v});
+  for(const pose of anchors)if(compare(ids,pose).exact!==0)return undefined;
+  return {ids,switchPose,switchDifference,matchedPoses:anchors.length};
+ }
+ return undefined;
 }

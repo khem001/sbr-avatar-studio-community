@@ -1,5 +1,6 @@
 import type { IkiPlayer } from "@ikijs/engine";
 import { IkiFormatError } from "@ikijs/format";
+import { SetPartOrderTrack } from "@ikijs/editor";
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 
 import { useEditorStore } from "./store";
@@ -95,7 +96,22 @@ export function useReloadPreview(
     const current=useEditorStore.getState();
     if(current.doc===store.doc&&current.revision===store.revision){
       if(current.generatedReviewRevision===store.revision&&current.previewQuality?.revision!==store.revision){
-        const report=reviewGeneratedPreview(player,model,store.revision);
+        // One bounded, undoable fallback per generated document. The
+        // old preview is not marked ready until normal reload/review of
+        // the accepted revision completes. Never re-run a repair loop.
+        const previous=current.previewQuality?.orderFallback;
+        const carried=previous?.applied&&current.previewQuality?.revision===store.revision-1?previous:undefined;
+        const report=reviewGeneratedPreview(player,model,store.revision,!carried);
+        if(carried)report.orderFallback=carried;
+        const proposal=report.orderFallback;
+        if(!carried&&proposal&&!current.importing&&!current.capture){
+          if(current.runCommand(new SetPartOrderTrack(proposal.ids,undefined))){
+            proposal.applied=true;
+            useEditorStore.setState({generatedReviewRevision:store.revision+1,previewQuality:report});
+            return;
+          }
+          report.issues.push("Visual order fallback rejected; original order retained");
+        }
         useEditorStore.setState({previewQuality:report});
       }
       markSbrPreview(store.revision);

@@ -660,5 +660,27 @@ try{
  assert.deepEqual(layerEvidenceTargets(m,"yaw_left"),["pupil_L"]);
  assert.deepEqual(layerEvidenceTargets(m,"blink"),[]);
  }
+ {
+ const {previewPixelDifference,planVisualOrderFallback}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
+ const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const track=offset=>({parameter:P.AngleX,stops:[{value:-30,offset:0},{value:0,offset:0},{value:3.75,offset},{value:30,offset}]});
+ const model={parameters:[{id:P.AngleX,min:-30,max:30,default:0},{id:P.AngleY,min:-30,max:30,default:0}],parts:[{id:"hair_side_R",order:0,orderTrack:track(1)},{id:"hair_side_L",order:1,orderTrack:track(-1)}]};
+ const original=JSON.stringify(model),poses=[];
+ const proposal=planVisualOrderFallback(model,(ids,pose)=>{poses.push(pose);const changed=pose[P.AngleX]>0&&pose[P.AngleX]<3&&pose[P.AngleY]===-30?20:0;return {changed,exact:changed};});
+ assert.deepEqual(proposal.ids,["hair_side_R","hair_side_L"]);
+ assert.equal(proposal.switchDifference,20);assert.equal(proposal.matchedPoses,5);
+ assert.equal(proposal.switchPose[P.AngleY],-30);
+ assert.equal(JSON.stringify(model),original);
+ assert.equal(planVisualOrderFallback(model,()=>({changed:0,exact:0})),undefined);
+ assert.equal(planVisualOrderFallback(model,()=>({changed:20,exact:20})),undefined);
+ const modified=structuredClone(model);modified.parts[0].orderTrack.stops[2].value=5;
+ assert.equal(planVisualOrderFallback(modified,()=>({changed:20,exact:20})),undefined);
+ const protectedModel=structuredClone(model);protectedModel.parts[0].clip={masks:["hair_side_L"]};
+ assert.equal(planVisualOrderFallback(protectedModel,()=>({changed:20,exact:20})),undefined);
+ assert.deepEqual(previewPixelDifference([200,0,0,0],[0,0,0,0]),{changed:0,exact:0});
+ assert.deepEqual(previewPixelDifference([200,0,0,255],[0,0,0,255]),{changed:1,exact:1});
+ assert.deepEqual(previewPixelDifference([201,0,0,255],[200,0,0,255]),{changed:0,exact:1});
+ assert.throws(()=>previewPixelDifference([0],[0]));
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

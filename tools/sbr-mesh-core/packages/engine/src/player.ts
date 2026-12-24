@@ -685,7 +685,16 @@ export class IkiPlayer {
     this.renderFrame(size,{index,mode});
   }
 
-  private renderFrame(captureSize?: {width:number;height:number},review?:{index:number;mode:"isolated"|"raw"|"omit"}): void {
+  /** Review-only comparison of an adjacent generated pair in its base
+   * painter order, without changing model fields or other tracks. */
+  renderStaticPairReview(size:{width:number;height:number},ids:readonly [string,string]):void{
+    const a=this.parts.findIndex(p=>p.id===ids[0]),b=this.parts.findIndex(p=>p.id===ids[1]);
+    if(this.destroyed||!this.model||this.loadPending||this.gl.isContextLost()||a<0||b!==a+1||
+       !this.parts[a].orderTrack||!this.parts[b].orderTrack)throw Error("Static pair review unavailable");
+    this.renderFrame(size,undefined,[a,b]);
+  }
+
+  private renderFrame(captureSize?: {width:number;height:number},review?:{index:number;mode:"isolated"|"raw"|"omit"},staticPair?:readonly [number,number]): void {
     const { gl, canvas } = this;
 
     // Optional synchronous review capture, independent of responsive UI.
@@ -737,7 +746,12 @@ export class IkiPlayer {
     // the mask-write pass raises it temporarily (see drawClipped).
     gl.uniform1f(this.uAlphaCutoff, 0);
     gl.uniform1i(this.uMultiplyFactor, 0);
-    const drawOrder=this.poseDrawOrder?.resolve(this.params);
+    let drawOrder=this.poseDrawOrder?.resolve(this.params);
+    if(staticPair&&drawOrder){
+      const [a,b]=staticPair,ai=drawOrder.indexOf(a),bi=drawOrder.indexOf(b);
+      if(ai<0||bi<0||Math.abs(ai-bi)!==1)throw Error("Review pair is not adjacent");
+      if(ai>bi){const copy=[...drawOrder];copy[bi]=a;copy[ai]=b;drawOrder=copy;}
+    }
     for (let slot = 0; slot < this.parts.length; slot++) {
       const index=drawOrder?.[slot]??slot;
       if(review){

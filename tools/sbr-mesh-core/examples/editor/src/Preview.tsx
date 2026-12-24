@@ -228,6 +228,7 @@ export function Preview({ playerRef }: PreviewProps) {
             {region.name}: {region.pixels<16?"insufficient resolution":region.visible+" / "+region.pixels+" visible pixels"}{region.clipped?" · outside frame":""}{region.changed===undefined?"":" · "+region.changed+" changed pixels"}
           </div>)}
         </details>)}
+        {previewQuality.orderFallback&&<div data-visual-order-fallback={previewQuality.orderFallback.applied?"applied":"proposed"}>Generated order fallback {previewQuality.orderFallback.applied?"applied":"proposed"}: {previewQuality.orderFallback.ids.join(" / ")} · {previewQuality.orderFallback.switchDifference} differing switch pixels · {previewQuality.orderFallback.matchedPoses} identical anchor poses · undo available after application</div>}
         {previewQuality.layers.length>0&&<details><summary>Layer visibility evidence · {previewQuality.layers.length} samples</summary>
           {previewQuality.layers.map(row=><div key={row.pose+"/"+row.id} data-layer-review={row.id} data-layer-pose={row.pose} data-raw={row.rawPixels} data-masked={row.maskedPixels} data-effect={row.effectPixels}>
             {row.pose} / {row.id}: {row.rawPixels} raw · {row.maskedPixels} after mask · {row.maskReducedPixels} reduced · {row.effectPixels} composited difference · {row.observation.replaceAll("_"," ")}

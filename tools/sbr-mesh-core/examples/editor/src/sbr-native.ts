@@ -1,5 +1,5 @@
 import { useEditorStore } from "./store";
-import {reviewView,summarizePreviewPixels,previewRegionBounds,summarizePreviewRegion,expressionRegionComparison,summarizeLayerEvidence,layerEvidenceTargets,type PreviewQuality} from "./sbr-review-framing";
+import {reviewView,summarizePreviewPixels,previewRegionBounds,summarizePreviewRegion,expressionRegionComparison,summarizeLayerEvidence,layerEvidenceTargets,previewPixelDifference,planVisualOrderFallback,type PreviewQuality} from "./sbr-review-framing";
 import {agentModelReviewPlan} from "./rig-quality.mjs";
 import type {IkiModel} from "@ikijs/format";
 import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions } from "./local-editor-commands";
@@ -78,7 +78,7 @@ export function bindSbrPlayer(value: IkiPlayer | null, canvas: HTMLCanvasElement
 }
 // Synchronous copy of the actual existing preview renderer. No second
 // player, texture upload, PNG encode or asynchronous read of a WebGL buffer.
-function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Record<string,number>,view:ReturnType<typeof reviewView>,size?:{width:number;height:number},layer?:{id:string;mode:"isolated"|"raw"|"omit"}){
+function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Record<string,number>,view:ReturnType<typeof reviewView>,size?:{width:number;height:number},layer?:{id:string;mode:"isolated"|"raw"|"omit"},staticPair?:readonly [string,string]){
  const draw=(active as unknown as {renderFrame?:(size?:{width:number;height:number})=>void}).renderFrame;
  if(typeof draw!=="function")throw Error("Renderer capture unavailable");
  const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
@@ -89,7 +89,7 @@ function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Reco
   for(const p of parameters)active.setParameter(p.id,p.default);
   for(const [id,value] of Object.entries(pose))active.setParameter(id,value);
   active.setView(view);
-  if(layer){if(!size)throw Error("Layer review requires fixed size");active.renderLayerReview(size,layer.id,layer.mode);}else draw.call(active,size);
+  if(layer){if(!size)throw Error("Layer review requires fixed size");active.renderLayerReview(size,layer.id,layer.mode);}else if(staticPair){if(!size)throw Error("Order review requires fixed size");active.renderStaticPairReview(size,staticPair);}else draw.call(active,size);
   if(!canvas.width||!canvas.height||size&&(canvas.width!==size.width||canvas.height!==size.height))throw Error("Preview dimensions unavailable");
   const scale=Math.min(1,1024/Math.max(canvas.width,canvas.height));
   copy.width=Math.max(1,Math.round(canvas.width*scale));copy.height=Math.max(1,Math.round(canvas.height*scale));
@@ -99,7 +99,7 @@ function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Reco
  }catch(error){copy.width=copy.height=0;throw error;}
  finally{active.setView(oldView);for(const [id,value] of old)active.setParameter(id,value);draw.call(active);}
 }
-export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:number):PreviewQuality{
+export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:number,allowOrderFallback=true):PreviewQuality{
  const result:PreviewQuality={revision,checked:0,cases:[],issues:[],layers:[]};
  const canvas=previewCanvas;
  if(!canvas||player!==active||paused){result.issues.push("Preview unavailable");return result;}
@@ -153,6 +153,18 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
    }finally{copy.width=copy.height=0;}
   }
  }catch{result.issues.push("Preview pixel review incomplete");}
+ if(allowOrderFallback&&result.checked===agentModelReviewPlan(model).cases.length&&!result.issues.some(s=>s.includes("empty render"))){
+  try{
+   const view=reviewView(model),size={width:384,height:384};
+   const read=(pose:Record<string,number>,pair?:readonly [string,string])=>{
+    const copy=captureReviewCanvas(active,canvas,pose,view,size,undefined,pair);
+    try{const ctx=copy.getContext("2d");if(!ctx)throw Error("Order readback unavailable");return ctx.getImageData(0,0,size.width,size.height).data;}
+    finally{copy.width=copy.height=0;}
+   };
+   const fallback=planVisualOrderFallback(model,(ids,pose)=>previewPixelDifference(read(pose),read(pose,ids)));
+   if(fallback)result.orderFallback=fallback;
+  }catch{result.issues.push("Generated order comparison incomplete");}
+ }
  return result;
 }
 export function markSbrPreview(revision: number) { readyRevision = revision; }
