@@ -277,7 +277,15 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
 /** Bounded draft-only repair for generator-owned horizontal sway and hem
  * pitch. Multiple parts/channels may contribute at the same failing pose.
  * Preserve user motion, source meshes, springs, neutral and pinned offsets. */
-export async function repairGeneratedSway(model:IkiModel,review:Awaited<ReturnType<typeof reviewRigQuality>>,generated:ReadonlySet<string>,status:(s:string)=>void){
+type RigReview=Awaited<ReturnType<typeof reviewRigQuality>>;
+type RigStatus=(s:string)=>void;
+export async function repairGeneratedSway(model:IkiModel,review:RigReview,generated:ReadonlySet<string>,status:RigStatus){
+  return repairGeneratedSwayCandidate(model,review,generated,status,[]);
+}
+// A private intermediate step may retain only the exact measured failures
+// assigned to the next repair family. Never publish this intermediate draft.
+async function repairGeneratedSwayCandidate(model:IkiModel,review:RigReview,generated:ReadonlySet<string>,status:RigStatus,remaining:readonly string[]){
+  const acceptable=(r:RigReview)=>r.issues.length===remaining.length&&r.issues.every((issue,i)=>issue===remaining[i]);
   if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
   const affected=new Map<string,Set<number>>();
   const ids=new Set<string>();
@@ -323,14 +331,14 @@ export async function repairGeneratedSway(model:IkiModel,review:Awaited<ReturnTy
     let candidate=trial(mode,strengths);
     status("Checking "+mode+" motion repair "+Math.round(strength*100)+"%");
     let result=await reviewRigQuality(candidate,status);
-    if(result.issues.length)continue;
+    if(!acceptable(result))continue;
     // Recover stronger motion independently when more than one channel
     // failed. Limit extra full sweeps; never accept without a full review.
     if(channels.length>1)for(const channel of channels.slice(0,4)){
       const stronger=new Map(strengths);stronger.set(channel,1);
       const attempt=trial(mode,stronger);
       const checked=await reviewRigQuality(attempt,status);
-      if(!checked.issues.length){strengths.set(channel,1);candidate=attempt;result=checked;}
+      if(acceptable(checked)){strengths.set(channel,1);candidate=attempt;result=checked;}
     }
     return {candidate,ids:[...ids],channels,strength,retained:Object.fromEntries(strengths),mode,review:result};
   }
@@ -340,7 +348,7 @@ export async function repairGeneratedSway(model:IkiModel,review:Awaited<ReturnTy
 /** Draft-only fallback using the same local repair candidate as the editor.
  * Select only generator-owned facial channels with a measured failing pose.
  * Never attenuate blink, mouth, joints, shared masks or arbitrary user art.
- * Reject incomplete evidence, neutral defects and unresolved mixed failures.
+ * Reject incomplete evidence, neutral defects and unresolved failures.
  */
 export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnType<typeof reviewRigQuality>>,generated:ReadonlySet<string>,status:(s:string)=>void){
   if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
@@ -404,6 +412,33 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
     if(!checked.issues.length)return {candidate,ids:[...ids],changes,strength,adjacent,review:checked};
   }
   return undefined;
+}
+
+/** Coordinate the already existing repair families without installing
+ * partial results. Complete evidence is required; ownership partitions
+ * must be disjoint. A full sweep must pass on the combined candidate. */
+export async function repairGeneratedRig(model:IkiModel,review:RigReview,generatedSway:ReadonlySet<string>,generatedFace:ReadonlySet<string>,status:RigStatus){
+ if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
+ const swayIndices:number[]=[],faceIndices:number[]=[];
+ for(const [i,d] of review.details.entries()){
+  if(d.target.kind!=="part"||!("triangle" in d.where))return undefined;
+  const id=d.target.id,inSway=generatedSway.has(id),inFace=generatedFace.has(id);
+  if(inSway===inFace)return undefined;
+  (inSway?swayIndices:faceIndices).push(i);
+ }
+ if(checkFolds(model,{poses:[{name:"neutral",values:{}}],...reviewFoldPolicy(model)}).offenders.length)return undefined;
+ const subset=(indices:number[]):RigReview=>({...review,issues:indices.map(i=>review.issues[i]),details:indices.map(i=>review.details[i])});
+ const sway=swayIndices.length?await repairGeneratedSwayCandidate(model,subset(swayIndices),generatedSway,status,faceIndices.map(i=>review.issues[i])):undefined;
+ if(swayIndices.length&&!sway)return undefined;
+ const intermediate=sway?.candidate??model;
+ // The intermediate full sweep supplies actual current evidence, not a
+ // stale subset from before secondary motion was changed.
+ const facialReview=sway?.review??review;
+ const face=faceIndices.length?await repairGeneratedFace(intermediate,facialReview,generatedFace,status):undefined;
+ if(faceIndices.length&&!face)return undefined;
+ const candidate=face?.candidate??intermediate,checked=face?.review??sway?.review;
+ if(!checked||checked.issues.length)return undefined;
+ return {candidate,ids:[...new Set([...(sway?.ids??[]),...(face?.ids??[])])],sway,face,review:checked};
 }
 
 export function meshPointPoses(model:IkiModel,partId:string){
@@ -1272,9 +1307,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   const review=await reviewRigQuality(candidate,status);
   let reviewedModel=candidate;
   if(review.issues.length){
-    const sway=await repairGeneratedSway(candidate,review,generatedSway,status);
-    const face=sway?undefined:await repairGeneratedFace(candidate,review,generatedFace,status);
-    const repaired=sway??face;
+    const repaired=await repairGeneratedRig(candidate,review,generatedSway,generatedFace,status);
     if(!repaired)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. "+review.issues.slice(0,4).join("; "));
     // Unpublished draft only. Install only the channel objects changed by
     // the validated candidate; never replace source textures or topology.
@@ -1289,6 +1322,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     const checked=await reviewRigQuality(final,status);
     if(checked.issues.length)throw Error("Targeted repair failed final document review");
     reviewedModel=final;
+    const {sway,face}=repaired;
     if(sway)status("Motion repaired: "+sway.ids.join(", ")+" · "+sway.mode+" offsets retained "+Object.entries(sway.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", "));
     if(face)status("Facial motion repaired: "+face.changes.map(v=>v.id+" / "+v.parameter+(v.parameterY?" + "+v.parameterY:"")).join("; ")+" · visual confirmation required");
   }

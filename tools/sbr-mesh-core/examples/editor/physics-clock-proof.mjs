@@ -587,5 +587,35 @@ try{
  const masked=structuredClone(model);masked.parts[3].clip={masks:["hair_side_L"]};
  assert.deepEqual(planGeneratedDrawOrder(masked,owned),[]);
  }
+ {
+ const {reviewRigQuality,repairGeneratedRig}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
+ const part=(id,x,clip)=>({id,width:20,height:20,order:0,color:[1,1,1,1],transform:{x,y:0},mesh:structuredClone(mesh),...(clip?{clip}:{})});
+ const white=part("eye_L",0),iris=part("iris_L",0,{masks:["eye_L"]}),pupil=part("pupil_L",0,{masks:["iris_L"],nested:true}),ribbon=part("extra_head_ribbon",40),nose=part("nose",0);
+ const sway="SbrSway_"+ribbon.id;
+ const warp=(parameter,dx)=>({parameter,keyforms:[{value:-1,offsets:Array(8).fill(0)},{value:0,offsets:Array(8).fill(0)},{value:1,offsets:[0,0,dx,0,0,0,0,0]}]});
+ pupil.warps=[warp(P.EyeballX,-1.4),warp("unrelated",0)];
+ ribbon.warps=[warp(sway,-1.4)];
+ const model={version:1,name:"mixed repair",canvas:{width:100,height:100},parameters:[P.EyeballX,sway,"unrelated",P.AngleX].map(id=>({id,min:-1,max:1,default:0})),parts:[white,iris,pupil,ribbon,nose],physics:[{id:"sbrSpring_"+ribbon.id,input:{parameter:P.AngleX,weight:1,mode:"lag"},output:{parameter:sway,scale:.75},mass:1,stiffness:60,damping:7}]};
+ const before=JSON.stringify(model),review=await reviewRigQuality(model,()=>{});
+ assert.equal(review.issues.length,2);
+ const faces=new Set(["eye_L","iris_L","pupil_L","nose"]),sw= new Set([ribbon.id]);
+ const repaired=await repairGeneratedRig(model,review,sw,faces,()=>{});
+ assert.ok(repaired&&repaired.sway&&repaired.face&&repaired.review.issues.length===0);
+ assert.deepEqual(new Set(repaired.ids),new Set(["pupil_L",ribbon.id]));
+ assert.equal(repaired.candidate.parts[0],white);assert.equal(repaired.candidate.parts[1],iris);assert.equal(repaired.candidate.parts[4],nose);
+ assert.equal(repaired.candidate.parts[2].clip,pupil.clip);assert.equal(repaired.candidate.parts[2].warps[1],pupil.warps[1]);
+ assert.equal(repaired.candidate.parts[3].mesh,ribbon.mesh);assert.equal(repaired.candidate.physics,model.physics);
+ assert.equal(JSON.stringify(model),before);
+ assert.equal(await repairGeneratedRig(model,review,new Set(),faces,()=>{}),undefined);
+ assert.equal(await repairGeneratedRig(model,{...review,details:[]},sw,faces,()=>{}),undefined);
+ assert.equal(await repairGeneratedRig(model,review,sw,new Set([...faces,ribbon.id]),()=>{}),undefined);
+ const unsupported=structuredClone(model);unsupported.parts[4].warps=[warp("unrelated",-1.4)];
+ const unsupportedReview=await reviewRigQuality(unsupported,()=>{}),original=JSON.stringify(unsupported);
+ assert.equal(unsupportedReview.issues.length,3);
+ assert.equal(await repairGeneratedRig(unsupported,unsupportedReview,sw,faces,()=>{}),undefined);
+ assert.equal(JSON.stringify(unsupported),original);
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}
