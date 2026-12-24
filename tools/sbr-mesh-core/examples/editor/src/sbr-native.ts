@@ -1,5 +1,5 @@
 import { useEditorStore } from "./store";
-import {reviewView,summarizePreviewPixels,type PreviewQuality} from "./sbr-review-framing";
+import {reviewView,summarizePreviewPixels,previewRegionBounds,summarizePreviewRegion,expressionRegionComparison,type PreviewQuality} from "./sbr-review-framing";
 import {agentModelReviewPlan} from "./rig-quality.mjs";
 import type {IkiModel} from "@ikijs/format";
 import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions } from "./local-editor-commands";
@@ -106,15 +106,30 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
   const view=reviewView(model),plan=agentModelReviewPlan(model);
   // Existing pose plan; small bounded readback only after new generation.
   const size={width:384,height:384};
-  let neutral=0;
+  let neutral=0,neutralPixels:Uint8ClampedArray|undefined;
+  const neutralBounds=new Map<string,ReturnType<typeof previewRegionBounds>[number]["bounds"]>();
   for(const item of plan.cases){
    const copy=captureReviewCanvas(active,canvas,item.pose,view,size);
    try{
     const ctx=copy.getContext("2d");if(!ctx)throw Error("Preview readback unavailable");
-    const metrics=summarizePreviewPixels(ctx.getImageData(0,0,copy.width,copy.height).data,copy.width,copy.height);
+    const rgba=ctx.getImageData(0,0,copy.width,copy.height).data;
+    const metrics=summarizePreviewPixels(rgba,copy.width,copy.height);
+    const bounds=previewRegionBounds(model,item.pose,view,copy.width,copy.height);
+    if(item.name==="neutral"){
+     neutral=metrics.visible;neutralPixels=rgba;
+     for(const region of bounds)neutralBounds.set(region.name,region.bounds);
+    }
+    const regions=bounds.map(region=>{
+     const compare=expressionRegionComparison(item.name,region.name);
+     const row=summarizePreviewRegion(rgba,copy.width,copy.height,region.name,region.bounds,compare?neutralPixels:undefined,compare?neutralBounds.get(region.name):undefined);
+     if(row.clipped)result.issues.push(item.name+" / "+row.name+": projected region exceeds frame");
+     else if(row.pixels>=16&&!row.visible)result.issues.push(item.name+" / "+row.name+": transparent region");
+     if(compare&&!row.clipped&&row.comparisonPixels!==undefined&&row.comparisonPixels>=16&&row.changed===0)
+      result.issues.push(item.name+" / "+row.name+": no detectable local pixel change");
+     return row;
+    });
     result.checked++;
-    result.cases.push({name:item.name,...metrics});
-    if(item.name==="neutral")neutral=metrics.visible;
+    result.cases.push({name:item.name,...metrics,regions});
     if(!metrics.visible)result.issues.push(item.name+": empty render");
     else if(metrics.edge)result.issues.push(item.name+": visible pixels touch frame edge");
     if(item.name!=="neutral"&&neutral>0&&metrics.visible<neutral*.25)result.issues.push(item.name+": large coverage loss");

@@ -1,4 +1,4 @@
-import {landParts} from "@ikijs/engine";
+import {landParts,projectView,type IkiView} from "@ikijs/engine";
 import {StandardParameter as P,type IkiModel} from "@ikijs/format";
 /** Stable review framing over neutral, declared head corners, body and physics endpoints.
  * The full original model remains unchanged. A partial sweep includes the
@@ -53,7 +53,9 @@ export function reviewView(model:IkiModel){
 /** Observed alpha only. Geometry or coverage cannot certify anatomy,
  * natural expression, source color fidelity, or a correct draw order. */
 export type PreviewPixelMetrics={visible:number;edge:number};
-export type PreviewQuality={revision:number;checked:number;cases:({name:string}&PreviewPixelMetrics)[];issues:string[]};
+export type PreviewRegion={name:string;bounds:PixelRect;pixels:number;visible:number;solid:number;changed?:number;comparisonPixels?:number;clipped:boolean};
+type PixelRect={x0:number;y0:number;x1:number;y1:number};
+export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[]};
 export function summarizePreviewPixels(rgba:ArrayLike<number>,width:number,height:number):PreviewPixelMetrics{
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4)throw Error("Invalid preview pixels");
  let visible=0,edge=0;
@@ -63,4 +65,65 @@ export function summarizePreviewPixels(rgba:ArrayLike<number>,width:number,heigh
   if(x===0||x===width-1||y===0||y===height-1)edge++;
  }
  return {visible,edge};
+}
+
+// Map actual landed geometry through the renderer's own camera projection.
+// Regions describe the composited pixels in a projected bounding rectangle,
+// NOT per-layer visibility: other parts can legitimately cover this area.
+export function previewRegionBounds(model:IkiModel,pose:Record<string,number>,view:IkiView,width:number,height:number){
+ const groups=[
+  {name:"face",ids:["face"]},
+  ...["L","R"].map(side=>({name:"eye_"+side,ids:["eye","iris","pupil","highlight","lash","lash_lower","lash_closed","lash_smile"].map(s=>s+"_"+side)})),
+  {name:"mouth",ids:["mouth","mouth_open","mouth_inner","mouth_tongue","mouth_teeth","lip_lower","lip_upper"]},
+  {name:"hair_front",ids:["hair_front"]},{name:"hair_back",ids:["hair_back"]},
+  ...["L","R"].map(side=>({name:"hair_side_"+side,ids:["hair_side_"+side]}))
+ ];
+ const present=new Set(model.parts.map(p=>p.id)),ids=[...new Set(groups.flatMap(g=>g.ids).filter(id=>present.has(id)))];
+ const landed=landParts(model,pose,ids),m=projectView(width,height,view);
+ const out:{name:string;bounds:PixelRect}[]=[];
+ for(const group of groups){
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const id of group.ids){
+   const v=landed.get(id);if(!v)continue;
+   for(let i=0;i<v.length;i+=2){
+    const x=(1+m[0]*v[i]+m[2]*v[i+1]+m[4])*width/2;
+    const y=(1-m[1]*v[i]-m[3]*v[i+1]-m[5])*height/2;
+    if(!Number.isFinite(x)||!Number.isFinite(y))throw Error("Invalid projected review region");
+    x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);
+   }
+  }
+  if(x1>x0&&y1>y0)out.push({name:group.name,bounds:{x0:Math.floor(x0),y0:Math.floor(y0),x1:Math.ceil(x1),y1:Math.ceil(y1)}});
+ }
+ return out;
+}
+export function summarizePreviewRegion(rgba:ArrayLike<number>,width:number,height:number,name:string,bounds:PixelRect,baseline?:ArrayLike<number>,baselineBounds?:PixelRect):PreviewRegion{
+ if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4||baseline&&baseline.length!==rgba.length)throw Error("Invalid region pixels");
+ const valid=(b:PixelRect)=>[b.x0,b.y0,b.x1,b.y1].every(Number.isSafeInteger)&&b.x1>b.x0&&b.y1>b.y0;
+ if(!valid(bounds)||baselineBounds&&!valid(baselineBounds))throw Error("Invalid review bounds");
+ const clampX=(x:number)=>Math.max(0,Math.min(width,x)),clampY=(y:number)=>Math.max(0,Math.min(height,y));
+ const {x0,y0,x1,y1}=bounds;
+ const clipped=x0<0||y0<0||x1>width||y1>height;
+ const row:PreviewRegion={name,bounds,pixels:0,visible:0,solid:0,clipped};
+ for(let y=clampY(y0);y<clampY(y1);y++)for(let x=clampX(x0);x<clampX(x1);x++){
+  const alpha=rgba[(y*width+x)*4+3];row.pixels++;if(alpha>0)row.visible++;if(alpha>=128)row.solid++;
+ }
+ if(baseline&&baselineBounds){
+  // Compare the union of the neutral and current ROI in the same view.
+  // Alpha-weighted color avoids counting undefined RGB in transparent pixels.
+  let changed=0,comparisonPixels=0;
+  for(let y=clampY(Math.min(y0,baselineBounds.y0));y<clampY(Math.max(y1,baselineBounds.y1));y++)
+   for(let x=clampX(Math.min(x0,baselineBounds.x0));x<clampX(Math.max(x1,baselineBounds.x1));x++){
+    const i=(y*width+x)*4,a=rgba[i+3],b=baseline[i+3];
+    if(!a&&!b)continue;
+    comparisonPixels++;
+    if(Math.abs(a-b)>=12||[0,1,2].some(k=>Math.abs(rgba[i+k]*a-baseline[i+k]*b)>=12*255))changed++;
+   }
+  row.changed=changed;row.comparisonPixels=comparisonPixels;
+ }
+ return row;
+}
+// Only isolated existing expression cases; head or body movement would
+// make an image-space change ambiguous. No new pose or render is needed.
+export function expressionRegionComparison(caseName:string,region:string){
+ return (caseName==="blink"&&/^eye_[LR]$/.test(region))||((caseName==="mouth_open"||caseName==="smile")&&region==="mouth");
 }

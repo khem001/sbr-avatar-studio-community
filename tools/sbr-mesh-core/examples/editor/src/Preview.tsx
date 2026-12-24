@@ -222,7 +222,13 @@ export function Preview({ playerRef }: PreviewProps) {
       {previewQuality?.revision===revision&&<details style={{padding:"4px 12px",fontSize:12}} data-testid="generated-pixel-review" data-checked={previewQuality.checked}>
         <summary>Pixel review · {previewQuality.checked} poses · {previewQuality.issues.length} warnings · visual confirmation required</summary>
         {previewQuality.issues.map(issue=><div key={issue}>{issue}</div>)}
-        {previewQuality.cases.map(row=><div key={row.name}>{row.name}: {row.visible} visible pixels · {row.edge} edge pixels</div>)}
+        {previewQuality.cases.map(row=><details key={row.name}>
+          <summary>{row.name}: {row.visible} visible pixels · {row.edge} edge pixels</summary>
+          {row.regions.map(region=><div key={region.name} data-review-region={region.name}>
+            {region.name}: {region.pixels<16?"insufficient resolution":region.visible+" / "+region.pixels+" visible pixels"}{region.clipped?" · outside frame":""}{region.changed===undefined?"":" · "+region.changed+" changed pixels"}
+          </div>)}
+        </details>)}
+        <small>Composited regions, not individual layer visibility. Warnings require visual confirmation.</small>
       </details>}
       <MotionTimeline playerRef={playerRef} active={motionActive} setActive={setMotionActive} blocked={!loadGeneration||idleBlocked||idleOn||!!capture||importing||expressionMix.length>0} />
       {/* The canvas is taken out of the flow: its pixel size, which the player

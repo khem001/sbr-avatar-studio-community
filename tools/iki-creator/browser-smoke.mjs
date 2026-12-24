@@ -154,6 +154,10 @@ try{
  await pixelReview.waitFor({state:"visible",timeout:60000});
  assert.ok(Number(await pixelReview.getAttribute("data-checked"))>=5);
  assert.ok(!(await pixelReview.textContent()).includes("empty render"));
+ assert.ok(await pixelReview.locator('[data-review-region="eye_L"]').count()>0);
+ assert.ok(await pixelReview.locator('[data-review-region="mouth"]').count()>0);
+ assert.ok(await pixelReview.locator('[data-review-region="hair_front"]').count()>0);
+ assert.ok((await pixelReview.textContent()).includes("changed pixels"));
  {const {state,source,trace}=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.deepEqual({state,source},{state:"committed",source:sourceToken});assert.equal(trace.length,12);assert.ok(trace.every(row=>row.state==="ok"));}
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
  // Generated white and facial borders never inherit iris gaze.

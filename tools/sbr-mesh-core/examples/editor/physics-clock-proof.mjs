@@ -625,5 +625,24 @@ try{
  assert.deepEqual(summarizePreviewPixels(pixels,3,3),{visible:2,edge:1});
  assert.throws(()=>summarizePreviewPixels(pixels,4,3));
  }
+ {
+ const {previewRegionBounds,summarizePreviewRegion,expressionRegionComparison}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
+ const part=(id,x,y)=>({id,width:2,height:2,order:0,color:[1,1,1,1],transform:{x,y}});
+ const model={version:1,name:"region proof",canvas:{width:10,height:10},parameters:[],parts:[part("face",0,0),part("eye_L",2,2),part("mouth",0,-2),part("hair_front",0,3)]};
+ const regions=previewRegionBounds(model,{}, {x:0,y:0,width:8,height:8},8,8);
+ assert.deepEqual(regions.find(r=>r.name==="eye_L").bounds,{x0:5,y0:1,x1:7,y1:3});
+ assert.deepEqual(regions.find(r=>r.name==="mouth").bounds,{x0:3,y0:5,x1:5,y1:7});
+ assert.equal(regions.some(r=>r.name==="eye_R"),false);
+ const before=new Uint8Array(400),after=new Uint8Array(400),box={x0:2,y0:2,x1:4,y1:4};
+ const i=(2*10+2)*4;before[i+3]=255;after.set(before);after[i]=200;
+ const row=summarizePreviewRegion(after,10,10,"eye_L",box,before,box);
+ assert.equal(row.pixels,4);assert.equal(row.visible,1);assert.equal(row.solid,1);assert.equal(row.changed,1);assert.equal(row.comparisonPixels,1);
+ assert.equal(summarizePreviewRegion(before,10,10,"eye_L",box,before,box).changed,0);
+ const transparent=new Uint8Array(400);transparent[i]=255;
+ assert.equal(summarizePreviewRegion(transparent,10,10,"eye_L",box,new Uint8Array(400),box).changed,0);
+ assert.equal(summarizePreviewRegion(after,10,10,"edge",{x0:-1,y0:0,x1:2,y1:2}).clipped,true);
+ assert.equal(summarizePreviewRegion(after,10,10,"edge",{x0:11,y0:0,x1:12,y1:2}).pixels,0);
+ assert.ok(expressionRegionComparison("blink","eye_L"));assert.ok(expressionRegionComparison("mouth_open","mouth"));assert.ok(!expressionRegionComparison("yaw_left","eye_L"));
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}
