@@ -79,6 +79,11 @@ export function bindSbrPlayer(value: IkiPlayer | null, canvas: HTMLCanvasElement
 // Synchronous copy of the actual existing preview renderer. No second
 // player, texture upload, PNG encode or asynchronous read of a WebGL buffer.
 function openReviewCapture(active:IkiPlayer,canvas:HTMLCanvasElement){
+ const draw=(active as unknown as {renderFrame?:(size?:{width:number;height:number})=>void}).renderFrame;
+ if(typeof draw!=="function")throw Error("Renderer capture unavailable");
+ const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
+ const old=parameters.map(p=>[p.id,active.getParameter(p.id)] as const),oldView=active.getView();
+ let closed=false,draws=0,restores=0;
  const capture=(pose:Record<string,number>,view:ReturnType<typeof reviewView>,size?:{width:number;height:number},layer?:{id:string;mode:"isolated"|"raw"|"omit"},staticPair?:readonly [string,string],eyeMask?:{id:string;mode:"isolated"|"full"},gaze?:readonly GazeBindingUpdate[])=>{
  if(closed)throw Error("Review capture closed");
  for(const [id,value] of Object.entries(pose)){const p=byId.get(id);if(!p||!Number.isFinite(value)||value<p.min||value>p.max)throw Error("Invalid review pose");}
@@ -98,11 +103,6 @@ function openReviewCapture(active:IkiPlayer,canvas:HTMLCanvasElement){
   return copy;
  }catch(error){copy.width=copy.height=0;throw error;}
  };
- const draw=(active as unknown as {renderFrame?:(size?:{width:number;height:number})=>void}).renderFrame;
- if(typeof draw!=="function")throw Error("Renderer capture unavailable");
- const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
- const old=parameters.map(p=>[p.id,active.getParameter(p.id)] as const),oldView=active.getView();
- let closed=false,draws=0,restores=0;
  return {capture,get draws(){return draws;},get restores(){return restores;},close(){
   if(closed)return;closed=true;
   active.setView(oldView);for(const [id,value] of old)active.setParameter(id,value);
