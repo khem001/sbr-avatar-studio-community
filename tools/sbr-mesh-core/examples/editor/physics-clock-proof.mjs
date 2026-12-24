@@ -358,5 +358,48 @@ try{
  assert.equal(localRepair.candidate.parts[0].warps[0].keyforms[0].offsets[6],-.2);
  assert.equal(JSON.stringify(local),localBefore);
  assert.equal(await repairGeneratedSway(local,{...localBad,details:localBad.details.map(d=>({...d,where:{triangle:999}}))},new Set([swayId]),()=>{}),undefined);
+ {
+ // Separate generated parts can need different repair strengths.
+ const multi=structuredClone(swayModel);
+ const otherId="extra_head_ribbon_R",otherParam="SbrSway_"+otherId;
+ const other=structuredClone(multi.parts[0]);other.id=otherId;other.warps[0].parameter=otherParam;
+ other.warps[0].keyforms[2].offsets[2]=-2.5;
+ multi.parts.push(other);multi.parameters.push({...multi.parameters[0],id:otherParam});
+ multi.physics.push({...multi.physics[0],id:"sbrSpring_"+otherId,output:{...multi.physics[0].output,parameter:otherParam}});
+ const multiBefore=JSON.stringify(multi),multiBad=await reviewRigQuality(multi,()=>{});
+ assert.equal(multiBad.issues.length,2);
+ const multiFixed=await repairGeneratedSway(multi,multiBad,new Set([swayId,otherId]),()=>{});
+ assert.ok(multiFixed&&multiFixed.review.issues.length===0);
+ assert.deepEqual(new Set(multiFixed.channels),new Set([swayParam,otherParam]));
+ assert.equal(JSON.stringify(multi),multiBefore);
+ assert.equal(await repairGeneratedSway(multi,multiBad,new Set([swayId]),()=>{}),undefined);
+ // A generated vertical garment channel may fold without horizontal sway.
+ const hem=structuredClone(swayModel),hemId="extra_body_skirt_hem",hemParam="SbrClothPitch_"+hemId;
+ hem.parts[0].id=hemId;hem.parts[0].warps=[{parameter:hemParam,keyforms:[{value:-1,offsets:[0,0,0,0,0,0]},{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[0,0,0,0,0,-1.4]}]}];
+ hem.parameters[0].id=hemParam;hem.physics[0].id="sbrHem_"+hemId;hem.physics[0].output.parameter=hemParam;
+ const hemBefore=JSON.stringify(hem),hemBad=await reviewRigQuality(hem,()=>{});
+ const hemFixed=await repairGeneratedSway(hem,hemBad,new Set([hemId]),()=>{});
+ assert.ok(hemFixed&&hemFixed.review.issues.length===0&&hemFixed.channels.includes(hemParam));
+ assert.equal(JSON.stringify(hem),hemBefore);
+ assert.deepEqual(hemFixed.candidate.parts[0].mesh,hem.parts[0].mesh);
+ const authored=structuredClone(hem);authored.physics[0].id="customHem";
+ assert.equal(await repairGeneratedSway(authored,hemBad,new Set([hemId]),()=>{}),undefined);
+ // Diagnostic: separate bilateral panels cross only when driven.
+ const {reviewGarmentCrossings}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const crossing=structuredClone(swayModel);
+ const leftId="extra_body_cape_panel_L",rightId="extra_body_cape_panel_R",leftParam="SbrSway_"+leftId;
+ const left=crossing.parts[0];left.id=leftId;left.transform.x=-18;
+ left.warps=[{parameter:leftParam,keyforms:[-1,0,1].map(value=>({value,offsets:[value,0,value,0,value,0]}))}];
+ crossing.parameters[0].id=leftParam;crossing.physics[0].id="sbrSpring_"+leftId;crossing.physics[0].output.parameter=leftParam;
+ const right=structuredClone(left);right.id=rightId;right.transform.x=18;right.warps=[];crossing.parts.push(right);
+ const clear=structuredClone(crossing);clear.parts[0].warps[0].keyforms.forEach(f=>f.offsets.fill(0));
+ assert.equal((await reviewGarmentCrossings(clear,()=>{})).findings.length,0);
+ const crossBefore=JSON.stringify(crossing),crossReport=await reviewGarmentCrossings(crossing,()=>{});
+ assert.ok(crossReport.complete&&crossReport.findings.length===1);
+ assert.equal(crossReport.findings[0].left,leftId);
+ assert.equal(JSON.stringify(crossing),crossBefore);
+ const intended=structuredClone(crossing);intended.parts[1].transform.x=-18;
+ assert.equal((await reviewGarmentCrossings(intended,()=>{})).pairs,0);
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

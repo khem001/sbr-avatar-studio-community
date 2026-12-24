@@ -1,0 +1,7 @@
+# Multi-channel generated motion repair and garment crossing evidence
+
+Extend the existing fold repair, not a new engine. Generator-owned canonical horizontal sway and vertical garment pitch can be repaired on the implicated triangle vertices, with whole-channel fallback. Multiple parts/channels use one bounded full-review trial sequence, followed by at most four independent restoration trials. Retain source geometry, neutral pose, zero/pinned offsets, springs and unrelated authored channels. Reject incomplete evidence and non-generator channels. Apply only the proven channels to the unpublished draft and re-review.
+
+After the final fold review, compare landed mesh triangles of named bilateral garment panels whose neutral bounding boxes are separated. Reuse secondary-motion poses. Strict interior intersection excludes edge-only contacts. Cap triangle-pair tests at 100000 and disclose incomplete sampling. This is a diagnostic warning, not a pixel-perfect collision solver or a gate against intentional overlap. Existing neutral overlap is excluded; no automatic draw order, texture, or rig changes are inferred. Real-device and visual validation remain separate.
+
+The existing physics-clock proof now exercises multi-part and vertical-channel repair, provenance refusal, source immutability, and separated/overlapping garment fixtures. No APK, private build, Site/Plugin, engine replacement or new workflow.

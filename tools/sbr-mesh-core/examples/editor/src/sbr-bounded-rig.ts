@@ -273,46 +273,141 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   return {poses:poses.length,issues,details};
 }
 
-/** Bounded draft-only repair for generator-owned supplemental sway.
- * Refuse incomplete evidence, deformers, core features, neutral defects,
- * and user-authored motion. Never mutate the input model during trials. */
+/** Bounded draft-only repair for generator-owned horizontal sway and hem
+ * pitch. Multiple parts/channels may contribute at the same failing pose.
+ * Preserve user motion, source meshes, springs, neutral and pinned offsets. */
 export async function repairGeneratedSway(model:IkiModel,review:Awaited<ReturnType<typeof reviewRigQuality>>,generated:ReadonlySet<string>,status:(s:string)=>void){
   if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
-  const ids=new Set<string>();
   const affected=new Map<string,Set<number>>();
+  const ids=new Set<string>();
   for(const finding of review.details){
-    const id=finding.target.id,parameter="SbrSway_"+id;
-    if(finding.target.kind!=="part"||!generated.has(id)||!finding.pose[parameter])return undefined;
-    const part=model.parts.find(p=>p.id===id),param=model.parameters.find(p=>p.id===parameter);
-    const warp=part?.warps?.find(w=>w.parameter===parameter);
-    if(!part?.mesh||!param||param.default!==0||param.min!==-1||param.max!==1||
-       !warp||warp.keyforms.length!==3||warp.keyforms.some((f,i)=>f.value!==i-1||f.offsets.length!==part.mesh!.vertices.length||f.offsets.some((v,k)=>!Number.isFinite(v)||(i===1||k%2===1)&&v!==0))||
-       !model.physics?.some(r=>r.id==="sbrSpring_"+id&&r.output.parameter===parameter))return undefined;
-    // The fold evaluator reports a triangle ordinal, not a vertex index.
-    // Only generator-owned horizontal offsets on its three shared vertices
-    // are eligible for a local trial; neighboring triangles are re-reviewed.
-    if(!("triangle" in finding.where))return undefined;
-    const triangle=finding.where.triangle,mesh=part.mesh;
+    const id=finding.target.id;
+    if(finding.target.kind!=="part"||!generated.has(id)||!("triangle" in finding.where))return undefined;
+    const part=model.parts.find(p=>p.id===id),mesh=part?.mesh;
+    if(!mesh||!part)return undefined;
+    const triangle=finding.where.triangle;
     if(!Number.isSafeInteger(triangle)||triangle<0||triangle>=mesh.indices.length/3)return undefined;
     const vertices=mesh.indices.slice(triangle*3,triangle*3+3);
     if(vertices.length!==3||new Set(vertices).size!==3||vertices.some(v=>!Number.isSafeInteger(v)||v<0||v*2+1>=mesh.vertices.length))return undefined;
-    const selected=affected.get(id)??new Set<number>();
-    for(const v of vertices)selected.add(v*2);
-    affected.set(id,selected);
+    let contributing=false;
+    for(const axis of [0,1]){
+      if(axis===1&&!garmentSwayRole(id))continue;
+      const parameter=(axis===0?"SbrSway_":"SbrClothPitch_")+id;
+      if(!finding.pose[parameter])continue;
+      const param=model.parameters.find(p=>p.id===parameter);
+      const warps=part.warps?.filter(w=>w.parameter===parameter)??[];
+      const warp=warps[0];
+      if(!param||param.default!==0||param.min!==-1||param.max!==1||warps.length!==1||
+         warp.keyforms.length!==3||warp.keyforms.some((f,i)=>f.value!==i-1||f.offsets.length!==mesh.vertices.length||f.offsets.some((v,k)=>!Number.isFinite(v)||(i===1||k%2!==axis)&&v!==0))||
+         !model.physics?.some(r=>r.id===(axis===0?"sbrSpring_":"sbrHem_")+id&&r.output.parameter===parameter))return undefined;
+      const indices=vertices.map(v=>v*2+axis);
+      const frame=warp.keyforms[finding.pose[parameter]<0?0:2];
+      if(!indices.some(k=>frame.offsets[k]!==0))continue;
+      const selected=affected.get(parameter)??new Set<number>();
+      for(const k of indices)selected.add(k);
+      affected.set(parameter,selected);
+      contributing=true;
+    }
+    if(!contributing)return undefined;
     ids.add(id);
   }
-  // Prefer a local repair when it actually preserves nonzero motion
-  // elsewhere. Skip redundant local trials for a three-vertex mesh.
-  const hasOtherMotion=model.parts.some(p=>ids.has(p.id)&&p.warps!.some(w=>w.parameter==="SbrSway_"+p.id&&w.keyforms.some(f=>f.offsets.some((v,k)=>v!==0&&!affected.get(p.id)!.has(k)))));
+  const channels=[...affected.keys()];
+  const hasOtherMotion=model.parts.some(p=>p.warps?.some(w=>affected.has(w.parameter)&&w.keyforms.some(f=>f.offsets.some((v,k)=>v!==0&&!affected.get(w.parameter)!.has(k)))));
   const modes:("local"|"whole")[]=hasOtherMotion?["local","whole"]:["whole"];
+  const trial=(mode:"local"|"whole",strengths:ReadonlyMap<string,number>)=>({
+    ...model,parts:model.parts.map(p=>!ids.has(p.id)?p:{...p,warps:p.warps!.map(w=>!affected.has(w.parameter)?w:{...w,keyforms:w.keyforms.map(f=>({...f,offsets:f.offsets.map((v,k)=>mode==="whole"||affected.get(w.parameter)!.has(k)?v*strengths.get(w.parameter)!:v)}))})})
+  });
   for(const mode of modes)for(const strength of [.75,.5,.25]){
-    const parts=model.parts.map(p=>!ids.has(p.id)?p:{...p,warps:p.warps!.map(w=>w.parameter!=="SbrSway_"+p.id?w:{...w,keyforms:w.keyforms.map(f=>({...f,offsets:f.offsets.map((v,k)=>mode==="whole"||affected.get(p.id)!.has(k)?v*strength:v)}))})});
-    const candidate={...model,parts};
-    status("Checking "+mode+" sway repair "+Math.round(strength*100)+"%");
-    const result=await reviewRigQuality(candidate,status);
-    if(!result.issues.length)return {candidate,ids:[...ids],strength,mode,review:result};
+    const strengths=new Map(channels.map(id=>[id,strength]));
+    let candidate=trial(mode,strengths);
+    status("Checking "+mode+" motion repair "+Math.round(strength*100)+"%");
+    let result=await reviewRigQuality(candidate,status);
+    if(result.issues.length)continue;
+    // Recover stronger motion independently when more than one channel
+    // failed. Limit extra full sweeps; never accept without a full review.
+    if(channels.length>1)for(const channel of channels.slice(0,4)){
+      const stronger=new Map(strengths);stronger.set(channel,1);
+      const attempt=trial(mode,stronger);
+      const checked=await reviewRigQuality(attempt,status);
+      if(!checked.issues.length){strengths.set(channel,1);candidate=attempt;result=checked;}
+    }
+    return {candidate,ids:[...ids],channels,strength,retained:Object.fromEntries(strengths),mode,review:result};
   }
   return undefined;
+}
+
+type MeshBounds={minX:number;minY:number;maxX:number;maxY:number};
+function landedBounds(v:Float32Array):MeshBounds{
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+  for(let i=0;i<v.length;i+=2){minX=Math.min(minX,v[i]);maxX=Math.max(maxX,v[i]);minY=Math.min(minY,v[i+1]);maxY=Math.max(maxY,v[i+1]);}
+  return {minX,minY,maxX,maxY};
+}
+function boundsOverlap(a:MeshBounds,b:MeshBounds){
+  return Math.min(a.maxX,b.maxX)-Math.max(a.minX,b.minX)>.01&&Math.min(a.maxY,b.maxY)-Math.max(a.minY,b.minY)>.01;
+}
+type Triangle=readonly [number,number,number,number,number,number];
+function landedTriangle(v:Float32Array,indices:readonly number[],i:number):Triangle{
+  const a=indices[i]*2,b=indices[i+1]*2,c=indices[i+2]*2;
+  return [v[a],v[a+1],v[b],v[b+1],v[c],v[c+1]];
+}
+// Strict positive interior overlap via separating axes. Touching edges
+// and degenerate triangles are not crossing evidence.
+function trianglesCross(a:Triangle,b:Triangle){
+  const area=(t:Triangle)=>Math.abs((t[2]-t[0])*(t[5]-t[1])-(t[3]-t[1])*(t[4]-t[0]));
+  if(!(area(a)>.0001&&area(b)>.0001))return false;
+  for(const t of [a,b])for(let i=0;i<6;i+=2){
+    const j=(i+2)%6,dx=t[j]-t[i],dy=t[j+1]-t[i+1],length=Math.hypot(dx,dy);
+    if(length<.000001)return false;
+    const nx=-dy/length,ny=dx/length;
+    const pa=[a[0]*nx+a[1]*ny,a[2]*nx+a[3]*ny,a[4]*nx+a[5]*ny];
+    const pb=[b[0]*nx+b[1]*ny,b[2]*nx+b[3]*ny,b[4]*nx+b[5]*ny];
+    if(Math.min(Math.max(...pa),Math.max(...pb))-Math.max(Math.min(...pa),Math.min(...pb))<=.01)return false;
+  }
+  return true;
+}
+/** Diagnostic only: explicit bilateral garment panels separated at rest,
+ * tested using landed mesh triangles and existing secondary-motion poses.
+ * Mesh overlap is not proof of visible pixel collision or wrong draw order. */
+export async function reviewGarmentCrossings(model:IkiModel,status:(s:string)=>void){
+  const byId=new Map(model.parts.map(p=>[p.id,p]));
+  const possible=model.parts.flatMap(p=>{
+    if(!p.mesh||!garmentSwayRole(p.id)||!p.id.endsWith("_L"))return [];
+    const right=byId.get(p.id.slice(0,-2)+"_R");
+    return right?.mesh&&garmentSwayRole(right.id)?[{left:p,right}]:[];
+  });
+  const findings:{left:string;right:string;pose:Record<string,number>;triangles:[number,number]}[]=[];
+  if(!possible.length)return {findings,complete:true,pairs:0,checks:0};
+  const allIds=[...new Set(possible.flatMap(p=>[p.left.id,p.right.id]))];
+  const rest=landParts(model,{},allIds);
+  // Exclude all rest AABB overlaps conservatively; those may be intentional.
+  const pairs=possible.filter(p=>!boundsOverlap(landedBounds(rest.get(p.left.id)!),landedBounds(rest.get(p.right.id)!)));
+  if(!pairs.length)return {findings,complete:true,pairs:0,checks:0};
+  const ids=[...new Set(pairs.flatMap(p=>[p.left.id,p.right.id]))];
+  const seen=new Set<string>();
+  let checks=0;
+  const poses=secondaryMotionPoses(model);
+  for(let n=0;n<poses.length;n++){
+    if(seen.size===pairs.length)break;
+    const pose=poses[n],landed=landParts(model,pose,ids);
+    for(const {left,right} of pairs){
+      if(seen.has(left.id))continue;
+      const a=landed.get(left.id)!,b=landed.get(right.id)!;
+      if(!boundsOverlap(landedBounds(a),landedBounds(b)))continue;
+      const ai=left.mesh!.indices,bi=right.mesh!.indices;
+      search:for(let i=0;i<ai.length;i+=3){
+        const at=landedTriangle(a,ai,i);
+        for(let j=0;j<bi.length;j+=3){
+          if(checks>=100000)return {findings,complete:false,pairs:pairs.length,checks};
+          checks++;
+          if(!trianglesCross(at,landedTriangle(b,bi,j)))continue;
+          findings.push({left:left.id,right:right.id,pose:{...pose},triangles:[i/3,j/3]});
+          seen.add(left.id);break search;
+        }
+      }
+    }
+    if(n%8===7){status("Checking garment crossings "+(n+1)+"/"+poses.length);await new Promise<void>(resolve=>setTimeout(resolve,0));}
+  }
+  return {findings,complete:true,pairs:pairs.length,checks};
 }
 
 // Explicit dangling-piece roles only: an ear, hat, pin or fitted garment is
@@ -810,12 +905,14 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     for(const id of repaired.ids){
       const source=repaired.candidate.parts.find(p=>p.id===id)!;
       const target=doc.findPart(id);
-      target.warps=target.warps!.map(w=>w.parameter==="SbrSway_"+id?structuredClone(source.warps!.find(x=>x.parameter===w.parameter)!):w);
+      target.warps=target.warps!.map(w=>repaired.channels.includes(w.parameter)?structuredClone(source.warps!.find(x=>x.parameter===w.parameter)!):w);
     }
     const final=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
     const checked=await reviewRigQuality(final,status);
     if(checked.issues.length)throw Error("Targeted repair failed final document review");
-    status("Sway repaired: "+repaired.ids.join(", ")+" · "+repaired.mode+" offsets retained "+Math.round(repaired.strength*100)+"%");
+    status("Motion repaired: "+repaired.ids.join(", ")+" · "+repaired.mode+" offsets retained "+Object.entries(repaired.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", "));
   }
+  const crossings=await reviewGarmentCrossings(review.issues.length?(blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true)):candidate,status);
+  if(crossings.findings.length||!crossings.complete)status("Garment mesh crossing review: "+crossings.findings.map(f=>f.left+" / "+f.right).join("; ")+(crossings.complete?"":" (incomplete budget)")+"; visual confirmation required");
   return doc;
 }
