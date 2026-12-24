@@ -483,7 +483,7 @@ public final class ImageCutoutActivity extends Activity {
  private void semanticHairChoice(Uri uri,Bitmap src,byte[] bg,boolean leftRight){
   new AlertDialog.Builder(this).setTitle("เลือกการใช้ข้อมูลผม").setMessage("แผนที่มี hair_main ไม่แยกด้านหน้า/หลัง หากไม่แน่ใจ ให้ไม่เพิ่มผมก่อน")
    .setNegativeButton("ยกเลิก",null).setNeutralButton("ไม่เพิ่มผม",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)draftSemantic(uri,src,bg,leftRight,false);})
-   .setPositiveButton("ทดลองผมหน้า",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)draftSemantic(uri,src,bg,leftRight,true);}).show();
+   .setPositiveButton("ทดลองผมหน้า / ปอยข้าง",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)draftSemantic(uri,src,bg,leftRight,true);}).show();
  }
  private void draftSemantic(Uri uri,Bitmap src,byte[] bg,boolean leftRight,boolean hairFront){
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจ Semantic Map",()->{

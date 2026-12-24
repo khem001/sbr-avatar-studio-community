@@ -205,7 +205,10 @@ final class SemanticLayerPlan {
  static final class Seed{
   final int x,y,count;
   final int[] support;
-  Seed(int x,int y,int count,int[] support){this.x=x;this.y=y;this.count=count;this.support=support;}
+  final int left,top,right,bottom;
+  Seed(int x,int y,int count,int[] support,int left,int top,int right,int bottom){
+   this.x=x;this.y=y;this.count=count;this.support=support;this.left=left;this.top=top;this.right=right;this.bottom=bottom;
+  }
  }
  // Connected evidence: ignore disconnected specks, reject competing large
  // instances rather than seeding a centroid between two different objects.
@@ -217,13 +220,18 @@ final class SemanticLayerPlan {
    return seed(labels,w,h,kind,minY,0,w,cancel);
   }
   Seed seed(byte[] labels,int w,int h,int kind,int minY,int minX,int maxX,BooleanSupplier cancel)throws IOException{
-   visited.clear();int top=Math.max(0,minY),largest=0,runner=0;Seed chosen=null;
+   Choice choice=new Choice();visit(labels,w,h,kind,minY,minX,maxX,choice::accept,cancel);return choice.result();
+  }
+  void visit(byte[] labels,int w,int h,int kind,int minY,int minX,int maxX,java.util.function.Consumer<Seed> accept,BooleanSupplier cancel)throws IOException{
+   visited.clear();int top=Math.max(0,minY);
    for(int y=top;y<h;y++){ImageMaskEngine.check(cancel);for(int x=0;x<w;x++){
     int first=y*w+x;if(visited.get(first)||(labels[first]&255)!=kind)continue;
     int head=0,tail=1;queue[0]=first;visited.set(first);long sx=0,sy=0;
+    int left=w,upper=h,right=-1,bottom=-1;
     while(head<tail){
      if((head&4095)==0)ImageMaskEngine.check(cancel);
      int at=queue[head++],px=at%w,py=at/w;sx+=px;sy+=py;
+     left=Math.min(left,px);right=Math.max(right,px);upper=Math.min(upper,py);bottom=Math.max(bottom,py);
      if(px>0)tail=add(labels,kind,at-1,tail);
      if(px+1<w)tail=add(labels,kind,at+1,tail);
      if(py>top)tail=add(labels,kind,at-w,tail);
@@ -249,20 +257,52 @@ final class SemanticLayerPlan {
      if(edges[3]<0||py>edges[3]/w)edges[3]=at;
     }
     if(bx<0)continue;
-    if(tail>largest){
-     runner=largest;largest=tail;
-     int[] support=new int[8];int size=0;
-     for(int at:edges)if(at>=0){support[size++]=at%w;support[size++]=at/w;}
-     chosen=new Seed(bx,by,tail,Arrays.copyOf(support,size));
-    }
-    else runner=Math.max(runner,tail);
+    int[] support=new int[8];int size=0;
+    for(int at:edges)if(at>=0){support[size++]=at%w;support[size++]=at/w;}
+    accept.accept(new Seed(bx,by,tail,Arrays.copyOf(support,size),left,upper,right,bottom));
    }}
-   return runner*4L>=largest*3L?null:chosen;
   }
   private int add(byte[] labels,int kind,int at,int tail){
    if(!visited.get(at)&&(labels[at]&255)==kind){visited.set(at);queue[tail++]=at;}
    return tail;
   }
+ }
+ // Maintain the same largest/runner-up ambiguity rule for each role.
+ private static final class Choice{
+  int largest,runner;Seed chosen;
+  void accept(Seed s){if(s.count>largest){runner=largest;largest=s.count;chosen=s;}else runner=Math.max(runner,s.count);}
+  Seed result(){return runner*4L>=largest*3L?null:chosen;}
+ }
+ private static boolean upperHeadSupport(Seed s,Seed a,Seed b,int span){
+  double mid=(a.x+b.x)*.5,eyeY=Math.min(a.y,b.y);
+  if(s.left>mid||s.right<mid||s.top>eyeY||s.bottom<eyeY-span)return false;
+  if(Math.abs(s.x-mid)<=span&&s.y<=eyeY)return true;
+  for(int i=0;i<s.support.length;i+=2)if(Math.abs(s.support[i]-mid)<=span&&s.support[i+1]<=eyeY&&s.support[i+1]>=eyeY-span*1.75)return true;
+  return false;
+ }
+ private static boolean sideLock(Seed s,Seed crown,Seed a,Seed b,int span,boolean left){
+  int width=s.right-s.left+1,height=s.bottom-s.top+1;
+  double eyeY=Math.min(a.y,b.y);
+  if(height<span*.75||width>span*.60||height<width*1.5||s.bottom<eyeY+span*.35)return false;
+  // Distinct visible island, lateral to the eyes, with a nearby upper
+  // endpoint. This is a role proposal, not evidence of hidden attachment.
+  if(left?s.right>=a.x:s.left<=b.x)return false;
+  if(s.top<crown.top||s.top>eyeY||s.top>crown.bottom+span*.20)return false;
+  int gap=Math.max(0,Math.max(crown.left-s.right-1,s.left-crown.right-1));
+  if(gap>span*.20)return false;
+  return left?s.right>=a.x-span:s.left<=b.x+span;
+ }
+ private static Seed[] hairCandidates(Components components,byte[] labels,int w,int h,Seed a,Seed b,int span,BooleanSupplier cancel)throws IOException{
+  Choice crown=new Choice();
+  components.visit(labels,w,h,3,0,0,w,s->{if(upperHeadSupport(s,a,b,span))crown.accept(s);},cancel);
+  Seed front=crown.result();if(front==null)return new Seed[]{null,null,null};
+  Choice left=new Choice(),right=new Choice();
+  components.visit(labels,w,h,3,0,0,w,s->{
+   if(s.left==front.left&&s.top==front.top&&s.right==front.right&&s.bottom==front.bottom)return;
+   if(sideLock(s,front,a,b,span,true))left.accept(s);
+   if(sideLock(s,front,a,b,span,false))right.accept(s);
+  },cancel);
+  return new Seed[]{front,left.result(),right.result()};
  }
  private static JSONArray point(Seed s,int tag)throws JSONException{return new JSONArray().put(s.x).put(s.y).put(tag);}
  private static JSONObject role(String role,Seed yes,Seed... no)throws JSONException{
@@ -420,9 +460,11 @@ final class SemanticLayerPlan {
   Seed skin=components.seed(labels,w,h,1,below,minX,maxX,cancel),clothes=components.seed(labels,w,h,10,below,minX,maxX,cancel);
   Seed body=skin!=null?skin:clothes;
   if(body==null)throw new IOException("Map needs visible torso below face");
-  Seed hair=hairFront?components.seed(labels,w,h,3,0,cancel):null;
-  // Hair is a single user-selected front-role trial; the provider does not
-  // distinguish front/back. Unknown accessories are deliberately unassigned.
+  Seed[] hairParts=hairFront?hairCandidates(components,labels,w,h,a,b,span,cancel):new Seed[3];
+  Seed hair=hairParts[0];
+  // Provider has one hair class. A head-supported front proposal and
+  // separately visible lateral islands are only candidate roles. Never
+  // infer rear hair from a flat map or duplicate the crown into a back role.
   boolean separateClothes=skin!=null&&clothes!=null&&(long)n*(hair!=null&&(long)n*6<=budget?7:6)<=budget;
   JSONArray layers=new JSONArray().put(broadRole("body",body,span,face,a,b,mouth,hair,separateClothes?clothes:null))
     .put(role("face",face,a,b,mouth,body,hair))
@@ -461,6 +503,31 @@ final class SemanticLayerPlan {
      if(!name.equals("nose")&&!name.startsWith("brow_"))continue;
      JSONArray p=detail.getJSONArray("points").getJSONArray(0);
      addUnique(pts,(float)p.getDouble(0),(float)p.getDouble(1),0);
+    }
+   }
+  }
+  // Admit optional locks after core facial/clothing roles. No extra
+  // roles when the existing virtual-pixel or role budget is exhausted.
+  if(hair!=null){
+   JSONObject crown=null;
+   for(int i=0;i<layers.length();i++)if("hair_front".equals(layers.getJSONObject(i).getString("role")))crown=layers.getJSONObject(i);
+   if(crown!=null){
+    List<JSONObject> locks=new ArrayList<>();
+    for(int i=1;i<=2;i++){
+     Seed lock=hairParts[i];if(lock==null||!room(layers,n,budget))continue;
+     String side=(i==1)==leftRight?"R":"L";
+     JSONObject candidate=broadRole("hair_side_"+side,lock,Math.max(4,span/2),hair,face,a,b,mouth,body,clothes);
+     layers.put(candidate);locks.add(candidate);
+    }
+    // Mutual negative anchors use distinct original semantic components.
+    // Do not cut or recolor source pixels at planning time.
+    List<JSONObject> group=new ArrayList<>();group.add(crown);group.addAll(locks);
+    for(JSONObject target:group)for(JSONObject other:group)if(target!=other){
+     JSONArray pts=other.getJSONArray("points"),dest=target.getJSONArray("points");
+     for(int j=0;j<pts.length();j++){
+      JSONArray q=pts.getJSONArray(j);
+      if(q.getInt(2)==1)addUnique(dest,(float)q.getDouble(0),(float)q.getDouble(1),0);
+     }
     }
    }
   }

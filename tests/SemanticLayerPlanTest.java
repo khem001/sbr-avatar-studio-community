@@ -38,6 +38,32 @@ public class SemanticLayerPlanTest {
   byte[] lateral=map.clone();rect(lateral,w,0,87,6,50,1);
   LayerPromptPlan centered=SemanticLayerPlan.create(lateral,w,h,hash,null,true,true,()->false);
   ok(centered.layers.get(0).xy[0]>=35&&centered.layers.get(0).xy[0]<65);
+  // Head-supported crown wins even against a larger distant class-3
+  // island. Narrow lateral islands are proposed separately; never rear.
+  byte[] locks=map.clone();
+  rect(locks,w,5,25,8,48,3);rect(locks,w,87,25,8,48,3);
+  rect(locks,w,0,90,100,48,3); // distant island would win largest-only
+  // Preserve an observed torso in the large lower component.
+  rect(locks,w,35,85,30,20,1);rect(locks,w,15,105,70,30,10);
+  LayerPromptPlan hairPlan=SemanticLayerPlan.create(locks,w,h,hash,null,true,true,()->false);
+  LayerPromptPlan.Layer crown=hairPlan.layers.stream().filter(q->q.role.equals("hair_front")).findFirst().orElseThrow();
+  LayerPromptPlan.Layer lockR=hairPlan.layers.stream().filter(q->q.role.equals("hair_side_R")).findFirst().orElseThrow();
+  LayerPromptPlan.Layer lockL=hairPlan.layers.stream().filter(q->q.role.equals("hair_side_L")).findFirst().orElseThrow();
+  ok(crown.xy[1]<35&&lockR.xy[0]<15&&lockL.xy[0]>85);
+  ok(hairPlan.layers.stream().noneMatch(q->q.role.equals("hair_back")));
+  for(LayerPromptPlan.Layer target:java.util.List.of(crown,lockR,lockL))for(LayerPromptPlan.Layer other:java.util.List.of(crown,lockR,lockL))if(target!=other)
+   for(int j=0;j<other.tags.length;j++)if(other.tags[j]==1){
+    boolean found=false;for(int k=0;k<target.tags.length;k++)if(target.tags[k]==0&&target.xy[k*2]==other.xy[j*2]&&target.xy[k*2+1]==other.xy[j*2+1])found=true;
+    ok(found);
+   }
+  LayerPromptPlan reversed=SemanticLayerPlan.create(locks,w,h,hash,null,false,true,()->false);
+  ok(reversed.layers.stream().filter(q->q.role.equals("hair_side_L")).findFirst().orElseThrow().xy[0]<15);
+  // Joining the lock to the crown removes independent component evidence.
+  byte[] joined=locks.clone();rect(joined,w,13,25,3,3,3);
+  ok(SemanticLayerPlan.create(joined,w,h,hash,null,true,true,()->false).layers.stream().noneMatch(q->q.role.equals("hair_side_R")));
+  // A hair class with no upper-head support must not become front hair.
+  byte[] distant=map.clone();rect(distant,w,15,5,70,25,0);rect(distant,w,15,30,5,5,0);rect(distant,w,80,30,5,5,0);rect(distant,w,0,90,10,48,3);
+  ok(SemanticLayerPlan.create(distant,w,h,hash,null,true,true,()->false).layers.stream().noneMatch(q->q.role.startsWith("hair_")));
   // Imported semantic regions and separately observed arms combine only
   // for the same source, matching face, and two supported arm positives.
   byte[] arms=map.clone();rect(arms,w,5,87,12,46,10);
