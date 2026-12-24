@@ -26,7 +26,7 @@ export interface LayerInput {
   /** `face` / `hair_front` / `hair_back` / `hair_side_L` / `hair_side_R` /
    *  `body` / `arm_L` / `arm_R` / `forearm_pose_L` / `forearm_pose_R` /
    *  `mouth_inner` / `lip_lower` / `lip_upper` / `brow_L` / `brow_R` /
-   *  `lash_L` / `lash_R` only:
+   *  `lash_L` / `lash_R` / iris, pupil, highlight and blush sides only:
    *  per crop row, its opaque (alpha ≥ 128) runs as a flat list of canvas
    *  columns `[start0, end0, start1, end1, …]`, each end exclusive (`[]` for a
    *  row with none). The actual pixels, so a gap in the hair is a gap here:
@@ -39,6 +39,7 @@ export interface LayerInput {
    *  line's bottom, the interior's span, the skin's top. The teeth's give
    *  their top and bottom edges, which a smile holds apart. A brow's, against
    *  the face's, say whether it is drawn on the face (and so clipped to it).
+   *  Iris/detail and blush runs admit narrower masks only with source evidence.
    *  An upper lash's give its body apart from a lid crease drawn in the same
    *  layer: the body is what closes the eye. */
   rowRuns?: number[][];

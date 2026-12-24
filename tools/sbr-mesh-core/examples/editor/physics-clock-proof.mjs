@@ -425,5 +425,26 @@ try{
  const locked=parameters.map(p=>p.id===P.BodyAngleX?{...p,min:0,max:0}:p);
  assert.ok(!accessoryLagInputs({parameters:locked},false,.65,.35).some(i=>i.parameter===P.BodyAngleX));
  }
+ {
+ const {clipPlanOf}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/roles.ts"));
+ const {createLayerSetMeasurer}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/layer-measure.ts"));
+ const layer=(role,x,y,w,h)=>({role,fileName:role+".png",canvasW:32,canvasH:32,bbox:{x,y,w,h},cropW:w,cropH:h,rowRuns:Array.from({length:h},()=>[x,x+w])});
+ const eye=layer("eye_L",2,2,20,18),iris=layer("iris_L",5,5,10,10),pupil=layer("pupil_L",8,8,3,3);
+ const by=new Map([eye,iris,pupil].map(l=>[l.role,l]));
+ assert.deepEqual(clipPlanOf("iris_L",by),{masks:["eye_L"]});
+ assert.deepEqual(clipPlanOf("pupil_L",by),{masks:["iris_L"],nested:true});
+ assert.deepEqual(clipPlanOf("highlight_L",by),{masks:["eye_L"]});
+ const gap=structuredClone(iris);gap.rowRuns[4]=[5,8,12,15];
+ assert.deepEqual(clipPlanOf("pupil_L",new Map([...by,["iris_L",gap]])),{masks:["eye_L"]});
+ const empty={...pupil,rowRuns:[[],[],[]]};
+ assert.deepEqual(clipPlanOf("pupil_L",new Map([...by,["pupil_L",empty]])),{masks:["eye_L"]});
+ const face=layer("face",0,0,32,32),blush=layer("blush_L",2,2,4,4);
+ assert.deepEqual(clipPlanOf("blush_L",new Map([["face",face],["blush_L",blush]])),{masks:["face"]});
+ assert.equal(clipPlanOf("blush_L",new Map([["face",face],["blush_L",{...blush,rowRuns:undefined}]])),undefined);
+ const measurer=createLayerSetMeasurer({width:32,height:32}),rgba=new Uint8ClampedArray(32*32*4);
+ for(let y=6;y<10;y++)for(let x=5;x<9;x++)rgba[(y*32+x)*4+3]=255;
+ const measured=measurer.add({role:"highlight_R",fileName:"highlight_R.png",rgba});
+ assert.ok(measured.rowRuns.some(r=>r[0]===5&&r[1]===9));
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

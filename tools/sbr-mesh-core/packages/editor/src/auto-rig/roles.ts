@@ -3,7 +3,7 @@
  * file-name → role parse every host runs before measuring.
  */
 
-import { StandardParameter as P } from "@ikijs/format";
+import { StandardParameter as P, type IkiPart } from "@ikijs/format";
 import type { LayerInput } from "./types";
 
 /** Which turn family a role rides: each family is baked on its own grid. */
@@ -163,6 +163,31 @@ export function clipMaskOf(
     return brow && face && drawnOn(brow, face) ? "face" : undefined;
   }
   return undefined;
+}
+
+/** Require measured nonempty opaque core and crop containment before
+ * narrowing a mask. Missing evidence preserves the previous behavior. */
+function containedMaskEvidence(layer:LayerInput|undefined,under:LayerInput|undefined):boolean{
+  if(!layer||!under||layer.canvasW!==under.canvasW||layer.canvasH!==under.canvasH||
+     !layer.rowRuns||!under.rowRuns||layer.rowRuns.length!==layer.bbox.h||under.rowRuns.length!==under.bbox.h)return false;
+  const a=layer.bbox,b=under.bbox;
+  if(a.x<b.x||a.y<b.y||a.x+a.w>b.x+b.w||a.y+a.h>b.y+b.h)return false;
+  if(!layer.rowRuns.some(r=>r.some((v,i)=>i%2===1&&v>r[i-1])))return false;
+  return drawnOn(layer,under);
+}
+export function clipPlanOf(role:string,byRole:ReadonlyMap<string,LayerInput>):IkiPart["clip"]{
+  const detail=/^(?:pupil|highlight)_([LR])$/.exec(role);
+  if(detail){
+    const iris="iris_"+detail[1],eye="eye_"+detail[1];
+    if(byRole.has(eye)&&containedMaskEvidence(byRole.get(role),byRole.get(iris))){
+      // The iris already clips to the eye: intersect rather than union.
+      return {masks:[iris],nested:true};
+    }
+  }
+  if((role==="blush_L"||role==="blush_R")&&containedMaskEvidence(byRole.get(role),byRole.get("face")))
+    return {masks:["face"]};
+  const mask=clipMaskOf(role,byRole);
+  return mask===undefined?undefined:{masks:[mask]};
 }
 
 export const REQUIRED_ROLES: readonly string[] = ROLE_TABLE.filter(

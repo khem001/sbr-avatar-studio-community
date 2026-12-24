@@ -148,6 +148,8 @@ export class IkiPlayer {
    * → its mask part indices. A part absent from this map is unclipped.
    */
   private partClipGroups = new Map<number, number[]>();
+  // Valid only inside one frame; any different stencil write replaces it.
+  private frameClipCoverage: {indices:number[];nested:boolean}|undefined;
   /**
    * Occlusion resolved once per `load()`: occluded part index → its occluders'
    * part indices and its field. Empty for a model without the field, and then
@@ -700,6 +702,7 @@ export class IkiPlayer {
     gl.useProgram(this.program);
     ++this.frameSerial;
     this.frameTexture = undefined;
+    this.frameClipCoverage = undefined;
     this.frameTransforms.length=0;this.frameMatrices.length=0;
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(this.uTex, 0);
@@ -775,6 +778,7 @@ export class IkiPlayer {
   ): void {
     const { gl } = this;
 
+    this.frameClipCoverage=undefined;
     gl.clear(gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.STENCIL_TEST);
     gl.colorMask(false, false, false, false);
@@ -820,14 +824,21 @@ export class IkiPlayer {
   ): void {
     const { gl } = this;
 
+    const nested=this.parts[index].clip?.nested===true;
+    const prior=this.frameClipCoverage;
+    const reuse=prior!==undefined&&prior.nested===nested&&prior.indices.length===maskIndices.length&&prior.indices.every((v,i)=>v===maskIndices[i]);
     // Opt-in nested coverage uses one scratch bit per recursion level.
     // Independent flat masks retain the original single-bit path.
-    if(this.parts[index].clip?.nested){
+    if(nested){
       gl.enable(gl.STENCIL_TEST);
       gl.colorMask(false,false,false,false);
       gl.uniform1f(this.uAlphaCutoff,MASK_ALPHA_CUTOFF);
       try{
-        this.writeNestedUnion(maskIndices,0,project,deformerWorlds,warpGrids);
+        if(!reuse){
+          this.frameClipCoverage=undefined;
+          this.writeNestedUnion(maskIndices,0,project,deformerWorlds,warpGrids);
+          this.frameClipCoverage={indices:maskIndices,nested};
+        }
         gl.uniform1f(this.uAlphaCutoff,0);
         gl.colorMask(true,true,true,true);
         gl.stencilMask(0);
@@ -849,15 +860,19 @@ export class IkiPlayer {
     //    drawn with its per-frame deformed geometry; u_alphaCutoff discards the
     //    transparent fringe so only opaque coverage marks the stencil. Multiple
     //    masks union naturally (all write 1).
-    gl.clear(gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.STENCIL_TEST);
-    gl.colorMask(false, false, false, false);
-    gl.stencilMask(0xff);
-    gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-    gl.uniform1f(this.uAlphaCutoff, MASK_ALPHA_CUTOFF);
-    for (const maskIndex of maskIndices) {
-      this.drawPart(maskIndex, project, deformerWorlds, warpGrids, 1, true);
+    if(!reuse){
+      this.frameClipCoverage=undefined;
+      gl.stencilMask(0xff);
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      gl.colorMask(false, false, false, false);
+      gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+      gl.uniform1f(this.uAlphaCutoff, MASK_ALPHA_CUTOFF);
+      for (const maskIndex of maskIndices) {
+        this.drawPart(maskIndex, project, deformerWorlds, warpGrids, 1, true);
+      }
+      this.frameClipCoverage={indices:maskIndices,nested};
     }
 
     // 2. Draw the consumer only where stencil == 1; restore color writes first.

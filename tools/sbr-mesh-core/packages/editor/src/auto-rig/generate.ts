@@ -87,7 +87,7 @@ import {
   type Cells,
 } from "./layout";
 import {
-  clipMaskOf,
+  clipPlanOf,
   isLipInsideRole,
   isLipRole,
   partIdsOfRole,
@@ -958,8 +958,8 @@ function buildPart(
       extra[0]+=mouthSpeechReach(speech,b)*scale+.001*bw(b);
     }
   }
-  const mask = clipMaskOf(spec.role, byRole);
-  if (mask !== undefined) part.clip = { masks: [mask] };
+  const clip = clipPlanOf(spec.role, byRole);
+  if (clip !== undefined) part.clip = clip;
   if (warps.length > 0) part.warps = warps;
   if (bindings.length > 0) part.bindings = bindings;
   return {

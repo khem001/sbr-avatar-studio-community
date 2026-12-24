@@ -383,6 +383,8 @@ const ROW_RUN_ROLES: ReadonlySet<string> = new Set([
   "mouth_teeth",
   "brow_L",
   "brow_R",
+  "iris_L", "iris_R", "pupil_L", "pupil_R", "highlight_L", "highlight_R",
+  "blush_L", "blush_R",
   "lash_L",
   "lash_R",
 ]);
