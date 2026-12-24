@@ -13,6 +13,7 @@ final class LayerBatchCheckpoint {
  private final File root;
  private final String plan;
  private final int width,height;
+ private boolean originalPixels(){return ImageMaskEngine.highResolution(width,height);}
  private final Set<String> roles;
  private LayerBatchCheckpoint(File root,String plan,int w,int h,Set<String> roles){this.root=root;this.plan=plan;width=w;height=h;this.roles=roles;}
  private static File planFile(File root){return new File(root,"plan.json");}
@@ -24,7 +25,7 @@ final class LayerBatchCheckpoint {
   }
  }
  static LayerPromptPlan readPlan(File root,int w,int h)throws Exception{
-  synchronized(LOCK){return LayerPromptPlan.read(new ByteArrayInputStream(bounded(planFile(root),LayerPromptPlan.MAX_BYTES)),w,h);}
+  synchronized(LOCK){return LayerPromptPlan.read(new ByteArrayInputStream(bounded(planFile(root),LayerPromptPlan.MAX_BYTES)),w,h,ImageMaskEngine.highResolution(w,h));}
  }
  private static void write(File root,File dest,byte[] bytes,BooleanSupplier cancel)throws Exception{
   ImageMaskEngine.check(cancel);
@@ -67,7 +68,8 @@ final class LayerBatchCheckpoint {
   return new File(root,role+suffix);
  }
  private String verify(byte[] png)throws Exception{
-  PngLayer.inspect(png);ByteBuffer b=ByteBuffer.wrap(png);
+  if(originalPixels())PngLayer.inspectCreator(png);else PngLayer.inspect(png);
+  ByteBuffer b=ByteBuffer.wrap(png);
   if(b.getInt(16)!=width||b.getInt(20)!=height)throw new IOException("Recovery canvas mismatch");
   return MeshRevision.hash(new ByteArrayInputStream(png));
  }
@@ -75,7 +77,7 @@ final class LayerBatchCheckpoint {
   ImageMaskEngine.check(cancel);File marker=file(role,".sha256");
   if(!marker.exists())return null; // orphan PNG after interruption is not committed
   String expected=new String(bounded(marker,64),StandardCharsets.US_ASCII);
-  byte[] png=bounded(file(role,".png"),PngLayer.MAX_BYTES);
+  byte[] png=bounded(file(role,".png"),originalPixels()?PngLayer.CREATOR_MAX_BYTES:PngLayer.MAX_BYTES);
   if(!expected.equals(verify(png)))throw new IOException("Recovery PNG hash mismatch: "+role);
   ImageMaskEngine.check(cancel);return png;
  }

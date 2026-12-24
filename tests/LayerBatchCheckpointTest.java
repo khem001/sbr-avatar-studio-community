@@ -49,6 +49,20 @@ public final class LayerBatchCheckpointTest {
     reject(()->LayerBatchCheckpoint.openExtension(extra,saved,plan(2),hash,other,null,()->false));
    }finally{LayerBatchCheckpoint.discard(extra);}
   }finally{LayerBatchCheckpoint.discard(root);}
+  File highRoot=Files.createTempDirectory("original-layer-checkpoint").toFile();
+  try{
+   String json=plan(2).boundJson(hash,null,null).replace("\"width\":8","\"width\":4096");
+   LayerPromptPlan high=LayerPromptPlan.read(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)),4096,8,true);
+   byte[] png=PngLayerTest.png(4096,8);
+   LayerBatchCheckpoint first=LayerBatchCheckpoint.open(highRoot,high,hash,null,()->false);
+   first.save("body",png,()->false);
+   LayerPromptPlan restored=LayerBatchCheckpoint.readPlan(highRoot,4096,8);
+   ok(restored.originalPixels());
+   LayerBatchCheckpoint second=LayerBatchCheckpoint.open(highRoot,restored,hash,null,()->false);
+   ok(Arrays.equals(second.load("body",()->false),png));
+   reject(()->second.save("face",PngLayerTest.png(2048,8),()->false));
+   reject(()->LayerBatchCheckpoint.open(highRoot,restored,other,null,()->false));
+  }finally{LayerBatchCheckpoint.discard(highRoot);}
   System.out.println("Layer checkpoint restart, exact plan, orphan retry, cancellation, corruption and discard passed");
  }
 }

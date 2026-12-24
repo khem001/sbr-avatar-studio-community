@@ -9,7 +9,10 @@ final class LayerPromptPlan{
  static final int MAX_BYTES=65536,MAX_LAYERS=32;
  static final long STANDARD_PIXELS=32_000_000L,MAX_PIXELS=64_000_000L;
  long pixels(){return (long)width*height*layers.size();}
- boolean needsHighResources(){return pixels()>STANDARD_PIXELS;}
+ boolean originalPixels(){return ImageMaskEngine.highResolution(width,height);}
+ boolean needsHighResources(){return originalPixels()||pixels()>STANDARD_PIXELS;}
+ int pngBytes(){return originalPixels()?PngLayer.CREATOR_MAX_BYTES:PngLayer.MAX_BYTES;}
+ long inspectPng(byte[] png)throws IOException{return originalPixels()?PngLayer.inspectCreator(png):PngLayer.inspect(png);}
  // Additive extensions must be bound to the actual prior bundle and preserve
  // every existing prompt. Same-role repair retains its existing behavior.
  boolean extensionOf(LayerPromptPlan prior,String bundle)throws IOException{
@@ -53,11 +56,12 @@ final class LayerPromptPlan{
   while(it.hasNext())actual.add(it.next());
   if(!actual.equals(new HashSet<>(Arrays.asList(names))))throw new IOException("Unexpected plan fields");
  }
- static int integer(JSONObject o,String k)throws Exception{
+ static int integer(JSONObject o,String k,boolean originalPixels)throws Exception{
   Object v=o.get(k);if(!(v instanceof Number))throw new IOException("Expected integer: "+k);
-  double d=((Number)v).doubleValue();if(!Double.isFinite(d)||d!=Math.rint(d)||d<1||d>2048)throw new IOException("Invalid dimension");return (int)d;
+  double d=((Number)v).doubleValue();if(!Double.isFinite(d)||d!=Math.rint(d)||d<1||d>(originalPixels?ImageMaskEngine.EDITOR_SIDE:ImageMaskEngine.MAX_SIDE))throw new IOException("Invalid dimension");return (int)d;
  }
- static LayerPromptPlan read(InputStream in,int width,int height)throws Exception{
+ static LayerPromptPlan read(InputStream in,int width,int height)throws Exception{return read(in,width,height,false);}
+ static LayerPromptPlan read(InputStream in,int width,int height,boolean originalPixels)throws Exception{
   if(in==null)throw new IOException("Cannot read plan");
   ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;
   while((n=in.read(b))!=-1){if(n>MAX_BYTES-bytes.size())throw new IOException("Plan exceeds 64 KiB");bytes.write(b,0,n);}
@@ -66,10 +70,12 @@ final class LayerPromptPlan{
   JSONObject o=(JSONObject)parsed;boolean bound="sbr-layer-prompts/2".equals(o.get("format"));
   if(bound)keys(o,"format","width","height","useBackground","layers","source_sha256","background_sha256","parent_bundle_sha256");
   else keys(o,"format","width","height","useBackground","layers");
-  if((!bound&&!"sbr-layer-prompts/1".equals(o.get("format")))||integer(o,"width")!=width||integer(o,"height")!=height||!(o.get("useBackground") instanceof Boolean))throw new IOException("Plan must match current image canvas");
+  if((!bound&&!"sbr-layer-prompts/1".equals(o.get("format")))||integer(o,"width",originalPixels)!=width||integer(o,"height",originalPixels)!=height||!(o.get("useBackground") instanceof Boolean))throw new IOException("Plan must match current image canvas");
   String sourceHash=bound?hash(o,"source_sha256",false):null,backgroundHash=bound?hash(o,"background_sha256",true):null,parentHash=bound?hash(o,"parent_bundle_sha256",true):null;
   if(bound&&(backgroundHash!=null)!=o.getBoolean("useBackground"))throw new IOException("Background hash required only when used");
-  ImageMaskEngine.count(width,height);
+  boolean high=ImageMaskEngine.highResolution(width,height);
+  if(high&&(!originalPixels||!bound))throw new IOException("High-resolution batch requires an exact source-bound /2 plan");
+  if(high)ImageMaskEngine.editorCount(width,height);else ImageMaskEngine.count(width,height);
   JSONArray list=o.getJSONArray("layers");
   if(list.length()<4||list.length()>MAX_LAYERS||(long)width*height*list.length()>MAX_PIXELS)throw new IOException("Layer or pixel budget (32 roles / 64 million canvas pixels)");
   List<Layer> layers=new ArrayList<>();Set<String> roles=new HashSet<>();
@@ -87,7 +93,7 @@ final class LayerPromptPlan{
     if(!Double.isFinite(x)||!Double.isFinite(y)||x<0||y<0||x>=width||y>=height||(tag!=0&&tag!=1))throw new IOException("Point outside canvas or invalid label");
     xy[j*2]=(float)x;xy[j*2+1]=(float)y;tags[j]=(float)tag;
    }
-   new SamMaskMath.Prompt(new SamMaskMath.Fit(width,height),xy,tags);
+   new SamMaskMath.Prompt(new SamMaskMath.Fit(width,height,high),xy,tags);
    layers.add(new Layer(role,xy,tags));
   }
   IkiPsdRoles.require(roles);if(!roles.contains("body"))throw new IOException("Body role required for full character batch");

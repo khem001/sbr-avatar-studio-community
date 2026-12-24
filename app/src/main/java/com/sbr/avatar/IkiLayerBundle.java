@@ -57,7 +57,7 @@ final class IkiLayerBundle {
  }
  static void writeFramed(File destination,Framed manifest,Reader reader,BooleanSupplier allowed)throws Exception{
   if(manifest==null)throw new IOException("Framed manifest");
-  writeInternal(destination,manifest.hashes,reader,allowed,false,manifest);
+  writeInternal(destination,manifest.hashes,reader,allowed,false,manifest,false);
  }
  static void write(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed)throws Exception{
   write(destination,manifest,reader,allowed,false);
@@ -65,10 +65,14 @@ final class IkiLayerBundle {
  // Only the local batch path can explicitly request the larger envelope.
  // Remote callers retain the original pixel budget.
  static void write(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed,boolean high)throws Exception{
-  writeInternal(destination,manifest,reader,allowed,high,null);
+  writeInternal(destination,manifest,reader,allowed,high,null,false);
  }
  static boolean bundleSpace(long usable,long nextBytes){return nextBytes>=0&&nextBytes<=MAX&&usable>=CreatorProjectStore.RESERVE&&usable-CreatorProjectStore.RESERVE>=nextBytes;}
- private static void writeInternal(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed,boolean high,Framed framed)throws Exception{
+ // Only source-bound local batch calls this; no remote admission change.
+ static void writeOriginalBatch(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed)throws Exception{
+  writeInternal(destination,manifest,reader,allowed,true,null,true);
+ }
+ private static void writeInternal(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed,boolean high,Framed framed,boolean originalPixels)throws Exception{
   if(manifest==null||manifest.isEmpty()||manifest.size()>32||!allowed.getAsBoolean())throw new IOException("Layer count or permission");
   File dir=destination.getAbsoluteFile().getParentFile();
   if(!dir.isDirectory()||!bundleSpace(dir.getUsableSpace(),4096))throw new IOException("Bundle storage");
@@ -83,7 +87,7 @@ final class IkiLayerBundle {
      String name=e.getKey(),hash=e.getValue();
      if(name==null||!name.matches("[A-Za-z0-9_]{1,80}\\.png")||!MeshRevision.validHash(hash))throw new IOException("Layer name or hash");
      byte[] png=reader.read(hash);
-     long px=PngLayer.inspect(png);
+     long px=originalPixels?PngLayer.inspectCreator(png):PngLayer.inspect(png);
      if(!hash.equals(MeshRevision.hash(new ByteArrayInputStream(png))))throw new IOException("Layer hash mismatch");
      ByteBuffer b=ByteBuffer.wrap(png);int pw=b.getInt(16),ph=b.getInt(20);
      Frame frame=framed==null?null:framed.frames.get(name);

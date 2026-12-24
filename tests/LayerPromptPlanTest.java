@@ -49,6 +49,14 @@ public final class LayerPromptPlanTest{
   if(!highPlan.needsHighResources()||highPlan.pixels()!=62_720_000L)throw new AssertionError("High pixel budget");
   String tooHigh=high.replace("1400","1500");
   try{LayerPromptPlan.read(new ByteArrayInputStream(tooHigh.getBytes(StandardCharsets.UTF_8)),1500,1500);throw new AssertionError("Pixel cap");}catch(IOException expected){}
+  String original=v2.replace("\"width\":100","\"width\":4096").replace("\"height\":200","\"height\":3072");
+  LayerPromptPlan originalPlan=LayerPromptPlan.read(new ByteArrayInputStream(original.getBytes(StandardCharsets.UTF_8)),4096,3072,true);
+  if(!originalPlan.originalPixels()||!originalPlan.needsHighResources()||originalPlan.pixels()!=62_914_560L||originalPlan.pngBytes()!=PngLayer.CREATOR_MAX_BYTES)throw new AssertionError("Original profile");
+  try{LayerPromptPlan.read(new ByteArrayInputStream(original.getBytes(StandardCharsets.UTF_8)),4096,3072);throw new AssertionError("Legacy gate changed");}catch(IOException expected){}
+  String unbound=s.replace("\"width\":100","\"width\":4096").replace("\"height\":200","\"height\":3072");
+  try{LayerPromptPlan.read(new ByteArrayInputStream(unbound.getBytes(StandardCharsets.UTF_8)),4096,3072,true);throw new AssertionError("Unbound original accepted");}catch(IOException expected){}
+  String tooMany=original.replace("\"height\":3072","\"height\":4096");
+  try{LayerPromptPlan.read(new ByteArrayInputStream(tooMany.getBytes(StandardCharsets.UTF_8)),4096,4096,true);throw new AssertionError("Aligned budget bypassed");}catch(IOException expected){}
   System.out.println("Layer prompt roles, expanded budget, additive revisions and schema passed");
  }
 }

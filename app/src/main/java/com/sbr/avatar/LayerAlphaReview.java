@@ -7,7 +7,7 @@ final class LayerAlphaReview {
  static final class Stats{
   final String role;final int w,h;final BitSet visible=new BitSet();
   int left,top,right,bottom,soft,nonzero;
-  Stats(String role,int w,int h)throws IOException{ImageMaskEngine.count(w,h);this.role=role;this.w=w;this.h=h;left=w;top=h;}
+  Stats(String role,int w,int h)throws IOException{ImageMaskEngine.editorCount(w,h);this.role=role;this.w=w;this.h=h;left=w;top=h;}
   void row(int y,int[] row){
    if(y<0||y>=h||row.length!=w)throw new IllegalArgumentException("Row shape");
    for(int x=0;x<w;x++){

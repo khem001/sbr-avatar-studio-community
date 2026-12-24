@@ -39,7 +39,7 @@ final class LayerStructureReview {
  static int quantile(int[] hist,int n,double q){int rank=(int)Math.floor((n-1)*q),sum=0;for(int i=0;i<hist.length;i++){sum+=hist[i];if(sum>rank)return i;}throw new IllegalArgumentException("Depth histogram");}
  static JSONObject analyze(List<LayerAlphaReview.Stats> layers,byte[] depth,boolean brightNear,BooleanSupplier cancel)throws Exception{
   if(layers.size()<1||layers.size()>32)throw new IOException("Structure layer budget");
-  int w=layers.get(0).w,h=layers.get(0).h,n=ImageMaskEngine.count(w,h);
+  int w=layers.get(0).w,h=layers.get(0).h,n=ImageMaskEngine.editorCount(w,h);
   if((long)n*layers.size()>64_000_000L||depth!=null&&depth.length!=n)throw new IOException("Structure pixel budget");
   Map<String,LayerAlphaReview.Stats> map=new LinkedHashMap<>();byte[] owners=depth==null?null:new byte[n];
   for(LayerAlphaReview.Stats s:layers){

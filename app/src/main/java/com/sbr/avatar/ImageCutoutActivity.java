@@ -221,7 +221,7 @@ public final class ImageCutoutActivity extends Activity {
   long bytes=0;java.util.Set<Bitmap> seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Bitmap,Boolean>());
   for(Bitmap b:new Bitmap[]{source,originalSource,result})if(b!=null&&!b.isRecycled()&&seen.add(b))bytes+=b.getAllocationByteCount();
   if(mask!=null)bytes+=mask.length;if(backgroundMask!=null&&backgroundMask!=mask)bytes+=backgroundMask.length;
-  imageUsage.setText("ภาพ "+source.getWidth()+" × "+source.getHeight()+" · Bitmap/Mask ที่ถืออยู่ "+CreatorTextureUsage.mib(bytes)+" MiB\nไม่รวม RAM ทั้งแอปหรือ GPU"+(manualHigh()?"\n4K · Polygon / MobileSAM / PNG · One Click ยังใช้สำเนา 2048":""));
+  imageUsage.setText("ภาพ "+source.getWidth()+" × "+source.getHeight()+" · Bitmap/Mask ที่ถืออยู่ "+CreatorTextureUsage.mib(bytes)+" MiB\nไม่รวม RAM ทั้งแอปหรือ GPU"+(manualHigh()?"\n4K · Polygon / MobileSAM / PNG · One Click ใช้แผน JSON ที่ผูกภาพ":""));
  }
  private void refreshLayers(){updateImageUsage();StringBuilder s=new StringBuilder();for(String k:AlignedRigSource.ORDER){File f=new File(work,k+".png");if(f.isFile()){if(s.length()>0)s.append(", ");s.append(k);}}layerStatus.setText(s.length()==0?"ยังไม่มีเลเยอร์":"เลเยอร์: "+s);}
  private void pick(){if(source!=null)new AlertDialog.Builder(this).setTitle("เปลี่ยนภาพต้นฉบับ?").setMessage("จะเริ่มโปรเจกต์ใหม่เมื่อโหลดภาพสำเร็จ · บันทึกงานเดิมก่อนหากต้องการกลับมาทำต่อ").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือก",(d,w)->pickFile()).show();else pickFile();}
@@ -381,7 +381,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void clearBatch(){if(batchSnapshot!=null)batchSnapshot.discard();batchSnapshot=null;batchReady=null;batchRegistration=null;structureReport=null;guidedToken=guidedSource=guidedModel=guidedModelHash=null;}
  private void batchWorkflow(){
-  if(manualHigh()){new AlertDialog.Builder(this).setTitle("ภาพความละเอียดสูง").setMessage("งานแก้ภาพและ PNG ใช้ต้นฉบับได้สูงสุด 4096 · AI / Rig ยังรองรับ 2048 · สร้างโปรเจกต์สำเนาโดยไม่ย่อไฟล์ต้นฉบับ").setNegativeButton("กลับ",null).setPositiveButton("สร้างสำเนา 2048",(d,v)->aiCopy()).show();return;}
+  boolean high=manualHigh();
   String phase=guidedModel!=null?"บันทึกโมเดลแล้ว · "+guidedModel:batchSnapshot!=null?(batchRegistration!=null?"ชุด Layer ยืนยันแล้ว · พร้อมเปิด Creator":"แยก Layer แล้ว · ต้องตรวจภาพ"):source!=null?"เลือกวิธีสร้างแผน":"ยังไม่ได้เปิดภาพ";
   ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
   if(batchSnapshot!=null){
@@ -389,16 +389,22 @@ public final class ImageCutoutActivity extends Activity {
    names.add("รายงานคุณภาพ / แก้เฉพาะ Layer");actions.add(this::batchReview);
   }
   if(source!=null){
+   if(!high){
    names.add("AI สร้างแผน Layer จากใบหน้าและร่างกาย");actions.add(this::guidedPlanTools);
    names.add("AnimeSeg ในเครื่อง · ทดลองสร้างแผน");actions.add(this::localSemantic);
    names.add("นำเข้า Semantic Map · ใบหน้า/ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
    names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
-   names.add("นำเข้าแผนแยก Layer (JSON)");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
+   }else{
+    names.add("สร้างสำเนา 2048 สำหรับ AnimeSeg / Depth / เติมภาพ");actions.add(this::aiCopy);
+   }
+   names.add(high?"นำเข้าแผน JSON /2 ผูกภาพต้นฉบับ (งบรวม 64 ล้าน px)":"นำเข้าแผนแยก Layer (JSON)");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
   }else{names.add("เปิดภาพ");actions.add(this::pick);}
   names.add("งานที่บันทึกไว้ / ทำต่อ");actions.add(this::batchRecovery);
   if(batchSnapshot!=null){
+   if(!high){
    names.add("ทดลองเติมส่วน Layer ที่ถูกบัง");actions.add(this::hiddenLayerTools);
    names.add("วิเคราะห์โครงสร้าง 2.5D / Depth");actions.add(this::structureTools);
+   }
    names.add("ส่งออกชุด Layer (.sbrlayers)");actions.add(()->createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers"));
   }
   names.add("ข้อมูลแผนและหลักฐานสำหรับ GPT");actions.add(this::batchAgentTools);
@@ -695,7 +701,7 @@ public final class ImageCutoutActivity extends Activity {
    ArrayList<Bitmap> thumbs=new ArrayList<>();boolean delivered=false;
    try{
     for(Map.Entry<String,File> e:snap.files.entrySet()){
-     check();File f=e.getValue();if(!f.isFile()||f.length()>PngLayer.MAX_BYTES||!snap.hashes.get(e.getKey()).equals(MeshRevision.hash(new FileInputStream(f))))throw new IOException("Layer hash mismatch");
+     check();File f=e.getValue();if(!f.isFile()||f.length()>snap.plan.pngBytes()||!snap.hashes.get(e.getKey()).equals(MeshRevision.hash(new FileInputStream(f))))throw new IOException("Layer hash mismatch");
      BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getPath(),bounds);
      if(bounds.outWidth!=snap.plan.width||bounds.outHeight!=snap.plan.height)throw new IOException("Layer canvas mismatch");
      BitmapFactory.Options options=new BitmapFactory.Options();options.inPreferredConfig=Bitmap.Config.ARGB_8888;options.inSampleSize=1;
@@ -788,6 +794,10 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void semanticRepairTools(SamLayerBatch.Snapshot snap){
   if(!idle()||source!=snap.source||batchSnapshot!=snap)return;
+  if(snap.plan.originalPixels()){
+   status.setText("ชุดภาพใหญ่: ใช้แผน JSON แก้เฉพาะ Mask จากรายงาน · ยังไม่รองรับซ่อมสีและเติมภาพ");
+   batchReview();return;
+  }
   try{
    org.json.JSONObject report=new org.json.JSONObject(snap.reportJson);org.json.JSONArray rows=report.getJSONArray("layers");
    ArrayList<String> roles=new ArrayList<>();
@@ -894,7 +904,7 @@ public final class ImageCutoutActivity extends Activity {
   final Bitmap src=source;final SamLayerBatch.Snapshot prior=repair?batchSnapshot:null;
   if(repair&&prior==null){status.setText("ยังไม่มีชุด AI สำหรับแก้");return;}
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจแผนเลเยอร์",()->{
-   final LayerPromptPlan plan;try(InputStream in=getContentResolver().openInputStream(uri)){plan=LayerPromptPlan.read(in,src.getWidth(),src.getHeight());}
+   final LayerPromptPlan plan;try(InputStream in=getContentResolver().openInputStream(uri)){plan=LayerPromptPlan.read(in,src.getWidth(),src.getHeight(),ImageMaskEngine.highResolution(src.getWidth(),src.getHeight()));}
    if(plan.useBackground&&backgroundMask==null)throw new IOException("แผนต้องใช้ Mask พื้นหลัง แต่ยังไม่มี");
    if(plan.needsHighResources()&&!IkiCreatorActivity.highResources(this))throw new IOException("ชุดนี้ต้องใช้ RAM tier สูงของ Creator");
    int w=src.getWidth(),h=src.getHeight();plan.bind(LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,w,0,y,w,1),()->closed||cancelled),LayerSourceIdentity.mask(w,h,plan.useBackground?backgroundMask:null,()->closed||cancelled),prior==null?null:prior.bundleHash);

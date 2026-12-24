@@ -124,7 +124,15 @@ final class SamLayerBatch{
   }finally{if(old!=null)old.recycle();if(candidate!=null)candidate.recycle();if(decoded!=null)decoded.recycle();}
  }
  private static Snapshot runLocked(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,HiddenLayerRepair.Candidate replacement,String colorRole,boolean edgeRepair,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
-  int w=source.getWidth(),h=source.getHeight(),n=ImageMaskEngine.count(w,h);
+  int w=source.getWidth(),h=source.getHeight();
+  boolean high=plan.originalPixels();
+  int n=high?ImageMaskEngine.editorCount(w,h):ImageMaskEngine.count(w,h);
+  if(high&&(replacement!=null||colorRole!=null))throw new IOException("High-resolution hidden/color repair is not yet supported; use a bound revised mask plan");
+  if(high){
+   if(plan.sourceHash==null)throw new IOException("Source-bound high-resolution plan required");
+   android.app.ActivityManager.MemoryInfo mem=ImageInferenceResources.memory(context);
+   if(!CreatorMemoryBudget.permitEditor(mem.availMem,mem.threshold,mem.lowMemory,n,false))throw new IOException("High-resolution bitmap memory budget");
+  }
   if(plan.needsHighResources()&&!IkiCreatorActivity.highResources(context))throw new IOException("ชุด Layer ใหญ่ต้องใช้ RAM tier สูงของ Creator · ลดขนาดภาพหรือจำนวน Layer");
   if(w!=plan.width||h!=plan.height||plan.useBackground&&(background==null||background.length!=n))throw new IOException("Source or background mask changed");
   byte[] usedBackground=plan.useBackground?background:null;
@@ -180,12 +188,12 @@ final class SamLayerBatch{
      progress.update(step+" · recovered");try(FileOutputStream out=new FileOutputStream(f)){out.write(restored);out.getFD().sync();}recovered++;reused++;
     }else if(reuse){
      progress.update(step+" · reuse");
-     File prev=prior.files.get(layer.role);if(prev==null||!prev.isFile()||prev.length()>PngLayer.MAX_BYTES)throw new IOException("Previous layer unavailable");
-     byte[] bytes=Files.readAllBytes(prev.toPath());PngLayer.inspect(bytes);
+     File prev=prior.files.get(layer.role);if(prev==null||!prev.isFile()||prev.length()>plan.pngBytes())throw new IOException("Previous layer unavailable");
+     byte[] bytes=Files.readAllBytes(prev.toPath());plan.inspectPng(bytes);
      if(!prior.hashes.get(layer.role).equals(MeshRevision.hash(new ByteArrayInputStream(bytes))))throw new IOException("Previous layer hash changed");
      try(FileOutputStream out=new FileOutputStream(f)){out.write(bytes);out.getFD().sync();}reused++;
     }else{
-     progress.update(step);byte[] mask=SamMaskInference.run(context,source,layer.xy,layer.tags,cache,ticket,cancel,msg->progress.update(step+" · "+msg));
+     progress.update(step);byte[] mask=SamMaskInference.run(context,source,layer.xy,layer.tags,cache,ticket,cancel,msg->progress.update(step+" · "+msg),high);
      if(plan.useBackground)ImageMaskEngine.intersect(mask,background,cancel);
      Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
      try{
@@ -194,8 +202,8 @@ final class SamLayerBatch{
       try(FileOutputStream stream=new FileOutputStream(f)){if(!out.compress(Bitmap.CompressFormat.PNG,100,stream))throw new IOException("PNG encoding");stream.getFD().sync();}
      }finally{out.recycle();}generated++;
     }
-    if(f.length()>PngLayer.MAX_BYTES||(total+=f.length())>LayerBatchCheckpoint.MAX_TOTAL)throw new IOException("Layer PNG budget: "+layer.role);
-    byte[] png=Files.readAllBytes(f.toPath());PngLayer.inspect(png);String sha=MeshRevision.hash(new ByteArrayInputStream(png));
+    if(f.length()>plan.pngBytes()||(total+=f.length())>LayerBatchCheckpoint.MAX_TOTAL)throw new IOException("Layer PNG budget: "+layer.role);
+    byte[] png=Files.readAllBytes(f.toPath());plan.inspectPng(png);String sha=MeshRevision.hash(new ByteArrayInputStream(png));
     if(pngs.put(sha,f)!=null)throw new IOException("Identical layer output: "+layer.role);
     hashes.put(layer.role,sha);manifest.put(layer.role+".png",sha);
     Bitmap decoded=BitmapFactory.decodeByteArray(png,0,png.length);
@@ -245,7 +253,9 @@ final class SamLayerBatch{
    JSONObject structure=LayerStructureReview.analyze(stats,null,true,cancel);
    report.append("Structure: ").append(structure.getJSONArray("candidate_attachments").length()).append(" candidate attachments · ").append(structure.getJSONArray("overlaps").length()).append(" overlapping pairs\n");
    progress.update("ตรวจ PNG และจัดทำไฟล์ Creator");
-   IkiLayerBundle.write(dest,manifest,sha->{File f=pngs.get(sha);if(f==null)throw new IOException("Missing layer");return Files.readAllBytes(f.toPath());},()->!cancel.getAsBoolean(),plan.needsHighResources());
+   IkiLayerBundle.Reader read=sha->{File f=pngs.get(sha);if(f==null)throw new IOException("Missing layer");return Files.readAllBytes(f.toPath());};
+   if(high)IkiLayerBundle.writeOriginalBatch(dest,manifest,read,()->!cancel.getAsBoolean());
+   else IkiLayerBundle.write(dest,manifest,read,()->!cancel.getAsBoolean(),plan.needsHighResources());
    String hash=MeshRevision.hashIkiSource(new FileInputStream(dest));
    ImageMaskEngine.check(cancel);
    String json=new JSONObject().put("format","sbr-layer-review/1").put("bundle_sha256",hash).put("source_sha256",imageHash).put("background_sha256",backgroundHash==null?JSONObject.NULL:backgroundHash).put("parent_bundle_sha256",prior==null?JSONObject.NULL:prior.bundleHash).put("width",w).put("height",h).put("generated",generated).put("reused",reused).put("recovered",recovered).put("warned_layers",warned).put("layers",rows).put("paired_overlap",pairs).put("foreground_pixels",foregroundKnown?foreground.cardinality():JSONObject.NULL).put("uncovered_foreground",foregroundKnown?uncovered:JSONObject.NULL).put("structure",structure).put("visual_review","required").toString();
