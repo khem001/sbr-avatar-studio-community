@@ -755,5 +755,34 @@ try{
  params.set("y",NaN);assert.equal(snapshot.matches(params),true);
  params.reset();assert.equal(snapshot.matches(params),false);assert.equal(constant.matches(params),true);
  }
+ {
+ const {packAtlas}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/atlas.ts"));
+ const sources=[{id:"a",width:100,height:100},{id:"b",width:20,height:100},{id:"c",width:100,height:100}];
+ const before=JSON.stringify(sources),legacy=packAtlas(sources,2,4096),tight=packAtlas(sources,2,4096,true);
+ assert.equal(legacy.pageWidth*legacy.pageHeight,25296);
+ assert.equal(tight.pageWidth*tight.pageHeight,23052);
+ const verify=(layout,rows,side)=>{
+  assert.ok(layout.pageWidth<=side&&layout.pageHeight<=side);
+  assert.equal(layout.placements.length,rows.length);
+  for(const p of layout.placements){
+   const src=rows.find(s=>s.id===p.id);
+   assert.equal(p.width,src.width);assert.equal(p.height,src.height);
+   assert.ok(p.x>=0&&p.y>=0&&p.x+p.width+2<=layout.pageWidth&&p.y+p.height+2<=layout.pageHeight);
+   for(const q of layout.placements)if(p!==q)assert.ok(p.x+p.width+2<=q.x||q.x+q.width+2<=p.x||p.y+p.height+2<=q.y||q.y+q.height+2<=p.y);
+  }
+ };
+ verify(tight,sources,4096);
+ assert.deepEqual(packAtlas([...sources].reverse(),2,4096,true),tight);
+ assert.equal(JSON.stringify(sources),before);
+ const hd=[{id:"face",width:2048,height:3072},{id:"eye",width:560,height:420},{id:"hair",width:1200,height:3072},{id:"mouth",width:500,height:320}];
+ const high=packAtlas(hd,2,4096,true);verify(high,hd,4096);
+ const normal=packAtlas(hd,2,4096);
+ if(normal.pageWidth<=4096&&normal.pageHeight<=4096)assert.ok(high.pageWidth*high.pageHeight<=normal.pageWidth*normal.pageHeight);
+ // No valid shelf fit: retain the host's existing split/refusal signal.
+ const huge=[{id:"a",width:4000,height:4000},{id:"b",width:4000,height:4000}];
+ const split=packAtlas(huge,2,4096,true);assert.ok(split.pageWidth>4096||split.pageHeight>4096);
+ const fractional=[{id:"a",width:5.5,height:6},{id:"b",width:3,height:8}];
+ assert.deepEqual(packAtlas(fractional,2,20,true),packAtlas(fractional,2,20));
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

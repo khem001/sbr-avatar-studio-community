@@ -90,7 +90,9 @@ export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasure
  const layers=[...measurement.layers,...measurement.extras];
  const {sources,owners}=atlasPlan(layers,(role:string)=>role.startsWith("extra_")?[role]:partIdsOfRole(role));
  const budget=splitTextureBudget(blobBacked&&new URLSearchParams(location.search).get("ramTier")==="high");
- const {pages,pixels}=planPages(sources,packAtlas,ATLAS_PADDING,LIMITS.atlas,budget.pixels,budget.texturePages);
+ // Use the existing shelf packer with exact pixel-area minimization. No crop
+ // changes, no source resizing and no extra page/canvas trial allocations.
+ const {pages,pixels}=planPages(sources,(rows,pad,side)=>packAtlas(rows,pad,side,true),ATLAS_PADDING,LIMITS.atlas,budget.pixels,budget.texturePages);
  const byRole=new Map(layers.map(l=>[l.role,l])),byFile=new Map(files.map(f=>[f.name,f]));
  const output:{textures:{source:string}[];partTextureAssignments:{partId:string;uv:ReturnType<typeof uvRectFor>}[]}[]=[];
  const assets:LocalTextureAsset[]=[];

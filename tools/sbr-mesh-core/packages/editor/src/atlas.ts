@@ -40,6 +40,10 @@ export interface AtlasLayout {
  * when none does the first is returned for the caller to refuse. The attempts
  * are every width for this shelf order, not a proof that no packing exists.
  *
+ * Optional minimizeArea searches bounded integer shelf widths and retains the
+ * smallest fitting pixel area, without resampling any source. Legacy callers
+ * retain their existing layout and first-fit policy.
+ *
  * Empty sources → { pageWidth: 0, pageHeight: 0, placements: [], padding }.
  * Throws a plain Error naming the offending source id on a non-finite or <= 0 dimension,
  * and on a supplied `maxSide` that is non-finite or <= 0.
@@ -48,6 +52,7 @@ export function packAtlas(
   sources: AtlasSource[],
   padding = ATLAS_PADDING,
   maxSide?: number,
+  minimizeArea = false,
 ): AtlasLayout {
   if (maxSide !== undefined && !(isFinite(maxSide) && maxSide > 0)) {
     throw new Error(`packAtlas: invalid maxSide ${maxSide}`);
@@ -83,8 +88,11 @@ export function packAtlas(
   const widest = Math.max(...sorted.map((s) => s.width + padding));
   const firstWidth = Math.max(Math.ceil(Math.sqrt(totalArea)), widest);
 
-  const shelve = (targetWidth: number) => {
+  // Measure candidate shelves with the same algorithm but allocate no
+  // per-source placement records until the chosen layout is materialized.
+  const shelve = (targetWidth: number, materialize = true) => {
     const placements: AtlasPlacement[] = [];
+    let pageWidth = 0, pageHeight = 0;
     let shelfX = 0;
     let shelfY = 0;
     let shelfHeight = 0; // tallest padded item in the current row
@@ -100,31 +108,44 @@ export function packAtlas(
         shelfHeight = 0;
       }
 
-      placements.push({
+      if(materialize)placements.push({
         id: src.id,
         x: shelfX,
         y: shelfY,
         width: src.width,
         height: src.height,
       });
+      pageWidth=Math.max(pageWidth,shelfX+paddedW);
+      pageHeight=Math.max(pageHeight,shelfY+paddedH);
 
       shelfX += paddedW;
       if (paddedH > shelfHeight) shelfHeight = paddedH;
     }
 
-    // Tight page bounds: max right/bottom padded edge across all placements.
-    let pageWidth = 0;
-    let pageHeight = 0;
-    for (const p of placements) {
-      const right = p.x + p.width + padding;
-      const bottom = p.y + p.height + padding;
-      if (right > pageWidth) pageWidth = right;
-      if (bottom > pageHeight) pageHeight = bottom;
-    }
     return { pageWidth, pageHeight, placements };
   };
 
   const first = shelve(firstWidth);
+  // Creator-only opt-in for integer pixel sources under its existing
+  // 4096-side/256-source envelope. Preserve the legacy packer's layout
+  // elsewhere, including callers with fractional geometry.
+  if(minimizeArea&&maxSide!==undefined&&Number.isSafeInteger(maxSide)&&maxSide<=4096&&
+    Number.isSafeInteger(padding)&&padding>=0&&sorted.length<=256&&
+    sorted.every(s=>Number.isSafeInteger(s.width)&&Number.isSafeInteger(s.height))&&
+    totalArea<=maxSide*maxSide&&widest<=maxSide){
+    let bestWidth=firstWidth,bestArea=first.pageWidth<=maxSide&&first.pageHeight<=maxSide?first.pageWidth*first.pageHeight:Infinity;
+    // A larger width than all padded sources in one row cannot change layout.
+    const end=Math.min(maxSide,sorted.reduce((n,s)=>n+s.width+padding,0));
+    for(let w=widest;w<=end&&bestArea>totalArea;w++){
+      const trial=shelve(w,false);
+      if(trial.pageWidth>maxSide||trial.pageHeight>maxSide)continue;
+      const area=trial.pageWidth*trial.pageHeight;
+      if(area<bestArea){bestArea=area;bestWidth=w;}
+    }
+    if(Number.isFinite(bestArea))return {...(bestWidth===firstWidth?first:shelve(bestWidth)),padding};
+    // Let the existing host split the group if no shelf width fits.
+    return {...first,padding};
+  }
   if (
     maxSide === undefined ||
     first.pageHeight <= maxSide ||
@@ -133,8 +154,8 @@ export function packAtlas(
     return { ...first, padding };
   }
   for (let w = widest; w <= maxSide; w++) {
-    const layout = shelve(w);
-    if (layout.pageHeight <= maxSide) return { ...layout, padding };
+    const layout = shelve(w,false);
+    if (layout.pageHeight <= maxSide) return { ...shelve(w), padding };
   }
   return { ...first, padding };
 }
