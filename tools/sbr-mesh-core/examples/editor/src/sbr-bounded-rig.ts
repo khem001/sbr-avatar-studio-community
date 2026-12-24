@@ -504,6 +504,33 @@ export function fitGarmentPitch(model:IkiModel,part:IkiPart,root:number,sway:Ret
   }
   return undefined;
 }
+// Authoring-time adaptation, not a new simulation. The free span is
+// dimensionless so resizing all source art does not change the response.
+// Keep the role's damping ratio and bounded frequency; never guess material.
+export function adaptiveAccessorySpring(part:Pick<IkiPart,"width"|"height">,canvasHeight:number,root:number,stiffness:number,damping:number){
+  if(![part.width,part.height,canvasHeight,root,stiffness,damping].every(Number.isFinite)||part.width<=0||part.height<=0||canvasHeight<=0||root<0||root>.8||stiffness<=0||damping<=0)throw Error("Invalid adaptive spring geometry");
+  const freeSpan=part.height*(1-root)/canvasHeight;
+  const slenderness=part.height*(1-root)/part.width;
+  const factor=Math.max(.8,Math.min(1.25,Math.sqrt(.12/Math.max(.01,freeSpan))*Math.pow(Math.max(.5,Math.min(2,1/slenderness)),.12)));
+  return {stiffness:stiffness*factor,damping:damping*Math.sqrt(factor)};
+}
+// A head-carried flexible part can respond to torso motion even when
+// head tracking is steady. Keep the total input weight unchanged.
+// Absent/locked torso controls leave the original head input untouched.
+export function accessoryLagInputs(model:Pick<IkiModel,"parameters">,body:boolean,rollWeight:number,yawWeight:number){
+  const active=(id:string)=>model.parameters.some(p=>p.id===id&&p.min<p.max);
+  const result:import("@ikijs/format").IkiPhysicsInput[]=[];
+  for(const [head,torso,weight] of [[P.AngleZ,P.BodyAngleZ,rollWeight],[P.AngleX,P.BodyAngleX,yawWeight]] as const){
+    const id=body?torso:head;
+    if(!active(id)||weight===0)continue;
+    const share=!body&&active(torso) ? .2 : 0;
+    result.push({parameter:id,weight:weight*(1-share),mode:"lag"});
+    if(share)result.push({parameter:torso,weight:weight*share,mode:"lag"});
+  }
+  const sum=result.reduce((n,i)=>n+i.weight,0);
+  if(sum>0&&Math.abs(sum-1)>1e-12)for(const i of result)i.weight/=sum;
+  return result;
+}
 function addSupplementalSway(model:IkiModel,part:IkiPart,root=0){
   if(!isFlexibleAccessory(part.id)||!part.mesh)return;
   const garment=garmentSwayRole(part.id);
@@ -513,7 +540,8 @@ function addSupplementalSway(model:IkiModel,part:IkiPart,root=0){
     const body=model.deformers?.find(d=>d.id==="bodyWarp");
     if(body?.kind!=="warp"||part.deformer!==body.id)return;
   }
-  const frames=fitSupplementalSway(model,part,garment?Math.max(.25,root):root);
+  const anchor=garment?Math.max(.25,root):root;
+  const frames=fitSupplementalSway(model,part,anchor);
   if(!frames)return;
   if(model.parameters.length>=LIMITS.parameters)throw Error("Supplemental motion parameter budget");
   const parameter="SbrSway_"+part.id;
@@ -525,33 +553,31 @@ function addSupplementalSway(model:IkiModel,part:IkiPart,root=0){
   if(animal){
     const yaw=body?P.BodyAngleX:P.AngleX;
     if(!model.parameters.some(p=>p.id===yaw))throw Error("Animal sway yaw driver missing");
-    (model.physics??=[]).push({id:"sbrSpring_"+part.id,inputs:[
-      {parameter:driver,weight:.65,mode:"lag"},
-      {parameter:yaw,weight:.35,mode:"lag"}
-    ],output:{parameter,scale:.75},mass:1,stiffness:animal==="ear"?75:24,damping:animal==="ear"?8:4.5});
+    const inputs=accessoryLagInputs(model,body,.65,.35);
+    if(!inputs.length)throw Error("Animal sway drivers inactive");
+    (model.physics??=[]).push({id:"sbrSpring_"+part.id,inputs,output:{parameter,scale:.75},mass:1,...adaptiveAccessorySpring(part,model.canvas.height,anchor,animal==="ear"?75:24,animal==="ear"?8:4.5)});
   }else if(garment){
     if(!model.parameters.some(p=>p.id===P.BodyAngleX))throw Error("Garment sway yaw driver missing");
     const profile=garmentMotionProfile(part.id)!;
-    (model.physics??=[]).push({id:"sbrSpring_"+part.id,inputs:[{parameter:driver,weight:profile.roll,mode:"lag"},{parameter:P.BodyAngleX,weight:profile.yaw,mode:"lag"}],output:{parameter,scale:.65},mass:1,stiffness:profile.stiffness,damping:profile.damping});
+    (model.physics??=[]).push({id:"sbrSpring_"+part.id,inputs:[{parameter:driver,weight:profile.roll,mode:"lag"},{parameter:P.BodyAngleX,weight:profile.yaw,mode:"lag"}],output:{parameter,scale:.65},mass:1,...adaptiveAccessorySpring(part,model.canvas.height,anchor,profile.stiffness,profile.damping)});
     const pitchDriver=model.parameters.find(p=>p.id===P.BodyAngleY&&p.min<p.max);
     const pitch=pitchDriver&&model.parameters.length<LIMITS.parameters?fitGarmentPitch(model,part,Math.max(.25,root),frames):undefined;
     if(pitch){
       const id="SbrClothPitch_"+part.id;
       part.warps.push({parameter:id,keyforms:pitch});
       model.parameters.push({id,name:"Hem pitch "+part.id,min:-1,max:1,default:0});
-      model.physics!.push({id:"sbrHem_"+part.id,input:{parameter:P.BodyAngleY,weight:1,mode:"lag"},output:{parameter:id,scale:.65},mass:1,stiffness:profile.pitchStiffness,damping:profile.pitchDamping});
+      model.physics!.push({id:"sbrHem_"+part.id,input:{parameter:P.BodyAngleY,weight:1,mode:"lag"},output:{parameter:id,scale:.65},mass:1,...adaptiveAccessorySpring(part,model.canvas.height,anchor,profile.pitchStiffness,profile.pitchDamping)});
     }
   }else{
     // Ribbon, earring and scarf use the same spring for roll and yaw.
     // Keep roll-only compatibility if the model has no yaw control.
     const yaw=body?P.BodyAngleX:P.AngleX;
-    const spring={id:"sbrSpring_"+part.id,output:{parameter,scale:.75},mass:1,stiffness:body?32:60,damping:body?5:7};
-    if(model.parameters.some(p=>p.id===yaw&&p.min<p.max)){
-      (model.physics??=[]).push({...spring,inputs:[
-        {parameter:driver,weight:.65,mode:"lag"},
-        {parameter:yaw,weight:.35,mode:"lag"}
-      ]});
-    }else (model.physics??=[]).push({...spring,input:{parameter:driver,weight:1,mode:"lag"}});
+    const spring={id:"sbrSpring_"+part.id,output:{parameter,scale:.75},mass:1,...adaptiveAccessorySpring(part,model.canvas.height,anchor,body?32:60,body?5:7)};
+    const hasYaw=model.parameters.some(p=>p.id===yaw&&p.min<p.max);
+    const inputs=accessoryLagInputs(model,body,hasYaw ? .65 : 1,hasYaw ? .35 : 0);
+    if(!inputs.length)throw Error("Supplemental sway drivers inactive");
+    if(inputs.length===1)(model.physics??=[]).push({...spring,input:inputs[0]});
+    else (model.physics??=[]).push({...spring,inputs});
   }
 }
 

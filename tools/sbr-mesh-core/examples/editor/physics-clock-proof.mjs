@@ -401,5 +401,29 @@ try{
  const intended=structuredClone(crossing);intended.parts[1].transform.x=-18;
  assert.equal((await reviewGarmentCrossings(intended,()=>{})).pairs,0);
  }
+ {
+ const {adaptiveAccessorySpring,accessoryLagInputs}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const short=adaptiveAccessorySpring({width:40,height:50},1000,.25,40,6);
+ const long=adaptiveAccessorySpring({width:40,height:240},1000,.25,40,6);
+ assert.ok(short.stiffness>long.stiffness);
+ assert.ok(short.damping>long.damping);
+ assert.deepEqual(long,adaptiveAccessorySpring({width:80,height:480},2000,.25,40,6));
+ const anchored=adaptiveAccessorySpring({width:40,height:240},1000,.6,40,6);
+ assert.ok(anchored.stiffness>long.stiffness);
+ for(const s of [short,long,anchored]){
+   assert.ok(s.stiffness>=32&&s.stiffness<=50);
+   assert.ok(Math.abs(s.damping/Math.sqrt(s.stiffness)-6/Math.sqrt(40))<1e-10);
+ }
+ assert.throws(()=>adaptiveAccessorySpring({width:0,height:10},1000,0,40,6));
+ const parameters=[P.AngleZ,P.AngleX,P.BodyAngleZ,P.BodyAngleX].map(id=>({id,min:-1,max:1,default:0}));
+ const inputs=accessoryLagInputs({parameters},false,.65,.35);
+ assert.deepEqual(inputs.map(i=>i.parameter),[P.AngleZ,P.BodyAngleZ,P.AngleX,P.BodyAngleX]);
+ assert.ok(Math.abs(inputs.reduce((n,i)=>n+i.weight,0)-1)<1e-12);
+ assert.ok(Math.abs(inputs.filter(i=>i.parameter===P.BodyAngleX||i.parameter===P.BodyAngleZ).reduce((n,i)=>n+i.weight,0)-.2)<1e-12);
+ assert.deepEqual(accessoryLagInputs({parameters:parameters.slice(0,2)},false,.65,.35),[{parameter:P.AngleZ,weight:.65,mode:"lag"},{parameter:P.AngleX,weight:.35,mode:"lag"}]);
+ assert.deepEqual(accessoryLagInputs({parameters},true,.65,.35),[{parameter:P.BodyAngleZ,weight:.65,mode:"lag"},{parameter:P.BodyAngleX,weight:.35,mode:"lag"}]);
+ const locked=parameters.map(p=>p.id===P.BodyAngleX?{...p,min:0,max:0}:p);
+ assert.ok(!accessoryLagInputs({parameters:locked},false,.65,.35).some(i=>i.parameter===P.BodyAngleX));
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}
