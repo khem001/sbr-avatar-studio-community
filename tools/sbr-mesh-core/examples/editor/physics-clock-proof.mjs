@@ -820,5 +820,27 @@ try{
  // Explicit retention pins even an earlier staged asset.
  doc.retainLocalTexture(asset("e"));doc.undo();stage("f");assert.ok(doc.localTexture(fifth));
  }
+ {
+ // The high-resolution browser fixture exposed a pixel-dependent short
+ // waist ramp. Keep the same source anchor, pivot and motion envelope.
+ const {bodyLattice,buildBodyWarp,hipLine}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/body.ts"));
+ const body={role:"body",fileName:"body.png",canvasW:2304,canvasH:2304,bbox:{x:486,y:1422,w:1332,h:882},cropW:1332,cropH:882};
+ const chin={x:0,y:-532},hh=750,anchor=hipLine(body);
+ assert.equal(anchor,-1152);
+ const initial=bodyLattice(body,chin,hh,[],anchor),retry=bodyLattice(body,chin,hh,[],anchor,false,true);
+ assert.ok(initial.yFull-anchor<30);
+ assert.ok(retry.yFull-anchor>400&&retry.yFull<chin.y);
+ const result=buildBodyWarp({body,chin,hh,pivots:[]}),grid=result.deformer.grid,stride=grid.cols+1;
+ const rows=Array.from({length:grid.rows+1},(_,i)=>grid.points[i*stride*2+1]);
+ assert.ok(rows.includes(anchor));assert.equal(result.deformer.warps.length,6);
+ for(const warp of result.deformer.warps){
+  for(const key of warp.keyforms){
+   if(key.value===0)assert.ok(key.offsets.every(v=>v===0));
+   for(let row=0;row<rows.length;row++)if(rows[row]<=anchor)
+    assert.ok(key.offsets.slice(row*stride*2,(row+1)*stride*2).every(v=>v===0));
+  }
+ }
+ assert.throws(()=>buildBodyWarp({body,chin:{x:0,y:anchor},hh,pivots:[]}),/hips/);
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

@@ -114,6 +114,7 @@ export function bodyLattice(
   pivots: Point[],
   anchor: number,
   adaptiveWeights=false,
+  widerRamp=false,
 ): BodyLattice {
   const b = boxOfLayer(body);
   // Lines are worked out in whole hundredths, the grid the model is written
@@ -136,6 +137,11 @@ export function bodyLattice(
     // hundredth clear of each.
     full = Math.min(Math.max(Math.round((a + p) / 2), a + 1), p - 1);
   }
+  // Only the fold-recovery path requests this wider transition. Use the
+  // available pivot-to-hip span, not an absolute pixel threshold: the
+  // same silhouette can otherwise enter a different regime at high DPI.
+  // Keep the hips fixed and every attachment strictly in band A.
+  if(widerRamp)full=Math.max(full,Math.min(p-1,a+Math.floor((p-a)*.75)));
   const top = Math.max(g(b.y1), ...all.map((q) => g(q.y))) + pad;
   const bottom = Math.min(a, g(b.y0)) - pad;
 
@@ -262,9 +268,9 @@ export function buildBodyWarp({
   }catch(error){if(!(error instanceof LayerGeometryError))throw error;}
   return buildBodyWarpAt(body,chin,hh,pivots,fallback,false);
 }
-function buildBodyWarpAt(body:LayerInput,chin:Point,hh:number,pivots:Point[],anchor:number,adaptiveWeights:boolean):{deformer:IkiWarpDeformer;mesh:IkiMesh}{
+function buildBodyWarpAt(body:LayerInput,chin:Point,hh:number,pivots:Point[],anchor:number,adaptiveWeights:boolean,widerRamp=false):{deformer:IkiWarpDeformer;mesh:IkiMesh}{
   const b = boxOfLayer(body);
-  const { xs, ys, weights } = bodyLattice(body, chin, hh, pivots, anchor,adaptiveWeights);
+  const { xs, ys, weights,yFull } = bodyLattice(body, chin, hh, pivots, anchor,adaptiveWeights,widerRamp);
   const hx = cx(b);
   // The upper body's field at the extreme's share t (−1, 0 or 1).
   const turn = (x: number, t: number) =>
@@ -316,7 +322,16 @@ function buildBodyWarpAt(body:LayerInput,chin:Point,hh:number,pivots:Point[],anc
       warp(P.Breath, [0, 1], (_x, _y, t) => [0, t * AMPLITUDE.breathBody * hh]),
     ],
   };
-  refuseFold(body, deformer, anchor, [chin, ...pivots]);
+  try{refuseFold(body, deformer, anchor, [chin, ...pivots]);}
+  catch(error){
+    if(!(error instanceof LayerGeometryError)||widerRamp)throw error;
+    // Retry the same field with a wider waist ramp, never weaken the
+    // analytic fold margin or reduce tracking angles. The retry must
+    // independently pass the very same proof before it can be returned.
+    const retry=bodyLattice(body,chin,hh,pivots,anchor,adaptiveWeights,true);
+    if(retry.yFull<=yFull)throw error;
+    return buildBodyWarpAt(body,chin,hh,pivots,anchor,adaptiveWeights,true);
+  }
   return { deformer, mesh: bodyMesh(b, ys) };
 }
 
