@@ -29,6 +29,11 @@ final class PsdRigSource {
   String name;int left,top,right,bottom,opacity;boolean simpleMask;
   final List<Channel> channels=new ArrayList<>();
   int width(){return right-left;}int height(){return bottom-top;}
+  // Existing framed handoff stores the PSD record's original rectangle.
+  // The legacy aligned path keeps its full canvas, including empty margins.
+  int[] outputFrame(int canvasWidth,int canvasHeight,boolean framed){
+   return framed?new int[]{left,top,width(),height()}:new int[]{0,0,canvasWidth,canvasHeight};
+  }
  }
  static final class Document {
   final byte[] bytes;final int width,height;final Map<String,Layer> layers;

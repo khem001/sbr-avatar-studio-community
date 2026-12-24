@@ -36,7 +36,12 @@ public final class PsdRigSourceTest {
   PsdRigSource.Document semantic=PsdRigSource.readSemantic(new ByteArrayInputStream(fixture(false,false,new String[]{"face","eyewhite-l","eyewhite-r","mouth"})));ok(semantic.layers.size()==4);
   byte[] largeCanvas=fixture(false,false,new String[]{"face","eyewhite-l","eyewhite-r","mouth"});
   java.nio.ByteBuffer.wrap(largeCanvas).putInt(14,4096).putInt(18,4096);
-  ok(PsdRigSource.readSemantic(new ByteArrayInputStream(largeCanvas),true).width==4096);
+  PsdRigSource.Document high=PsdRigSource.readSemantic(new ByteArrayInputStream(largeCanvas),true);
+  ok(high.width==4096&&high.height==4096);
+  PsdRigSource.Layer highFace=high.layers.get("face");
+  ok(Arrays.equals(highFace.outputFrame(high.width,high.height,true),new int[]{1,1,2,2}));
+  ok(Arrays.equals(highFace.outputFrame(high.width,high.height,false),new int[]{0,0,4096,4096}));
+  for(int pixel:high.pixels(highFace))ok(pixel==0x80123456);
   try{PsdRigSource.readSemantic(new ByteArrayInputStream(largeCanvas));throw new AssertionError("default profile accepted 4096");}catch(IOException expected){}
   java.nio.ByteBuffer.wrap(largeCanvas).putInt(18,4097);
   try{PsdRigSource.readSemantic(new ByteArrayInputStream(largeCanvas),true);throw new AssertionError("oversize canvas accepted");}catch(IOException expected){}

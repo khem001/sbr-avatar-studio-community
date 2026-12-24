@@ -2236,6 +2236,51 @@ try{
   assert.deepEqual(decode(await readExport()),baseline,"Review must not change original model or texture");
   console.log(JSON.stringify({creator_envelope_motion:{parts:320,parameters:256,testedPoses:result.testedPoses,sampledParameters:result.sampledParameters,historyBytes:result.historyBytes,physicsOutputs:result.physicsOutputs},physical_device:false}));
  }
+ // High-tier framed import: synthetic 2304px canvas, original crop
+ // coordinates and real split PNG export. The fixture is enlarged artwork,
+ // not a claim that interpolation adds detail or that Android PSD decode ran.
+ {
+  const high=await page.evaluate(async input=>{
+   const layers=[],scale=9;
+   const roles=new Set(["body","face","eye_R","eye_L","iris_R","iris_L","brow_R","brow_L","mouth","hair_front"]);
+   for(const l of input.layers){
+    if(!roles.has(l.name.replace(/\.png$/,"")))continue;
+    const bmp=await createImageBitmap(new Blob([Uint8Array.from(atob(l.png),c=>c.charCodeAt(0))],{type:"image/png"}));
+    const c=document.createElement("canvas");c.width=bmp.width;c.height=bmp.height;
+    const ctx=c.getContext("2d");ctx.drawImage(bmp,0,0);bmp.close();
+    const rgba=ctx.getImageData(0,0,c.width,c.height).data;
+    let x0=c.width,y0=c.height,x1=0,y1=0;
+    for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(rgba[(y*c.width+x)*4+3]){
+      x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+1);y1=Math.max(y1,y+1);
+    }
+    const out=document.createElement("canvas");out.width=(x1-x0)*scale;out.height=(y1-y0)*scale;
+    const oc=out.getContext("2d");oc.imageSmoothingEnabled=false;oc.drawImage(c,x0,y0,x1-x0,y1-y0,0,0,out.width,out.height);
+    layers.push({name:l.name,png:out.toDataURL("image/png").split(",")[1],x:x0*scale,y:y0*scale,width:out.width,height:out.height});
+    c.width=c.height=out.width=out.height=0;
+   }
+   return {format:"sbrlayers/2",canvas:{width:2304,height:2304},layers,warnings:[]};
+  },bundle);
+  assert.equal(high.layers.length,10);
+  await page.unroute("**/local-layers");
+  await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(high)}));
+  await page.goto(origin+"/index.html?host=android&storage=split&ramTier=high");
+  await page.waitForFunction(()=>typeof window.sbrIkiImportNativePsd==="function");
+  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
+  await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state!=="pending",{},{timeout:60000});
+  const receipt=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.equal(receipt.state,"committed",JSON.stringify(receipt));
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready,{},{timeout:60000});
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+  const info=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(info.state,"ready");
+  const descriptor=JSON.parse((await readSplit(-1,info.descriptorBytes,info)).toString("utf8"));
+  assert.deepEqual(descriptor.model.canvas,high.canvas);
+  assert.ok(descriptor.model.parts.find(p=>p.id==="face").width>1000);
+  const face=descriptor.model.parts.find(p=>p.id==="face"),atlas=info.pages[face.texture.index];
+  assert.ok(atlas.width>=high.layers.find(l=>l.name==="face.png").width);
+  assert.ok(atlas.height>=high.layers.find(l=>l.name==="face.png").height);
+  await page.evaluate(()=>window.sbrIkiSplitEnd());
+  console.log(JSON.stringify({high_resolution_framed:{canvas:high.canvas,sourceLayers:high.layers.length,atlasPages:info.pages.length},physical_device:false}));
+ }
  assert.deepEqual(errors,[]);
  console.log("Synthetic aligned layers, embedded and split runtime, sequential texture decode and hash rejection passed");
  }

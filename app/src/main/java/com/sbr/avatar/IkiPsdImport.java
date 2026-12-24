@@ -30,23 +30,32 @@ final class IkiPsdImport {
    if(!role.equals(layer.name))warnings.put(layer.name+" mapped to "+role);
   }
   IkiPsdRoles.require(grouped.keySet());if(grouped.size()>PsdRigSource.MAX_SEMANTIC_LAYERS||(long)doc.width*doc.height*grouped.size()>(high?PsdRigSource.HIGH_PIXELS:MAX_PIXELS))throw new IOException("Aligned canvas pixel budget; use smaller PSD");
+  // High-resolution local PSDs use the existing /2 framed layer handoff.
+  // Keep the existing virtual scan budget, compressed cap and native
+  // memory admission; never resize or change source-space coordinates.
+  boolean framed=high&&(doc.width>PngLayer.MAX_DIM||doc.height>PngLayer.MAX_DIM);
   int left=-1,right=-1;long encoded=0;boolean first=true;
   try(FileOutputStream stream=new FileOutputStream(dest);BufferedWriter writer=new BufferedWriter(new OutputStreamWriter(stream,StandardCharsets.UTF_8))){
-   writer.write("{\"format\":\"sbrlayers/1\",\"layers\":[");
+   if(framed)writer.write("{\"format\":\"sbrlayers/2\",\"canvas\":{\"width\":"+doc.width+",\"height\":"+doc.height+"},\"layers\":[");
+   else writer.write("{\"format\":\"sbrlayers/1\",\"layers\":[");
    for(Map.Entry<String,List<PsdRigSource.Layer>> entry:grouped.entrySet()){
     if(cancelled.getAsBoolean())throw new IOException("Cancelled");
-    Bitmap canvas=Bitmap.createBitmap(doc.width,doc.height,Bitmap.Config.ARGB_8888);
+    // Semantic role mapping rejects duplicates, so a role owns exactly
+    // one PSD record; its frame needs no union or inferred placement.
+    int[] frame=entry.getValue().get(0).outputFrame(doc.width,doc.height,framed);
+    Bitmap canvas=Bitmap.createBitmap(frame[2],frame[3],Bitmap.Config.ARGB_8888);
     try{
      Canvas compositor=new Canvas(canvas);Paint paint=new Paint();
      for(PsdRigSource.Layer layer:entry.getValue()){
       if(cancelled.getAsBoolean())throw new IOException("Cancelled");
       Bitmap part=Bitmap.createBitmap(doc.pixels(layer),layer.width(),layer.height(),Bitmap.Config.ARGB_8888);
-      try{paint.setAlpha(layer.opacity);compositor.drawBitmap(part,layer.left,layer.top,paint);}finally{part.recycle();}
+      try{paint.setAlpha(layer.opacity);compositor.drawBitmap(part,layer.left-frame[0],layer.top-frame[1],paint);}finally{part.recycle();}
      }
-     int min=doc.width,max=-1;int[] row=new int[doc.width];
-     for(int y=0;y<doc.height;y++){if((y&127)==0&&cancelled.getAsBoolean())throw new InterruptedIOException("Cancelled");canvas.getPixels(row,0,doc.width,0,y,doc.width,1);for(int x=0;x<doc.width;x++)if((row[x]>>>24)!=0){min=Math.min(min,x);max=Math.max(max,x);}}
+     int min=frame[2],max=-1;int[] row=new int[frame[2]];
+     for(int y=0;y<frame[3];y++){if((y&127)==0&&cancelled.getAsBoolean())throw new InterruptedIOException("Cancelled");canvas.getPixels(row,0,frame[2],0,y,frame[2],1);for(int x=0;x<frame[2];x++)if((row[x]>>>24)!=0){min=Math.min(min,x);max=Math.max(max,x);}}
      if(max<0)throw new IOException("Empty PSD role: "+entry.getKey());
-     if(entry.getKey().equals("eye_L"))left=min+max;if(entry.getKey().equals("eye_R"))right=min+max;
+     // Eye-side validation must remain in original PSD coordinates.
+     if(entry.getKey().equals("eye_L"))left=min+max+2*frame[0];if(entry.getKey().equals("eye_R"))right=min+max+2*frame[0];
      writer.flush();LibraryStorage.require(directory,4096);
     File png=File.createTempFile("iki-role-",".png",directory);
      try{
@@ -73,7 +82,9 @@ final class IkiPsdImport {
        byte[] buf=new byte[32768];int n;
        while((n=source.read(buf))!=-1){if(cancelled.getAsBoolean())throw new InterruptedIOException("Cancelled");base64.write(buf,0,n);}
       }
-      writer.write("\"}");
+      writer.write("\"");
+      if(framed)writer.write(",\"x\":"+frame[0]+",\"y\":"+frame[1]+",\"width\":"+frame[2]+",\"height\":"+frame[3]);
+      writer.write("}");
      }finally{png.delete();}
     }finally{canvas.recycle();}
    }
