@@ -452,6 +452,21 @@ export class EditorDocument {
     if(this.localTextureBytes+blob.size>256*1024*1024)throw Error("Texture history budget exceeded; save and reopen the model");
     this.localTextures.set(source,{sha256,width,height,blob});this.localTextureBytes+=blob.size;return source;
   }
+  /** Stage a new PNG only around the synchronous guarded editor commit.
+   * Never release a previously retained source, even if it is not currently
+   * displayed: an existing undo/redo command may still reference it. */
+  withLocalTexture<T>(asset:LocalTextureAsset,commit:(source:string)=>T):T{
+    const key="sbr-texture:"+asset.sha256,existed=this.localTextures.has(key);
+    const source=this.retainLocalTexture(asset);
+    try{return commit(source);}
+    catch(error){
+      if(!existed&&!this.model.textures?.some(t=>t.source===source)){
+        const pending=this.localTextures.get(source);
+        if(pending){this.localTextures.delete(source);this.localTextureBytes-=pending.blob.size;}
+      }
+      throw error;
+    }
+  }
   localTexture(source: string): LocalTextureAsset | undefined { return this.localTextures.get(source); }
   validateCandidate(candidate: IkiModel): IkiModel {
     const model=parseIkiModelWithLocalTextures(candidate);

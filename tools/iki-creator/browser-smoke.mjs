@@ -153,6 +153,8 @@ try{
  const pixelReview=page.getByTestId("generated-pixel-review");
  await pixelReview.waitFor({state:"visible",timeout:60000});
  assert.ok(Number(await pixelReview.getAttribute("data-checked"))>=5);
+ assert.ok(Number(await pixelReview.getAttribute("data-capture-draws"))>=Number(await pixelReview.getAttribute("data-checked"))+7);
+ assert.equal(Number(await pixelReview.getAttribute("data-restore-draws")),1,"Generated review restores live preview exactly once");
  assert.ok(!(await pixelReview.textContent()).includes("empty render"));
  assert.ok(await pixelReview.locator('[data-review-region="eye_L"]').count()>0);
  assert.ok(await pixelReview.locator('[data-review-region="mouth"]').count()>0);

@@ -78,17 +78,16 @@ export function bindSbrPlayer(value: IkiPlayer | null, canvas: HTMLCanvasElement
 }
 // Synchronous copy of the actual existing preview renderer. No second
 // player, texture upload, PNG encode or asynchronous read of a WebGL buffer.
-function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Record<string,number>,view:ReturnType<typeof reviewView>,size?:{width:number;height:number},layer?:{id:string;mode:"isolated"|"raw"|"omit"},staticPair?:readonly [string,string],eyeMask?:{id:string;mode:"isolated"|"full"},gaze?:readonly GazeBindingUpdate[]){
- const draw=(active as unknown as {renderFrame?:(size?:{width:number;height:number})=>void}).renderFrame;
- if(typeof draw!=="function")throw Error("Renderer capture unavailable");
- const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
+function openReviewCapture(active:IkiPlayer,canvas:HTMLCanvasElement){
+ const capture=(pose:Record<string,number>,view:ReturnType<typeof reviewView>,size?:{width:number;height:number},layer?:{id:string;mode:"isolated"|"raw"|"omit"},staticPair?:readonly [string,string],eyeMask?:{id:string;mode:"isolated"|"full"},gaze?:readonly GazeBindingUpdate[])=>{
+ if(closed)throw Error("Review capture closed");
  for(const [id,value] of Object.entries(pose)){const p=byId.get(id);if(!p||!Number.isFinite(value)||value<p.min||value>p.max)throw Error("Invalid review pose");}
- const old=parameters.map(p=>[p.id,active.getParameter(p.id)] as const),oldView=active.getView();
  const copy=document.createElement("canvas");
  try{
   for(const p of parameters)active.setParameter(p.id,p.default);
   for(const [id,value] of Object.entries(pose))active.setParameter(id,value);
   active.setView(view);
+  draws++;
   if(gaze){if(!size)throw Error("Gaze review requires fixed size");active.renderGazeReview(size,gaze,layer);}
   else if(layer){if(!size)throw Error("Layer review requires fixed size");active.renderLayerReview(size,layer.id,layer.mode);}else if(staticPair){if(!size)throw Error("Order review requires fixed size");active.renderStaticPairReview(size,staticPair);}else if(eyeMask){if(!size)throw Error("Mask review requires fixed size");active.renderEyeMaskReview(size,eyeMask.id,eyeMask.mode);}else draw.call(active,size);
   if(!canvas.width||!canvas.height||size&&(canvas.width!==size.width||canvas.height!==size.height))throw Error("Preview dimensions unavailable");
@@ -98,21 +97,41 @@ function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Reco
   ctx.drawImage(canvas,0,0,copy.width,copy.height);
   return copy;
  }catch(error){copy.width=copy.height=0;throw error;}
- finally{active.setView(oldView);for(const [id,value] of old)active.setParameter(id,value);draw.call(active);}
+ };
+ const draw=(active as unknown as {renderFrame?:(size?:{width:number;height:number})=>void}).renderFrame;
+ if(typeof draw!=="function")throw Error("Renderer capture unavailable");
+ const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
+ const old=parameters.map(p=>[p.id,active.getParameter(p.id)] as const),oldView=active.getView();
+ let closed=false,draws=0,restores=0;
+ return {capture,get draws(){return draws;},get restores(){return restores;},close(){
+  if(closed)return;closed=true;
+  active.setView(oldView);for(const [id,value] of old)active.setParameter(id,value);
+  if(draws){draw.call(active);restores++;}
+ }};
+}
+function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,...args:Parameters<ReturnType<typeof openReviewCapture>["capture"]>){
+ const session=openReviewCapture(active,canvas);
+ let copy:HTMLCanvasElement|undefined;
+ try{copy=session.capture(...args);return copy;}
+ finally{try{session.close();}catch(e){if(copy)copy.width=copy.height=0;throw e;}}
 }
 export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:number,allowOrderFallback=true):PreviewQuality{
  const started=performance.now();
  const result:PreviewQuality={revision,checked:0,cases:[],issues:[],layers:[]};
  const canvas=previewCanvas;
  if(!canvas||player!==active||paused){result.issues.push("Preview unavailable");result.elapsedMs=Math.round(performance.now()-started);return result;}
+ let capture:ReturnType<typeof openReviewCapture>|undefined;
  try{
-  const view=reviewView(model),plan=agentModelReviewPlan(model);
+ capture=openReviewCapture(active,canvas);
+ const captureImage=capture.capture;
+ const view=reviewView(model),plan=agentModelReviewPlan(model);
+ try{
   // Existing pose plan; small bounded readback only after new generation.
   const size={width:384,height:384};
   let neutral=0,neutralPixels:Uint8ClampedArray|undefined;
   const neutralBounds=new Map<string,ReturnType<typeof previewRegionBounds>[number]["bounds"]>();
   for(const item of plan.cases){
-   const copy=captureReviewCanvas(active,canvas,item.pose,view,size);
+   const copy=captureImage(item.pose,view,size);
    try{
     const ctx=copy.getContext("2d");if(!ctx)throw Error("Preview readback unavailable");
     const rgba=ctx.getImageData(0,0,copy.width,copy.height).data;
@@ -139,7 +158,7 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
      try{
       const part=model.parts.find(p=>p.id===id)!;
       const read=(mode:"isolated"|"raw"|"omit")=>{
-       const diagnostic=captureReviewCanvas(active,canvas,item.pose,view,size,{id,mode});
+       const diagnostic=captureImage(item.pose,view,size,{id,mode});
        try{const ctx=diagnostic.getContext("2d");if(!ctx)throw Error("Layer readback unavailable");return ctx.getImageData(0,0,size.width,size.height).data;}
        finally{diagnostic.width=diagnostic.height=0;}
       };
@@ -155,11 +174,11 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
    }finally{copy.width=copy.height=0;}
   }
  }catch{result.issues.push("Preview pixel review incomplete");}
- if(allowOrderFallback&&result.checked===agentModelReviewPlan(model).cases.length&&!result.issues.some(s=>s.includes("empty render"))){
+ if(allowOrderFallback&&result.checked===plan.cases.length&&!result.issues.some(s=>s.includes("empty render"))){
   try{
-   const view=reviewView(model),size={width:384,height:384};
+   const size={width:384,height:384};
    const read=(pose:Record<string,number>,pair?:readonly [string,string])=>{
-    const copy=captureReviewCanvas(active,canvas,pose,view,size,undefined,pair);
+    const copy=captureImage(pose,view,size,undefined,pair);
     try{const ctx=copy.getContext("2d");if(!ctx)throw Error("Order readback unavailable");return ctx.getImageData(0,0,size.width,size.height).data;}
     finally{copy.width=copy.height=0;}
    };
@@ -167,15 +186,15 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
    if(fallback)result.orderFallback=fallback;
   }catch{result.issues.push("Generated order comparison incomplete");}
  }
- if(allowOrderFallback&&!result.orderFallback&&result.checked===agentModelReviewPlan(model).cases.length&&!result.issues.some(s=>s.includes("empty render")||s.includes("incomplete")||s.includes("unavailable"))){
+ if(allowOrderFallback&&!result.orderFallback&&result.checked===plan.cases.length&&!result.issues.some(s=>s.includes("empty render")||s.includes("incomplete")||s.includes("unavailable"))){
   try{
-   const view=reviewView(model),size={width:384,height:384};
+   const size={width:384,height:384};
    const read=(pose:Record<string,number>,layer?:{id:string;mode:"isolated"},eyeMask?:{id:string;mode:"isolated"|"full"})=>{
-    const copy=captureReviewCanvas(active,canvas,pose,view,size,layer,undefined,eyeMask);
+    const copy=captureImage(pose,view,size,layer,undefined,eyeMask);
     try{const ctx=copy.getContext("2d");if(!ctx)throw Error("Mask readback unavailable");return ctx.getImageData(0,0,size.width,size.height).data;}
     finally{copy.width=copy.height=0;}
    };
-   const fallback=planVisualMaskFallback(model,result,agentModelReviewPlan(model).cases,(id,iris,pose,affected)=>{
+   const fallback=planVisualMaskFallback(model,result,plan.cases,(id,iris,pose,affected)=>{
     const full=read(pose),candidate=read(pose,undefined,{id,mode:"full"});
     if(!affected)return previewPixelDifference(full,candidate);
     return measureMaskFallback(read(pose,{id,mode:"isolated"}),read(pose,undefined,{id,mode:"isolated"}),read(pose,{id:iris,mode:"isolated"}),full,candidate);
@@ -183,11 +202,11 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
    if(fallback)result.maskFallback=fallback;
   }catch{result.issues.push("Generated eye mask comparison incomplete");}
  }
- if(allowOrderFallback&&!result.orderFallback&&!result.maskFallback&&result.checked===agentModelReviewPlan(model).cases.length&&!result.issues.some(s=>s.includes("empty render")||s.includes("incomplete")||s.includes("unavailable"))){
+ if(allowOrderFallback&&!result.orderFallback&&!result.maskFallback&&result.checked===plan.cases.length&&!result.issues.some(s=>s.includes("empty render")||s.includes("incomplete")||s.includes("unavailable"))){
   try{
-   const view=reviewView(model),size={width:384,height:384};
-   const fallback=planVisualMotionFallback(model,result,agentModelReviewPlan(model).cases,(pose,layer,updates)=>{
-    const copy=captureReviewCanvas(active,canvas,pose,view,size,layer,undefined,undefined,updates);
+   const size={width:384,height:384};
+   const fallback=planVisualMotionFallback(model,result,plan.cases,(pose,layer,updates)=>{
+    const copy=captureImage(pose,view,size,layer,undefined,undefined,updates);
     try{const ctx=copy.getContext("2d");if(!ctx)throw Error("Gaze readback unavailable");return ctx.getImageData(0,0,size.width,size.height).data;}
     finally{copy.width=copy.height=0;}
    });
@@ -196,7 +215,7 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
  }
  // A pending repair will receive the same review on its accepted revision.
  // Otherwise sample the actual runtime, including its computed physics.
- if(!result.orderFallback&&!result.maskFallback&&!result.motionFallback&&result.checked===agentModelReviewPlan(model).cases.length){
+ if(!result.orderFallback&&!result.maskFallback&&!result.motionFallback&&result.checked===plan.cases.length){
   const at=performance.now(),transition:TransitionReview={state:"unavailable",frames:0,tracks:[],physicsOutputs:0,physicsActive:0,peak:0,geometryIssues:[],samples:[],elapsedMs:0};
   result.transition=transition;
   try{
@@ -205,10 +224,10 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
    else{
     const {samples,...metrics}=sampled;
     Object.assign(transition,metrics);
-    const view=reviewView(model),size={width:256,height:256};
+    const size={width:256,height:256};
     let previous:Uint8ClampedArray|undefined;
     for(const s of samples){
-     const copy=captureReviewCanvas(active,canvas,s.pose,view,size);
+     const copy=captureImage(s.pose,view,size);
      try{
       const ctx=copy.getContext("2d");if(!ctx)throw Error("Motion readback unavailable");
       const rgba=ctx.getImageData(0,0,size.width,size.height).data,m=summarizePreviewPixels(rgba,size.width,size.height);
@@ -224,6 +243,13 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
    }
   }catch{result.issues.push("Mixed motion review incomplete");}
   finally{transition.elapsedMs=Math.round(performance.now()-at);}
+ }
+ }catch{result.issues.push("Preview capture session incomplete");}
+ finally{
+  if(capture){
+   try{capture.close();}catch{result.issues.push("Preview restore unavailable");}
+   result.captureDraws=capture.draws;result.restoreDraws=capture.restores;
+  }
  }
  result.elapsedMs=Math.round(performance.now()-started);
  return result;

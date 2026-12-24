@@ -219,7 +219,7 @@ export function Preview({ playerRef }: PreviewProps) {
         </fieldset>
       </details>}
 
-      {previewQuality?.revision===revision&&<details style={{padding:"4px 12px",fontSize:12}} data-testid="generated-pixel-review" data-checked={previewQuality.checked}>
+      {previewQuality?.revision===revision&&<details style={{padding:"4px 12px",fontSize:12}} data-testid="generated-pixel-review" data-checked={previewQuality.checked} data-capture-draws={previewQuality.captureDraws} data-restore-draws={previewQuality.restoreDraws}>
         <summary>Pixel review · {previewQuality.checked} poses · {previewQuality.issues.length} warnings · visual confirmation required</summary>
         {previewQuality.issues.map(issue=><div key={issue}>{issue}</div>)}
         {previewQuality.cases.map(row=><details key={row.name}>

@@ -1157,13 +1157,13 @@ async function prepareResize(doc:EditorDocument,plan:ReturnType<typeof texturePl
   const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
   const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
   if(textures.some((t,i)=>t.source==="sbr-texture:"+sha256&&i!==index))throw Error("Duplicate texture page; use compatible replacement");
-  return {index,previousSource,sx,sy,source:doc.retainLocalTexture({sha256,width,height,blob}),uv:{x:.5/width,y:.5/height,width:(w-1)/width,height:(h-1)/height}};
+  return {index,previousSource,sx,sy,asset:{sha256,width,height,blob},uv:{x:.5/width,y:.5/height,width:(w-1)/width,height:(h-1)/height}};
  }finally{bitmap?.close();canvas.width=canvas.height=0;}
 }
 class ResizeAccessory implements EditCommand{
  readonly label="Resize accessory on isolated atlas page";
  private before?:{width:number;height:number;texture:NonNullable<IkiPart["texture"]>;uvs:number[];base:number[]};
- constructor(private partId:string,private oldIndex:number,private oldSource:string,private next:Awaited<ReturnType<typeof prepareResize>>){}
+ constructor(private partId:string,private oldIndex:number,private oldSource:string,private next:Omit<Awaited<ReturnType<typeof prepareResize>>,"asset">&{source:string}){}
  apply(doc:EditorDocument){
   const p=doc.findPart(this.partId),table=doc.getModel().textures;
   if(!p.mesh||!p.texture||!table||p.texture.index!==this.oldIndex||table[this.oldIndex]?.source!==this.oldSource)throw Error("Resize source changed");
@@ -1378,7 +1378,7 @@ async function replacePixels(plan:ReturnType<typeof texturePlan>,file:File|undef
    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("PNG encode")),"image/png"));
    const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
-   return {source:doc.retainLocalTexture({sha256,width,height,blob}),triangles,trim};
+   return {source:"sbr-texture:"+sha256,asset:{sha256,width,height,blob},triangles,trim};
   }
   const source=canvas.toDataURL("image/png");
   if(!source.startsWith("data:image/png;base64,")||source.length>LIMITS.model)throw Error("Replacement exceeds budget");
@@ -1577,7 +1577,10 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     }
     const after=await replacePixels(plan,file,s.doc,true,false,false,margins,frame),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importSeq!==s.importSeq||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during crop");
-    if(!current.runCommand(new Reviewed(new ReplaceAtlas(plan.index,plan.source,after.source),poses)))throw Error(useEditorStore.getState().editError??"Crop rejected");
+    const commit=(source:string)=>{
+     if(!current.runCommand(new Reviewed(new ReplaceAtlas(plan.index,plan.source,source),poses)))throw Error(useEditorStore.getState().editError??"Crop rejected");
+    };
+    if(after.asset)s.doc.withLocalTexture(after.asset,commit);else commit(after.source);
     return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,protocol:"sbr-agent-review/1",operation:replaceHair?"part.hair_replace":"part.hair_crop",localOnly:true,visualReview:"required"};
    }finally{replacing=false;}
   }catch(e){return failure(e);}
@@ -1626,14 +1629,20 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
     if(q.resizeShape){
      const next=await prepareResize(s.doc,plan,file),current=useEditorStore.getState();
      if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
-     if(!current.runCommand(new Reviewed(new ResizeAccessory(part.id,plan.index,plan.source,next),poses)))throw Error(useEditorStore.getState().editError??"Resize rejected");
+     const {asset,...layout}=next;
+     s.doc.withLocalTexture(asset,source=>{
+      if(!current.runCommand(new Reviewed(new ResizeAccessory(part.id,plan.index,plan.source,{...layout,source}),poses)))throw Error(useEditorStore.getState().editError??"Resize rejected");
+     });
      return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,resized:true,textureIndex:next.index,pageAction:next.previousSource===undefined?"append":next.index===plan.index?"replace":"reuse",localOnly:true};
     }
     const after=await replacePixels(plan,file,s.doc,q.allowShape,q.refineShape,q.trimShape),current=useEditorStore.getState();
     if(current.doc!==s.doc||current.revision!==s.revision||current.importing||current.capture||!available()||!previewReady(current.revision))throw Error("Editor changed during replacement");
-    const texture=new ReplaceAtlas(plan.index,plan.source,after.source);
-    const edit=after.trim?new ReplaceAndRefine([texture,new TrimSilhouette(part.id,after.trim)]):after.triangles.length?new ReplaceAndRefine([texture,...after.triangles.map(t=>new RefineMeshTriangle(plan.owners[0],t))]):texture;
-    if(!current.runCommand(new Reviewed(edit,poses)))throw Error(useEditorStore.getState().editError??"Replacement rejected");
+    const commit=(source:string)=>{
+     const texture=new ReplaceAtlas(plan.index,plan.source,source);
+     const edit=after.trim?new ReplaceAndRefine([texture,new TrimSilhouette(part.id,after.trim)]):after.triangles.length?new ReplaceAndRefine([texture,...after.triangles.map(t=>new RefineMeshTriangle(plan.owners[0],t))]):texture;
+     if(!current.runCommand(new Reviewed(edit,poses)))throw Error(useEditorStore.getState().editError??"Replacement rejected");
+    };
+    if(after.asset)s.doc.withLocalTexture(after.asset,commit);else commit(after.source);
     return {ok:true,session,revision:useEditorStore.getState().revision,owners:plan.owners,refinedTriangles:after.triangles.length,trimmedTriangles:after.trim?after.trim.indices.length/3:0,localOnly:true};
    }finally{replacing=false;}
   }catch(e){return {ok:false,error:String(e).slice(0,512)};}

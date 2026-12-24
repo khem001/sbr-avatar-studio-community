@@ -58,7 +58,7 @@ type PixelRect={x0:number;y0:number;x1:number;y1:number};
 export type LayerPixelEvidence={pose:string;id:string;rawPixels:number;maskedPixels:number;maskReducedPixels:number;effectPixels:number;resolution:"sampled"|"small";observation:"no_raw_coverage"|"fully_masked"|"no_detectable_effect"|"partial_mask"|"detectable_effect"|"insufficient_resolution"};
 export type VisualOrderFallback={ids:[string,string];switchPose:Record<string,number>;switchDifference:number;matchedPoses:number;applied?:boolean};
 export type VisualMaskFallback={id:string;mask:string;pose:string;gained:number;changed:number;matchedPoses:number;applied?:boolean};
-export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[];orderFallback?:VisualOrderFallback;maskFallback?:VisualMaskFallback;motionFallback?:VisualMotionFallback;transition?:TransitionReview;elapsedMs?:number};
+export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[];orderFallback?:VisualOrderFallback;maskFallback?:VisualMaskFallback;motionFallback?:VisualMotionFallback;transition?:TransitionReview;elapsedMs?:number;captureDraws?:number;restoreDraws?:number};
 export function summarizePreviewPixels(rgba:ArrayLike<number>,width:number,height:number):PreviewPixelMetrics{
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4)throw Error("Invalid preview pixels");
  let visible=0,edge=0;

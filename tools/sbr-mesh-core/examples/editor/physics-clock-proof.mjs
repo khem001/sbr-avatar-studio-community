@@ -784,5 +784,19 @@ try{
  const fractional=[{id:"a",width:5.5,height:6},{id:"b",width:3,height:8}];
  assert.deepEqual(packAtlas(fractional,2,20,true),packAtlas(fractional,2,20));
  }
+ {
+ const {EditorDocument}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/document.ts"));
+ const doc=new EditorDocument({version:1,name:"Texture staging proof",canvas:{width:16,height:16},parameters:[],parts:[]});
+ const asset={sha256:"a".repeat(64),width:2,height:2,blob:new Blob([new Uint8Array(64)],{type:"image/png"})};
+ const key="sbr-texture:"+asset.sha256;
+ assert.throws(()=>doc.withLocalTexture(asset,source=>{assert.equal(source,key);assert.ok(doc.localTexture(key));throw Error("Rejected edit");}),/Rejected edit/);
+ assert.equal(doc.localTexture(key),undefined);
+ doc.retainLocalTexture(asset);
+ assert.throws(()=>doc.withLocalTexture(asset,()=>{throw Error("Rejected existing");}),/Rejected existing/);
+ assert.ok(doc.localTexture(key),"Previously retained texture must survive failure");
+ const next={...asset,sha256:"b".repeat(64)};
+ const source=doc.withLocalTexture(next,s=>{doc.getModel().textures=[{source:s}];return s;});
+ assert.ok(doc.localTexture(source));assert.equal(doc.getModel().textures[0].source,source);
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}
