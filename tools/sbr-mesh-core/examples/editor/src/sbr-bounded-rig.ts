@@ -5,7 +5,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { LIMITS,RIG_AUTHOR_LIMITS,requireChainBudget,validateGeometryEnvelope,splitTextureBudget } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses } from "./rig-quality.mjs";
+import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses,eyeRepairGroup,localFoldRepairCandidate } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 
@@ -336,6 +336,75 @@ export async function repairGeneratedSway(model:IkiModel,review:Awaited<ReturnTy
   return undefined;
 }
 
+/** Draft-only fallback using the same local repair candidate as the editor.
+ * Select only generator-owned facial channels with a measured failing pose.
+ * Never attenuate blink, mouth, joints, shared masks or arbitrary user art.
+ * Reject incomplete evidence, neutral defects and unresolved mixed failures.
+ */
+export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnType<typeof reviewRigQuality>>,generated:ReadonlySet<string>,status:(s:string)=>void){
+  if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
+  if(checkFolds(model,{poses:[{name:"neutral",values:{}}],...reviewFoldPolicy(model)}).offenders.length)return undefined;
+  const params=new Map(model.parameters.map(p=>[p.id,p]));
+  const ids=new Set<string>(),neutralIds=new Set<string>();
+  const targets:{id:string;triangle:number;pose:Record<string,number>;side?:"L"|"R";channels:{parameter:string;parameterY?:string}[]}[]=[];
+  for(const finding of review.details){
+    const id=finding.target.id;
+    if(finding.target.kind!=="part"||!generated.has(id)||ids.has(id)||!("triangle" in finding.where))return undefined;
+    const part=model.parts.find(p=>p.id===id);
+    if(!part?.mesh)return undefined;
+    const eye=/^(?:iris|pupil|highlight|lash|lash_lower|lash_closed|lash_smile)_([LR])$/.exec(id);
+    if(!eye&&!/^(?:nose|brow_[LR])$/.test(id))return undefined;
+    const side=eye?.[1] as "L"|"R"|undefined;
+    if(side){
+      try{
+        const group=eyeRepairGroup(model,side);
+        if(!group.parts.includes(id))return undefined;
+        for(const member of [group.mask,...group.parts])neutralIds.add(member);
+      }catch{return undefined;}
+    }
+    ids.add(id);neutralIds.add(id);
+    const allowed=new Set<string>(side?[P.EyeballX,P.EyeballY,P.AngleX,P.AngleY]:[P.AngleX,P.AngleY]);
+    const active=(key:string)=>allowed.has(key)&&params.has(key)&&finding.pose[key]!==undefined&&finding.pose[key]!==params.get(key)!.default;
+    const channels:{parameter:string;parameterY?:string}[]=[];
+    // Prefer isolated gaze before head fields. A coupled grid must be
+    // considered as one channel, not flattened to independent 1D offsets.
+    for(const w of part.warps??[])if(active(w.parameter))channels.push({parameter:w.parameter});
+    const grid=part.warp2d;
+    if(grid&&allowed.has(grid.parameter)&&allowed.has(grid.parameterY)&&(active(grid.parameter)||active(grid.parameterY)))channels.push({parameter:grid.parameter,parameterY:grid.parameterY});
+    channels.sort((a,b)=>Number(![P.EyeballX as string,P.EyeballY as string].includes(a.parameter))-Number(![P.EyeballX as string,P.EyeballY as string].includes(b.parameter)));
+    if(!channels.length)return undefined;
+    targets.push({id,triangle:finding.where.triangle,pose:finding.pose,side,channels});
+  }
+  const rest=landParts(model,{},[...neutralIds]);
+  for(const adjacent of [false,true])for(const strength of [.75,.5,.25]){
+    let candidate=model;
+    const changes:{id:string;parameter:string;parameterY?:string;vertices:number[]}[]=[];
+    for(const target of targets){
+      // Do not guess causation from an active parameter alone: the candidate
+      // must remove the measured target failure at its exact original pose.
+      for(const channel of target.channels){
+        let trial:ReturnType<typeof localFoldRepairCandidate>;
+        try{trial=localFoldRepairCandidate(candidate,target.id,channel.parameter,target.triangle,strength,channel.parameterY,adjacent,target.side);}
+        catch{continue;}
+        const hit=checkFolds(trial.candidate,{poses:[{name:"repair evidence",values:target.pose}],...reviewFoldPolicy(trial.candidate)});
+        if(hit.offenders.some(v=>v.target.kind==="part"&&v.target.id===target.id))continue;
+        candidate=trial.candidate;changes.push({id:target.id,...channel,vertices:trial.vertices});break;
+      }
+      if(changes.length===0||changes[changes.length-1].id!==target.id)break;
+    }
+    if(changes.length!==targets.length)continue;
+    const now=landParts(candidate,{},[...neutralIds]);
+    if([...neutralIds].some(id=>{
+      const a=rest.get(id),b=now.get(id);
+      return !a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||Math.abs(v-b[i])>.002);
+    }))continue;
+    status("Checking generated facial repair · "+(adjacent?"edge ring":"triangle")+" · "+Math.round(strength*100)+"% retained");
+    const checked=await reviewRigQuality(candidate,status);
+    if(!checked.issues.length)return {candidate,ids:[...ids],changes,strength,adjacent,review:checked};
+  }
+  return undefined;
+}
+
 type MeshBounds={minX:number;minY:number;maxX:number;maxY:number};
 function landedBounds(v:Float32Array):MeshBounds{
   let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
@@ -649,6 +718,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   // named dangling pieces may receive bounded secondary motion.
   stage("IKI_RIG_ATTACH");
   const original=model.parts.slice().sort((a,b)=>a.order-b.order);
+  const generatedFace=new Set(original.map(p=>p.id));
   const chains=namedChainGroups(measured.extras.map(l=>l.role));
   const chainByRole=new Map(chains.flatMap(g=>g.ids.map(id=>[id,g] as const)));
   // Explicit separate limb art; do not cut existing body or arm textures.
@@ -924,19 +994,24 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   stage("IKI_RIG_QUALITY");
   const review=await reviewRigQuality(candidate,status);
   if(review.issues.length){
-    const repaired=await repairGeneratedSway(candidate,review,generatedSway,status);
+    const sway=await repairGeneratedSway(candidate,review,generatedSway,status);
+    const face=sway?undefined:await repairGeneratedFace(candidate,review,generatedFace,status);
+    const repaired=sway??face;
     if(!repaired)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. "+review.issues.slice(0,4).join("; "));
-    // The document is still an unpublished generation draft. Apply only
-    // proven generator-owned warp keyforms, leaving textures and other nodes intact.
+    // Unpublished draft only. Install only the channel objects changed by
+    // the validated candidate; never replace source textures or topology.
     for(const id of repaired.ids){
+      const before=candidate.parts.find(p=>p.id===id)!;
       const source=repaired.candidate.parts.find(p=>p.id===id)!;
       const target=doc.findPart(id);
-      target.warps=target.warps!.map(w=>repaired.channels.includes(w.parameter)?structuredClone(source.warps!.find(x=>x.parameter===w.parameter)!):w);
+      if(before.warps!==source.warps&&source.warps)target.warps=target.warps!.map((w,i)=>source.warps![i]!==before.warps?.[i]?structuredClone(source.warps![i]):w);
+      if(before.warp2d!==source.warp2d&&source.warp2d)target.warp2d=structuredClone(source.warp2d);
     }
     const final=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
     const checked=await reviewRigQuality(final,status);
     if(checked.issues.length)throw Error("Targeted repair failed final document review");
-    status("Motion repaired: "+repaired.ids.join(", ")+" · "+repaired.mode+" offsets retained "+Object.entries(repaired.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", "));
+    if(sway)status("Motion repaired: "+sway.ids.join(", ")+" · "+sway.mode+" offsets retained "+Object.entries(sway.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", "));
+    if(face)status("Facial motion repaired: "+face.changes.map(v=>v.id+" / "+v.parameter+(v.parameterY?" + "+v.parameterY:"")).join("; ")+" · visual confirmation required");
   }
   const crossings=await reviewGarmentCrossings(review.issues.length?(blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true)):candidate,status);
   if(crossings.findings.length||!crossings.complete)status("Garment mesh crossing review: "+crossings.findings.map(f=>f.left+" / "+f.right).join("; ")+(crossings.complete?"":" (incomplete budget)")+"; visual confirmation required");
