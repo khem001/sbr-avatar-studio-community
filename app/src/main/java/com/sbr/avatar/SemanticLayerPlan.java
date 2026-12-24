@@ -39,6 +39,27 @@ final class SemanticLayerPlan {
    default:return false;
   }
  }
+ // The provider labels the two eyes (4/5) and brows (6/7) separately,
+ // but its class numbering is not the user's character-side convention.
+ // Derive the class from the existing positive prompts, never hard-code L/R.
+ private static int pairedFeatureClass(LayerPromptPlan plan,byte[] labels,String role)throws IOException{
+  if(!role.matches("(eye|brow)_[LR]"))return -1;
+  String sibling=role.substring(0,role.length()-1)+(role.endsWith("L")?"R":"L");
+  int own=-1,other=-1;
+  for(LayerPromptPlan.Layer l:plan.layers){
+   boolean target=l.role.equals(role);
+   if(!target&&!l.role.equals(sibling))continue;
+   int observed=-1;
+   for(int k=0;k<l.tags.length;k++)if(l.tags[k]==1){
+    int x=(int)l.xy[k*2],y=(int)l.xy[k*2+1],cls=labels[y*plan.width+x]&255;
+    if(!roleClass(role,cls)||(observed>=0&&observed!=cls))throw new IOException("Ambiguous bilateral feature evidence");
+    observed=cls;
+   }
+   if(target)own=observed;else other=observed;
+  }
+  if(own<0||own==other)throw new IOException("Ambiguous bilateral feature evidence");
+  return own;
+ }
  // Reinforce a warned prompt with a nearby solid same-class pixel.
  // Only existing roles and original prompt signs, no hidden-art guesses.
  static LayerPromptPlan repairProposal(LayerPromptPlan prior,JSONObject review,byte[] labels,String role,BooleanSupplier cancel)throws Exception{
@@ -52,6 +73,7 @@ final class SemanticLayerPlan {
   if(row.has("reconstruction")||row.getInt("positive_missing")+row.getInt("negative_retained")<=0)throw new IOException("No eligible prompt warning");
   String source=review.getString("source_sha256"),bg=review.isNull("background_sha256")?null:review.getString("background_sha256");
   prior.bind(source,bg,prior.parentHash);
+  int featureClass=pairedFeatureClass(prior,labels,role);
   JSONObject json=new JSONObject(prior.boundJson(source,bg,prior.parentHash)).put("parent_bundle_sha256",review.getString("bundle_sha256"));
   JSONArray layers=json.getJSONArray("layers");int added=0;
   for(int j=0;j<layers.length();j++){
@@ -69,7 +91,8 @@ final class SemanticLayerPlan {
     ImageMaskEngine.check(cancel);JSONArray p=pts.getJSONArray(k);int tag=p.getInt(2);
     if(tag==1&&row.getInt("positive_missing")==0||tag==0&&row.getInt("negative_retained")==0)continue;
     int x=(int)p.getDouble(0),y=(int)p.getDouble(1),cls=labels[y*w+x]&255;
-    if(cls>=12||!roleClass(role,cls)&&tag==1||roleClass(role,cls)&&tag==0)continue;
+    boolean targetClass=featureClass>=0?cls==featureClass:roleClass(role,cls);
+    if(cls>=12||!targetClass&&tag==1||targetClass&&tag==0)continue;
     boolean found=false;
     // Preserve the same analysis-space search distances at high DPI.
     for(int dist:new int[]{6*scale,4*scale,3*scale}){
@@ -125,6 +148,30 @@ final class SemanticLayerPlan {
   JSONArray oldPairs=before.getJSONArray("paired_overlap"),newPairs=after.getJSONArray("paired_overlap");
   for(int j=0;j<oldPairs.length();j++){JSONObject p=oldPairs.getJSONObject(j);overlaps.put(p.getString("a")+"|"+p.getString("b"),p.getInt("overlap_pixels"));}
   for(int j=0;j<newPairs.length();j++){JSONObject p=newPairs.getJSONObject(j);if(p.getInt("overlap_pixels")>overlaps.getOrDefault(p.getString("a")+"|"+p.getString("b"),0))return false;}
+  // A repaired eye/iris/mouth mask may lose coverage of an unchanged
+  // clipped layer even while every prompt succeeds. Preserve the observed
+  // coverage evidence of existing clip relationships, not a guessed order.
+  if(!preservesClipCoverage(before,after))return false;
+  return true;
+ }
+ private static boolean preservesClipCoverage(JSONObject before,JSONObject after)throws Exception{
+  JSONObject old=before.optJSONObject("structure"),next=after.optJSONObject("structure");
+  if(old==null)return true; // legacy report without structure evidence
+  JSONArray previous=old.optJSONArray("clip_coverage");
+  if(previous==null)return true;
+  JSONArray current=next==null?null:next.optJSONArray("clip_coverage");
+  if(current==null)return previous.length()==0;
+  Map<String,JSONObject> byKey=new HashMap<>();
+  for(int i=0;i<current.length();i++){
+   JSONObject c=current.getJSONObject(i);
+   if(byKey.put(c.getString("role")+"|"+c.getString("mask"),c)!=null)return false;
+  }
+  for(int i=0;i<previous.length();i++){
+   JSONObject a=previous.getJSONObject(i),b=byKey.get(a.getString("role")+"|"+a.getString("mask"));
+   if(b==null)return false;
+   long ac=a.getLong("visible_pixels"),bc=b.getLong("visible_pixels"),ai=a.getLong("inside_pixels"),bi=b.getLong("inside_pixels");
+   if(ac<1||bc<1||ai<0||bi<0||ai>ac||bi>bc||bc-bi>ac-ai||bi*ac<ai*bc)return false;
+  }
   return true;
  }
  // Fixed square input matches the documented Mask2Former pipeline.

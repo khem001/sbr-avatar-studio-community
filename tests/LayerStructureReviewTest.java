@@ -60,6 +60,20 @@ public final class LayerStructureReviewTest {
   ok(highReview.getJSONArray("nodes").length()==5&&highReview.getJSONArray("depth_order_candidates").length()==1);
   ok(highReview.getJSONArray("depth_order_candidates").getJSONObject(0).getString("front_candidate").equals("hair_front"));
   try{LayerStructureReview.analyze(high,highDepth,true,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  // Real alpha measurements distinguish explicit gaze art from a flat
+  // composite eye, and report potential nested-mask containment.
+  JSONObject facial=LayerStructureReview.analyze(List.of(
+   box("eye_L",4,4,16,16),box("iris_L",6,6,14,14),box("pupil_L",8,8,12,12),box("highlight_L",13,13,15,15),
+   box("lash_L",4,4,16,6),box("eye_R",18,4,30,16)),null,true,()->false);
+  JSONArray eyeDetails=facial.getJSONArray("eye_detail_evidence");
+  JSONObject left=eyeDetails.getJSONObject(0),right=eyeDetails.getJSONObject(1);
+  ok(left.getString("side").equals("L")&&left.getBoolean("independent_gaze_evidence")&&left.getBoolean("separate_iris"));
+  ok(left.getJSONArray("gaze_layers").length()==3&&left.getJSONArray("lid_layers").length()==1&&!left.getBoolean("matching_eye_iris_alpha"));
+  ok(left.getJSONArray("iris_containment").getJSONObject(0).getInt("outside_pixels")==0);
+  ok(left.getJSONArray("iris_containment").getJSONObject(1).getInt("outside_pixels")==3);
+  ok(!right.getBoolean("independent_gaze_evidence")&&!right.getBoolean("separate_iris"));
+  JSONObject sameEye=LayerStructureReview.analyze(List.of(box("eye_L",4,4,16,16),box("iris_L",4,4,16,16)),null,true,()->false);
+  ok(sameEye.getJSONArray("eye_detail_evidence").getJSONObject(0).getBoolean("matching_eye_iris_alpha"));
   System.out.println("Layer structure anchors, overlaps, expanded layer budget, depth, limb hierarchy and cancellation passed");
  }
 }

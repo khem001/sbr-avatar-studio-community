@@ -114,6 +114,34 @@ final class LayerStructureReview {
    if(front!=null)orders.put(new JSONObject().put("front_candidate",front).put("back_candidate",back).put("basis","exclusive_visible_depth_only").put("review_required",true));
   }
   if(depth!=null&&globalHi-globalLo<8)warnings.put("relative_depth_has_insufficient_spread");
-  return new JSONObject().put("format","sbr-layer-structure/1").put("width",w).put("height",h).put("nodes",nodes).put("candidate_attachments",edges).put("overlaps",overlaps).put("clip_coverage",clips).put("body_evidence",bodyEvidence).put("depth_order_candidates",orders).put("depth",depth==null?"not_supplied":brightNear?"imported_bright_near":"imported_dark_near").put("warnings",warnings).put("visual_review","required").put("rig_applied",false);
+  // Explicit eye roles already supported by the Iki rig. Report which
+  // channels have independent source layers, and alpha evidence for
+  // detail-to-iris containment. A flat eye without iris is valid but
+  // independent gaze cannot be inferred from its composite pixels.
+  JSONArray eyeDetails=new JSONArray();
+  for(String side:new String[]{"L","R"}){
+   ImageMaskEngine.check(cancel);
+   LayerAlphaReview.Stats eye=map.get("eye_"+side),iris=map.get("iris_"+side);
+   if(eye==null&&iris==null&&!map.containsKey("pupil_"+side)&&!map.containsKey("highlight_"+side)&&!map.containsKey("lash_"+side)&&!map.containsKey("lash_lower_"+side))continue;
+   JSONArray gaze=new JSONArray(),lids=new JSONArray(),containment=new JSONArray();
+   for(String name:new String[]{"iris","pupil","highlight"}){
+    LayerAlphaReview.Stats part=map.get(name+"_"+side);
+    if(part==null)continue;
+    gaze.put(part.role);
+    if(iris!=null&&part!=iris){
+     int total=counts.get(part.role),inside=LayerAlphaReview.overlap(part,iris,scratch);
+     containment.put(new JSONObject().put("role",part.role).put("iris",iris.role).put("visible_pixels",total).put("inside_pixels",inside).put("outside_pixels",total-inside).put("basis","observed_alpha_gt_32"));
+    }
+   }
+   for(String name:new String[]{"lash","lash_lower"})if(map.containsKey(name+"_"+side))lids.put(name+"_"+side);
+   JSONObject detail=new JSONObject().put("side",side).put("eye_plate",eye!=null).put("gaze_layers",gaze).put("lid_layers",lids).put("iris_containment",containment)
+     .put("independent_gaze_evidence",eye!=null&&gaze.length()>0).put("separate_iris",iris!=null).put("visual_review","required");
+   if(eye!=null&&iris!=null){
+    int shared=LayerAlphaReview.overlap(eye,iris,scratch);
+    detail.put("matching_eye_iris_alpha",shared==counts.get(eye.role)&&shared==counts.get(iris.role));
+   }
+   eyeDetails.put(detail);
+  }
+  return new JSONObject().put("eye_detail_evidence",eyeDetails).put("format","sbr-layer-structure/1").put("width",w).put("height",h).put("nodes",nodes).put("candidate_attachments",edges).put("overlaps",overlaps).put("clip_coverage",clips).put("body_evidence",bodyEvidence).put("depth_order_candidates",orders).put("depth",depth==null?"not_supplied":brightNear?"imported_bright_near":"imported_dark_near").put("warnings",warnings).put("visual_review","required").put("rig_applied",false);
  }
 }

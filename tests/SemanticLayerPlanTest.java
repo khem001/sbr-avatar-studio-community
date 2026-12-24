@@ -115,6 +115,40 @@ public class SemanticLayerPlanTest {
   SemanticLayerPlan.reviewRow(after,"eye_R").put("positive_missing",0);
   ok(SemanticLayerPlan.repairImproves(report,after,"eye_R"));
   SemanticLayerPlan.reviewRow(after,"body").put("sha256","c".repeat(64));ok(!SemanticLayerPlan.repairImproves(report,after,"eye_R"));
+  // The opposite eye is a legitimate negative, not the target class.
+  JSONObject oppositeFailure=new JSONObject(report.toString());
+  JSONObject failedEye=SemanticLayerPlan.reviewRow(oppositeFailure,"eye_R");
+  LayerPromptPlan.Layer originalEye=plan.layers.get(2);
+  ok(originalEye.tags[1]==0&&map[(int)originalEye.xy[3]*w+(int)originalEye.xy[2]]==5);
+  failedEye.put("positive_missing",0).put("negative_retained",1).put("prompt_count",originalEye.tags.length).put("failed_prompt_indices",new JSONArray().put(1));
+  LayerPromptPlan oppositeRepair=SemanticLayerPlan.repairProposal(plan,oppositeFailure,map,"eye_R",()->false);
+  LayerPromptPlan.Layer oppositeEye=oppositeRepair.layers.get(2);
+  ok(oppositeEye.tags.length==originalEye.tags.length+1&&oppositeEye.tags[originalEye.tags.length]==0);
+  ok(map[(int)oppositeEye.xy[originalEye.xy.length+1]*w+(int)oppositeEye.xy[originalEye.xy.length]]==5);
+  // Role convention and semantic class numbering can both be reversed.
+  LayerPromptPlan flippedSide=SemanticLayerPlan.create(flipped,w,h,hash,null,false,true,()->false);
+  LayerPromptPlan.Layer flippedEye=flippedSide.layers.get(2);
+  ok(flippedEye.role.equals("eye_L"));
+  JSONObject flipReport=new JSONObject(oppositeFailure.toString());
+  JSONObject flipRow=SemanticLayerPlan.reviewRow(flipReport,"eye_R");
+  flipRow.put("role","eye_L").put("prompt_count",flippedEye.tags.length);
+  // Rename the other eye too, to keep the report unique.
+  flipReport.getJSONArray("layers").getJSONObject(3).put("role","eye_R");
+  LayerPromptPlan flipRepair=SemanticLayerPlan.repairProposal(flippedSide,flipReport,flipped,"eye_L",()->false);
+  LayerPromptPlan.Layer newFlip=flipRepair.layers.get(2);
+  ok(newFlip.tags[newFlip.tags.length-1]==0&&flipped[(int)newFlip.xy[newFlip.xy.length-1]*w+(int)newFlip.xy[newFlip.xy.length-2]]==4);
+  byte[] ambiguous=map.clone();
+  ambiguous[(int)originalEye.xy[3]*w+(int)originalEye.xy[2]]=4;
+  try{SemanticLayerPlan.repairProposal(plan,oppositeFailure,ambiguous,"eye_R",()->false);throw new AssertionError("Same-class bilateral ambiguity");}catch(IOException expected){}
+  // A successful prompt repair must not expose previously contained iris.
+  JSONObject clipBefore=new JSONObject(report.toString()).put("structure",new JSONObject().put("clip_coverage",new JSONArray().put(new JSONObject().put("role","iris_R").put("mask","eye_R").put("inside_pixels",100).put("visible_pixels",100))));
+  JSONObject clipAfter=new JSONObject(clipBefore.toString()).put("parent_bundle_sha256","b".repeat(64)).put("generated",1);
+  SemanticLayerPlan.reviewRow(clipAfter,"eye_R").put("positive_missing",0);
+  ok(SemanticLayerPlan.repairImproves(clipBefore,clipAfter,"eye_R"));
+  JSONObject clipRow=clipAfter.getJSONObject("structure").getJSONArray("clip_coverage").getJSONObject(0);
+  clipRow.put("inside_pixels",99);ok(!SemanticLayerPlan.repairImproves(clipBefore,clipAfter,"eye_R"));
+  clipRow.put("inside_pixels",100).put("visible_pixels",101);ok(!SemanticLayerPlan.repairImproves(clipBefore,clipAfter,"eye_R"));
+  clipAfter.remove("structure");ok(!SemanticLayerPlan.repairImproves(clipBefore,clipAfter,"eye_R"));
   map[0]=99;try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}map[0]=0;
   rect(map,w,25,40,15,10,2);try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
   // Same detailed map in a 2400x3360 original canvas. Preserve source
@@ -174,6 +208,13 @@ public class SemanticLayerPlanTest {
   SemanticLayerPlan.reviewRow(highReport,"eye_R").remove("failed_prompt_indices");
   SemanticLayerPlan.reviewRow(highReport,"eye_R").remove("prompt_count");
   try{SemanticLayerPlan.repairProposal(full,highReport,original,"eye_R",()->false);throw new AssertionError("Missing exact evidence");}catch(IOException expected){}
+  // The same opposite-eye negative is repairable in original coordinates.
+  JSONObject hiNegative=new JSONObject(highReport.toString());
+  SemanticLayerPlan.reviewRow(hiNegative,"eye_R").put("positive_missing",0).put("negative_retained",1).put("prompt_count",eye.tags.length).put("failed_prompt_indices",new JSONArray().put(1));
+  LayerPromptPlan hiOpposite=SemanticLayerPlan.repairProposal(full,hiNegative,original,"eye_R",()->false);
+  LayerPromptPlan.Layer hiEye=hiOpposite.layers.stream().filter(q->q.role.equals("eye_R")).findFirst().orElseThrow();
+  ok(hiEye.tags.length==eye.tags.length+1&&hiEye.tags[eye.tags.length]==0);
+  ok(original[(int)hiEye.xy[eye.xy.length+1]*ow+(int)hiEye.xy[eye.xy.length]]==original[(int)eye.xy[3]*ow+(int)eye.xy[2]]);
   byte[] projected=SemanticLayerPlan.resizeLabels(raw,4096,8,true,()->false);
   ok(projected.length==4096*8&&projected[0]==4&&projected[4095]==5&&projected[7*4096]==8);
   ok(cache.put(cache.ticket(),hash,"pin",4096,8,projected));
