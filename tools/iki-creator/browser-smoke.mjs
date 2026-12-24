@@ -2051,6 +2051,60 @@ try{
  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
  assert.deepEqual(decode(await readExport()),rear);
  await page.unroute("**/local-replacement/*.png");
+ // Reference-count proof for the actual Iki WebGL runtime, not the legacy
+ // Mesh V3 benchmark or a licensed character. No FPS threshold on shared CI.
+ {
+  const texture=await page.evaluate(()=>{
+   const c=document.createElement("canvas");c.width=c.height=32;
+   const ctx=c.getContext("2d");ctx.fillStyle="#ffffff";ctx.fillRect(0,0,32,32);
+   return c.toDataURL("image/png");
+  });
+  const meshFor=n=>{
+   const vertices=[],uvs=[],indices=[];
+   for(let y=0;y<=n;y++)for(let x=0;x<=n;x++){vertices.push(x/n-.5,y/n-.5);uvs.push(x/n,1-y/n);}
+   for(let y=0;y<n;y++)for(let x=0;x<n;x++){const a=y*(n+1)+x,b=a+1,c=a+n+1,d=c+1;indices.push(a,b,c,c,b,d);}
+   return {vertices,uvs,indices};
+  };
+  const grids=new Map([1,4,5].map(n=>[n,meshFor(n)]));
+  const parameters=[{id:"ParamAngleX",min:-30,max:30,default:0},...Array.from({length:131},(_,i)=>({id:"ReferenceControl_"+i,min:-1,max:1,default:0}))];
+  const physics=Array.from({length:16},(_,i)=>({id:"referenceSpring_"+i,input:{parameter:"ParamAngleX",weight:.7,mode:"lag"},output:{parameter:parameters[i+1].id,scale:.5},mass:1,stiffness:45+i,damping:6}));
+  const parts=Array.from({length:262},(_,i)=>{
+   const source=i>=32&&i<69?8+Math.floor((i-32)*16/37):-1,slot=source>=0?source:i,n=i<12?5:i>=232?1:4;
+   const p={id:"reference_"+i,width:11,height:11,order:i,color:[.3+(i%5)*.1,.5,.7,1],transform:{x:(slot%20-9.5)*13,y:(6-Math.floor(slot/20))*13},mesh:grids.get(n),texture:{index:0,uv:{x:0,y:0,width:1,height:1}},
+    bindings:[{parameter:parameters[i%132].id,channel:"translateX",from:-.3,to:.3}]};
+   if(source>=0)p.clip={masks:["reference_"+source]};
+   // Small genuine keyform path on the secondary-motion consumers.
+   if(i>=1&&i<=16){const offsets=p.mesh.vertices.map((v,k)=>k%2?0:.015*(p.mesh.vertices[k+1]+.5));
+    p.warps=[{parameter:parameters[i].id,keyforms:[{value:-1,offsets:offsets.map(v=>-v)},{value:0,offsets:offsets.map(()=>0)},{value:1,offsets}]}];}
+   return p;
+  });
+  const fixture={version:rear.version,name:"Synthetic reference-count Iki proof",canvas:{width:280,height:200},textures:[{source:texture}],parameters,parts,physics};
+  const counts={parts:parts.length,parameters:parameters.length,vertices:parts.reduce((s,p)=>s+p.mesh.vertices.length/2,0),triangles:parts.reduce((s,p)=>s+p.mesh.indices.length/3,0),clips:parts.filter(p=>p.clip).length,maskGroups:new Set(parts.flatMap(p=>p.clip?[p.clip.masks[0]]:[])).size,springs:physics.length};
+  assert.deepEqual(counts,{parts:262,parameters:132,vertices:6052,triangles:7700,clips:37,maskGroups:16,springs:16});
+  saved=Buffer.from(JSON.stringify(fixture));
+  await page.addInitScript(()=>{
+   if(!new URLSearchParams(location.search).has("referenceProof"))return;
+   const proto=WebGL2RenderingContext.prototype,clear=proto.clear,draw=proto.drawElements;
+   let current=0,started=false;
+   window.sbrReferenceDraws=[];
+   proto.clear=function(mask){
+    if(mask&this.COLOR_BUFFER_BIT){
+     if(started&&current>0&&window.sbrReferenceDraws.length<8)window.sbrReferenceDraws.push(current);
+     started=true;current=0;
+    }
+    return clear.call(this,mask);
+   };
+   proto.drawElements=function(...args){if(started)current++;return draw.apply(this,args);};
+  });
+  await page.goto(origin+"/runtime.html?view=1&physics=1&referenceProof=1");
+  await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
+  assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
+  await page.evaluate(()=>window.setPose(20,0,0,1,1,0));
+  await page.waitForFunction(()=>window.sbrFrames>=4&&window.sbrReferenceDraws.length>=3,{},{timeout:30000});
+  const observed=await page.evaluate(()=>({draws:window.sbrFrames,calls:window.sbrReferenceDraws.slice(0,3),state:window.sbrState}));
+  assert.equal(observed.state,"loaded");assert.ok(observed.calls.every(n=>n>=262),"Every textured mesh must reach WebGL, including masked consumers");
+  console.log(JSON.stringify({reference_count_iki:counts,rendered_frames:observed.draws,mesh_draw_calls:observed.calls,physical_device:false}));
+ }
  assert.deepEqual(errors,[]);
  console.log("Synthetic aligned layers, embedded and split runtime, sequential texture decode and hash rejection passed");
  }

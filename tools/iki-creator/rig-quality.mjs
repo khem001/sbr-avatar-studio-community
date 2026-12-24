@@ -950,6 +950,7 @@ export function rigResourceAudit(model){
   for(const w of node.warps??[])target(w.parameter);
   if(node.warp2d){target(node.warp2d.parameter);target(node.warp2d.parameterY);}
   if(node.occlusion)target(node.occlusion.parameter);
+  if(node.orderTrack)target(node.orderTrack.parameter);
  };
  const effect=id=>{if(typeof id==="string"){geometry.add(id);mark(id);}};
  const visit=id=>{while(id&&!reachable.has(id)&&nodes.has(id)){reachable.add(id);id=nodes.get(id).parent;}};

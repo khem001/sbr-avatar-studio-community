@@ -529,6 +529,15 @@ test("resource audit distinguishes unused declarations from authored motion and 
  assert.equal(many.unreferencedParameters.count,40);assert.equal(many.unreferencedParameters.items.length,24);
 });
 
+test("resource audit counts parameter-keyed painter order as a visible driver",async()=>{
+ const {rigResourceAudit}=await import("./rig-quality.mjs");
+ const model={parts:[{id:"p",orderTrack:{parameter:"turn",stops:[{value:0,offset:0},{value:1,offset:1}]}}],parameters:[{id:"turn"},{id:"unused"}]};
+ const before=structuredClone(model),r=rigResourceAudit(model);
+ assert.deepEqual(r.unreferencedParameters.items,["unused"]);
+ assert.deepEqual(r.parametersWithoutGeometryOrPhysicsInput.items,["unused"]);
+ assert.deepEqual(model,before);
+});
+
 test("subdivided boundary seam interpolates only complete unique shared edges",async()=>{
  const {suggestInterpolatedSeamLinks,transferPartMotion}=await import("./rig-quality.mjs");
  const source={id:"a",width:20,height:20,transform:{x:0,y:0},mesh:{vertices:[-.5,-.5,.5,-.5,0,.5],indices:[0,1,2]},warps:[{parameter:"p",keyforms:[{value:-1,offsets:[-.01,0,-.03,0,-.02,0]},{value:0,offsets:[0,0,0,0,0,0]},{value:1,offsets:[.01,0,.03,0,.02,0]}]}]};
