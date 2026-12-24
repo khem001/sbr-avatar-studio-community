@@ -729,5 +729,17 @@ try{
  assert.equal(planVisualMotionFallback(model,report,poses,(p,l,u)=>l?.id==="eye_L"?rgba(19):read(p,l,u)),undefined);
  assert.equal(planVisualMotionFallback(model,report,poses.filter(p=>p.name!=="blink"),read),undefined);
  }
+ {
+ const {generatedTransitionClip,generatedTransitionFrames}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
+ const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const parameter=(id,min,max,def)=>({id,min,max,default:def});
+ const model={parameters:[parameter(P.AngleX,-30,30,0),parameter("ParamEyeLOpen",0,1,1),parameter(P.MouthOpen,0,1,0),parameter(P.BodyAngleX,-10,10,0),parameter(P.EyeballX,-1,1,0)],parts:[],physics:[{output:{parameter:P.BodyAngleX}}],physicsChains:[{segments:[{output:{parameter:P.EyeballX}}]}]};
+ const before=JSON.stringify(model),clip=generatedTransitionClip(model);
+ assert.ok(clip);assert.equal(clip.duration,2);assert.deepEqual(clip.curves.map(c=>c.parameter),[P.AngleX,"ParamEyeLOpen",P.MouthOpen]);
+ assert.deepEqual(clip.curves[0].keys,[[0,0],[.4,24],[.8,12],[1.2,-24],[2,0]]);
+ assert.equal(clip.curves[1].keys[2][1],0);assert.equal(clip.curves[2].keys[3][1],.85);
+ assert.equal(generatedTransitionClip({parameters:[],parts:[]}),undefined);
+ assert.deepEqual([...generatedTransitionFrames],[0,24,48,72,96,120,168]);assert.equal(JSON.stringify(model),before);
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

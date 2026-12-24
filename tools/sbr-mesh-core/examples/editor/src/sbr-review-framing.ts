@@ -1,5 +1,5 @@
 import {landParts,projectView,type IkiView} from "@ikijs/engine";
-import {StandardParameter as P,type IkiModel,type IkiPart} from "@ikijs/format";
+import {StandardParameter as P,type IkiModel,type IkiPart,type IkiMotionClip} from "@ikijs/format";
 /** Stable review framing over neutral, declared head corners, body and physics endpoints.
  * The full original model remains unchanged. A partial sweep includes the
  * original canvas; invalid geometry falls back to it. */
@@ -58,7 +58,7 @@ type PixelRect={x0:number;y0:number;x1:number;y1:number};
 export type LayerPixelEvidence={pose:string;id:string;rawPixels:number;maskedPixels:number;maskReducedPixels:number;effectPixels:number;resolution:"sampled"|"small";observation:"no_raw_coverage"|"fully_masked"|"no_detectable_effect"|"partial_mask"|"detectable_effect"|"insufficient_resolution"};
 export type VisualOrderFallback={ids:[string,string];switchPose:Record<string,number>;switchDifference:number;matchedPoses:number;applied?:boolean};
 export type VisualMaskFallback={id:string;mask:string;pose:string;gained:number;changed:number;matchedPoses:number;applied?:boolean};
-export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[];orderFallback?:VisualOrderFallback;maskFallback?:VisualMaskFallback;motionFallback?:VisualMotionFallback};
+export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[];orderFallback?:VisualOrderFallback;maskFallback?:VisualMaskFallback;motionFallback?:VisualMotionFallback;transition?:TransitionReview;elapsedMs?:number};
 export function summarizePreviewPixels(rgba:ArrayLike<number>,width:number,height:number):PreviewPixelMetrics{
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4)throw Error("Invalid preview pixels");
  let visible=0,edge=0;
@@ -320,3 +320,32 @@ export function planVisualMotionFallback(model:IkiModel,report:Pick<PreviewQuali
  }
  return undefined;
 }
+
+export type TransitionSample={frame:number;seconds:number;pose:Record<string,number>};
+export type TransitionReview={state:"sampled"|"unavailable"|"not_applicable";frames:number;tracks:string[];physicsOutputs:number;physicsActive:number;peak:number;geometryIssues:string[];samples:({frame:number;seconds:number;difference?:number}&PreviewPixelMetrics)[];elapsedMs:number};
+/** One temporary clip using only declared non-physics controls.
+ * Signed fractions are relative to the actual neutral and endpoint ranges.
+ * The opposite turn, asynchronous blink and mouth opening deliberately
+ * overlap. Existing runtime drives physics; never key its outputs. */
+export function generatedTransitionClip(model:IkiModel):IkiMotionClip|undefined{
+ const owned=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
+ const patterns:[string,number[]][]=[
+  [P.AngleX,[0,.8,.4,-.8,0]],[P.AngleY,[0,.45,-.4,.3,0]],[P.AngleZ,[0,-.3,.3,-.3,0]],
+  ["ParamEyeLOpen",[0,0,-1,0,0]],["ParamEyeROpen",[0,0,-.7,0,0]],
+  [P.EyeballX,[0,-.6,.6,-.5,0]],[P.EyeballY,[0,.35,-.35,.25,0]],
+  [P.MouthOpen,[0,.7,.25,.85,0]],[P.MouthForm,[0,.45,-.35,.5,0]],
+  [P.BodyAngleX,[0,-.5,.25,.5,0]],[P.BodyAngleY,[0,.3,-.3,.3,0]],[P.BodyAngleZ,[0,.3,-.3,.3,0]]
+ ];
+ const byId=new Map(model.parameters.map(p=>[p.id,p])),times=[0,.4,.8,1.2,2];
+ const curves:IkiMotionClip["curves"]=[];
+ for(const [id,pattern] of patterns){
+  const p=byId.get(id);
+  if(!p||owned.has(id)||!(p.min<p.max))continue;
+  const rest=Math.max(p.min,Math.min(p.max,p.default));
+  const keys=times.map((t,i):[number,number]=>[t,rest+pattern[i]*(pattern[i]<0?rest-p.min:p.max-rest)]);
+  if(keys.every(k=>k[1]===rest))continue;
+  curves.push({parameter:id,interpolation:"linear",keys});
+ }
+ return curves.length?{description:"Generated mixed motion review",duration:2,fadeIn:0,fadeOut:0,curves}:undefined;
+}
+export const generatedTransitionFrames=[0,24,48,72,96,120,168] as const;

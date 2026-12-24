@@ -1,8 +1,8 @@
 import { useEditorStore } from "./store";
-import {reviewView,summarizePreviewPixels,previewRegionBounds,summarizePreviewRegion,expressionRegionComparison,summarizeLayerEvidence,layerEvidenceTargets,previewPixelDifference,planVisualOrderFallback,planVisualMaskFallback,measureMaskFallback,planVisualMotionFallback,type GazeBindingUpdate,type PreviewQuality} from "./sbr-review-framing";
+import {reviewView,summarizePreviewPixels,previewRegionBounds,summarizePreviewRegion,expressionRegionComparison,summarizeLayerEvidence,layerEvidenceTargets,previewPixelDifference,planVisualOrderFallback,planVisualMaskFallback,measureMaskFallback,planVisualMotionFallback,type GazeBindingUpdate,type PreviewQuality,type TransitionReview} from "./sbr-review-framing";
 import {agentModelReviewPlan} from "./rig-quality.mjs";
 import type {IkiModel} from "@ikijs/format";
-import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions } from "./local-editor-commands";
+import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions, sampleGeneratedTransition } from "./local-editor-commands";
 import { validateSbrModel, adoptSbrModel, validateSbrDocument } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
 import type { RigImportStage } from "./sbr-bounded-rig";
@@ -101,9 +101,10 @@ function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Reco
  finally{active.setView(oldView);for(const [id,value] of old)active.setParameter(id,value);draw.call(active);}
 }
 export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:number,allowOrderFallback=true):PreviewQuality{
+ const started=performance.now();
  const result:PreviewQuality={revision,checked:0,cases:[],issues:[],layers:[]};
  const canvas=previewCanvas;
- if(!canvas||player!==active||paused){result.issues.push("Preview unavailable");return result;}
+ if(!canvas||player!==active||paused){result.issues.push("Preview unavailable");result.elapsedMs=Math.round(performance.now()-started);return result;}
  try{
   const view=reviewView(model),plan=agentModelReviewPlan(model);
   // Existing pose plan; small bounded readback only after new generation.
@@ -193,6 +194,38 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
    if(fallback)result.motionFallback=fallback;
   }catch{result.issues.push("Generated gaze comparison incomplete");}
  }
+ // A pending repair will receive the same review on its accepted revision.
+ // Otherwise sample the actual runtime, including its computed physics.
+ if(!result.orderFallback&&!result.maskFallback&&!result.motionFallback&&result.checked===agentModelReviewPlan(model).cases.length){
+  const at=performance.now(),transition:TransitionReview={state:"unavailable",frames:0,tracks:[],physicsOutputs:0,physicsActive:0,peak:0,geometryIssues:[],samples:[],elapsedMs:0};
+  result.transition=transition;
+  try{
+   const sampled=sampleGeneratedTransition(model);
+   if(!sampled)transition.state="not_applicable";
+   else{
+    const {samples,...metrics}=sampled;
+    Object.assign(transition,metrics);
+    const view=reviewView(model),size={width:256,height:256};
+    let previous:Uint8ClampedArray|undefined;
+    for(const s of samples){
+     const copy=captureReviewCanvas(active,canvas,s.pose,view,size);
+     try{
+      const ctx=copy.getContext("2d");if(!ctx)throw Error("Motion readback unavailable");
+      const rgba=ctx.getImageData(0,0,size.width,size.height).data,m=summarizePreviewPixels(rgba,size.width,size.height);
+      transition.samples.push({frame:s.frame,seconds:s.seconds,...m,...(previous?{difference:previewPixelDifference(previous,rgba).changed}:{})});
+      previous=rgba;
+      if(!m.visible)result.issues.push("Motion frame "+s.frame+": empty render");
+      else if(m.edge)result.issues.push("Motion frame "+s.frame+": visible pixels touch frame edge");
+     }finally{copy.width=copy.height=0;}
+    }
+    transition.state="sampled";
+    if(transition.geometryIssues.length)result.issues.push("Mixed motion geometry: "+transition.geometryIssues.join(", "));
+    if(transition.physicsOutputs&&!transition.physicsActive)result.issues.push("Mixed motion: no sampled physics response; confirm driver coverage");
+   }
+  }catch{result.issues.push("Mixed motion review incomplete");}
+  finally{transition.elapsedMs=Math.round(performance.now()-at);}
+ }
+ result.elapsedMs=Math.round(performance.now()-started);
  return result;
 }
 export function markSbrPreview(revision: number) { readyRevision = revision; }

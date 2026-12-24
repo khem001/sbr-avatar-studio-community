@@ -1,5 +1,5 @@
 import {reviewFoldPolicy} from "./sbr-fold-policy";
-import {reviewView} from "./sbr-review-framing";
+import {reviewView,generatedTransitionClip,generatedTransitionFrames,type TransitionSample} from "./sbr-review-framing";
 // Local editor proof only. Never advertise as a remotely callable Hub operation.
 import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart,IkiExpression,IkiMotionClip,IkiMotionCurve} from "@ikijs/format";
@@ -722,6 +722,22 @@ export class MotionRuntimeSession{
   if(this.clock>(this.duration+5)*1000)throw Error("Runtime sequence did not complete");
  }
  pose():Record<string,number>{return Object.fromEntries(this.model.parameters.map(p=>[p.id,this.store.get(p.id)]));}
+}
+/** Reuse the actual runtime and sample only seven frames, not a new
+ * simulated physics solver or a persistent motion asset. */
+export function sampleGeneratedTransition(model:IkiModel){
+ const clip=generatedTransitionClip(model);
+ if(!clip)return undefined;
+ const run=new MotionRuntimeSession(model,clip,{repeat:1,loop:"Idle",expression:"",next:""});
+ const selected=new Set<number>(generatedTransitionFrames),samples:TransitionSample[]=[];
+ for(let i=0;i<240&&!run.done;i++){
+  run.step(1000/60);
+  if(selected.has(i))samples.push({frame:i,seconds:run.elapsed,pose:run.pose()});
+ }
+ if(!run.done||samples.length!==selected.size)throw Error("Generated motion review incomplete");
+ const folds=checkFolds(model,{poses:samples.map(s=>({name:"transition:"+s.frame,values:s.pose})),...reviewFoldPolicy(model)});
+ const peak=Object.values(run.peaks);
+ return {frames:run.frames,tracks:clip.curves.map(c=>c.parameter),physicsOutputs:run.outputs.size,physicsActive:peak.filter(v=>v>1e-5).length,peak:Math.max(0,...peak),samples,geometryIssues:folds.offenders.slice(0,12).map(x=>x.target.kind+":"+x.target.id+":"+x.kind)};
 }
 export function reviewMotionRuntime(model:IkiModel,clip:IkiMotionClip,options:MotionRuntimeOptions){
  const run=new MotionRuntimeSession(model,clip,options);
