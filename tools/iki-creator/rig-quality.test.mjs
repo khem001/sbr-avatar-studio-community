@@ -774,3 +774,48 @@ test("measured accessory contact uses a painted off-centre row, not transparent 
  assert.deepEqual(attachmentWarps(source,part,["x"],true,{...measured,y:100}),attachmentWarps(source,part,["x"],true));
  assert.equal(JSON.stringify([source,part]),before);
 });
+
+test("shared mask groups distinguish nested coverage and keyed occlusion semantics",()=>{
+ const clip={masks:["a","b"]};
+ const occ={by:["a"],parameter:"turn",stops:[{value:0,amount:0},{value:1,amount:1}]};
+ const parts=[
+ {id:"flat",order:0,clip},{id:"flat2",order:1,clip:{masks:["b","a"]}},
+ {id:"nested",order:2,clip:{...clip,nested:true}},
+ {id:"nested2",order:3,clip:{masks:["b","a"],nested:true}},
+ {id:"occ",order:4,occlusion:occ},{id:"occ2",order:5,occlusion:structuredClone(occ)},
+ {id:"differentDriver",order:6,occlusion:{...occ,parameter:"tilt"}},
+ {id:"differentAmount",order:7,occlusion:{...occ,stops:[{value:0,amount:0},{value:1,amount:.5}]}},
+ {id:"source",order:8}
+ ];
+ const m={parts},before=structuredClone(m);
+ assert.deepEqual(sharedMaskGroup(m,"flat"),["flat","flat2"]);
+ assert.deepEqual(sharedMaskGroup(m,"nested"),["nested","nested2"]);
+ assert.deepEqual(sharedMaskGroup(m,"occ"),["occ","occ2"]);
+ assert.deepEqual(sharedMaskGroup(m,"differentDriver"),["differentDriver"]);
+ assert.deepEqual(sharedMaskGroup(m,"differentAmount"),["differentAmount"]);
+ assert.deepEqual(sharedMaskGroup(m,"source"),["source"]);
+ assert.deepEqual(m,before);
+});
+test("partial seam transfer merges unequal authored stops without modifying untouched vertices",async()=>{
+ const {transferPartMotion}=await import("./rig-quality.mjs");
+ const mesh={vertices:[-.5,-.5,.5,-.5,0,.5],indices:[0,1,2]};
+ const part=(id,frames)=>({id,width:20,height:20,transform:{x:0,y:0},mesh:structuredClone(mesh),warps:[{parameter:"p",keyforms:frames.map(([value,offset])=>({value,offsets:[offset,0,offset,0,offset,0]}))}]});
+ const source=part("source",[[-1,-.02],[0,0],[.5,.01],[1,.02]]);
+ const target=part("target",[[-1,-.01],[-.5,-.005],[0,0],[1,.01]]);
+ const old=structuredClone({source,target});
+ const unrelated={parameter:"other",keyforms:[{value:-1,offsets:Array(6).fill(0)},{value:0,offsets:Array(6).fill(0)},{value:1,offsets:Array(6).fill(0)}]};
+ target.warps.push(unrelated);
+ const before=structuredClone({source,target});
+ const next=transferPartMotion(source,target,"p",0,"seam",[{source:0,target:0,weight:.5}],1,true);
+ assert.deepEqual(next[0].keyforms.map(f=>f.value),[-1,-.5,0,.5,1]);
+ for(const f of next[0].keyforms){
+  assert.ok(Math.abs(f.offsets[0]-.015*f.value)<1e-12);
+  assert.ok(Math.abs(f.offsets[2]-.01*f.value)<1e-12);
+  assert.ok(Math.abs(f.offsets[4]-.01*f.value)<1e-12);
+ }
+ assert.deepEqual(next[0].keyforms[2].offsets,Array(6).fill(0));
+ assert.deepEqual(next[1],unrelated);
+ assert.deepEqual({source,target},before);
+ assert.deepEqual(target.warps[0],old.target.warps[0]);
+ assert.throws(()=>transferPartMotion(source,target,"p",0,"seam",[{source:0,target:0,weight:1}],1,false));
+});

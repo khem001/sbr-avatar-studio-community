@@ -651,10 +651,11 @@ export function maskEditState(model,targetId,mode,sources,parameterId,amounts){
 export function sharedMaskGroup(model,targetId){
  const target=model.parts.find(p=>p.id===targetId);
  if(!target)throw Error("Layer not found");
- const mode=target.clip?"clip":target.occlusion?"occlusion":null;
- if(!mode)return [targetId];
- const key=p=>JSON.stringify([...(mode==="clip"?p.clip?.masks??[]:p.occlusion?.by??[])].sort());
- return model.parts.filter(p=>key(p)===key(target)).map(p=>p.id);
+ // Coverage semantics, not merely a matching list of source IDs.
+ const key=p=>p.clip?JSON.stringify(["clip",p.clip.nested===true,[...p.clip.masks].sort()]):p.occlusion?JSON.stringify(["occlusion",[...p.occlusion.by].sort(),p.occlusion.parameter,p.occlusion.stops?.map(s=>[s.value,s.amount])]):null;
+ const signature=key(target);
+ if(signature===null)return [targetId];
+ return model.parts.filter(p=>key(p)===signature).map(p=>p.id);
 }
 
 export function moveLayerBlock(parts,ids,direction){
@@ -1081,8 +1082,19 @@ export function transferPartMotion(source,target,parameter,neutral,mode,links,st
  function valid(w,n){
   return w.keyforms.length>=2&&w.keyforms.length<=128&&w.keyforms.every((f,i)=>Number.isFinite(f.value)&&(!i||f.value>w.keyforms[i-1].value)&&f.offsets.length===n&&f.offsets.every(Number.isFinite))&&w.keyforms.some(f=>f.value===neutral&&f.offsets.every(v=>v===0));
  }
- if(!valid(a,sv.length)||b&&(!valid(b,tv.length)||b.keyforms.length!==a.keyforms.length||b.keyforms.some((f,i)=>f.value!==a.keyforms[i].value)))throw Error("Transfer requires matching authored stops and zero neutral");
- if(a.keyforms.length*tv.length>160000)throw Error("Transfer work budget");
+ if(!valid(a,sv.length)||b&&!valid(b,tv.length))throw Error("Transfer requires valid authored stops and zero neutral");
+ // Union preserves every original target breakpoint and every source
+ // breakpoint. Piecewise-linear blending stays exact between those stops.
+ const stops=[...new Set([...a.keyforms.map(f=>f.value),...(b?.keyforms.map(f=>f.value)??[])])].sort((x,y)=>x-y);
+ if(stops.length>128||stops.length*tv.length>160000)throw Error("Transfer work budget");
+ const sample=(frames,value)=>{
+  const exact=frames.find(f=>f.value===value);
+  if(exact)return exact.offsets;
+  if(value<frames[0].value)return frames[0].offsets;
+  if(value>frames.at(-1).value)return frames.at(-1).offsets;
+  const i=frames.findIndex(f=>f.value>value),lo=frames[i-1],hi=frames[i],t=(value-lo.value)/(hi.value-lo.value);
+  return lo.offsets.map((v,j)=>v+(hi.offsets[j]-v)*t);
+ };
  const mapped=[];
  if(mode==="seam"){
   if(!links.length||links.length>64)throw Error("Seam link budget");
@@ -1118,14 +1130,15 @@ export function transferPartMotion(source,target,parameter,neutral,mode,links,st
    mapped.push(hit);
   }
  }
- const keyforms=a.keyforms.map((f,k)=>{
-  const offsets=b?b.keyforms[k].offsets.slice():tv.map(()=>0);
+ const keyforms=stops.map(value=>{
+  const sourceOffsets=sample(a.keyforms,value);
+  const offsets=b?sample(b.keyforms,value).slice():tv.map(()=>0);
   for(const {ti,ids,weights,weight} of mapped)for(let axis=0;axis<2;axis++){
-   let v=ids.reduce((sum,si,i)=>sum+f.offsets[si*2+axis]*weights[i],0);
+   let v=ids.reduce((sum,si,i)=>sum+sourceOffsets[si*2+axis]*weights[i],0);
    if(mode==="seam")v*=axis?source.height/target.height:source.width/target.width;
    const j=ti*2+axis;offsets[j]=weight===1?v:offsets[j]+weight*(v-offsets[j]);
   }
-  return {value:f.value,offsets};
+  return {value,offsets};
  });
  const next={parameter,keyforms},warps=b?(target.warps??[]).map(w=>w===b?next:w):[...(target.warps??[]),next];
  if(!attachmentGradientSafe(target.mesh,warps))throw Error("Transfer exceeds combined deformation budget");

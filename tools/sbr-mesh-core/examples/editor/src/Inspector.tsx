@@ -593,11 +593,18 @@ function KeyedOrderFields({part,model,runCommand}:{part:IkiPart;model:IkiModel;r
   const outputs=new Set([...(model.physics??[]).map(r=>r.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
   const eligible=model.parameters.filter(p=>p.min<p.max&&!outputs.has(p.id));
   const group=sharedMaskGroup(model,part.id);
-  const targets=grouped?group:[part.id];
+  // Group authoring must not overwrite a different existing curve. A user
+  // can edit that layer individually before choosing a shared curve.
+  const groupCompatible=group.every(id=>{
+    const other=model.parts.find(p=>p.id===id)?.orderTrack;
+    return other===undefined||JSON.stringify(other)===JSON.stringify(track);
+  });
+  const targets=grouped&&groupCompatible?group:[part.id];
   const apply=(value:IkiPart["orderTrack"])=>runCommand(new SetPartOrderTrack(targets,value));
   return <details>
     <summary style={labelStyle}>Draw order keys</summary>
-    {group.length>1&&<label style={labelStyle}><input type="checkbox" checked={grouped} onChange={e=>setGrouped(e.currentTarget.checked)}/> Apply to {group.length} shared-mask layers</label>}
+    {group.length>1&&<label style={labelStyle}><input type="checkbox" checked={grouped&&groupCompatible} disabled={!groupCompatible} onChange={e=>setGrouped(e.currentTarget.checked)}/> Apply to {group.length} shared-mask layers</label>}
+    {group.length>1&&!groupCompatible&&<small style={labelStyle}>Group has different authored order keys; edit layers individually.</small>}
     <select aria-label="Draw order parameter" style={inputStyle} value={track?.parameter??""} onChange={e=>{
       const p=eligible.find(p=>p.id===e.currentTarget.value);
       if(!p){apply(undefined);return;}
