@@ -199,7 +199,7 @@ try{
  assert.equal(JSON.stringify(leg),legSnapshot);
  // A garment near a body lattice boundary keeps a smaller valid sway
  // instead of losing physics completely. Its source mesh is never mutated.
- const {supplementalSwayFrames,supplementalSwayHasRoom,fitSupplementalSway}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {supplementalSwayFrames,supplementalSwayHasRoom,fitSupplementalSway,garmentMotionProfile}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const cloth={id:"extra_body_skirt_hem",width:20,height:20,deformer:"bodyWarp",transform:{x:39.5,y:0},mesh:{vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],uvs:[0,0,1,0,0,1,1,1],indices:[0,2,1,1,2,3]}};
  const lattice={deformers:[{id:"bodyWarp",kind:"warp",grid:{cols:1,rows:1,points:[-50,50,50,50,-50,-50,50,-50]}}]};
  const source=JSON.stringify(cloth),full=supplementalSwayFrames(cloth,.25);
@@ -221,9 +221,37 @@ try{
   assert.ok(pitch.every(f=>f.offsets.every((v,i)=>i%2===1||v===0)));
   const combined=fitted.flatMap(a=>pitch.map(b=>({value:a.value,offsets:a.offsets.map((v,i)=>v+b.offsets[i])})));
   assert.ok(supplementalSwayHasRoom(lattice,cloth,combined));
+  const pitchId="SbrClothPitch_"+cloth.id;
+  const withPitch={...cloth,warps:[{parameter:"SbrSway_"+cloth.id,keyforms:fitted},{parameter:pitchId,keyforms:pitch}]};
+  const both={...lattice,parameters:[{id:pitchId,min:-1,max:1,default:0}]};
+  assert.ok(supplementalSwayHasRoom(both,withPitch,fitted));
+  assert.ok(!supplementalSwayHasRoom(both,withPitch,full));
+  assert.equal(fitGarmentPitch(both,withPitch,.25,fitted),undefined);
+  assert.ok(!supplementalSwayHasRoom({...both,parameters:[]},withPitch,fitted));
+  const invalid=structuredClone(withPitch);invalid.warps[1].keyforms[2].offsets[5]=4;
+  assert.ok(!supplementalSwayHasRoom(both,invalid,fitted));
   assert.equal(fitGarmentPitch(lattice,{...cloth,transform:{x:39.5,y:-40}},.25,fitted),undefined);
   assert.equal(fitGarmentPitch(lattice,{...cloth,id:"extra_body_shirt"},.25,fitted),undefined);
   assert.equal(JSON.stringify(cloth),source);
+ }
+ {
+  const roles=["extra_body_skirt_hem","extra_body_cape_panel_L","extra_body_coat_tail_R","extra_body_cloth_flap"];
+  const panels=roles.map(id=>({...cloth,id,transform:{x:0,y:0},mesh:{...cloth.mesh,vertices:[-.5,.5,.5,.5,-.5,0,.5,0,-.5,-.5,.5,-.5]}}));
+  const curves=panels.map(p=>supplementalSwayFrames(p,.25));
+  for(let j=0;j<panels.length;j++){
+   const p=panels[j],profile=garmentMotionProfile(p.id),frames=curves[j];
+   assert.ok(Math.abs(profile.roll+profile.yaw-1)<1e-10);
+   assert.ok(frames[1].offsets.every(v=>v===0));
+   assert.ok(frames[2].offsets.slice(0,4).every(v=>v===0));
+   assert.ok(frames[2].offsets.every((v,i)=>i%2?v===0:v>=0&&v<=.05));
+   assert.ok(frames[0].offsets.every((v,i)=>v===-frames[2].offsets[i]));
+   assert.ok(frames[2].offsets[4]>0&&frames[2].offsets[4]<frames[2].offsets[8]);
+   assert.ok(supplementalSwayFrames(p,.25,0).every(f=>f.offsets.every(v=>v===0)));
+  }
+  assert.ok(curves[1][2].offsets[4]<curves[3][2].offsets[4]);
+  assert.ok(curves[1][2].offsets[8]<curves[1][2].offsets[10]);
+  assert.ok(curves[2][2].offsets[8]>curves[2][2].offsets[10]);
+  assert.equal(garmentMotionProfile("extra_body_shirt"),undefined);
  }
  // Use actual declared parameter ids for asymmetric facial transitions.
  const {facialTransitionPoses}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
@@ -269,6 +297,14 @@ try{
  const hairIds=[P.HairSwayX,P.HairSwayZ,P.HairBackSway];
  const hairModel={parameters:hairIds.map(id=>({id,min:-1,max:1,default:0})),physics:hairIds.map(parameter=>({output:{parameter}}))};
  const hairPoses=secondaryMotionPoses(hairModel);
+ {
+  const left="SbrSway_extra_body_cape_panel_L",right="SbrSway_extra_body_cape_panel_R",pitch="SbrClothPitch_extra_body_cape_panel_L";
+  const clothModel={parameters:[...hairModel.parameters,...[left,right,pitch,P.BodyAngleY,P.BodyAngleZ].map(id=>({id,min:-1,max:1,default:0})),{id:P.Breath,min:0,max:1,default:0}],physics:[...hairModel.physics,...[left,right,pitch].map(parameter=>({output:{parameter}}))]};
+  const poses=secondaryMotionPoses(clothModel);
+  for(const sign of [-1,1])assert.ok(poses.some(p=>p[left]===sign&&p[right]===-sign&&p[P.Breath]===1&&p[P.BodyAngleY]===sign));
+  assert.equal(new Set(poses.map(p=>JSON.stringify(p))).size,poses.length);
+  assert.ok(poses.length<=192);
+ }
  for(const sign of [-1,1])assert.ok(hairPoses.some(p=>p[P.HairSwayX]===sign&&p[P.HairBackSway]===-sign));
  // The first batch collapses a triangle; a later batch flips it.
  // The review receipt must retain the actual later, more severe pose.

@@ -1877,18 +1877,20 @@ try{
  const clothSpring=rear.physics.find(r=>r.output.parameter===garmentId);
  assert.ok(clothSpring?.inputs?.some(i=>i.parameter==="ParamBodyAngleX"));
  const clothWarp=garment.warps.find(w=>w.parameter===garmentId);
- const pitchId="SbrClothPitch_"+garment.id;
- const pitchSpring=rear.physics.find(r=>r.output.parameter===pitchId);
- const pitchWarp=garment.warps.find(w=>w.parameter===pitchId);
- // The optional second channel is admitted only where the full combined
- // footprint fits the body grid. The pure engine proof covers admission.
- assert.equal(!!pitchSpring,!!pitchWarp);
- if(pitchWarp){
-  assert.equal(pitchSpring.input.parameter,"ParamBodyAngleY");
-  assert.ok(pitchWarp.keyforms[1].offsets.every(v=>v===0));
-  assert.ok(pitchWarp.keyforms[2].offsets.some((v,i)=>i%2===1&&v!==0));
-  assert.ok(pitchWarp.keyforms.every(f=>f.offsets.every((v,i)=>i%2===1||v===0)));
-  assert.ok(garment.mesh.vertices.every((v,i)=>i%2!==1||v<.25||pitchWarp.keyforms[2].offsets[i]===0));
+ {
+  const pitchId="SbrClothPitch_"+garment.id;
+  const pitchSpring=rear.physics.find(r=>r.output.parameter===pitchId);
+  const pitchWarp=garment.warps.find(w=>w.parameter===pitchId);
+  // The optional second channel is admitted only where the full combined
+  // footprint fits the body grid. The pure engine proof covers admission.
+  assert.equal(!!pitchSpring,!!pitchWarp);
+  if(pitchWarp){
+   assert.equal(pitchSpring.input.parameter,"ParamBodyAngleY");
+   assert.ok(pitchWarp.keyforms[1].offsets.every(v=>v===0));
+   assert.ok(pitchWarp.keyforms[2].offsets.some((v,i)=>i%2===1&&v!==0));
+   assert.ok(pitchWarp.keyforms.every(f=>f.offsets.every((v,i)=>i%2===1||v===0)));
+   assert.ok(garment.mesh.vertices.every((v,i)=>i%2!==1||v<.25||pitchWarp.keyforms[2].offsets[i]===0));
+  }
  }
  assert.ok(clothWarp.keyforms[2].offsets.some(v=>Math.abs(v)>.001));
  assert.ok(clothWarp.keyforms[1].offsets.every(v=>v===0));
