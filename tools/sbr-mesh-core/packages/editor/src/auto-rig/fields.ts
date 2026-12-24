@@ -728,17 +728,20 @@ export function sideRootBlend(
  * 70 narrower (far side) or wider (near side) at ±30 — fading out with the
  * weight over the band; below the band the width holds.
  */
-function hairSideField(m: TurnModel): Field {
+function hairSideField(m: TurnModel, role?:string): Field {
   const front = hairFrontField(m);
   const face = faceField(m);
-  const locks = (["hair_side_L", "hair_side_R"] as const).flatMap((role) => {
+  // A mesh vertex belongs to its actual source role, not whichever
+  // sibling's x interval happens to contain it first. Keep the generic
+  // field for callers without a concrete role.
+  const locks = (["hair_side_L", "hair_side_R"] as const).filter(id=>role===undefined||role===id).flatMap((role) => {
     const box = m.boxes[role];
     return box === undefined
       ? []
       : [{ box, ...sideRootBlend(m.frame, role, box) }];
   });
   return (x, y, ax, ay) => {
-    const lock = locks.find((l) => x >= l.box.x0 && x <= l.box.x1);
+    const lock = role===undefined?locks.find((l) => x >= l.box.x0 && x <= l.box.x1):locks[0];
     if (lock === undefined) return face(x, y, ax, ay);
     const t = lock.weight(y);
     if (t === 0) return front(x, y, ax, ay);
@@ -1504,7 +1507,7 @@ function spreadBlend(
 }
 
 /** The field a family moves by (AngleZ 0: the roll is the head deformer's). */
-export function familyField(m: TurnModel, family: Family): Field {
+export function familyField(m: TurnModel, family: Family, role?:string): Field {
   switch (family) {
     case "face":
       return faceField(m);
@@ -1521,7 +1524,7 @@ export function familyField(m: TurnModel, family: Family): Field {
     case "hair_front":
       return hairFrontField(m);
     case "hair_side":
-      return hairSideField(m);
+      return hairSideField(m,role);
     case "hair_back":
       return hairField(m, m.hairBack, NOD.hairBack);
     case "body":

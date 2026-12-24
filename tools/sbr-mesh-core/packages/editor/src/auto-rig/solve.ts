@@ -16,7 +16,7 @@
 import type { HeadFrame } from "./head";
 import { hairSideRoom } from "./hair-side-room";
 import { cy, type Box } from "./layout";
-import { roleSpec, type Family } from "./roles";
+import { roleSpec } from "./roles";
 import {
   chinSlide,
   familyField,
@@ -164,13 +164,14 @@ export type Lander = (role: string, x: number, y: number, ax: number) => number;
 
 /** Lands through the family fields themselves: what the fit iterates on. */
 export function analyticLander(m: TurnModel): Lander {
-  const cache = new Map<Family, ReturnType<typeof familyField>>();
+  const cache = new Map<string, ReturnType<typeof familyField>>();
   return (role, x, y, ax) => {
     const family = roleSpec(role).family;
-    let f = cache.get(family);
+    const key=family==="hair_side"?role:family;
+    let f = cache.get(key);
     if (f === undefined) {
-      f = familyField(m, family);
-      cache.set(family, f);
+      f = familyField(m, family, role);
+      cache.set(key, f);
     }
     return x + f(x, y, projectedYaw(ax), 0)[0];
   };

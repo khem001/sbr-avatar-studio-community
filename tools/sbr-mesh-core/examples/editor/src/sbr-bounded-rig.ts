@@ -84,6 +84,23 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
         }
       }
     }
+  // Four bounded reversal contexts with both independent locks. The
+  // earlier sweep inverts one output at a time and ties yaw/pitch/roll
+  // signs together; that cannot expose every opposing-lock combination.
+  // These are stress poses, not a claim that all spring extrema are
+  // simultaneously reachable from a real input trajectory.
+  if(outputs.includes("SbrHairSideL")&&outputs.includes("SbrHairSideR")){
+    for(const yaw of ["min","max"] as const)for(const roll of ["min","max"] as const){
+      const other=(end:"min"|"max")=>end==="min"?"max":"min";
+      const values:Record<string,number>={};
+      const set=(id:string,end:"min"|"max")=>{const p=byId.get(id);if(p&&p.min<p.max)values[id]=p[end];};
+      set(P.AngleX,yaw);set(P.AngleY,other(yaw));set(P.AngleZ,roll);
+      set(P.BodyAngleX,other(yaw));set(P.BodyAngleY,yaw);set(P.BodyAngleZ,other(roll));
+      for(const [id,end] of [[P.HairSwayX,yaw],[P.HairSwayZ,roll],[P.HairBackSway,other(yaw)],["SbrHairSideL",other(yaw)],["SbrHairSideR",yaw],["SbrHairBackPitch",yaw]] as const)
+        if(outputs.includes(id))set(id,end);
+      poses.set(JSON.stringify(values),values);
+    }
+  }
   return [...poses.values()];
 }
 

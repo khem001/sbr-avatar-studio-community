@@ -486,7 +486,7 @@ export function generateIkiFromLayerSet(
     if (family === "arm" || family === "forearm_pose") continue;
     part.deformer = "headDeformer";
     if (part.mesh === undefined) continue;
-    const own = familyField(turn, family);
+    const own = familyField(turn, family, roleOfPart(part.id));
     const fieldOf: (i: number) => Field =
       part.id === "face" ? plateFields(turn, regionOf, own) : () => own;
     part.warps = [

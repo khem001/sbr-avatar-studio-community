@@ -72,6 +72,39 @@ try{
   }
  }
  {
+  // Overlapping side-lock bounding boxes with different measured root
+  // rows. The shared x coordinate must not select the other lock's field.
+  const rootPath="../../packages/editor/src/auto-rig/";
+  const {familyField,sideRootBlend}=await vite.ssrLoadModule("/@fs"+resolve(rootPath+"fields.ts"));
+  const {buildHeadFrame}=await vite.ssrLoadModule("/@fs"+resolve(rootPath+"head.ts"));
+  const {boxOfLayer}=await vite.ssrLoadModule("/@fs"+resolve(rootPath+"layout.ts"));
+  const {buildTurn,analyticLander}=await vite.ssrLoadModule("/@fs"+resolve(rootPath+"solve.ts"));
+  const {TURN}=await vite.ssrLoadModule("/@fs"+resolve(rootPath+"profile.ts"));
+  const {projectedYaw}=await vite.ssrLoadModule("/@fs"+resolve(rootPath+"grid.ts"));
+  const layer=(role,x,y,w,h)=>({role,fileName:role+".png",canvasW:256,canvasH:256,bbox:{x,y,w,h},cropW:w,cropH:h,rowRuns:Array.from({length:h},()=>[x,x+w])});
+  const layers=[layer("face",66,45,124,125),layer("eye_L",142,80,30,15),layer("eye_R",84,80,30,15),layer("mouth",111,125,34,10),layer("hair_front",65,10,126,65),layer("hair_side_L",110,20,65,100),layer("hair_side_R",115,30,90,110)];
+  const boxes=Object.fromEntries(layers.filter(l=>l.role.startsWith("eye_")||l.role.startsWith("hair_side_")).map(l=>[l.role,boxOfLayer(l)]));
+  const frame=buildHeadFrame(layers,{});
+  const m=buildTurn(frame,{boxes,hairTop:118},{turn:1,lead:1,follow:.7,outline:.5,earFar:.5,fore:1,shell:1},TURN);
+  const left=sideRootBlend(frame,"hair_side_L",boxes.hair_side_L),right=sideRootBlend(frame,"hair_side_R",boxes.hair_side_R);
+  assert.equal(left.rootEnd,53);assert.equal(right.rootEnd,98);
+  const x=0,y=60;
+  assert.equal(left.weight(y),0);assert.equal(right.weight(y),1);
+  const front=familyField(m,"hair_front"),face=familyField(m,"face");
+  const l=familyField(m,"hair_side","hair_side_L"),r=familyField(m,"hair_side","hair_side_R");
+  for(const ax of [-30,30])for(const ay of [-30,30]){
+   assert.deepEqual(l(x,y,ax,ay),front(x,y,ax,ay));
+   assert.deepEqual(r(x,y,ax,ay),face(x,y,ax,ay));
+  }
+  assert.notDeepEqual(l(x,y,30,0),r(x,y,30,0));
+  assert.deepEqual(l(x,y,0,0),[0,0]);assert.deepEqual(r(x,y,0,0),[0,0]);
+  const land=analyticLander(m);
+  for(const ax of [-30,30]){
+   assert.equal(land("hair_side_L",x,y,ax),x+l(x,y,projectedYaw(ax),0)[0]);
+   assert.equal(land("hair_side_R",x,y,ax),x+r(x,y,projectedYaw(ax),0)[0]);
+  }
+ }
+ {
   const {browShape}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
   const mesh={vertices:[-.5,.5,0,.5,.5,.5,-.5,-.5,0,-.5,.5,-.5],uvs:[0,0,.5,0,1,0,0,1,.5,1,1,1],indices:[0,3,1,1,3,4,1,4,2,2,4,5]};
   const box={x0:0,x1:40,y0:0,y1:8};
@@ -331,6 +364,17 @@ try{
   assert.ok(poses.length<=192);
  }
  for(const sign of [-1,1])assert.ok(hairPoses.some(p=>p[P.HairSwayX]===sign&&p[P.HairBackSway]===-sign));
+ {
+  const ids=[P.HairSwayX,P.HairSwayZ,P.HairBackSway,"SbrHairSideL","SbrHairSideR","SbrHairBackPitch"];
+  const model={parameters:[...ids,P.AngleX,P.AngleY,P.AngleZ,P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ].map(id=>({id,min:-1,max:1,default:0})),physics:ids.map(parameter=>({output:{parameter}}))};
+  const before=JSON.stringify(model),poses=secondaryMotionPoses(model);
+  const mixed=poses.filter(p=>p[P.AngleX]===-p[P.AngleY]);
+  assert.equal(mixed.length,4);
+  for(const yaw of [-1,1])for(const roll of [-1,1])assert.ok(mixed.some(p=>p[P.AngleX]===yaw&&p[P.AngleY]===-yaw&&p[P.AngleZ]===roll&&p.SbrHairSideL===-yaw&&p.SbrHairSideR===yaw&&p[P.HairBackSway]===-yaw&&p[P.BodyAngleZ]===-roll));
+  assert.equal(new Set(poses.map(p=>JSON.stringify(p))).size,poses.length);
+  assert.ok(poses.length<=84);
+  assert.equal(JSON.stringify(model),before);
+ }
  // The first batch collapses a triangle; a later batch flips it.
  // The review receipt must retain the actual later, more severe pose.
  const {reviewRigQuality}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
