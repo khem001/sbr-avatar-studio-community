@@ -798,5 +798,27 @@ try{
  const source=doc.withLocalTexture(next,s=>{doc.getModel().textures=[{source:s}];return s;});
  assert.ok(doc.localTexture(source));assert.equal(doc.getModel().textures[0].source,source);
  }
+ {
+ const {EditorDocument}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/document.ts"));
+ const asset=id=>({sha256:id.repeat(64),width:2,height:2,blob:new Blob([new Uint8Array(64)],{type:"image/png"})});
+ const doc=new EditorDocument({version:1,name:"History branch proof",canvas:{width:16,height:16},parameters:[],parts:[]});
+ const first=doc.retainLocalTexture(asset("a"));doc.getModel().textures=[{source:first}];
+ const edit=(from,to)=>({label:"Texture",apply(d){assert.equal(d.getModel().textures[0].source,from);assert.ok(d.localTexture(to));d.getModel().textures[0].source=to;},invert(d){assert.equal(d.getModel().textures[0].source,to);assert.ok(d.localTexture(from));d.getModel().textures[0].source=from;}});
+ const stage=id=>doc.withLocalTexture(asset(id),source=>{doc.execute(edit(doc.getModel().textures[0].source,source));return source;});
+ const second=stage("b"),third=stage("c");assert.deepEqual(doc.textureHistoryStats(),{assets:3,bytes:192,managed:2});
+ doc.undo();assert.ok(doc.canRedo());assert.ok(doc.localTexture(third));doc.redo();assert.equal(doc.getModel().textures[0].source,third);
+ doc.undo();assert.throws(()=>doc.execute({label:"Rejected",apply(){throw Error("Rejected");},invert(){}}),/Rejected/);
+ assert.ok(doc.canRedo());assert.ok(doc.localTexture(third));
+ const fourth=stage("d");assert.equal(doc.canRedo(),false);assert.equal(doc.localTexture(third),undefined);
+ assert.ok(doc.localTexture(first));assert.ok(doc.localTexture(second));assert.ok(doc.localTexture(fourth));
+ assert.deepEqual(doc.textureHistoryStats(),{assets:3,bytes:192,managed:2});
+ doc.undo();doc.undo();assert.equal(doc.getModel().textures[0].source,first);
+ const fifth=stage("e");assert.equal(doc.localTexture(second),undefined);assert.equal(doc.localTexture(fourth),undefined);
+ assert.ok(doc.localTexture(first));assert.ok(doc.localTexture(fifth));
+ assert.deepEqual(doc.textureHistoryStats(),{assets:2,bytes:128,managed:1});
+ doc.undo();doc.redo();assert.equal(doc.getModel().textures[0].source,fifth);
+ // Explicit retention pins even an earlier staged asset.
+ doc.retainLocalTexture(asset("e"));doc.undo();stage("f");assert.ok(doc.localTexture(fifth));
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

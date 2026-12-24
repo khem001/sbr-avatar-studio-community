@@ -56,10 +56,40 @@ export class EditorDocument {
    *  so atlas remaps always derive from the original (idempotent). */
   private readonly baseMeshUvs = new Map<string, number[]>();
 
-  // Immutable PNG blobs are retained for the lifetime of this document,
-  // including texture edits referenced by undo/redo. No global asset cache.
+  // Imported and explicitly retained assets are pinned. Only immutable
+  // assets introduced by the guarded single-command staging path can be
+  // collected when a redo branch is discarded.
   private readonly localTextures = new Map<string, LocalTextureAsset>();
+  private readonly managedTextures=new Set<string>();
+  private readonly historyTextures=new WeakMap<EditCommand,Set<string>>();
   private localTextureBytes = 0;
+  private textureSources():Set<string>{
+    return new Set((this.model.textures??[]).map(t=>t.source).filter(s=>s.startsWith("sbr-texture:")));
+  }
+  private rememberTextures(cmd:EditCommand,before:Set<string>):void{
+    const refs=this.historyTextures.get(cmd)??new Set<string>();
+    for(const source of before)refs.add(source);
+    for(const source of this.textureSources())refs.add(source);
+    this.historyTextures.set(cmd,refs);
+  }
+  private releaseLocalTexture(source:string):void{
+    const asset=this.localTextures.get(source);
+    if(asset){this.localTextures.delete(source);this.localTextureBytes-=asset.blob.size;}
+    this.managedTextures.delete(source);
+  }
+  private discardRedoTextures():void{
+    if(!this.redoStack.length)return;
+    const candidates=new Set<string>();
+    for(const cmd of this.redoStack)for(const source of this.historyTextures.get(cmd)??[])
+      if(this.managedTextures.has(source))candidates.add(source);
+    this.redoStack.length=0;
+    if(!candidates.size)return;
+    for(const source of this.textureSources())candidates.delete(source);
+    for(const cmd of this.undoStack)for(const source of this.historyTextures.get(cmd)??[])candidates.delete(source);
+    for(const source of candidates)this.releaseLocalTexture(source);
+  }
+  /** Local diagnostic counts only, not decoded memory or GPU allocation. */
+  textureHistoryStats(){return {assets:this.localTextures.size,bytes:this.localTextureBytes,managed:this.managedTextures.size};}
   constructor(model: IkiModel, assets: readonly LocalTextureAsset[] = []) {
     this.model = structuredClone(model);
     for (const asset of assets) this.retainLocalTexture(asset);
@@ -407,24 +437,32 @@ export class EditorDocument {
 
   /** Apply a command and record it as one undo step. Clears the redo stack. */
   execute(cmd: EditCommand): void {
+    const before=this.textureSources();
     cmd.apply(this);
+    this.rememberTextures(cmd,before);
     this.undoStack.push(cmd);
-    this.redoStack.length = 0;
+    this.discardRedoTextures();
   }
 
   /** Invert the most recent command and move it onto the redo stack. */
   undo(): void {
-    const cmd = this.undoStack.pop();
+    const cmd = this.undoStack[this.undoStack.length-1];
     if (!cmd) return;
+    const before=this.textureSources();
     cmd.invert(this);
+    this.rememberTextures(cmd,before);
+    this.undoStack.pop();
     this.redoStack.push(cmd);
   }
 
   /** Re-apply the most recently undone command and move it back onto undo. */
   redo(): void {
-    const cmd = this.redoStack.pop();
+    const cmd = this.redoStack[this.redoStack.length-1];
     if (!cmd) return;
+    const before=this.textureSources();
     cmd.apply(this);
+    this.rememberTextures(cmd,before);
+    this.redoStack.pop();
     this.undoStack.push(cmd);
   }
 
@@ -443,6 +481,11 @@ export class EditorDocument {
    * `IkiFormatError` unchanged on failure — callers surface `.message`.
    */
   retainLocalTexture(asset: LocalTextureAsset): string {
+    const source=this.storeLocalTexture(asset);
+    this.managedTextures.delete(source);
+    return source;
+  }
+  private storeLocalTexture(asset: LocalTextureAsset): string {
     const {sha256,width,height,blob}=asset;
     if(!/^[a-f0-9]{64}$/.test(sha256)||!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||
        width<1||height<1||width>4096||height>4096||!(blob instanceof Blob)||blob.type!=="image/png"||
@@ -452,18 +495,24 @@ export class EditorDocument {
     if(this.localTextureBytes+blob.size>256*1024*1024)throw Error("Texture history budget exceeded; save and reopen the model");
     this.localTextures.set(source,{sha256,width,height,blob});this.localTextureBytes+=blob.size;return source;
   }
-  /** Stage a new PNG only around the synchronous guarded editor commit.
-   * Never release a previously retained source, even if it is not currently
-   * displayed: an existing undo/redo command may still reference it. */
+  /** Stage around the synchronous guarded SBR texture edit. The staged
+   * source is eligible for branch cleanup only when exactly one new command
+   * publishes it in the model table; other callers remain pinned. Texture
+   * edits must reference their before/after sources through that table.
+   * Never collect an existing asset here on failure. */
   withLocalTexture<T>(asset:LocalTextureAsset,commit:(source:string)=>T):T{
     const key="sbr-texture:"+asset.sha256,existed=this.localTextures.has(key);
-    const source=this.retainLocalTexture(asset);
-    try{return commit(source);}
-    catch(error){
-      if(!existed&&!this.model.textures?.some(t=>t.source===source)){
-        const pending=this.localTextures.get(source);
-        if(pending){this.localTextures.delete(source);this.localTextureBytes-=pending.blob.size;}
-      }
+    const source=this.storeLocalTexture(asset);
+    const length=this.undoStack.length,prior=this.undoStack[length-1];
+    try{
+      const result=commit(source);
+      const latest=this.undoStack[this.undoStack.length-1];
+      if(!existed&&this.undoStack.length===length+1&&latest!==prior&&this.textureSources().has(source))
+        this.managedTextures.add(source);
+      return result;
+    }catch(error){
+      if(!existed&&!this.textureSources().has(source)&&this.undoStack.length===length)
+        this.releaseLocalTexture(source);
       throw error;
     }
   }

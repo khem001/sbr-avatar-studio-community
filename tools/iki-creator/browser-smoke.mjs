@@ -1420,6 +1420,27 @@ try{
   assert.deepEqual({...output.model,textures:[]},{...partialModel.model,textures:[]});
   assert.notEqual(output.textures[region.data.index].sha256,partialModel.textures[region.data.index].sha256);
   await page.evaluate(()=>window.sbrIkiSplitEnd());
+  const inspect=()=>page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const ready=()=>page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  const before=(await inspect()).textureHistory;
+  assert.equal(before.managed,3);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();await ready();
+  assert.deepEqual((await inspect()).textureHistory,before,"Undo retains redo texture");
+  await page.getByRole("button",{name:"Redo",exact:true}).click();await ready();
+  assert.deepEqual((await inspect()).textureHistory,before,"Redo reuses exact asset");
+  await page.getByRole("button",{name:"Undo",exact:true}).click();await ready();
+  const branch=await inspect();
+  const edited=await page.evaluate(q=>window.sbrIkiLocalCommand(q),{op:"apply",session:branch.session,revision:branch.revision,edit:{type:"part.transform",id:"face",field:"opacity",value:.94}});
+  assert.ok(edited.ok,JSON.stringify(edited));await ready();
+  const after=(await inspect()).textureHistory;
+  assert.equal(after.assets,before.assets-1);assert.equal(after.managed,before.managed-1);
+  assert.equal(after.bytes,before.bytes-output.textures[region.data.index].bytes);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();await ready();
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+  const restored=await page.evaluate(()=>window.sbrIkiSplitStatus());assert.equal(restored.state,"ready");
+  assert.deepEqual(JSON.parse((await readSplit(-1,restored.descriptorBytes,restored)).toString("utf8")),partialModel);
+  await page.evaluate(()=>window.sbrIkiSplitEnd());
  }
  // Reopen authored full-grid accessories with 1D and 2D keyforms separately.
  // Use the original verified PNG pages, and deliberately nonconstant offsets.
