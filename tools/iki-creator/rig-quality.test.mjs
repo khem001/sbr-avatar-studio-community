@@ -819,3 +819,40 @@ test("partial seam transfer merges unequal authored stops without modifying unto
  assert.deepEqual(target.warps[0],old.target.warps[0]);
  assert.throws(()=>transferPartMotion(source,target,"p",0,"seam",[{source:0,target:0,weight:1}],1,false));
 });
+
+test("nested same-eye repair preserves clipping links, blink and unrelated art",async()=>{
+ const {eyeRepairGroup,localFoldRepairCandidate}=await import("./rig-quality.mjs");
+ const mesh={vertices:[0,0,1,0,0,1],indices:[0,1,2]};
+ const warp=parameter=>({parameter,keyforms:[{value:0,offsets:Array(6).fill(0)},{value:1,offsets:[0,0,-2,0,0,0]}]});
+ const white={id:"eye_L",mesh,warps:[warp("ParamEyeLOpen")]};
+ const iris={id:"iris_L",mesh,clip:{masks:["eye_L"]},warps:[warp("ParamEyeBallX")]};
+ const pupil={id:"pupil_L",mesh,clip:{masks:["iris_L"],nested:true},warps:[warp("ParamEyeBallX"),warp("ParamEyeLOpen")]};
+ const highlight={id:"highlight_L",mesh,clip:{masks:["iris_L"],nested:true},warps:[warp("ParamEyeBallX")]};
+ const right={id:"iris_R",mesh,clip:{masks:["eye_R"]},warps:[warp("ParamEyeBallX")]};
+ const model={parts:[white,iris,pupil,highlight,right],parameters:["ParamEyeLOpen","ParamEyeBallX"].map(id=>({id,default:0}))};
+ const before=structuredClone(model);
+ assert.deepEqual(eyeRepairGroup(model,"L"),{mask:"eye_L",parts:["iris_L","pupil_L","highlight_L"]});
+ const r=localFoldRepairCandidate(model,"pupil_L","ParamEyeBallX",0,.5,undefined,false,"L");
+ assert.equal(r.candidate.parts[2].clip,pupil.clip);
+ assert.equal(r.candidate.parts[2].warps[1],pupil.warps[1]);
+ assert.equal(r.candidate.parts[2].warps[0].keyforms[1].offsets[2],-1);
+ assert.equal(r.candidate.parts[0],white);assert.equal(r.candidate.parts[1],iris);
+ assert.equal(r.candidate.parts[3],highlight);assert.equal(r.candidate.parts[4],right);
+ assert.deepEqual(model,before);
+ assert.throws(()=>eyeRepairGroup({...model,parts:[...model.parts,{id:"foreign",mesh,clip:{masks:["iris_L"],nested:true}}]},"L"),/dependencies/);
+ assert.throws(()=>eyeRepairGroup({...model,parts:[white,iris,{...pupil,clip:{masks:["iris_L"]}},highlight,right]},"L"),/dependencies/);
+ assert.throws(()=>eyeRepairGroup({...model,parts:[...model.parts,{id:"foreign",mesh,clip:{masks:["pupil_L"],nested:true}}]},"L"),/dependencies/);
+});
+test("interaction poses combine edited 1D and 2D channels only with real landing dependencies",async()=>{
+ const {motionInteractionPoses}=await import("./rig-quality.mjs");
+ const part={id:"a",deformer:"head",warps:[{parameter:"x"}],warp2d:{parameter:"x",parameterY:"y"}};
+ const model={parameters:["x","y","body","locked","unrelated"].map(id=>({id,min:id==="locked"?0:-1,max:id==="locked"?0:1,default:0})),parts:[part],deformers:[{id:"head",bindings:[{parameter:"body"},{parameter:"locked"}]}]};
+ const before=structuredClone(model);
+ const one=motionInteractionPoses(model,part,["x"]),two=motionInteractionPoses(model,part,["x","y"]);
+ assert.equal(one.length,8);assert.equal(two.length,8);
+ assert.ok(one.some(p=>p.x===1&&p.body===-1));
+ assert.ok(two.some(p=>p.x===-1&&p.y===1&&p.body===-1));
+ assert.ok(two.every(p=>Object.keys(p).length===3&&!Object.hasOwn(p,"unrelated")&&!Object.hasOwn(p,"locked")));
+ assert.throws(()=>motionInteractionPoses(model,part,["unrelated"]));
+ assert.deepEqual(model,before);
+});

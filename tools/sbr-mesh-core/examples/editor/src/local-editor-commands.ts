@@ -10,7 +10,7 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,hairEmptyMarginPlan,localFoldRepairCandidate,eyeRepairGroup,type SeamMotionLink} from "./rig-quality.mjs";
+import {landingParameterIds,motionInteractionPoses,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,hairEmptyMarginPlan,localFoldRepairCandidate,eyeRepairGroup,type SeamMotionLink} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
@@ -384,6 +384,11 @@ function planPartMotion(m:IkiModel,job:MotionTransferJob){
     for(const l of job.links)if(l.weight===1&&seamLandingGap(sv,tv,l)>.06)throw Error("Seam landing differs");
    }
   }
+  // Include the newly transferred channel and existing sibling/parent
+  // drivers at combined extrema, rather than inspecting isolated keys only.
+  const edited=candidate.parts.find(q=>q.id===p.id)!;
+  for(const values of motionInteractionPoses(candidate,edited,[driver.id]))add(values);
+  for(const values of motionInteractionPoses(candidate,source,[driver.id]))add(values);
   const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),...reviewFoldPolicy(candidate)});
   if(report.offenders.length)throw Error("Transfer fold gate");
   return next;
@@ -978,6 +983,8 @@ export class RebuildPartKeyforms implements EditCommand{
   add({});for(const v of info.poses)add(v);for(const v of updated.poses)add(v);
   for(const v of foldPoses(scoped))add(v.values);
   for(const v of meshPointPoses(m,p.id))add(v);
+  const channel=this.target.axis===-1?p.warp2d!:p.warps![this.target.axis];
+  for(const v of motionInteractionPoses(m,p,"parameterY" in channel?[channel.parameter,channel.parameterY]:[channel.parameter]))add(v);
   // Neutral must land identically even if the original neutral offsets
   // are nonzero. Refinement must also preserve all sampled motion.
   for(const values of this.operation==="strength"?[{}]:poses.values()){
@@ -1045,6 +1052,7 @@ export class BrushPartMotion implements EditCommand{
    changes.push({id:p.id,before,next});
    for(const values of info.poses)add(values);
    for(const values of meshPointPoses(model,p.id))add(values);
+   for(const values of motionInteractionPoses(model,p,"parameterY" in warp?[warp.parameter,warp.parameterY]:[warp.parameter]))add(values);
   }
   if(changes.every(c=>JSON.stringify(c.before)===JSON.stringify(c.next)))throw Error("Brush does not change motion");
   if(jobs.length===2){

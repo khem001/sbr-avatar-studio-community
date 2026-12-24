@@ -507,6 +507,28 @@ export function landingParameterIds(model,part){
  return ids;
 }
 
+// Test an edited channel with each other driver that actually moves its
+// mesh or ancestor. For a coupled 2D channel, retain both edited axes in
+// each interaction. No Cartesian product of unrelated model parameters.
+export function motionInteractionPoses(model,part,active){
+ const relevant=landingParameterIds(model,part);
+ const keys=[...new Set(active)];
+ if(!keys.length||keys.length>2||keys.some(id=>!relevant.has(id)))throw Error("Invalid interaction drivers");
+ const ends=id=>{
+  const p=model.parameters.find(p=>p.id===id);
+  if(!p)throw Error("Unknown interaction driver");
+  return [...new Set([p.min,p.max])].filter(v=>v!==p.default);
+ };
+ let edited=[{}];
+ for(const id of keys)edited=edited.flatMap(p=>ends(id).map(v=>({...p,[id]:v})));
+ const poses=[];
+ for(const id of relevant){
+  if(keys.includes(id))continue;
+  for(const pose of edited)for(const value of ends(id))poses.push({...pose,[id]:value});
+ }
+ return poses;
+}
+
 // Counter-rotation of the proximal edge, fading to rigid distal motion.
 export function limbSeamStops(part,pivot,parameter){
  const {min,max}=parameter;
@@ -744,16 +766,26 @@ export function partialKeyforms(warp,neutral,operation,strength=1,weights){
 
 // Candidate for one existing local motion channel at a reported bad triangle.
  // Preserve topology, UVs, neutral offsets and every other channel.
-// A flat, explicitly named eye group. The white remains the mask source;
- // no nested masks, occlusion, foreign consumers or cross-eye guesses.
+// Explicit same-eye dependencies only. Support the generator's nested
+// iris -> eye-white coverage as well as existing direct eye-white masks.
+// The white and all mask definitions stay intact. Reject external users,
+// cross-eye links, arbitrary recursion, occlusion and mixed mask lists.
 export function eyeRepairGroup(model,side){
  if(!["L","R"].includes(side))throw Error("Invalid eye side");
- const maskId="eye_"+side,mask=model.parts.find(p=>p.id===maskId);
+ const maskId="eye_"+side,irisId="iris_"+side,mask=model.parts.find(p=>p.id===maskId);
  if(!mask?.mesh||mask.clip||mask.occlusion)throw Error("Eye mask must be independent");
- const consumers=model.parts.filter(p=>p.clip?.masks.includes(maskId)||p.occlusion?.by.includes(maskId));
+ const users=id=>model.parts.filter(p=>p.clip?.masks.includes(id)||p.occlusion?.by.includes(id));
  const allowed=new Set(["iris","pupil","highlight"].map(r=>r+"_"+side));
- if(!consumers.length||consumers.some(p=>!allowed.has(p.id)||!p.mesh||p.occlusion||p.clip?.nested||p.clip?.masks.length!==1||model.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id))))throw Error("Unsupported eye mask dependencies");
- const lashes=model.parts.filter(p=>["lash_","lash_lower_","lash_closed_","lash_smile_"].some(r=>p.id===r+side)&&p.mesh&&!p.clip&&!p.occlusion&&!model.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id)));
+ const direct=users(maskId);
+ const validDirect=p=>allowed.has(p.id)&&!!p.mesh&&!p.occlusion&&!p.clip?.nested&&p.clip?.masks.length===1&&p.clip.masks[0]===maskId;
+ if(!direct.length||direct.some(p=>!validDirect(p)))throw Error("Unsupported eye mask dependencies");
+ const iris=direct.find(p=>p.id===irisId);
+ const nested=iris?users(irisId):[];
+ const validNested=p=>["pupil_"+side,"highlight_"+side].includes(p.id)&&!!p.mesh&&!p.occlusion&&p.clip?.nested===true&&p.clip.masks.length===1&&p.clip.masks[0]===irisId;
+ if(nested.some(p=>!validNested(p)))throw Error("Unsupported eye mask dependencies");
+ const consumers=[...direct,...nested];
+ if(new Set(consumers.map(p=>p.id)).size!==consumers.length||consumers.some(p=>p.id!==irisId&&users(p.id).length))throw Error("Unsupported eye mask dependencies");
+ const lashes=model.parts.filter(p=>["lash_","lash_lower_","lash_closed_","lash_smile_"].some(r=>p.id===r+side)&&p.mesh&&!p.clip&&!p.occlusion&&!users(p.id).length);
  return {mask:maskId,parts:[...consumers,...lashes].map(p=>p.id)};
 }
 export function localFoldRepairCandidate(model,id,parameter,triangle,strength,parameterY,adjacent=false,eyeSide){
