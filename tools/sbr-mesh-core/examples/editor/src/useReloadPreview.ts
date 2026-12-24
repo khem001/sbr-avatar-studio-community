@@ -1,7 +1,8 @@
 import type { IkiPlayer } from "@ikijs/engine";
 import { IkiFormatError } from "@ikijs/format";
-import { SetPartOrderTrack } from "@ikijs/editor";
-import { SetPartMask } from "./local-editor-commands";
+import { SetPartOrderTrack,SetPartBindings } from "@ikijs/editor";
+import {reviewRigQuality} from "./sbr-bounded-rig";
+import { SetPartMask,ReplaceAndRefine } from "./local-editor-commands";
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 
 import { useEditorStore } from "./store";
@@ -104,7 +105,10 @@ export function useReloadPreview(
         const carried=previous?.applied&&current.previewQuality?.revision===store.revision-1?previous:undefined;
         const maskPrevious=current.previewQuality?.maskFallback;
         const carriedMask=maskPrevious?.applied&&current.previewQuality?.revision===store.revision-1?maskPrevious:undefined;
-        const report=reviewGeneratedPreview(player,model,store.revision,!carried&&!carriedMask);
+        const motionPrevious=current.previewQuality?.motionFallback;
+        const carriedMotion=motionPrevious?.applied&&current.previewQuality?.revision===store.revision-1?motionPrevious:undefined;
+        const report=reviewGeneratedPreview(player,model,store.revision,!carried&&!carriedMask&&!carriedMotion);
+        if(carriedMotion)report.motionFallback=carriedMotion;
         if(carried)report.orderFallback=carried;
         if(carriedMask)report.maskFallback=carriedMask;
         const proposal=report.orderFallback;
@@ -128,6 +132,25 @@ export function useReloadPreview(
             }
           }catch{/* Leave the original nested clip intact. */}
           report.issues.push("Visual mask fallback rejected; original mask retained");
+        }
+        const motion=report.motionFallback;
+        if(!carried&&!carriedMask&&!carriedMotion&&!proposal&&!mask&&motion&&!current.importing&&!current.capture){
+          const unchanged=()=>{
+            const now=useEditorStore.getState();
+            if(generation!==generationRef.current||playerRef.current!==player||now.doc!==store.doc||now.revision!==store.revision||now.importSeq!==store.importSeq||now.capture||now.importing)throw Error("Generated review changed");
+          };
+          try{
+            const candidate=current.doc.validateCandidate({...model,parts:model.parts.map(p=>{const u=motion.updates.find(x=>x.id===p.id);return u?{...p,bindings:u.bindings}:p;})});
+            const reviewed=await reviewRigQuality(candidate,unchanged);
+            unchanged();
+            if(!reviewed.issues.length&&current.runCommand(new ReplaceAndRefine(motion.updates.map(u=>new SetPartBindings(u.id,u.bindings)),"Repair generated gaze"))){
+              motion.applied=true;
+              useEditorStore.setState({generatedReviewRevision:store.revision+1,previewQuality:report});
+              return;
+            }
+          }catch{/* Reject incomplete or stale evidence. */}
+          try{unchanged();}catch{return;}
+          report.issues.push("Visual gaze fallback rejected; original motion retained");
         }
         useEditorStore.setState({previewQuality:report});
       }

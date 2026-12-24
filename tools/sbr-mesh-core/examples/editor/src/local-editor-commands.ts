@@ -1180,9 +1180,8 @@ class ReplaceAtlas implements EditCommand{
  invert(doc:EditorDocument){const t=doc.getModel().textures?.[this.index];if(!t||t.source!==this.after)throw Error("Atlas changed");t.source=this.before;}
 }
 // Atlas and topology changes are one undoable transaction.
-class ReplaceAndRefine implements EditCommand{
- readonly label="Replace shape and refine affected mesh";
- constructor(private steps:EditCommand[]){}
+export class ReplaceAndRefine implements EditCommand{
+ constructor(private steps:EditCommand[],readonly label="Replace shape and refine affected mesh"){}
  apply(doc:EditorDocument){
   const done:EditCommand[]=[];
   try{for(const step of this.steps){step.apply(doc);done.push(step);}}

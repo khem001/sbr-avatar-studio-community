@@ -709,6 +709,25 @@ export class IkiPlayer {
     this.renderFrame(size,mode==="isolated"?{index,mode:"isolated"}:undefined,undefined,{index,mask:eye});
   }
 
+  /** Temporary same-eye horizontal binding candidate; no model adoption. */
+  renderGazeReview(size:{width:number;height:number},updates:readonly {id:string;bindings:NonNullable<IkiPart["bindings"]>}[],layer?:{id:string;mode:"isolated"|"raw"|"omit"}):void{
+    if(this.destroyed||!this.model||this.loadPending||this.gl.isContextLost()||!this.stencilAvailable||!updates.length||updates.length>3||new Set(updates.map(u=>u.id)).size!==updates.length)throw Error("Gaze review unavailable");
+    const side=/^(?:iris|pupil|highlight)_([LR])$/.exec(updates[0].id)?.[1];
+    const originals=updates.map(u=>{
+      const index=this.parts.findIndex(p=>p.id===u.id),p=this.parts[index];
+      if(!side||!new RegExp("^(?:iris|pupil|highlight)_"+side+"$").test(u.id)||!p?.bindings||p.bindings.length!==u.bindings.length||
+        p.bindings.some((b,i)=>{const n=u.bindings[i];return b.parameter!==n.parameter||b.channel!==n.channel||!Number.isFinite(n.from)||!Number.isFinite(n.to)||
+          (b.parameter==="ParamEyeBallX"&&b.channel==="translateX"?(n.from!==-n.to||Math.abs(n.to)>Math.abs(b.to)||n.to*b.to<0):(b.from!==n.from||b.to!==n.to));}))throw Error("Unsupported gaze diagnostic");
+      return {index,part:p,bindings:u.bindings};
+    });
+    const index=layer?this.parts.findIndex(p=>p.id===layer.id):-1;
+    if(layer&&(index<0||!["isolated","raw","omit"].includes(layer.mode)))throw Error("Gaze review layer unavailable");
+    try{
+      for(const row of originals)this.parts[row.index]={...row.part,bindings:row.bindings};
+      this.renderFrame(size,layer?{index,mode:layer.mode}:undefined);
+    }finally{for(const row of originals)this.parts[row.index]=row.part;}
+  }
+
   private renderFrame(captureSize?: {width:number;height:number},review?:{index:number;mode:"isolated"|"raw"|"omit"},staticPair?:readonly [number,number],eyeMask?:{index:number;mask:number}): void {
     const { gl, canvas } = this;
 

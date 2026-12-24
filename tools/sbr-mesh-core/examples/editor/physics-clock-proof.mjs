@@ -703,5 +703,31 @@ try{
  assert.equal(planVisualMaskFallback({...model,parts:[...model.parts,part("highlight_L",{masks:["pupil_L"]})]},report,poses,()=>good),undefined);
  assert.equal(JSON.stringify(model),before);
  }
+ {
+ const {gazeCompositeEvidence,planVisualMotionFallback}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
+ const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const rgba=(n,c=20)=>{const p=new Uint8Array(32*4);for(let i=0;i<n;i++){p[i*4]=c;p[i*4+3]=255;}return p;};
+ const full=rgba(32,100),changed=full.slice();for(let i=0;i<20;i++)changed[i*4]=20;
+ assert.deepEqual(gazeCompositeEvidence(full,changed,rgba(20)),{changed:20,outside:0,alphaChanged:0});
+ assert.equal(gazeCompositeEvidence(full,changed,rgba(19)).outside,1);
+ const part=(id,clip,share=1)=>({id,mesh:{},...(clip?{clip,bindings:[{parameter:P.EyeballX,channel:"translateX",from:-4*share,to:4*share},{parameter:P.EyeballY,channel:"translateY",from:-2,to:2}]}:{})});
+ const model={parameters:[{id:P.EyeballX,min:-1,max:1,default:0}],parts:[part("eye_L"),part("iris_L",{masks:["eye_L"]}),part("pupil_L",{masks:["iris_L"],nested:true}),part("highlight_L",{masks:["iris_L"],nested:true},.5)]};
+ const report={layers:[{pose:"neutral",id:"pupil_L",maskedPixels:20,effectPixels:20}]},poses=[{name:"neutral",pose:{}},{name:"blink",pose:{blink:1}}];
+ const initial=JSON.stringify(model);
+ const read=(pose,layer,updates)=>{
+  if(layer?.id==="eye_L")return rgba(20);
+  if(layer?.mode==="raw")return rgba(20);
+  if(layer?.mode==="omit")return full;
+  if(layer?.mode==="isolated")return pose[P.EyeballX]===-1&&!updates?rgba(0):rgba(20);
+  return pose[P.EyeballX]===-1&&updates?changed:full;
+ };
+ const proposal=planVisualMotionFallback(model,report,poses,read);
+ assert.ok(proposal);assert.equal(proposal.strength,.75);assert.equal(proposal.gained,20);assert.equal(proposal.matchedPoses,3);
+ assert.deepEqual(proposal.updates.map(u=>u.bindings[0].to),[3,3,1.5]);
+ assert.equal(proposal.updates[0].bindings[1],model.parts[1].bindings[1]);assert.equal(JSON.stringify(model),initial);
+ assert.equal(planVisualMotionFallback(model,report,poses,()=>rgba(20)),undefined);
+ assert.equal(planVisualMotionFallback(model,report,poses,(p,l,u)=>l?.id==="eye_L"?rgba(19):read(p,l,u)),undefined);
+ assert.equal(planVisualMotionFallback(model,report,poses.filter(p=>p.name!=="blink"),read),undefined);
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

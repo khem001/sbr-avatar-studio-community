@@ -1,5 +1,5 @@
 import {landParts,projectView,type IkiView} from "@ikijs/engine";
-import {StandardParameter as P,type IkiModel} from "@ikijs/format";
+import {StandardParameter as P,type IkiModel,type IkiPart} from "@ikijs/format";
 /** Stable review framing over neutral, declared head corners, body and physics endpoints.
  * The full original model remains unchanged. A partial sweep includes the
  * original canvas; invalid geometry falls back to it. */
@@ -58,7 +58,7 @@ type PixelRect={x0:number;y0:number;x1:number;y1:number};
 export type LayerPixelEvidence={pose:string;id:string;rawPixels:number;maskedPixels:number;maskReducedPixels:number;effectPixels:number;resolution:"sampled"|"small";observation:"no_raw_coverage"|"fully_masked"|"no_detectable_effect"|"partial_mask"|"detectable_effect"|"insufficient_resolution"};
 export type VisualOrderFallback={ids:[string,string];switchPose:Record<string,number>;switchDifference:number;matchedPoses:number;applied?:boolean};
 export type VisualMaskFallback={id:string;mask:string;pose:string;gained:number;changed:number;matchedPoses:number;applied?:boolean};
-export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[];orderFallback?:VisualOrderFallback;maskFallback?:VisualMaskFallback};
+export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[];orderFallback?:VisualOrderFallback;maskFallback?:VisualMaskFallback;motionFallback?:VisualMotionFallback};
 export function summarizePreviewPixels(rgba:ArrayLike<number>,width:number,height:number):PreviewPixelMetrics{
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4)throw Error("Invalid preview pixels");
  let visible=0,edge=0;
@@ -254,6 +254,69 @@ export function planVisualMaskFallback(model:IkiModel,report:Pick<PreviewQuality
    matchedPoses++;
   }
   return {id:target.id,mask:eye.id,pose:evidence.pose,gained:d.gained,changed:d.changed,matchedPoses};
+ }
+ return undefined;
+}
+
+export type GazeBindingUpdate={id:string;bindings:NonNullable<IkiPart["bindings"]>};
+export type VisualMotionFallback={id:string;updates:GazeBindingUpdate[];pose:Record<string,number>;strength:number;gained:number;changed:number;matchedPoses:number;applied?:boolean};
+type GazeRead=(pose:Record<string,number>,layer?:{id:string;mode:"isolated"|"raw"|"omit"},updates?:readonly GazeBindingUpdate[])=>ArrayLike<number>;
+export function gazeCompositeEvidence(before:ArrayLike<number>,after:ArrayLike<number>,eye:ArrayLike<number>){
+ if(before.length<4||before.length%4||before.length>1024*1024*4||after.length!==before.length||eye.length!==before.length)throw Error("Invalid gaze evidence");
+ let changed=0,outside=0,alphaChanged=0;
+ for(let i=0;i<before.length;i+=4){
+  const a=before[i+3],b=after[i+3];
+  if(a!==b)alphaChanged++;
+  if(a!==b||[0,1,2].some(k=>before[i+k]*a!==after[i+k]*b)){
+   if(!eye[i+3])outside++;
+   if(Math.abs(a-b)>=12||[0,1,2].some(k=>Math.abs(before[i+k]*a-after[i+k]*b)>=12*255))changed++;
+  }
+ }
+ return {changed,outside,alphaChanged};
+}
+function gazeAlphaCount(pixels:ArrayLike<number>){let count=0;for(let i=3;i<pixels.length;i+=4)if(pixels[i]>=16)count++;return count;}
+export function planVisualMotionFallback(model:IkiModel,report:Pick<PreviewQuality,"layers">,poses:readonly {name:string;pose:Record<string,number>}[],read:GazeRead):VisualMotionFallback|undefined{
+ const driver=model.parameters.find(p=>p.id===P.EyeballX);
+ if(!driver||driver.min!==-1||driver.max!==1||driver.default!==0||!poses.some(p=>p.name==="neutral")||!poses.some(p=>p.name==="blink"))return undefined;
+ const byId=new Map(model.parts.map(p=>[p.id,p]));
+ for(const side of ["L","R"]){
+  const white=byId.get("eye_"+side),iris=byId.get("iris_"+side);
+  const group=["iris","pupil","highlight"].map(r=>byId.get(r+"_"+side)).filter((p):p is IkiPart=>!!p);
+  const ids=new Set(group.map(p=>p.id)),target=group.find(p=>p.id.startsWith("pupil_"))??iris;
+  if(!white?.mesh||!iris?.mesh||!target||white.clip||white.occlusion||
+    group.some(p=>!p.mesh||p.occlusion||p.blendMode&&p.blendMode!=="normal"||p.deformer!==iris.deformer||
+      !p.clip||p.clip.masks.length!==1||!(p.clip.masks[0]===white.id&&!p.clip.nested||p.id!==iris.id&&p.clip.masks[0]===iris.id&&p.clip.nested===true)||
+      !p.bindings||p.bindings.filter(b=>b.parameter===driver.id).length!==1||
+      !p.bindings.some(b=>b.parameter===driver.id&&b.channel==="translateX"&&b.from===-b.to&&b.to>=0))||
+    model.parts.some(p=>!ids.has(p.id)&&(p.clip?.masks.some(id=>ids.has(id))||p.occlusion?.by.some(id=>ids.has(id)))))continue;
+  const neutral=report.layers.find(r=>r.pose==="neutral"&&r.id===target.id);
+  if(!neutral||neutral.maskedPixels<16||neutral.effectPixels<8)continue;
+  for(const end of [-1,1]){
+   const pose={[driver.id]:end},layer={id:target.id,mode:"isolated" as const};
+   if(gazeAlphaCount(read(pose,layer))!==0||gazeAlphaCount(read(pose,{id:target.id,mode:"raw"}))<16)continue;
+   const full=read(pose),whitePixels=read(pose,{id:white.id,mode:"isolated"});
+   if(gazeAlphaCount(whitePixels)<16)continue;
+   for(const strength of [.75,.5]){
+    const updates=group.map(p=>({id:p.id,bindings:p.bindings!.map(b=>b.parameter===driver.id?{...b,from:b.from*strength,to:b.to*strength}:b)}));
+    const gained=gazeAlphaCount(read(pose,layer,updates));
+    if(gained<16)continue;
+    const candidate=read(pose,undefined,updates),d=gazeCompositeEvidence(full,candidate,whitePixels);
+    if(d.changed<8||d.outside||d.alphaChanged||previewPixelDifference(candidate,read(pose,{id:target.id,mode:"omit"},updates)).changed<8)continue;
+    let matchedPoses=0,ok=true;
+    for(const anchor of [...poses.map(p=>p.pose),{[driver.id]:-end}]){
+     if(!anchor[driver.id]){
+      if(previewPixelDifference(read(anchor),read(anchor,undefined,updates)).exact){ok=false;break;}
+     }else{
+      const old=gazeAlphaCount(read(anchor,layer)),next=gazeAlphaCount(read(anchor,layer,updates));
+      const diff=gazeCompositeEvidence(read(anchor),read(anchor,undefined,updates),read(anchor,{id:white.id,mode:"isolated"}));
+      if(diff.outside||diff.alphaChanged||next<old){ok=false;break;}
+     }
+     matchedPoses++;
+    }
+    if(ok)return {id:target.id,updates,pose,strength,gained,changed:d.changed,matchedPoses};
+   }
+   return undefined;
+  }
  }
  return undefined;
 }
