@@ -697,6 +697,18 @@ export function hairSway(
   );
 }
 
+/** Tune only the existing independent side-lock spring. The effective
+ * exposed span is measured below the same root band used by the keyforms.
+ * Longer free locks have a lower natural frequency; damping scales with
+ * sqrt(stiffness) to retain the original damping ratio. Bounds keep this
+ * an authoring heuristic, not a claim of measured material properties.
+ */
+export function sideLockSpring(side:"L"|"R",freeSpan:number,headHeight:number):{mass:number;stiffness:number;damping:number}{
+  const length=Number.isFinite(freeSpan)&&Number.isFinite(headHeight)&&freeSpan>0&&headHeight>0
+    ?Math.min(1.5,Math.max(.75,freeSpan/headHeight)):1;
+  return {mass:1,stiffness:(side==="L"?46:54)/length,damping:6/Math.sqrt(length)};
+}
+
 /** Extra distal motion, not a second shared root transform. Bound travel
  * by the actual crop and the existing rig profile; a zero sway profile
  * stays zero. All original root samples and the neutral pose stay fixed.

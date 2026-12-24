@@ -30,7 +30,32 @@ try{
   }
  }
  {
-  const {hairDetailWarp}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
+  const {hairDetailWarp,sideLockSpring}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
+  const {sideRootBlend}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/fields.ts"));
+  const b={x0:-5,x1:5,y0:-70,y1:30};
+  const frame={hh:100,hairRuns:(role,y)=>role==="hair_front"?(y>10?[-10,10]:[-10,-2]):[-5,5]};
+  const root=sideRootBlend(frame,"hair_side_L",b);
+  assert.equal(root.rootEnd,10);
+  assert.equal(root.weight(10),0);assert.equal(root.weight(-10),1);
+  assert.ok(root.weight(0)>0&&root.weight(0)<1);
+  const hidden=sideRootBlend({hh:100,hairRuns:()=>[-5,5]},"hair_side_L",b);
+  assert.equal(hidden.rootEnd,b.y0);assert.equal(hidden.weight(b.y0),0);
+  const missing=sideRootBlend({hh:100,hairRuns:()=>undefined},"hair_side_L",b);
+  assert.equal(missing.rootEnd,5);
+  const disjoint=sideRootBlend({hh:100,hairRuns:r=>r==="hair_front"?[-10,-6]:[-5,5]},"hair_side_L",b);
+  assert.equal(disjoint.rootEnd,b.y1);
+  for(const side of ["L","R"]){
+   const normal=sideLockSpring(side,100,100),short=sideLockSpring(side,25,100),long=sideLockSpring(side,200,100);
+   assert.equal(normal.stiffness,side==="L"?46:54);assert.equal(normal.damping,6);
+   assert.ok(short.stiffness>normal.stiffness&&long.stiffness<normal.stiffness);
+   assert.ok(short.damping>normal.damping&&long.damping<normal.damping);
+   assert.ok(Math.abs(short.damping/Math.sqrt(short.stiffness)-long.damping/Math.sqrt(long.stiffness))<1e-12);
+   assert.deepEqual(sideLockSpring(side,0,100),normal);
+   assert.deepEqual(sideLockSpring(side,NaN,100),normal);
+   assert.deepEqual(sideLockSpring(side,80,100),sideLockSpring(side,320,400));
+   assert.deepEqual(sideLockSpring(side,1,100),short);
+   assert.deepEqual(sideLockSpring(side,999,100),long);
+  }
   const mesh={vertices:[-.5,.5,.5,.5,-.5,0,.5,0,-.5,-.5,.5,-.5],uvs:[0,0,1,0,0,.5,1,.5,0,1,1,1],indices:[0,2,1,1,2,3,2,4,3,3,4,5]};
   const box={x0:0,y0:0,x1:20,y1:100};
   const free=y=>y>=50?0:1-y/50;

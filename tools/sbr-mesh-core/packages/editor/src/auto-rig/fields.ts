@@ -701,12 +701,12 @@ export function sideRootBlend(
       }
       return false;
     };
-    const rows = Array.from(
-      { length: Math.round(box.y1 - box.y0) },
-      (_, i) => i,
-    );
-    const i = rows.findIndex((i) => shows(box.y1 - i - 0.5));
-    rootEnd = i < 0 ? box.y0 : box.y1 - i;
+    // The same first visible row proof, without materializing an array
+    // of every crop row each time the rig samples its attachment field.
+    rootEnd=box.y0;
+    for(let i=0,n=Math.round(box.y1-box.y0);i<n;i++){
+      if(shows(box.y1-i-.5)){rootEnd=box.y1-i;break;}
+    }
   }
   const end = rootEnd - SIDE_ROOT_BLEND * f.hh;
   return { rootEnd, weight: (y) => smoothstep(rootEnd, end, y) };

@@ -144,6 +144,7 @@ import {
   hairHangWeight,
   hairSway,
   hairDetailWarp,
+  sideLockSpring,
   lashFold,
   lashShape,
   localWarp,
@@ -237,7 +238,7 @@ export function generateIkiFromLayerSet(
   const plateHalf = byRole.get("face")!.cropW / 2;
 
   checkHeadEdges(options.headEdges, byRole);
-  const physics = has("hair_front")||has("hair_back") ? hairPhysics(has("hair_front"),has("hair_back"),has("hair_side_L"),has("hair_side_R")) : undefined;
+
   const arms = new Map<ArmRole, ArmGeometry>();
   for (const spec of ROLE_TABLE) {
     const layer = byRole.get(spec.role);
@@ -249,23 +250,6 @@ export function generateIkiFromLayerSet(
   }
   const parameters = declareParameters(new Set(byRole.keys()));
   for(const [role,g] of arms) if(g.wrist) parameters.push({id:wristParameter(role),name:role==="arm_L"?"Wrist L":"Wrist R",min:-1,max:1,default:0});
-  // An empty list runs nothing; a non-array still reaches the check.
-  const entries =
-    options.customParts !== undefined &&
-    !(Array.isArray(options.customParts) && options.customParts.length === 0)
-      ? checkCustomParts(
-          options.customParts,
-          byRole,
-          canvas,
-          parameters,
-          new Set((physics ?? []).map((r) => r.output.parameter)),
-        )
-      : [];
-  // Parsed here so a bad input fails before any rigging, as `customParts` does.
-  const bakes =
-    options.bakes === undefined
-      ? undefined
-      : parseBakes(options.bakes, entries, parameters);
   checkStrandEdges(
     options.strandEdges,
     sideIrises(byRole),
@@ -296,6 +280,33 @@ export function generateIkiFromLayerSet(
       targets.headHalfWidth !== undefined ? options.headEdges : undefined,
   };
   const solveFrame = buildHeadFrame(layers, frameOptions);
+  const sideSpans:Partial<Record<"L"|"R",number>>={};
+  for(const side of ["L","R"] as const){
+    const role=`hair_side_${side}` as const;
+    if(has(role)){
+      const b=box(role),{rootEnd}=sideRootBlend(solveFrame,role,b);
+      sideSpans[side]=Math.max(0,rootEnd-b.y0);
+    }
+  }
+  const physics=has("hair_front")||has("hair_back")
+    ?hairPhysics(has("hair_front"),has("hair_back"),sideSpans,solveFrame.hh):undefined;
+  // An empty list runs nothing; a non-array still reaches the check.
+  const entries =
+    options.customParts !== undefined &&
+    !(Array.isArray(options.customParts) && options.customParts.length === 0)
+      ? checkCustomParts(
+          options.customParts,
+          byRole,
+          canvas,
+          parameters,
+          new Set((physics ?? []).map((r) => r.output.parameter)),
+        )
+      : [];
+  // Parsed here so a bad input fails before any rigging, as `customParts` does.
+  const bakes =
+    options.bakes === undefined
+      ? undefined
+      : parseBakes(options.bakes, entries, parameters);
 
   // --- the turn ---
   const ctx = solveContext(solveFrame, byRole, turnOptions, hasNose);
@@ -1165,7 +1176,7 @@ function deformers(
  *  low and the ambient weight high so only the head-driven response is cut:
  *  a -30 to +30 sweep in 200 ms drove a scale-11 back to 23.6. A one-frame jump of `AmbientSway` (a slider) snaps the
  *  back by its bound, as `AngleX` already does. */
-function hairPhysics(hasFront: boolean,hasBack: boolean,hasLeft:boolean,hasRight:boolean): IkiPhysics[] {
+function hairPhysics(hasFront:boolean,hasBack:boolean,sideSpans:Partial<Record<"L"|"R",number>>,headHeight:number):IkiPhysics[] {
   const spring = { mass: 1, stiffness: 77, damping: 7 };
   const rigs: IkiPhysics[] = hasFront?[
     {
@@ -1200,11 +1211,12 @@ function hairPhysics(hasFront: boolean,hasBack: boolean,hasLeft:boolean,hasRight
   }
   // Distal locks can lag independently, while the original shared root
   // warps remain intact. Rear pitch is a separate vertical response.
-  for(const [side,present] of [["L",hasLeft],["R",hasRight]] as const)if(present){
+  for(const side of ["L","R"] as const){
+    const span=sideSpans[side];if(span===undefined)continue;
     rigs.push({id:"hairSide"+side,inputs:[
       {parameter:P.AngleX,weight:1,mode:"lag"},
       {parameter:P.AngleZ,weight:.35,mode:"lag"},
-    ],output:{parameter:"SbrHairSide"+side,scale:7},mass:1,stiffness:side==="L"?46:54,damping:6});
+    ],output:{parameter:"SbrHairSide"+side,scale:7},...sideLockSpring(side,span,headHeight)});
   }
   if(hasBack)rigs.push({id:"hairBackPitch",input:{parameter:P.AngleY,weight:1,mode:"lag"},output:{parameter:"SbrHairBackPitch",scale:10},mass:1,stiffness:38,damping:6});
   return rigs;
