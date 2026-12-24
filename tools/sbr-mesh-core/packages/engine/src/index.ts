@@ -28,7 +28,7 @@ export {
   type PhysicsResponse,
   type PhysicsTarget,
 } from "./physics-check";
-export { landParts } from "./land";
+export { landParts, motionTransferFrames } from "./land";
 export { occlusionAmount } from "./occlusion";
 
 export { mixExpressionFrame, type ExpressionWeight } from "./expression-player";

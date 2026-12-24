@@ -4,7 +4,7 @@ import {reviewView} from "./sbr-review-framing";
 import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart,IkiExpression,IkiMotionClip,IkiMotionCurve} from "@ikijs/format";
 import {pngSize,LIMITS,splitTextureBudget} from "./sbr-limits.mjs";
-import {checkFolds,foldPoses,landParts,curveSlopes,sampleCurve,IkiMotion,ParameterStore} from "@ikijs/engine";
+import {checkFolds,foldPoses,landParts,motionTransferFrames,curveSlopes,sampleCurve,IkiMotion,ParameterStore} from "@ikijs/engine";
 import {useEditorStore} from "./store";
 import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
@@ -366,7 +366,8 @@ function planPartMotion(m:IkiModel,job:MotionTransferJob){
   // First increment: independent non-mask siblings; no new parameter or
   // physics output manipulation. Source and target are never reparented.
   if(!driver||protectedPart(p)||protectedPart(source)||m.physicsChains?.some(c=>c.segments.some(s=>s.output.parameter===driver.id)))throw Error("Unsupported transfer driver or mask dependency");
-  const next=transferPartMotion(source,p,driver.id,driver.default,job.mode,job.links,job.strength,job.replace);
+  const framesSpace=motionTransferFrames(m,source,p);
+  const next=transferPartMotion(source,p,driver.id,driver.default,job.mode,job.links,job.strength,job.replace,framesSpace);
   if(JSON.stringify(next)===JSON.stringify(p.warps))throw Error("Motion is unchanged");
   const candidate={...m,parts:m.parts.map(q=>q===p?{...p,warps:next}:q)};
   const ids=[p.id,source.id],a=landParts(m,{},ids),b=landParts(candidate,{},ids);
@@ -389,6 +390,10 @@ function planPartMotion(m:IkiModel,job:MotionTransferJob){
   const edited=candidate.parts.find(q=>q.id===p.id)!;
   for(const values of motionInteractionPoses(candidate,edited,[driver.id]))add(values);
   for(const values of motionInteractionPoses(candidate,source,[driver.id]))add(values);
+  if(framesSpace&&job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1))for(const pose of poses.values()){
+   const landed=landParts(candidate,pose,ids),sv=landed.get(source.id),tv=landed.get(p.id);
+   if(!sv||!tv||job.links.some(l=>l.weight===1&&seamLandingGap(sv,tv,l)>.06))throw Error("Cross-deformer seam landing differs");
+  }
   const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),...reviewFoldPolicy(candidate)});
   if(report.offenders.length)throw Error("Transfer fold gate");
   return next;
@@ -472,7 +477,7 @@ function planTransferBatch(m:IkiModel,jobs:MotionTransferJob[]){
 export function previewSeamRepair(m:IkiModel,sourceId:string,targetId:string,parameters:string[]){
  const source=m.parts.find(p=>p.id===sourceId),target=m.parts.find(p=>p.id===targetId);
  if(!source||!target)throw Error("Select source and target");
- const links=suggestInterpolatedSeamLinks(source,target);
+ const links=suggestInterpolatedSeamLinks(source,target,motionTransferFrames(m,source,target));
  const before=reviewSeamMotion(m,sourceId,targetId,parameters,links);
  if(before.rest>.06)throw Error("Seam must already meet at rest");
  if(before.worst<=.06)throw Error("Matching seam already within tolerance");
@@ -519,7 +524,7 @@ export class TransferPartGridMotion implements EditCommand{
   const active=[grid.parameter,grid.parameterY],owned=new Set([...(m.physics??[]).map(r=>r.output.parameter),...(m.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
   if(active.some(id=>owned.has(id)||!m.parameters.some(d=>d.id===id)))throw Error("Unsupported grid driver");
   const neutral=Object.fromEntries(m.parameters.map(d=>[d.id,d.default]));
-  const next=transferPartGridMotion(source,p,neutral,this.job.mode,this.job.links,this.job.strength,this.job.replace);
+  const next=transferPartGridMotion(source,p,neutral,this.job.mode,this.job.links,this.job.strength,this.job.replace,motionTransferFrames(m,source,p));
   if(JSON.stringify(next)===JSON.stringify(p.warp2d))throw Error("Motion is unchanged");
   const edited={...p,warp2d:next},candidate={...m,parts:m.parts.map(q=>q===p?edited:q)};
   doc.validateCandidate(candidate);

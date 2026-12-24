@@ -470,5 +470,36 @@ try{
   assert.deepEqual(doc.toIkiModel(),keyed);
  }
  }
+ {
+ const {parseIkiModel}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const {motionTransferFrames,landParts}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
+ const {transferPartMotion,transferPartGridMotion,suggestSeamLinks}=await vite.ssrLoadModule("/src/rig-quality.mjs");
+ const mesh=vertices=>({vertices,uvs:[0,0,1,0,0,1],indices:[0,1,2]});
+ const part=(id,deformer,vertices)=>({id,deformer,order:0,color:[1,1,1,1],width:20,height:20,transform:{x:0,y:0},mesh:mesh(vertices)});
+ const a=part("a","left",[0,0,1,0,0,1]),b=part("b","right",[0,0,0,-.5,.5,0]);
+ a.warps=[{parameter:"x",keyforms:[-1,0,1].map(value=>({value,offsets:[.02*value,0,.02*value,0,.02*value,0]}))}];
+ const matrix=(id,parent,transform,bindings)=>({id,kind:"matrix",parent,pivot:{x:0,y:0},transform,bindings});
+ const model=parseIkiModel({version:1,name:"cross transfer",canvas:{width:100,height:100},parameters:["x","y","turn"].map(id=>({id,min:-1,max:1,default:0})),parts:[a,b],deformers:[
+ matrix("shared",undefined,{x:0,y:0},[{parameter:"turn",channel:"rotate",from:-20,to:20}]),
+ matrix("left","shared",{x:0,y:0}),matrix("right","shared",{x:0,y:0,rotation:90,scaleX:2,scaleY:2})]});
+ const [source,target]=model.parts,original=JSON.stringify(model),frames=motionTransferFrames(model,source,target);
+ const links=suggestSeamLinks(source,target,frames);assert.equal(links.length,3);
+ const warps=transferPartMotion(source,target,"x",0,"seam",links,1,false,frames);
+ const changed={...model,parts:[source,{...target,warps}]};
+ for(const x of [-1,-.4,0,.6,1])for(const turn of [-1,0,1]){
+  const q=landParts(changed,{x,turn},["a","b"]);
+  assert.ok(q.get("a").every((v,i)=>Math.abs(v-q.get("b")[i])<.002));
+ }
+ const surface=transferPartMotion(source,target,"x",0,"surface",[],1,false,frames);
+ assert.ok(Math.abs(surface[0].keyforms[2].offsets[1]+.01)<1e-12);
+ const grid={parameter:"x",parameterY:"y",valuesX:[-1,0,1],valuesY:[-1,0,1],keyforms2d:[-1,0,1].flatMap(y=>[-1,0,1].map(x=>({offsets:[.02*x*y,0,.02*x*y,0,.02*x*y,0]})))};
+ const lattice=transferPartGridMotion({...source,warp2d:grid},target,{x:0,y:0},"seam",links,1,false,frames);
+ assert.ok(Math.abs(lattice.keyforms2d[8].offsets[1]+.01)<1e-12);
+ assert.equal(JSON.stringify(model),original);
+ const bad=structuredClone(model);bad.deformers.find(d=>d.id==="right").bindings=[{parameter:"turn",channel:"rotate",from:0,to:10}];
+ assert.throws(()=>motionTransferFrames(bad,source,target),/Independent/);
+ const mirror=structuredClone(model);mirror.deformers.find(d=>d.id==="right").transform.scaleX=-2;
+ assert.throws(()=>motionTransferFrames(mirror,source,target),/reflected/);
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

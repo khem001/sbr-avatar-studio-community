@@ -1104,7 +1104,16 @@ export function sourceAlphaOverlap(part,mask){
 
 
 // One rest-space correspondence shared by 1D and 2D transfers.
-function motionTransferMap(source,target,mode,links,strength){
+function transferGeometry(part,frame){
+ const vertices=part.mesh.vertices.map((v,i)=>{
+  const x=part.mesh.vertices[i-i%2],y=part.mesh.vertices[i-i%2+1];
+  return i%2?frame[1]*x+frame[3]*y+frame[5]:frame[0]*x+frame[2]*y+frame[4];
+ });
+ if(!vertices.every(Number.isFinite))throw Error("Invalid transfer geometry");
+ return {...part,deformer:undefined,bindings:undefined,warp2d:undefined,width:1,height:1,transform:{x:0,y:0},mesh:{...part.mesh,vertices}};
+}
+function motionTransferMap(source,target,mode,links,strength,frames){
+ if(frames){source=transferGeometry(source,frames.source);target=transferGeometry(target,frames.target);}
  const sv=source.mesh.vertices,tv=target.mesh.vertices;
  const mapped=[];
  if(mode==="seam"){
@@ -1143,18 +1152,27 @@ function motionTransferMap(source,target,mode,links,strength){
  }
  return mapped;
 }
-function blendTransferredOffsets(source,target,mode,mapped,sourceOffsets,offsets){
-  for(const {ti,ids,weights,weight} of mapped)for(let axis=0;axis<2;axis++){
-   let v=ids.reduce((sum,si,i)=>sum+sourceOffsets[si*2+axis]*weights[i],0);
-   if(mode==="seam")v*=axis?source.height/target.height:source.width/target.width;
-   const j=ti*2+axis;offsets[j]=weight===1?v:offsets[j]+weight*(v-offsets[j]);
+function blendTransferredOffsets(source,target,mode,mapped,sourceOffsets,offsets,frames){
+  for(const {ti,ids,weights,weight} of mapped){
+   if(frames){
+    const x=ids.reduce((sum,si,i)=>sum+sourceOffsets[si*2]*weights[i],0),y=ids.reduce((sum,si,i)=>sum+sourceOffsets[si*2+1]*weights[i],0);
+    const a=frames.source,b=frames.target,dx=a[0]*x+a[2]*y,dy=a[1]*x+a[3]*y,det=b[0]*b[3]-b[1]*b[2];
+    const u=(b[3]*dx-b[2]*dy)/det,v=(-b[1]*dx+b[0]*dy)/det;
+    for(const [axis,value] of [u,v].entries()){
+     const j=ti*2+axis;offsets[j]=weight===1?value:offsets[j]+weight*(value-offsets[j]);
+    }
+   }else for(let axis=0;axis<2;axis++){
+    let v=ids.reduce((sum,si,i)=>sum+sourceOffsets[si*2+axis]*weights[i],0);
+    if(mode==="seam")v*=axis?source.height/target.height:source.width/target.width;
+    const j=ti*2+axis;offsets[j]=weight===1?v:offsets[j]+weight*(v-offsets[j]);
+   }
   }
 }
 // Bounded one-channel motion transfer. No inferred semantic correspondence,
 // hidden pixels, live glue constraints or extrapolation outside source triangles.
-export function transferPartMotion(source,target,parameter,neutral,mode,links,strength,replace){
- const plain=p=>p.mesh&&p.mesh.vertices.length>=6&&p.mesh.vertices.length<=1250&&p.mesh.indices.length<=3456&&p.width>0&&p.height>0&&!p.warp2d&&!p.bindings?.length&&(p.transform.rotation??0)===0&&(p.transform.scaleX??1)===1&&(p.transform.scaleY??1)===1;
- if(source.id===target.id||!plain(source)||!plain(target)||source.deformer!==target.deformer||!Number.isFinite(neutral)||!Number.isFinite(strength)||strength<=0||strength>1||typeof replace!=="boolean"||!Array.isArray(links)||!["seam","surface"].includes(mode))throw Error("Incompatible motion transfer");
+export function transferPartMotion(source,target,parameter,neutral,mode,links,strength,replace,frames){
+ const plain=p=>p.mesh&&p.mesh.vertices.length>=6&&p.mesh.vertices.length<=1250&&p.mesh.indices.length<=3456&&p.width>0&&p.height>0&&!p.warp2d&&!p.bindings?.length&&(frames||((p.transform.rotation??0)===0&&(p.transform.scaleX??1)===1&&(p.transform.scaleY??1)===1));
+ if(source.id===target.id||!plain(source)||!plain(target)||(!frames&&source.deformer!==target.deformer)||!Number.isFinite(neutral)||!Number.isFinite(strength)||strength<=0||strength>1||typeof replace!=="boolean"||!Array.isArray(links)||!["seam","surface"].includes(mode))throw Error("Incompatible motion transfer");
  const src=source.warps?.filter(w=>w.parameter===parameter)??[],dst=target.warps?.filter(w=>w.parameter===parameter)??[];
  if(src.length!==1||dst.length>1||dst.length&&!replace)throw Error("Select source channel and explicitly replace existing motion");
  const a=src[0],b=dst[0],sv=source.mesh.vertices,tv=target.mesh.vertices;
@@ -1174,11 +1192,11 @@ export function transferPartMotion(source,target,parameter,neutral,mode,links,st
   const i=frames.findIndex(f=>f.value>value),lo=frames[i-1],hi=frames[i],t=(value-lo.value)/(hi.value-lo.value);
   return lo.offsets.map((v,j)=>v+(hi.offsets[j]-v)*t);
  };
- const mapped=motionTransferMap(source,target,mode,links,strength);
+ const mapped=motionTransferMap(source,target,mode,links,strength,frames);
  const keyforms=stops.map(value=>{
   const sourceOffsets=sample(a.keyforms,value);
   const offsets=b?sample(b.keyforms,value).slice():tv.map(()=>0);
-  blendTransferredOffsets(source,target,mode,mapped,sourceOffsets,offsets);
+  blendTransferredOffsets(source,target,mode,mapped,sourceOffsets,offsets,frames);
   return {value,offsets};
  });
  const next={parameter,keyforms},warps=b?(target.warps??[]).map(w=>w===b?next:w):[...(target.warps??[]),next];
@@ -1203,10 +1221,10 @@ function gridSample(grid,x,y){
  const b=grid.keyforms2d[k*w+j].offsets,c=grid.keyforms2d[l*w+i].offsets,d=grid.keyforms2d[l*w+j].offsets;
  return a.map((z,n)=>{const top=z+(b[n]-z)*u,bot=c[n]+(d[n]-c[n])*u;return top+(bot-top)*v;});
 }
-export function transferPartGridMotion(source,target,neutral,mode,links,strength,replace){
+export function transferPartGridMotion(source,target,neutral,mode,links,strength,replace,frames){
  const a=source.warp2d,b=target.warp2d;
- const plain=p=>p.mesh&&p.mesh.vertices.length>=6&&p.mesh.vertices.length<=1250&&p.mesh.indices.length<=3456&&p.width>0&&p.height>0&&!p.bindings?.length&&(p.transform.rotation??0)===0&&(p.transform.scaleX??1)===1&&(p.transform.scaleY??1)===1;
- if(!a||a.parameter===a.parameterY||source.id===target.id||!plain(source)||!plain(target)||source.deformer!==target.deformer||!Array.isArray(links)||!["seam","surface"].includes(mode)||!Number.isFinite(strength)||strength<=0||strength>1||typeof replace!=="boolean"||b&&(!replace||b.parameter!==a.parameter||b.parameterY!==a.parameterY))throw Error("Incompatible 2D motion transfer");
+ const plain=p=>p.mesh&&p.mesh.vertices.length>=6&&p.mesh.vertices.length<=1250&&p.mesh.indices.length<=3456&&p.width>0&&p.height>0&&!p.bindings?.length&&(frames||((p.transform.rotation??0)===0&&(p.transform.scaleX??1)===1&&(p.transform.scaleY??1)===1));
+ if(!a||a.parameter===a.parameterY||source.id===target.id||!plain(source)||!plain(target)||(!frames&&source.deformer!==target.deformer)||!Array.isArray(links)||!["seam","surface"].includes(mode)||!Number.isFinite(strength)||strength<=0||strength>1||typeof replace!=="boolean"||b&&(!replace||b.parameter!==a.parameter||b.parameterY!==a.parameterY))throw Error("Incompatible 2D motion transfer");
  const nx=neutral[a.parameter],ny=neutral[a.parameterY],sv=source.mesh.vertices,tv=target.mesh.vertices;
  const axis=vs=>Array.isArray(vs)&&vs.length>=2&&vs.length<=128&&vs.every((v,i)=>Number.isFinite(v)&&(!i||v>vs[i-1]));
  const valid=(g,n)=>axis(g.valuesX)&&axis(g.valuesY)&&g.valuesX.includes(nx)&&g.valuesY.includes(ny)&&g.keyforms2d.length===g.valuesX.length*g.valuesY.length&&g.keyforms2d.length<=128&&g.keyforms2d.every(f=>f.offsets.length===n&&f.offsets.every(Number.isFinite))&&gridSample(g,nx,ny).every(v=>v===0);
@@ -1214,10 +1232,10 @@ export function transferPartGridMotion(source,target,neutral,mode,links,strength
  const union=(x,y)=>[...new Set([...x,...(y??[])])].sort((u,v)=>u-v);
  const valuesX=union(a.valuesX,b?.valuesX),valuesY=union(a.valuesY,b?.valuesY),count=valuesX.length*valuesY.length;
  if(count>128||count*tv.length>160000)throw Error("Transfer work budget");
- const mapped=motionTransferMap(source,target,mode,links,strength);
+ const mapped=motionTransferMap(source,target,mode,links,strength,frames);
  const keyforms2d=valuesY.flatMap(y=>valuesX.map(x=>{
   const offsets=b?gridSample(b,x,y).slice():tv.map(()=>0);
-  blendTransferredOffsets(source,target,mode,mapped,gridSample(a,x,y),offsets);
+  blendTransferredOffsets(source,target,mode,mapped,gridSample(a,x,y),offsets,frames);
   return {offsets};
  }));
  // A bilinear interpolation is a convex mixture of its corners. The same
@@ -1242,7 +1260,8 @@ function seamBoundary(p){
   const ids=new Set();for(const e of edges.values())if(e.count===1){ids.add(e.a);ids.add(e.b);}
   return {points:[...ids].sort((a,b)=>a-b).map(i=>({i,x:t.x+m.vertices[2*i]*p.width,y:t.y+m.vertices[2*i+1]*p.height})),edges:[...edges.values()].filter(e=>e.count===1)};
 }
-export function suggestSeamLinks(source,target){
+export function suggestSeamLinks(source,target,frames){
+ if(frames){source=transferGeometry(source,frames.source);target=transferGeometry(target,frames.target);}
  if(source.id===target.id||source.deformer!==target.deformer)throw Error("Select distinct mesh siblings");
  const a=seamBoundary(source).points,b=seamBoundary(target).points,near=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y)<=.025,links=[];
  for(const q of b){
@@ -1255,7 +1274,8 @@ export function suggestSeamLinks(source,target){
 }
 /** Extend unique exact matches across complete contiguous target
  * boundary subdivisions. Never extrapolate or join disconnected islands. */
-export function suggestInterpolatedSeamLinks(source,target){
+export function suggestInterpolatedSeamLinks(source,target,frames){
+ if(frames){source=transferGeometry(source,frames.source);target=transferGeometry(target,frames.target);}
  const exact=suggestSeamLinks(source,target),a=seamBoundary(source),b=seamBoundary(target);
  const matched=new Map(exact.map(l=>[l.source,l.target])),used=new Set(exact.map(l=>l.target));
  const ap=new Map(a.points.map(p=>[p.i,p])),bp=new Map(b.points.map(p=>[p.i,p]));

@@ -161,3 +161,39 @@ export function landParts(
   }
   return out;
 }
+
+/** Resolve the two part-local frames relative to their closest shared matrix
+ * ancestor. Only fixed divergent matrix branches are eligible: their relative
+ * affine remains constant even if the shared ancestor moves during tracking.
+ * No reparenting, nonlinear inverse, or neutral-only approximation. */
+export function motionTransferFrames(model:IkiModel,source:IkiPart,target:IkiPart):{source:Affine;target:Affine}|undefined{
+  if(source.deformer===target.deformer)return undefined;
+  if(source.bindings?.length||target.bindings?.length)throw Error("Transfer requires fixed part placement");
+  const nodes=new Map((model.deformers??[]).map(d=>[d.id,d]));
+  const ancestry=(part:IkiPart)=>{
+    const chain:IkiDeformer[]=[];let id=part.deformer;
+    while(id!==undefined){
+      const d=nodes.get(id);
+      if(!d||chain.includes(d))throw Error("Invalid transfer hierarchy");
+      chain.push(d);id=d.parent;
+    }
+    return chain;
+  };
+  const a=ancestry(source),b=ancestry(target);
+  const common=a.find(d=>b.includes(d));
+  if(common?.kind==="warp")throw Error("Transfer requires a shared affine frame");
+  const branch=(chain:IkiDeformer[])=>chain.slice(0,common===undefined?chain.length:chain.indexOf(common));
+  const store=new ParameterStore(model.parameters);
+  const frame=(part:IkiPart,chain:IkiDeformer[])=>{
+    const fixed=branch(chain).map(d=>{
+      if(d.kind==="warp"||d.bindings?.length)throw Error("Independent moving or nonlinear transfer branch");
+      return {...d,parent:d.parent===common?.id?undefined:d.parent};
+    });
+    const parent=placement(part,evaluateTransform(part.transform,undefined,store));
+    const f=fixed.length?multiply(resolveDeformers(fixed,store).worlds.get(fixed[0].id)!,parent):parent;
+    const det=f[0]*f[3]-f[1]*f[2],norm=Math.hypot(f[0],f[1],f[2],f[3]);
+    if(!f.every(Number.isFinite)||!Number.isFinite(det)||det<=Number.EPSILON*norm*norm)throw Error("Singular or reflected transfer frame");
+    return f;
+  };
+  return {source:frame(source,a),target:frame(target,b)};
+}
