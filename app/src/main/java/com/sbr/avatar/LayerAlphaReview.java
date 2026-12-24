@@ -183,6 +183,77 @@ final class LayerAlphaReview {
   }
   return new IrisDetail(plate,pupil,highlight,pp,hp,bp,pc+hc);
  }
+ // Exact partition of dark upper/lower contour ink from an opaque eye.
+ // Only a continuous thin band backed by visible pale sclera qualifies.
+ // Unlike inferred iris backing this does not synthesize any pixels.
+ static final class LidSplit{
+  final int[] plate,upper,lower;final int upperPoint,lowerPoint,basePoint,pixels;
+  LidSplit(int[] plate,int[] upper,int[] lower,int up,int low,int bp,int count){this.plate=plate;this.upper=upper;this.lower=lower;upperPoint=up;lowerPoint=low;basePoint=bp;pixels=count;}
+ }
+ private static boolean lidInk(int p){return (p>>>24)==255&&Math.max((p>>>16)&255,Math.max((p>>>8)&255,p&255))<=72;}
+ private static boolean paleEye(int p){return (p>>>24)==255&&Math.min((p>>>16)&255,Math.min((p>>>8)&255,p&255))>=160;}
+ private static int bandPoint(int[] starts,int[] ends,int left,int right,int w)throws IOException{
+  int first=-1,last=-1;
+  for(int x=left;x<=right;x++)if(starts[x]>=0){
+   if(first<0)first=x;
+   if(last>=0&&(x!=last+1||Math.max(starts[x],starts[last])>Math.min(ends[x],ends[last])))throw new IOException("Discontinuous lid ink");
+   last=x;
+  }
+  if(first<0)return -1;
+  if(last-first+1<5||(last-first+1)*5L<(right-left+1)*3L)throw new IOException("Insufficient lid contour span");
+  int x=(first+last)/2;return ((starts[x]+ends[x])/2)*w+x;
+ }
+ static LidSplit splitLidInk(int[] original,int w,int h,java.util.function.BooleanSupplier cancel)throws IOException{
+  if(w<9||h<7||w>1024||h>1024||original==null||original.length!=w*h)throw new IOException("Bounded lid frame required");
+  int[] top=new int[w],topEnd=new int[w],bottom=new int[w],bottomEnd=new int[w];
+  Arrays.fill(top,-1);Arrays.fill(bottom,-1);
+  int left=w,right=-1,base=-1,count=0,upperColor=0,lowerColor=0;
+  for(int x=0;x<w;x++){
+   ImageMaskEngine.check(cancel);
+   int lo=h,hi=-1;
+   for(int y=0;y<h;y++){int alpha=original[y*w+x]>>>24;if(alpha!=0&&alpha!=255)throw new IOException("Translucent lid contour");if(alpha==255){lo=Math.min(lo,y);hi=y;}}
+   if(hi<0)continue;
+   left=Math.min(left,x);right=x;
+   for(int y=lo;y<=hi;y++)if((original[y*w+x]>>>24)!=255)throw new IOException("Open gap in eye column");
+   int a=lo,z=hi;
+   while(a<=hi&&lidInk(original[a*w+x]))a++;
+   while(z>=a&&lidInk(original[z*w+x]))z--;
+   if(a>z)throw new IOException("Dark contour closes entire eye column");
+   int limit=Math.max(1,(hi-lo+1)/4);
+   if(a>lo){
+    if(a-lo>limit||!paleEye(original[a*w+x]))throw new IOException("Ambiguous upper lid backing");
+    top[x]=lo;topEnd[x]=a-1;
+    for(int y=lo;y<a;y++){int v=original[y*w+x];if(upperColor==0)upperColor=v;if(v!=upperColor)throw new IOException("Shaded upper lid");count++;}
+   }
+   if(z<hi){
+    if(hi-z>limit||!paleEye(original[z*w+x]))throw new IOException("Ambiguous lower lid backing");
+    bottom[x]=z+1;bottomEnd[x]=hi;
+    for(int y=z+1;y<=hi;y++){int v=original[y*w+x];if(lowerColor==0)lowerColor=v;if(v!=lowerColor)throw new IOException("Shaded lower lid");count++;}
+   }
+   if(z-a+1<3&&(a>lo||z<hi))throw new IOException("Insufficient eye opening");
+   for(int y=a;y<=z;y++)if(base<0&&paleEye(original[y*w+x]))base=y*w+x;
+  }
+  if(count==0||base<0)throw new IOException("No separable lid ink");
+  // Require a single connected eye silhouette in x and disallow vertical
+  // dark side strips masquerading as a separate upper/lower lash.
+  for(int x=left;x<=right;x++){
+   boolean any=false;for(int y=0;y<h;y++)any|=(original[y*w+x]>>>24)!=0;
+   if(!any)throw new IOException("Disconnected eye silhouette");
+  }
+  int up=bandPoint(top,topEnd,left,right,w),low=bandPoint(bottom,bottomEnd,left,right,w);
+  int[] plate=original.clone(),upper=up<0?null:new int[original.length],lower=low<0?null:new int[original.length];
+  for(int x=left;x<=right;x++){
+   ImageMaskEngine.check(cancel);
+   if(top[x]>=0)for(int y=top[x];y<=topEnd[x];y++){int k=y*w+x;upper[k]=original[k];plate[k]=0;}
+   if(bottom[x]>=0)for(int y=bottom[x];y<=bottomEnd[x];y++){int k=y*w+x;lower[k]=original[k];plate[k]=0;}
+  }
+  for(int k=0;k<original.length;k++){
+   if((k&4095)==0)ImageMaskEngine.check(cancel);
+   int combined=upper!=null&&upper[k]!=0?upper[k]:lower!=null&&lower[k]!=0?lower[k]:plate[k];
+   if(combined!=original[k])throw new IOException("Lid neutral pixel proof");
+  }
+  return new LidSplit(plate,upper,lower,up,low,base,count);
+ }
  // Compare aligned, nearly opaque pixels only; avoid interpreting
  // premultiplication rounding and newly inferred hidden artwork as defects.
  static final class ColorComparison{

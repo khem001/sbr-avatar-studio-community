@@ -97,6 +97,33 @@ public final class LayerAlphaReviewTest{
   int[] edgeInk=irisArt.clone();edgeInk[3*dw+5]=dark;
   try{LayerAlphaReview.splitFlatIris(edgeInk,dw,dh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
   try{LayerAlphaReview.splitFlatIris(irisArt,dw,dh,()->true);throw new AssertionError();}catch(java.io.InterruptedIOException expected){}
+  // Exact disjoint upper/lower bands, plus an untouched iris island.
+  int lw=32,lh=20,lid=0xff202028;
+  int[] lidArt=new int[lw*lh];
+  for(int y=3;y<17;y++)Arrays.fill(lidArt,y*lw+3,y*lw+29,white);
+  for(int y=3;y<5;y++)Arrays.fill(lidArt,y*lw+4,y*lw+28,lid);
+  Arrays.fill(lidArt,16*lw+5,16*lw+27,lid);
+  for(int y=8;y<13;y++)Arrays.fill(lidArt,y*lw+12,y*lw+20,ink);
+  var lids=LayerAlphaReview.splitLidInk(lidArt,lw,lh,()->false);
+  ok(lids.pixels==70&&lids.upper[lids.upperPoint]==lid&&lids.lower[lids.lowerPoint]==lid&&lids.plate[lids.basePoint]==white);
+  ok(lids.plate[9*lw+14]==ink);
+  for(int k=0;k<lidArt.length;k++){
+   ok((lids.upper[k]!=0?lids.upper[k]:lids.lower[k]!=0?lids.lower[k]:lids.plate[k])==lidArt[k]);
+   if(lids.upper[k]!=0||lids.lower[k]!=0)ok(lids.plate[k]==0);
+  }
+  // The exact partition leaves an isolated iris eligible for the existing
+  // next-stage split; neither stage invents a lash or moves a pixel.
+  var nextEye=LayerAlphaReview.splitFlatEye(lids.plate,lw,lh,()->false);
+  ok(nextEye.pixels==40);
+  int[] gap=lidArt.clone();gap[3*lw+15]=gap[4*lw+15]=white;
+  try{LayerAlphaReview.splitLidInk(gap,lw,lh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  int[] shadedLid=lidArt.clone();shadedLid[3*lw+8]=0xff303038;
+  try{LayerAlphaReview.splitLidInk(shadedLid,lw,lh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  int[] partialLid=lidArt.clone();partialLid[3*lw+8]=0x80202028;
+  try{LayerAlphaReview.splitLidInk(partialLid,lw,lh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  int[] upperOnly=lidArt.clone();Arrays.fill(upperOnly,16*lw+5,16*lw+27,white);
+  var upperSplit=LayerAlphaReview.splitLidInk(upperOnly,lw,lh,()->false);ok(upperSplit.upper!=null&&upperSplit.lower==null&&upperSplit.pixels==48);
+  try{LayerAlphaReview.splitLidInk(lidArt,lw,lh,()->true);throw new AssertionError();}catch(java.io.InterruptedIOException expected){}
   System.out.println("Layer alpha, prompt consistency, overlap and coverage tests passed");
  }
 }

@@ -21,29 +21,41 @@ final class SamLayerBatch{
   void discard(){bundle.delete();for(File f:files.values())f.delete();}
  }
  private static final class EyeEdit{
-  final String eye,iris;final int[] frame;final int count;
+  final String eye,iris,backing;final int[] frame;final int count;
   final Map<String,int[]> art=new LinkedHashMap<>();final Map<String,Integer> points=new LinkedHashMap<>();final int basePoint;
   EyeEdit(String eye,int[] frame,LayerAlphaReview.EyeSplit split){
-   this.eye=eye;iris="iris_"+eye.substring(4);this.frame=frame.clone();count=split.pixels;basePoint=split.whitePoint;
+   this.eye=eye;iris="iris_"+eye.substring(4);this.frame=frame.clone();count=split.pixels;basePoint=split.whitePoint;backing="inferred_flat_observed_color";
    art.put(eye,split.plate);art.put(iris,split.iris);points.put(iris,split.irisPoint);
   }
   EyeEdit(String iris,int[] frame,LayerAlphaReview.IrisDetail detail){
-   this.iris=iris;String side=iris.substring(5);eye="eye_"+side;this.frame=frame.clone();count=detail.pixels;basePoint=detail.basePoint;
+   this.iris=iris;String side=iris.substring(5);eye="eye_"+side;this.frame=frame.clone();count=detail.pixels;basePoint=detail.basePoint;backing="inferred_flat_observed_color";
    art.put(iris,detail.plate);
    if(detail.pupil!=null){art.put("pupil_"+side,detail.pupil);points.put("pupil_"+side,detail.pupilPoint);}
    if(detail.highlight!=null){art.put("highlight_"+side,detail.highlight);points.put("highlight_"+side,detail.highlightPoint);}
+  }
+  EyeEdit(String eye,int[] frame,LayerAlphaReview.LidSplit split){
+   this.eye=eye;String side=eye.substring(4);iris="iris_"+side;this.frame=frame.clone();count=split.pixels;basePoint=split.basePoint;backing="source_partition";
+   art.put(eye,split.plate);
+   if(split.upper!=null){art.put("lash_"+side,split.upper);points.put("lash_"+side,split.upperPoint);}
+   if(split.lower!=null){art.put("lash_lower_"+side,split.lower);points.put("lash_lower_"+side,split.lowerPoint);}
   }
   boolean owns(String role){return art.containsKey(role);}
   int[] pixels(String role){return art.get(role);}
  }
  static Snapshot splitEye(Context context,Snapshot prior,String role,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+  return splitEye(context,prior,role,cache,work,cancel,progress,false);
+ }
+ static Snapshot splitEye(Context context,Snapshot prior,String role,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress,boolean lids)throws Exception{
   synchronized(LayerBatchCheckpoint.LOCK){
    if(!role.matches("eye_[LR]"))throw new IOException("Eye role required");
    String side=role.substring(4);
    for(String name:new String[]{"iris","pupil","highlight"})if(prior.files.containsKey(name+"_"+side))throw new IOException("Eye already has separate gaze art");
    JSONObject report=new JSONObject(prior.reportJson),row=SemanticLayerPlan.reviewRow(report,role);
+   if(lids&&(prior.files.containsKey("lash_"+side)||prior.files.containsKey("lash_lower_"+side)))throw new IOException("Eye already has separate lid art");
+   JSONObject previous=row.optJSONObject("eye_split");
+   boolean partition=!lids&&previous!=null&&"source_partition".equals(previous.optString("backing"))&&previous.optBoolean("neutral_exact",false)&&role.equals(previous.optString("eye"))&&!row.has("reconstruction")&&!row.optBoolean("recovered",true);
    File input=prior.files.get(role);
-   if(input==null||!input.isFile()||input.length()>prior.plan.pngBytes()||!sourceRepairEligible(row)||!prior.hashes.get(role).equals(row.getString("sha256"))||
+   if(input==null||!input.isFile()||input.length()>prior.plan.pngBytes()||(!sourceRepairEligible(row)&&!partition)||!prior.hashes.get(role).equals(row.getString("sha256"))||
      !prior.hashes.get(role).equals(MeshRevision.hash(new FileInputStream(input))))throw new IOException("Eye source evidence unavailable");
    int[] frame=LayerAlphaReview.checkedFrame(prior.plan.width,prior.plan.height,prior.frames.get(role));
    int fw=frame[2],fh=frame[3];
@@ -60,7 +72,7 @@ final class SamLayerBatch{
      for(int x=0;x<fw;x++)if((pixels[y*fw+x]>>>24)==255&&pixels[y*fw+x]!=sourceRow[x])throw new IOException("Opaque eye pixels differ from source");
     }
    }finally{if(bitmap!=null)bitmap.recycle();}
-   EyeEdit edit=new EyeEdit(role,frame,LayerAlphaReview.splitFlatEye(pixels,fw,fh,cancel));
+   EyeEdit edit=lids?new EyeEdit(role,frame,LayerAlphaReview.splitLidInk(pixels,fw,fh,cancel)):new EyeEdit(role,frame,LayerAlphaReview.splitFlatEye(pixels,fw,fh,cancel));
    return commitEyeEdit(context,prior,report,edit,cache,work,cancel,progress);
   }
  }
@@ -359,7 +371,7 @@ final class SamLayerBatch{
     if(high)row.put("frame",new JSONArray(Arrays.asList(frame[0],frame[1],frame[2],frame[3])));
     if(reconstructed)row.put("reconstruction",new JSONObject().put("model_sha256",InpaintMath.SHA).put("occluder",replacement.occluder).put("pixels",replacement.pixels).put("radius",replacement.radius).put("parent_bundle_sha256",replacement.parent).put("inferred_art",true));
     else if(reuse&&prior!=null){JSONArray prevRows=new JSONObject(prior.reportJson).getJSONArray("layers");for(int j=0;j<prevRows.length();j++){JSONObject prev=prevRows.getJSONObject(j);if(layer.role.equals(prev.getString("role"))&&sha.equals(prev.getString("sha256"))&&prev.has("reconstruction"))row.put("reconstruction",prev.getJSONObject("reconstruction"));}}
-    if(eyeDerived)row.put("eye_split",new JSONObject().put("eye",eyeEdit.eye).put("iris",eyeEdit.iris).put("backing","inferred_flat_observed_color").put("neutral_exact",true).put("pixels",eyeEdit.count).put("derived_roles",new JSONArray(eyeEdit.art.keySet())));
+    if(eyeDerived)row.put("eye_split",new JSONObject().put("eye",eyeEdit.eye).put("iris",eyeEdit.iris).put("backing",eyeEdit.backing).put("neutral_exact",true).put("pixels",eyeEdit.count).put("derived_roles",new JSONArray(eyeEdit.art.keySet())));
     else if(reuse&&prior!=null){
      JSONObject oldRow=SemanticLayerPlan.reviewRow(new JSONObject(prior.reportJson),layer.role);
      if(oldRow.has("eye_split"))row.put("eye_split",oldRow.getJSONObject("eye_split"));
