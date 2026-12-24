@@ -49,3 +49,18 @@ export function reviewView(model:IkiModel){
  if(!(w>0&&h>0)||w>model.canvas.width*4||h>model.canvas.height*4)return fallback;
  return {x:(x0+x1)/2,y:(y0+y1)/2,width:w*1.4,height:h*1.4};
 }
+
+/** Observed alpha only. Geometry or coverage cannot certify anatomy,
+ * natural expression, source color fidelity, or a correct draw order. */
+export type PreviewPixelMetrics={visible:number;edge:number};
+export type PreviewQuality={revision:number;checked:number;cases:({name:string}&PreviewPixelMetrics)[];issues:string[]};
+export function summarizePreviewPixels(rgba:ArrayLike<number>,width:number,height:number):PreviewPixelMetrics{
+ if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4)throw Error("Invalid preview pixels");
+ let visible=0,edge=0;
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  if(rgba[(y*width+x)*4+3]===0)continue;
+  visible++;
+  if(x===0||x===width-1||y===0||y===height-1)edge++;
+ }
+ return {visible,edge};
+}

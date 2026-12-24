@@ -1,5 +1,7 @@
 import { useEditorStore } from "./store";
-import {reviewView} from "./sbr-review-framing";
+import {reviewView,summarizePreviewPixels,type PreviewQuality} from "./sbr-review-framing";
+import {agentModelReviewPlan} from "./rig-quality.mjs";
+import type {IkiModel} from "@ikijs/format";
 import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions } from "./local-editor-commands";
 import { validateSbrModel, adoptSbrModel, validateSbrDocument } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
@@ -74,6 +76,53 @@ export function bindSbrPlayer(value: IkiPlayer | null, canvas: HTMLCanvasElement
   readyRevision = -1;
   if (player && paused) player.stop();
 }
+// Synchronous copy of the actual existing preview renderer. No second
+// player, texture upload, PNG encode or asynchronous read of a WebGL buffer.
+function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Record<string,number>,view:ReturnType<typeof reviewView>,size?:{width:number;height:number}){
+ const draw=(active as unknown as {renderFrame?:(size?:{width:number;height:number})=>void}).renderFrame;
+ if(typeof draw!=="function")throw Error("Renderer capture unavailable");
+ const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
+ for(const [id,value] of Object.entries(pose)){const p=byId.get(id);if(!p||!Number.isFinite(value)||value<p.min||value>p.max)throw Error("Invalid review pose");}
+ const old=parameters.map(p=>[p.id,active.getParameter(p.id)] as const),oldView=active.getView();
+ const copy=document.createElement("canvas");
+ try{
+  for(const p of parameters)active.setParameter(p.id,p.default);
+  for(const [id,value] of Object.entries(pose))active.setParameter(id,value);
+  active.setView(view);draw.call(active,size);
+  if(!canvas.width||!canvas.height||size&&(canvas.width!==size.width||canvas.height!==size.height))throw Error("Preview dimensions unavailable");
+  const scale=Math.min(1,1024/Math.max(canvas.width,canvas.height));
+  copy.width=Math.max(1,Math.round(canvas.width*scale));copy.height=Math.max(1,Math.round(canvas.height*scale));
+  const ctx=copy.getContext("2d");if(!ctx)throw Error("Preview readback unavailable");
+  ctx.drawImage(canvas,0,0,copy.width,copy.height);
+  return copy;
+ }catch(error){copy.width=copy.height=0;throw error;}
+ finally{active.setView(oldView);for(const [id,value] of old)active.setParameter(id,value);draw.call(active);}
+}
+export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:number):PreviewQuality{
+ const result:PreviewQuality={revision,checked:0,cases:[],issues:[]};
+ const canvas=previewCanvas;
+ if(!canvas||player!==active||paused){result.issues.push("Preview unavailable");return result;}
+ try{
+  const view=reviewView(model),plan=agentModelReviewPlan(model);
+  // Existing pose plan; small bounded readback only after new generation.
+  const size={width:384,height:384};
+  let neutral=0;
+  for(const item of plan.cases){
+   const copy=captureReviewCanvas(active,canvas,item.pose,view,size);
+   try{
+    const ctx=copy.getContext("2d");if(!ctx)throw Error("Preview readback unavailable");
+    const metrics=summarizePreviewPixels(ctx.getImageData(0,0,copy.width,copy.height).data,copy.width,copy.height);
+    result.checked++;
+    result.cases.push({name:item.name,...metrics});
+    if(item.name==="neutral")neutral=metrics.visible;
+    if(!metrics.visible)result.issues.push(item.name+": empty render");
+    else if(metrics.edge)result.issues.push(item.name+": visible pixels touch frame edge");
+    if(item.name!=="neutral"&&neutral>0&&metrics.visible<neutral*.25)result.issues.push(item.name+": large coverage loss");
+   }finally{copy.width=copy.height=0;}
+  }
+ }catch{result.issues.push("Preview pixel review incomplete");}
+ return result;
+}
 export function markSbrPreview(revision: number) { readyRevision = revision; }
 export function sbrIsPaused() { return paused; }
 if (androidHost) {
@@ -98,37 +147,25 @@ if (androidHost) {
       if(entries.length>(enginePose?128:32))return 0;
       const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
       for(const [id,value] of entries){const p=byId.get(id);if(!p||typeof value!=="number"||!Number.isFinite(value)||value<p.min||value>p.max)return 0;}
-      // The pinned player has no public synchronous render API. Draw and copy in
-      // the same JS turn so WebGL's non-preserved buffer is never read later.
-      const draw=(active as unknown as {renderFrame?:(size?:{width:number;height:number})=>void}).renderFrame;
-      if(typeof draw!=="function")return 0;
-      const old=parameters.map(p=>[p.id,active.getParameter(p.id)] as const);
-      const copy=document.createElement("canvas"),oldView=active.getView();
+      let copy:HTMLCanvasElement|undefined;
       try{
-        for(const p of parameters)active.setParameter(p.id,p.default);
-        for(const [id,value] of entries)active.setParameter(id,value as number);
-        if(fixedView)active.setView(fixedView);
-        else{
+        let view=fixedView;
+        if(!view){
           let frame=reviewViews.get(state.doc);
           if(!frame||frame.revision!==state.revision){frame={revision:state.revision,view:reviewView(state.doc.getModel())};reviewViews.set(state.doc,frame);}
-          active.setView(frame.view);
+          view=frame.view;
         }
-        draw.call(active,captureSize);
-        if(!canvas.width||!canvas.height||captureSize&&(canvas.width!==captureSize.width||canvas.height!==captureSize.height))return 0;
-        const scale=Math.min(1,1024/Math.max(canvas.width,canvas.height));
-        copy.width=Math.max(1,Math.round(canvas.width*scale));copy.height=Math.max(1,Math.round(canvas.height*scale));
+        copy=captureReviewCanvas(active,canvas,pose as Record<string,number>,view,captureSize);
         const ctx=copy.getContext("2d");if(!ctx)return 0;
-        ctx.drawImage(canvas,0,0,copy.width,copy.height);
         const rgba=ctx.getImageData(0,0,copy.width,copy.height).data;
-        let visible=false;for(let i=3;i<rgba.length;i+=4){if(rgba[i]>0){visible=true;break;}}
-        if(!visible)return 0;
+        if(!summarizePreviewPixels(rgba,copy.width,copy.height).visible)return 0;
         const url=copy.toDataURL("image/png"),prefix="data:image/png;base64,";
         if(!url.startsWith(prefix)||url.length>prefix.length+Math.ceil(2*1024*1024/3)*4)return 0;
         previewBytes=Uint8Array.from(atob(url.slice(prefix.length)),c=>c.charCodeAt(0));
         if(previewBytes.length>2*1024*1024){previewBytes=undefined;return 0;}
         return previewBytes.length;
       }catch{previewBytes=undefined;return 0;}
-      finally{copy.width=copy.height=0;active.setView(oldView);for(const [id,value] of old)active.setParameter(id,value);draw.call(active);}
+      finally{if(copy)copy.width=copy.height=0;}
   };
   // Capture from the same actual player, with the baseline camera fixed.
   // Neither the live authored model nor its current pose is modified.

@@ -29,6 +29,7 @@ import type {
 } from "@ikijs/format";
 import { create } from "zustand";
 import { createBoundedDocument, type RigImportStage } from "./sbr-bounded-rig";
+import type {PreviewQuality} from "./sbr-review-framing";
 
 import {
   renderAtlas,
@@ -128,6 +129,8 @@ interface EditorState {
   /** Visible banner for auto-rig import failures. */
   generatorError: string | null;
   importProgress: string;
+  generatedReviewRevision: number|null;
+  previewQuality: PreviewQuality|null;
   /** True while importLayerSet is in flight
    *  — used to disable the import buttons. */
   importing: boolean;
@@ -412,6 +415,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
     atlasError: null,
     generatorError: null,
     importProgress: "",
+    generatedReviewRevision:null,
+    previewQuality:null,
     importing: false,
     importSeq: 0,
     capture: null,
@@ -666,7 +671,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         stage?.("IKI_RIG_COMMIT");
         const old=current.partTextures;
         set({doc,partTextures:{},params:{},selectedPartId:null,selectedDeformerId:null,gridEditMode:false,capture:null,
-          atlasError:null,generatorError:null,editError:null,exportError:null,revision:current.revision+1});
+          atlasError:null,generatorError:null,editError:null,exportError:null,revision:current.revision+1,generatedReviewRevision:current.revision+1,previewQuality:null});
         for(const t of Object.values(old))t.bitmap.close();
       } catch(error) {
         if(get().importSeq===seq)set({generatorError:String(error)});

@@ -3,7 +3,7 @@ import { IkiFormatError } from "@ikijs/format";
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 
 import { useEditorStore } from "./store";
-import { markSbrPreview } from "./sbr-native";
+import { markSbrPreview,reviewGeneratedPreview } from "./sbr-native";
 
 /** No-further-change quiet window before an edit triggers a reload. */
 const RELOAD_DEBOUNCE_MS = 200;
@@ -92,7 +92,14 @@ export function useReloadPreview(
     for (const [id, value] of Object.entries(params))
       player.setParameter(id, value);
 
-    if (useEditorStore.getState().revision === store.revision) markSbrPreview(store.revision);
+    const current=useEditorStore.getState();
+    if(current.doc===store.doc&&current.revision===store.revision){
+      if(current.generatedReviewRevision===store.revision&&current.previewQuality?.revision!==store.revision){
+        const report=reviewGeneratedPreview(player,model,store.revision);
+        useEditorStore.setState({previewQuality:report});
+      }
+      markSbrPreview(store.revision);
+    }
     setLoaded();
   }, [playerRef]);
 

@@ -41,6 +41,7 @@ export function Preview({ playerRef }: PreviewProps) {
   const expressions=doc.getModel().expressions??[];
   const capture=useEditorStore(s=>s.capture);
   const importing=useEditorStore(s=>s.importing);
+  const previewQuality=useEditorStore(s=>s.previewQuality);
   const authorParams=useEditorStore(s=>s.params);
   const [meshMode,setMeshMode]=useState<"off"|"move"|"refine"|"coarsen">("off");
   const selectedPartId=useEditorStore(s=>s.selectedPartId);
@@ -218,6 +219,11 @@ export function Preview({ playerRef }: PreviewProps) {
         </fieldset>
       </details>}
 
+      {previewQuality?.revision===revision&&<details style={{padding:"4px 12px",fontSize:12}} data-testid="generated-pixel-review" data-checked={previewQuality.checked}>
+        <summary>Pixel review · {previewQuality.checked} poses · {previewQuality.issues.length} warnings · visual confirmation required</summary>
+        {previewQuality.issues.map(issue=><div key={issue}>{issue}</div>)}
+        {previewQuality.cases.map(row=><div key={row.name}>{row.name}: {row.visible} visible pixels · {row.edge} edge pixels</div>)}
+      </details>}
       <MotionTimeline playerRef={playerRef} active={motionActive} setActive={setMotionActive} blocked={!loadGeneration||idleBlocked||idleOn||!!capture||importing||expressionMix.length>0} />
       {/* The canvas is taken out of the flow: its pixel size, which the player
           sets, would otherwise hold this row open and push the sliders off

@@ -150,6 +150,10 @@ try{
  };
  const decode=chunks=>JSON.parse(Buffer.concat(chunks.map(c=>Buffer.from(c,"base64"))).toString("utf8"));
  const model=decode(await readExport());
+ const pixelReview=page.getByTestId("generated-pixel-review");
+ await pixelReview.waitFor({state:"visible",timeout:60000});
+ assert.ok(Number(await pixelReview.getAttribute("data-checked"))>=5);
+ assert.ok(!(await pixelReview.textContent()).includes("empty render"));
  {const {state,source,trace}=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.deepEqual({state,source},{state:"committed",source:sourceToken});assert.equal(trace.length,12);assert.ok(trace.every(row=>row.state==="ok"));}
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
  // Generated white and facial borders never inherit iris gaze.

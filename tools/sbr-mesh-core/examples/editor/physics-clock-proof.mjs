@@ -617,5 +617,13 @@ try{
  assert.equal(await repairGeneratedRig(unsupported,unsupportedReview,sw,faces,()=>{}),undefined);
  assert.equal(JSON.stringify(unsupported),original);
  }
+ {
+ const {summarizePreviewPixels}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
+ const pixels=new Uint8Array(4*3*3);
+ assert.deepEqual(summarizePreviewPixels(pixels,3,3),{visible:0,edge:0});
+ pixels[4*4+3]=255;pixels[3]=1;
+ assert.deepEqual(summarizePreviewPixels(pixels,3,3),{visible:2,edge:1});
+ assert.throws(()=>summarizePreviewPixels(pixels,4,3));
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}
