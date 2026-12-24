@@ -1,12 +1,12 @@
 import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LocalTextureAsset,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
 import {layerFrame} from "./sbr-import-policy";
-import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole,sourceAlphaFootprint,sourceAlphaOverlap,sourceSeamProfile,accessoryRootSamples,accessoryContact,bodyContactRole} from "./rig-quality.mjs";
+import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole,sourceAlphaFootprint,sourceAlphaOverlap,sourceSeamProfile,accessoryRootSamples,accessoryContact,accessoryContactAnchor,bodyContactRole} from "./rig-quality.mjs";
 import type {IkiMesh} from "@ikijs/format";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
 import {LIMITS,pngSize,splitTextureBudget} from "./limits.mjs";
 const options:ImageBitmapOptions={premultiplyAlpha:"none",imageOrientation:"none"};
-type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number;mesh?:IkiMesh;contact?:{role:string;root:number}};
+type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number;mesh?:IkiMesh;contact?:{role:string;root:number;anchor?:{x:number;y:number;minX:number;maxX:number}}};
 export type SbrLayerMeasurement=LayerSetMeasurement&{extras:ExtraLayer[];alphaAlignmentError?:string;seams:Map<string,ReturnType<typeof sourceSeamProfile>>};
 export async function measureFiles(files:File[],w:number,h:number,status:(s:string)=>void,stage:(phase:"IKI_LAYER_ROLES"|"IKI_LAYER_MEASURE")=>void=()=>{}):Promise<SbrLayerMeasurement>{
  stage("IKI_LAYER_ROLES");
@@ -78,7 +78,10 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
   const candidates=bodyContactRole(extra.role)?["body"]:(extra.role.startsWith("extra_ear_")||/^extra_head_(?:animal|fox|cat|wolf|rabbit)_ear_[LR]$/.test(extra.role))?["face"]:contactRoles;
   const parents=candidates.flatMap(role=>{const mask=contactAlpha.get(role);return mask?[[role,mask] as [string,typeof mask]]:[];});
   const contact=accessoryContact(bands,parents,bodyContactRole(extra.role)?6:4);
-  if(contact)extra.contact=contact;
+  if(contact){
+   const anchor=bodyContactRole(extra.role)?undefined:accessoryContactAnchor(bands,contactAlpha.get(contact.role),extra.bbox,contact.root);
+   extra.contact={...contact,...(anchor?{anchor}:{})};
+  }
  }
  contactAlpha.clear();samples.clear();
  return {...measured,extras,alphaAlignmentError,seams};

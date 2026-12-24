@@ -4,7 +4,7 @@ export function accessoryMesh(rgba:ArrayLike<number>,width:number,height:number,
 export function effectiveReviewPose(parameters:Map<string,Pick<import("@ikijs/format").IkiParameter,"min"|"max"|"default">>,values:Record<string,number>):Record<string,number>;
 export function facialInteractionPoses(model:IkiModel,ids:{x:string;y:string;gazeX:string;gazeY:string;leftOpen:string;rightOpen:string;leftSmile:string;rightSmile:string;mouthOpen:string;mouthForm:string}):Record<string,number>[];
 export function headIntermediatePoses(model:IkiModel,axes:[string,string]):Record<string,number>[];
-export function attachmentWarps(source:import("@ikijs/format").IkiPart,part:import("@ikijs/format").IkiPart,axes:string[],multiAnchor?:boolean):import("@ikijs/format").IkiWarp[];
+export function attachmentWarps(source:import("@ikijs/format").IkiPart,part:import("@ikijs/format").IkiPart,axes:string[],multiAnchor?:boolean,contact?:{x:number;y:number;minX:number;maxX:number;root:number}):import("@ikijs/format").IkiWarp[];
 export function animalSwayKind(role:string):"ear"|"tail"|null;
 export function swayProgress(role:string,y:number,root:number):number;
 export function namedChainGroups(roles:string[]):{key:string;body:boolean;ids:string[];directional?:true}[];
@@ -39,6 +39,7 @@ export function sourceAlphaFootprint(rgba:ArrayLike<number>,width:number,height:
 export function accessoryRootSamples(rgba:ArrayLike<number>,width:number,height:number,bbox:{x:number;y:number;w:number;h:number},role:string):number[][];
 export function bodyContactRole(role:string):boolean;
 export function accessoryContact(bands:number[][],parents:[string,SourceAlphaFootprint][],maxAttached?:4|6):{role:string;root:number}|undefined;
+export function accessoryContactAnchor(bands:number[][],mask:SourceAlphaFootprint|undefined,bbox:{x:number;y:number;w:number;h:number},root:number):{x:number;y:number;minX:number;maxX:number}|undefined;
 export function sourceAlphaOverlap(part:SourceAlphaFootprint,mask:SourceAlphaFootprint):{pixels:number;coverage:number};
 
 export interface SourceSeamProfile {x:number;w:number;band:number;top:Uint8Array;bottom:Uint8Array;topInset:number;bottomInset:number}

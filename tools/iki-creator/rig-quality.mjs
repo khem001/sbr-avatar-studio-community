@@ -214,10 +214,17 @@ function attachmentGradientSafe(mesh,warps){
  return true;
 }
 
-export function attachmentWarps(source,part,axes,multiAnchor=false){
+export function attachmentWarps(source,part,axes,multiAnchor=false,contact){
  if(!part.mesh||part.width<=0||part.height<=0)return [];
- const ear=animalSwayKind(part.id)==="ear",rootY=part.transform.y+(ear?-1:1)*part.height/2;
- const anchor=anchorWeights(source,part.transform.x,rootY);
+ const ear=animalSwayKind(part.id)==="ear";
+ // Optional measured source contact is already in model coordinates.
+ // Use it only inside both the child crop and an actual parent triangle.
+ const tr=part.transform,lo=tr.x-part.width/2,hi=tr.x+part.width/2;
+ const measured=contact&&[contact.x,contact.y,contact.minX,contact.maxX,contact.root].every(Number.isFinite)&&contact.minX>=lo&&contact.maxX<=hi&&contact.minX<=contact.x&&contact.x<=contact.maxX&&contact.maxX>contact.minX&&contact.y>=tr.y-part.height/2&&contact.y<=tr.y+part.height/2&&contact.root>=.125&&contact.root<=.375&&swayProgress(part.id,(contact.y-tr.y)/part.height,contact.root)<1e-8
+  ?anchorWeights(source,contact.x,contact.y,true):null;
+ const rootY=measured?contact.y:tr.y+(ear?-1:1)*part.height/2;
+ const rootX=measured?contact.x:tr.x;
+ const anchor=measured??anchorWeights(source,rootX,rootY);
  if(!anchor)return [];
  const result=[],selected=[];
  function displacement(frame,at){
@@ -234,15 +241,18 @@ export function attachmentWarps(source,part,axes,multiAnchor=false){
   if(keyforms.every(f=>f.offsets.every(Number.isFinite))){result.push({parameter,keyforms});selected.push(warp);}
  }
  if(!multiAnchor||!result.length||part.deformer!=="headDeformer"||part.warp2d||part.bindings?.length||part.mesh.vertices.length>1250||source.mesh.indices.length>12288)return result;
- const tr=part.transform;
  if((tr.rotation??0)!==0||(tr.scaleX??1)!==1||(tr.scaleY??1)!==1)return result;
- const center=anchorWeights(source,tr.x,rootY,true);
+ const center=anchorWeights(source,rootX,rootY,true);
  if(!center)return result;
  const columns=[...new Set(part.mesh.vertices.filter((_,i)=>i%2===0))];
  if(columns.length<2||columns.length>25)return result;
  const contacts=new Map();
  for(const x of columns){
-  const at=anchorWeights(source,tr.x+x*part.width,rootY,true);
+  const worldX=tr.x+x*part.width;
+  // Clamp only the transfer sample, never the geometry. Unsupported
+  // columns receive the nearest evidenced band edge, not extrapolation.
+  const sampleX=measured?Math.max(contact.minX,Math.min(contact.maxX,worldX)):worldX;
+  const at=anchorWeights(source,sampleX,rootY,true);
   if(!at)return result; // Never extrapolate a multi-anchor seam off the parent.
   contacts.set(x,at);
  }
@@ -250,7 +260,7 @@ export function attachmentWarps(source,part,axes,multiAnchor=false){
   const [dx,dy]=displacement(f,center),byX=new Map(columns.map(x=>[x,displacement(f,contacts.get(x))]));
   const offsets=part.mesh.vertices.map((_,i)=>{
    const j=i-i%2,x=part.mesh.vertices[j],y=part.mesh.vertices[j+1];
-   const u=swayProgress(part.id,y,0),weight=1-u*u*(3-2*u);
+   const u=swayProgress(part.id,y,measured?contact.root:0),weight=1-u*u*(3-2*u);
    const d=i%2?dy:dx;
    return d+weight*(byX.get(x)[i%2]-d);
   });
@@ -1024,6 +1034,33 @@ export function accessoryContact(bands,parents,maxAttached=4){
   best={role,root:lock};score=fraction;
  }
  return best;
+}
+// Locate one unambiguous painted row inside the already confirmed root
+// bands. Keep only four numbers, not the masks. A missing or split row
+// does not prove contact; preserve the caller's existing fallback.
+export function accessoryContactAnchor(bands,mask,bbox,root){
+ if(!mask||bands.length!==8||!Number.isFinite(root)||root<.125||root>.375)return undefined;
+ const {width,height,bits}=mask,{x,y,w,h}=bbox;
+ if(![width,height,x,y,w,h].every(Number.isSafeInteger)||width<1||height<1||x<0||y<0||w<1||h<1||x+w>width||y+h>height||bits.length!==Math.ceil(width*height/8))return undefined;
+ const step=Math.max(1,Math.floor(w/24)),rows=new Map();
+ for(const i of bands.slice(0,Math.round(root*16)).flat()){
+  if(!Number.isSafeInteger(i)||i<0||i>=width*height)return undefined;
+  const col=i%width,row=Math.floor(i/width);
+  if(col<x||col>=x+w||row<y||row>=y+h)return undefined;
+  if(!(bits[i>>3]&(1<<(i&7))))continue;
+  if(!rows.has(row))rows.set(row,new Set());
+  rows.get(row).add(col);
+ }
+ for(const [row,cols] of rows){
+  const xs=[...cols].sort((a,b)=>a-b);
+  if(xs.length<3||xs.some((v,i)=>i>0&&v-xs[i-1]!==step))continue;
+  const first=xs[0],last=xs.at(-1);
+  // Verify the entire parent row even when child samples are sparse.
+  let contiguous=true;
+  for(let c=first;c<=last;c++){const i=row*width+c;if(!(bits[i>>3]&(1<<(i&7)))){contiguous=false;break;}}
+  if(contiguous)return {x:xs[Math.floor(xs.length/2)]+.5,y:row+.5,minX:first+.5,maxX:last+.5};
+ }
+ return undefined;
 }
 export function sourceAlphaOverlap(part,mask){
  if(part.width!==mask.width||part.height!==mask.height||part.bits.length!==mask.bits.length)throw Error("Alpha canvas mismatch");

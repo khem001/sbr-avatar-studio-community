@@ -742,3 +742,35 @@ test("eye group repair permits measured consumer motion without changing mask, b
  assert.throws(()=>eyeRepairGroup({...model,parts:[...model.parts,{id:"foreign",mesh,clip:{masks:["eye_L"]}}]},"L"),/dependencies/);
  assert.throws(()=>eyeRepairGroup({...model,parts:[white,{...iris,clip:{masks:["eye_L","eye_R"]}},lash,other]},"L"),/dependencies/);
 });
+
+test("measured accessory contact uses a painted off-centre row, not transparent crop centre",async()=>{
+ const {accessoryRootSamples,accessoryContact,accessoryContactAnchor,sourceAlphaFootprint}=await import("./rig-quality.mjs");
+ const w=40,h=40,bbox={x:0,y:0,w,h},child=new Uint8Array(w*h*4),parent=new Uint8Array(child.length);
+ // Art is displaced to the right of the crop centre, with a two-band
+ // solid contact followed by free hanging art.
+ for(let y=0;y<h;y++)for(let x=25;x<35;x++){
+  child[(y*w+x)*4+3]=255;if(y<5)parent[(y*w+x)*4+3]=255;
+ }
+ const bands=accessoryRootSamples(child,w,h,bbox,"extra_head_ribbon"),mask=sourceAlphaFootprint(parent,w,h,128);
+ const contact=accessoryContact(bands,[["face",mask]]);assert.deepEqual(contact,{role:"face",root:.125});
+ const p=accessoryContactAnchor(bands,mask,bbox,contact.root);
+ assert.ok(p.x>=25&&p.x<35&&p.y>0&&p.y<5);
+ assert.equal(p.minX,25.5);assert.equal(p.maxX,34.5);
+ assert.equal(accessoryContactAnchor(bands,mask,bbox,0),undefined);
+ const split=parent.slice();for(let y=0;y<5;y++)split[(y*w+29)*4+3]=0;
+ assert.equal(accessoryContactAnchor(bands,sourceAlphaFootprint(split,w,h,128),bbox,contact.root),undefined);
+ const mesh={vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],indices:[2,3,0,0,3,1]};
+ const source={id:"face",deformer:"headDeformer",width:100,height:100,transform:{x:0,y:0},mesh,warps:[{parameter:"x",keyforms:[{value:0,offsets:Array(8).fill(0)},{value:30,offsets:[-.05,0,.05,0,-.05,0,.05,0]}]}]};
+ const part={id:"extra_head_ribbon",deformer:"headDeformer",width:40,height:40,transform:{x:0,y:0},mesh};
+ const measured={x:p.x-w/2,y:h/2-p.y,minX:p.minX-w/2,maxX:p.maxX-w/2,root:contact.root};
+ const before=JSON.stringify([source,part]);
+ const frames=attachmentWarps(source,part,["x"],true,measured)[0].keyforms;
+ assert.ok(frames[0].offsets.every(v=>v===0));
+ const offsets=frames[1].offsets;
+ assert.ok(Math.abs(offsets[0]*40-measured.minX*.1)<1e-8);
+ assert.ok(Math.abs(offsets[2]*40-measured.maxX*.1)<1e-8);
+ assert.ok(Math.abs(offsets[4]*40-measured.x*.1)<1e-8);
+ assert.ok(Math.abs(offsets[6]*40-measured.x*.1)<1e-8);
+ assert.deepEqual(attachmentWarps(source,part,["x"],true,{...measured,y:100}),attachmentWarps(source,part,["x"],true));
+ assert.equal(JSON.stringify([source,part]),before);
+});
