@@ -229,6 +229,7 @@ export function Preview({ playerRef }: PreviewProps) {
           </div>)}
         </details>)}
         {previewQuality.orderFallback&&<div data-visual-order-fallback={previewQuality.orderFallback.applied?"applied":"proposed"}>Generated order fallback {previewQuality.orderFallback.applied?"applied":"proposed"}: {previewQuality.orderFallback.ids.join(" / ")} · {previewQuality.orderFallback.switchDifference} differing switch pixels · {previewQuality.orderFallback.matchedPoses} identical anchor poses · undo available after application</div>}
+        {previewQuality.maskFallback&&<div data-visual-mask-fallback={previewQuality.maskFallback.applied?"applied":"proposed"}>Generated eye mask fallback {previewQuality.maskFallback.applied?"applied":"proposed"}: {previewQuality.maskFallback.id} / {previewQuality.maskFallback.pose} · {previewQuality.maskFallback.gained} recovered pixels · {previewQuality.maskFallback.matchedPoses} identical sampled poses · undo available after application</div>}
         {previewQuality.layers.length>0&&<details><summary>Layer visibility evidence · {previewQuality.layers.length} samples</summary>
           {previewQuality.layers.map(row=><div key={row.pose+"/"+row.id} data-layer-review={row.id} data-layer-pose={row.pose} data-raw={row.rawPixels} data-masked={row.maskedPixels} data-effect={row.effectPixels}>
             {row.pose} / {row.id}: {row.rawPixels} raw · {row.maskedPixels} after mask · {row.maskReducedPixels} reduced · {row.effectPixels} composited difference · {row.observation.replaceAll("_"," ")}

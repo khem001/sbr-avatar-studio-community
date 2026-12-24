@@ -1,6 +1,7 @@
 import type { IkiPlayer } from "@ikijs/engine";
 import { IkiFormatError } from "@ikijs/format";
 import { SetPartOrderTrack } from "@ikijs/editor";
+import { SetPartMask } from "./local-editor-commands";
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 
 import { useEditorStore } from "./store";
@@ -101,8 +102,11 @@ export function useReloadPreview(
         // the accepted revision completes. Never re-run a repair loop.
         const previous=current.previewQuality?.orderFallback;
         const carried=previous?.applied&&current.previewQuality?.revision===store.revision-1?previous:undefined;
-        const report=reviewGeneratedPreview(player,model,store.revision,!carried);
+        const maskPrevious=current.previewQuality?.maskFallback;
+        const carriedMask=maskPrevious?.applied&&current.previewQuality?.revision===store.revision-1?maskPrevious:undefined;
+        const report=reviewGeneratedPreview(player,model,store.revision,!carried&&!carriedMask);
         if(carried)report.orderFallback=carried;
+        if(carriedMask)report.maskFallback=carriedMask;
         const proposal=report.orderFallback;
         if(!carried&&proposal&&!current.importing&&!current.capture){
           if(current.runCommand(new SetPartOrderTrack(proposal.ids,undefined))){
@@ -111,6 +115,19 @@ export function useReloadPreview(
             return;
           }
           report.issues.push("Visual order fallback rejected; original order retained");
+        }
+        const mask=report.maskFallback;
+        if(!carried&&!carriedMask&&!proposal&&mask&&!current.importing&&!current.capture){
+          try{
+            const candidate={...model,parts:model.parts.map(p=>p.id===mask.id?{...p,clip:{masks:[mask.mask]}}:p)};
+            current.doc.validateCandidate(candidate);
+            if(current.runCommand(new SetPartMask(mask.id,"clip",[mask.mask]))){
+              mask.applied=true;
+              useEditorStore.setState({generatedReviewRevision:store.revision+1,previewQuality:report});
+              return;
+            }
+          }catch{/* Leave the original nested clip intact. */}
+          report.issues.push("Visual mask fallback rejected; original mask retained");
         }
         useEditorStore.setState({previewQuality:report});
       }

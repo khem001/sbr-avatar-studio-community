@@ -694,7 +694,22 @@ export class IkiPlayer {
     this.renderFrame(size,undefined,[a,b]);
   }
 
-  private renderFrame(captureSize?: {width:number;height:number},review?:{index:number;mode:"isolated"|"raw"|"omit"},staticPair?:readonly [number,number]): void {
+  /** Review-only same-eye fallback for a leaf nested pupil. Reuse the
+   * ordinary flat stencil path without editing the loaded model or graph. */
+  renderEyeMaskReview(size:{width:number;height:number},id:string,mode:"isolated"|"full"):void{
+    const side=/^pupil_([LR])$/.exec(id)?.[1],index=this.parts.findIndex(p=>p.id===id);
+    const iris=this.parts.findIndex(p=>p.id==="iris_"+side),eye=this.parts.findIndex(p=>p.id==="eye_"+side);
+    if(this.destroyed||!this.model||this.loadPending||this.gl.isContextLost()||!this.stencilAvailable||
+       !side||index<0||iris<0||eye<0||!["isolated","full"].includes(mode))throw Error("Eye mask review unavailable");
+    const target=this.parts[index],source=this.parts[iris],white=this.parts[eye];
+    if(target.clip?.nested!==true||target.clip.masks.length!==1||target.clip.masks[0]!==source.id||
+       source.clip?.nested||source.clip?.masks.length!==1||source.clip.masks[0]!==white.id||
+       white.clip||white.occlusion||target.occlusion||source.occlusion||target.blendMode&&target.blendMode!=="normal"||
+       this.parts.some(p=>p.clip?.masks.includes(id)||p.occlusion?.by.includes(id)))throw Error("Unsupported eye mask review");
+    this.renderFrame(size,mode==="isolated"?{index,mode:"isolated"}:undefined,undefined,{index,mask:eye});
+  }
+
+  private renderFrame(captureSize?: {width:number;height:number},review?:{index:number;mode:"isolated"|"raw"|"omit"},staticPair?:readonly [number,number],eyeMask?:{index:number;mask:number}): void {
     const { gl, canvas } = this;
 
     // Optional synchronous review capture, independent of responsive UI.
@@ -761,7 +776,8 @@ export class IkiPlayer {
           continue;
         }
       }
-      const maskIndices = this.partClipGroups.get(index);
+      const override=eyeMask?.index===index;
+      const maskIndices = override?[eyeMask!.mask]:this.partClipGroups.get(index);
       if (maskIndices && this.stencilAvailable) {
         this.drawClipped(
           index,
@@ -769,6 +785,7 @@ export class IkiPlayer {
           project,
           deformerWorlds,
           warpGrids,
+          override?false:undefined,
         );
       } else {
         const occlusion =
@@ -860,10 +877,11 @@ export class IkiPlayer {
     project: Affine,
     deformerWorlds: Map<string, Affine> | undefined,
     warpGrids: Map<string, ResolvedWarpGrid> | undefined,
+    nestedOverride?:boolean,
   ): void {
     const { gl } = this;
 
-    const nested=this.parts[index].clip?.nested===true;
+    const nested=nestedOverride??(this.parts[index].clip?.nested===true);
     const prior=this.frameClipCoverage;
     const reuse=prior!==undefined&&prior.nested===nested&&prior.indices.length===maskIndices.length&&prior.indices.every((v,i)=>v===maskIndices[i]);
     // Opt-in nested coverage uses one scratch bit per recursion level.

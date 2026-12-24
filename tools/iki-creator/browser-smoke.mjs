@@ -166,6 +166,7 @@ try{
  assert.ok(await pixelReview.locator('[data-layer-review="hair_front"][data-layer-pose="neutral"]').count()===1);
  assert.ok(await pixelReview.locator("[data-layer-review]").count()<=6);
  assert.equal(await pixelReview.locator("[data-visual-order-fallback]").count(),0,"Unrelated model must not be auto-edited");
+ assert.equal(await pixelReview.locator("[data-visual-mask-fallback]").count(),0,"Ordinary iris-only generation must preserve masks");
  assert.deepEqual(decode(await readExport()),model,"Diagnostic draws must preserve serialized model");
  {const {state,source,trace}=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.deepEqual({state,source},{state:"committed",source:sourceToken});assert.equal(trace.length,12);assert.ok(trace.every(row=>row.state==="ok"));}
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);

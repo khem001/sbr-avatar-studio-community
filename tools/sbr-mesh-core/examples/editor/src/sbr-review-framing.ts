@@ -57,7 +57,8 @@ export type PreviewRegion={name:string;bounds:PixelRect;pixels:number;visible:nu
 type PixelRect={x0:number;y0:number;x1:number;y1:number};
 export type LayerPixelEvidence={pose:string;id:string;rawPixels:number;maskedPixels:number;maskReducedPixels:number;effectPixels:number;resolution:"sampled"|"small";observation:"no_raw_coverage"|"fully_masked"|"no_detectable_effect"|"partial_mask"|"detectable_effect"|"insufficient_resolution"};
 export type VisualOrderFallback={ids:[string,string];switchPose:Record<string,number>;switchDifference:number;matchedPoses:number;applied?:boolean};
-export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[];orderFallback?:VisualOrderFallback};
+export type VisualMaskFallback={id:string;mask:string;pose:string;gained:number;changed:number;matchedPoses:number;applied?:boolean};
+export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[];orderFallback?:VisualOrderFallback;maskFallback?:VisualMaskFallback};
 export function summarizePreviewPixels(rgba:ArrayLike<number>,width:number,height:number):PreviewPixelMetrics{
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4)throw Error("Invalid preview pixels");
  let visible=0,edge=0;
@@ -206,6 +207,53 @@ export function planVisualOrderFallback(model:IkiModel,compare:(ids:[string,stri
   if(pitch&&pitch.min<pitch.max)for(const v of [pitch.min,pitch.max])if(v!==pitch.default)anchors.push({[yaw.id]:end,[pitch.id]:v});
   for(const pose of anchors)if(compare(ids,pose).exact!==0)return undefined;
   return {ids,switchPose,switchDifference,matchedPoses:anchors.length};
+ }
+ return undefined;
+}
+
+// A restored pupil must lie in the visible (possibly antialiased) iris
+// AND the candidate's real eye-white stencil. Never reveal unsupported art.
+export function measureMaskFallback(before:ArrayLike<number>,after:ArrayLike<number>,iris:ArrayLike<number>,full:ArrayLike<number>,candidate:ArrayLike<number>){
+ if(before.length<4||before.length%4||before.length>1024*1024*4||[after,iris,full,candidate].some(a=>a.length!==before.length))throw Error("Invalid mask comparison pixels");
+ let gained=0,outside=0,lost=0,changed=0,unrelated=0,alphaChanged=0;
+ for(let i=0;i<before.length;i+=4){
+  const a=before[i+3],b=after[i+3],x=full[i+3],y=candidate[i+3];
+  if(b>=16&&a<16)gained++;
+  if(b>0&&b>a&&iris[i+3]===0)outside++;
+  if(b<a)lost++;
+  if(x!==y)alphaChanged++;
+  const diff=Math.abs(x-y)>=12||[0,1,2].some(k=>Math.abs(full[i+k]*x-candidate[i+k]*y)>=12*255);
+  if(diff)changed++;
+  if((x!==y||[0,1,2].some(k=>full[i+k]*x!==candidate[i+k]*y))&&b<=a)unrelated++;
+ }
+ return {gained,outside,lost,changed,unrelated,alphaChanged};
+}
+export function planVisualMaskFallback(model:IkiModel,report:Pick<PreviewQuality,"layers">,poses:readonly {name:string;pose:Record<string,number>}[],compare:(id:string,iris:string,pose:Record<string,number>,affected:boolean)=>ReturnType<typeof measureMaskFallback>|{exact:number}):VisualMaskFallback|undefined{
+ const byId=new Map(model.parts.map(p=>[p.id,p]));
+ const normal=(p:IkiModel["parts"][number])=>!p.blendMode||p.blendMode==="normal";
+ // One trial only; other/ambiguous visibility problems stay diagnostics.
+ for(const evidence of report.layers){
+  const side=/^pupil_([LR])$/.exec(evidence.id)?.[1];
+  if(!side||!["yaw_left","yaw_right"].includes(evidence.pose)||evidence.observation!=="fully_masked"||evidence.rawPixels<16)continue;
+  const target=byId.get(evidence.id),iris=byId.get("iris_"+side),eye=byId.get("eye_"+side);
+  if(!target||!iris||!eye||!target.mesh||!iris.mesh||!eye.mesh||![target,iris,eye].every(normal)||
+     target.clip?.nested!==true||target.clip.masks.length!==1||target.clip.masks[0]!==iris.id||
+     iris.clip?.nested||iris.clip?.masks.length!==1||iris.clip.masks[0]!==eye.id||
+     target.occlusion||iris.occlusion||eye.clip||eye.occlusion||model.parts.some(p=>p.clip?.masks.includes(target.id)||p.occlusion?.by.includes(target.id)))continue;
+  const neutral=report.layers.find(r=>r.pose==="neutral"&&r.id===target.id);
+  if(!neutral||neutral.maskedPixels<16||neutral.effectPixels<8)continue;
+  const selected=poses.find(p=>p.name===evidence.pose);
+  if(!selected||!poses.some(p=>p.name==="neutral")||!poses.some(p=>p.name==="blink"))continue;
+  const d=compare(target.id,iris.id,selected.pose,true);
+  if(!("gained" in d)||d.gained<16||d.changed<8||d.outside||d.lost||d.unrelated||d.alphaChanged)return undefined;
+  let matchedPoses=0;
+  for(const item of poses){
+   if(item===selected)continue;
+   const anchor=compare(target.id,iris.id,item.pose,false);
+   if(!("exact" in anchor)||anchor.exact!==0)return undefined;
+   matchedPoses++;
+  }
+  return {id:target.id,mask:eye.id,pose:evidence.pose,gained:d.gained,changed:d.changed,matchedPoses};
  }
  return undefined;
 }
