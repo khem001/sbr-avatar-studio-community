@@ -221,7 +221,7 @@ public final class ImageCutoutActivity extends Activity {
   long bytes=0;java.util.Set<Bitmap> seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Bitmap,Boolean>());
   for(Bitmap b:new Bitmap[]{source,originalSource,result})if(b!=null&&!b.isRecycled()&&seen.add(b))bytes+=b.getAllocationByteCount();
   if(mask!=null)bytes+=mask.length;if(backgroundMask!=null&&backgroundMask!=mask)bytes+=backgroundMask.length;
-  imageUsage.setText("ภาพ "+source.getWidth()+" × "+source.getHeight()+" · Bitmap/Mask ที่ถืออยู่ "+CreatorTextureUsage.mib(bytes)+" MiB\nไม่รวม RAM ทั้งแอปหรือ GPU"+(manualHigh()?"\n4K · Polygon / Mask / PNG / โปรเจกต์ · One Click เพื่อสร้างสำเนา AI":""));
+  imageUsage.setText("ภาพ "+source.getWidth()+" × "+source.getHeight()+" · Bitmap/Mask ที่ถืออยู่ "+CreatorTextureUsage.mib(bytes)+" MiB\nไม่รวม RAM ทั้งแอปหรือ GPU"+(manualHigh()?"\n4K · Polygon / MobileSAM / PNG · One Click ยังใช้สำเนา 2048":""));
  }
  private void refreshLayers(){updateImageUsage();StringBuilder s=new StringBuilder();for(String k:AlignedRigSource.ORDER){File f=new File(work,k+".png");if(f.isFile()){if(s.length()>0)s.append(", ");s.append(k);}}layerStatus.setText(s.length()==0?"ยังไม่มีเลเยอร์":"เลเยอร์: "+s);}
  private void pick(){if(source!=null)new AlertDialog.Builder(this).setTitle("เปลี่ยนภาพต้นฉบับ?").setMessage("จะเริ่มโปรเจกต์ใหม่เมื่อโหลดภาพสำเร็จ · บันทึกงานเดิมก่อนหากต้องการกลับมาทำต่อ").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือก",(d,w)->pickFile()).show();else pickFile();}
@@ -913,14 +913,16 @@ public final class ImageCutoutActivity extends Activity {
    return "สร้างชุด AI "+plan.layers.size()+" เลเยอร์แล้ว · เปิดรายงานและตรวจภาพ";
   });
  }
- private void runSam(){if(!aiSizeReady())return;
+ private void runSam(){
   if(source==null||!legacyPromptLabels.contains(1f)){status.setText("นำเข้าภาพและแตะจุด + ก่อน");return;}
   final Bitmap src=source;final byte[] base=backgroundMask;final float[] xy=floats(legacyPromptPoints),tags=floats(legacyPromptLabels);final long ticket=samCache.ticket();
   invalidateResult();
   job(DiagnosticLog.Event.IMAGE_SAM,"MobileSAM",()->{
-   byte[] a=SamMaskInference.run(this,src,xy,tags,samCache,ticket,()->closed||cancelled,msg->runOnUiThread(()->{if(!closed&&!cancelled)status.setText(msg);}));
+   editorMemory(src.getWidth(),src.getHeight(),false);
+   boolean high=ImageMaskEngine.highResolution(src.getWidth(),src.getHeight());
+   byte[] a=SamMaskInference.run(this,src,xy,tags,samCache,ticket,()->closed||cancelled,msg->runOnUiThread(()->{if(!closed&&!cancelled)status.setText(msg);}),high);
    if(base!=null)ImageMaskEngine.intersect(a,base,()->closed||cancelled);
-   return applyMask(src,a,"MobileSAM");
+   return applyMask(src,a,high?"MobileSAM · Mask ขยายจาก 2048 · สีต้นฉบับ":"MobileSAM");
   });
  }
  private void render(){if(source==null||points.size()<6){status.setText("เลือกภาพและแตะอย่างน้อย 3 จุด");return;}

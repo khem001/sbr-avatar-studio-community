@@ -12,8 +12,14 @@ final class SamMaskMath {
  static final String ENC_URL=BASE+"mobile_sam_image_encoder.onnx",DEC_URL=BASE+"sam_mask_decoder_single.onnx";
  static boolean known(String role,String sha){return "prompt_mask".equals(role)&&(ENC_SHA.equals(sha)||DEC_SHA.equals(sha));}
  static final class Fit{
-  final int w,h,originalW,originalH;
-  Fit(int w,int h)throws IOException{ImageMaskEngine.count(w,h);originalW=w;originalH=h;double scale=SIDE/(double)Math.max(w,h);this.w=Math.max(1,(int)(w*scale+.5));this.h=Math.max(1,(int)(h*scale+.5));}
+  final int w,h,originalW,originalH,maskW,maskH;
+  Fit(int w,int h)throws IOException{this(w,h,false);}
+  Fit(int w,int h,boolean originalPixels)throws IOException{
+   if(originalPixels)ImageMaskEngine.editorCount(w,h);else ImageMaskEngine.count(w,h);
+   originalW=w;originalH=h;
+   double scale=SIDE/(double)Math.max(w,h);this.w=Math.max(1,(int)(w*scale+.5));this.h=Math.max(1,(int)(h*scale+.5));
+   int[] size=ImageMaskEngine.aiCopySize(w,h);maskW=size[0];maskH=size[1];
+  }
  }
  static final class Prompt{
   final float[] coordinates,labels;
@@ -30,6 +36,32 @@ final class SamMaskMath {
   float a=(pixel>>>24)/255f;float r=((pixel>>>16)&255)*a,g=((pixel>>>8)&255)*a,b=(pixel&255)*a;
   if(hwc){int i=(y*fit.w+x)*3;dest[i]=r;dest[i+1]=g;dest[i+2]=b;}
   else{int i=y*SIDE+x,n=SIDE*SIDE;dest[i]=(r-123.675f)/58.395f;dest[i+n]=(g-116.28f)/57.12f;dest[i+2*n]=(b-103.53f)/57.375f;}
+ }
+ // Keep the decoder's existing output budget. Sample its signed logits
+ // at original pixel centers before thresholding, not a resized RGB image
+ // or a bilinearly blurred binary mask. No full-resolution float buffer.
+ static byte[] originalMask(float[] logits,Fit fit,BooleanSupplier cancel)throws IOException{
+  int sw=fit.maskW,sh=fit.maskH,w=fit.originalW,h=fit.originalH;
+  if(sw==w&&sh==h)return binary(logits,w,h,cancel);
+  int n=ImageMaskEngine.count(sw,sh),total=ImageMaskEngine.editorCount(w,h);
+  if(logits==null||logits.length!=n)throw new IOException("Unexpected mask shape");
+  for(int i=0;i<n;i++){if((i&65535)==0)ImageMaskEngine.check(cancel);if(!Float.isFinite(logits[i]))throw new IOException("Invalid mask value");}
+  byte[] out=new byte[total];int kept=0;
+  int[] xs=new int[w],xe=new int[w];double[] fractions=new double[w];
+  for(int x=0;x<w;x++){
+   double q=Math.max(0,Math.min(sw-1,(x+.5)*sw/w-.5));
+   xs[x]=(int)Math.floor(q);xe[x]=Math.min(sw-1,xs[x]+1);fractions[x]=q-xs[x];
+  }
+  for(int y=0;y<h;y++){
+   ImageMaskEngine.check(cancel);
+   double q=Math.max(0,Math.min(sh-1,(y+.5)*sh/h-.5));int y0=(int)Math.floor(q),y1=Math.min(sh-1,y0+1);double fy=q-y0;
+   for(int x=0;x<w;x++){
+    double fx=fractions[x],a=(1-fx)*logits[y0*sw+xs[x]]+fx*logits[y0*sw+xe[x]],b=(1-fx)*logits[y1*sw+xs[x]]+fx*logits[y1*sw+xe[x]];
+    if((1-fy)*a+fy*b>0){out[y*w+x]=(byte)255;kept++;}
+   }
+  }
+  if(kept==0)throw new IOException("AI ไม่พบพื้นที่ที่เลือก · เพิ่มจุดเก็บ");
+  return out;
  }
  static byte[] binary(float[] logits,int w,int h,BooleanSupplier cancel)throws IOException{
   int n=ImageMaskEngine.count(w,h);if(logits==null||logits.length!=n)throw new IOException("Unexpected mask shape");byte[] out=new byte[n];int kept=0;

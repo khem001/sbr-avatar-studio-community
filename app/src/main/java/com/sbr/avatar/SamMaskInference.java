@@ -37,10 +37,14 @@ final class SamMaskInference {
  }
  private static OnnxTensor tensor(OrtEnvironment env,float[] data,long... shape)throws OrtException{return OnnxTensor.createTensor(env,FloatBuffer.wrap(data),shape);}
  static byte[] run(Context context,Bitmap source,float[] xy,float[] tags,SamEmbeddingCache cache,long ticket,BooleanSupplier cancel,Progress progress)throws Exception{
-  synchronized(PinnedSamModels.LOCK){ImageMaskEngine.check(cancel);return runLocked(context,source,xy,tags,cache,ticket,cancel,progress);}
+  return run(context,source,xy,tags,cache,ticket,cancel,progress,false);
  }
- private static byte[] runLocked(Context context,Bitmap source,float[] xy,float[] tags,SamEmbeddingCache cache,long ticket,BooleanSupplier cancel,Progress progress)throws Exception{
-  SamMaskMath.Fit fit=new SamMaskMath.Fit(source.getWidth(),source.getHeight());SamMaskMath.Prompt prompt=new SamMaskMath.Prompt(fit,xy,tags);
+ // Explicit local editor opt-in; batch and legacy paths retain their caps.
+ static byte[] run(Context context,Bitmap source,float[] xy,float[] tags,SamEmbeddingCache cache,long ticket,BooleanSupplier cancel,Progress progress,boolean originalPixels)throws Exception{
+  synchronized(PinnedSamModels.LOCK){ImageMaskEngine.check(cancel);return runLocked(context,source,xy,tags,cache,ticket,cancel,progress,originalPixels);}
+ }
+ private static byte[] runLocked(Context context,Bitmap source,float[] xy,float[] tags,SamEmbeddingCache cache,long ticket,BooleanSupplier cancel,Progress progress,boolean originalPixels)throws Exception{
+  SamMaskMath.Fit fit=new SamMaskMath.Fit(source.getWidth(),source.getHeight(),originalPixels);SamMaskMath.Prompt prompt=new SamMaskMath.Prompt(fit,xy,tags);
   PinnedSamModels models=new PinnedSamModels(new File(context.getFilesDir(),"pinned-sam-v1"));
   guard(context);progress.update("MobileSAM · SHA-256");
   File encoder=models.verify(true,cancel),decoder=models.verify(false,cancel);
@@ -70,12 +74,12 @@ final class SamMaskInference {
    if(!session.getInputNames().equals(names)||!session.getOutputNames().contains("masks"))throw new IOException("Decoder contract ไม่ตรง");
    int n=prompt.labels.length;Map<String,NodeInfo> input=session.getInputInfo();
    require(input,"image_embeddings",1,256,64,64);require(input,"point_coords",1,n,2);require(input,"point_labels",1,n);require(input,"mask_input",1,1,256,256);require(input,"has_mask_input",1);require(input,"orig_im_size",2);
-   require(session.getOutputInfo(),"masks",1,1,fit.originalH,fit.originalW);
+   require(session.getOutputInfo(),"masks",1,1,fit.maskH,fit.maskW);
    try(OnnxTensor a=tensor(env,embedding,1,256,64,64);OnnxTensor b=tensor(env,prompt.coordinates,1,n,2);OnnxTensor c=tensor(env,prompt.labels,1,n);
-       OnnxTensor d=tensor(env,new float[256*256],1,1,256,256);OnnxTensor e=tensor(env,new float[]{0},1);OnnxTensor f=tensor(env,new float[]{fit.originalH,fit.originalW},2)){
+       OnnxTensor d=tensor(env,new float[256*256],1,1,256,256);OnnxTensor e=tensor(env,new float[]{0},1);OnnxTensor f=tensor(env,new float[]{fit.maskH,fit.maskW},2)){
     Map<String,OnnxTensor> inputs=new HashMap<>();inputs.put("image_embeddings",a);inputs.put("point_coords",b);inputs.put("point_labels",c);inputs.put("mask_input",d);inputs.put("has_mask_input",e);inputs.put("orig_im_size",f);
     ImageMaskEngine.check(cancel);try(OrtSession.Result r=session.run(inputs,Collections.singleton("masks"))){
-     ImageMaskEngine.check(cancel);return SamMaskMath.binary(output(r,"masks",1,1,fit.originalH,fit.originalW),fit.originalW,fit.originalH,cancel);
+     ImageMaskEngine.check(cancel);return SamMaskMath.originalMask(output(r,"masks",1,1,fit.maskH,fit.maskW),fit,cancel);
     }
    }
   }
