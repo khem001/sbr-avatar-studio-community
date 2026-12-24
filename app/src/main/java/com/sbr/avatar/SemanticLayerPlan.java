@@ -43,7 +43,11 @@ final class SemanticLayerPlan {
  // Only existing roles and original prompt signs, no hidden-art guesses.
  static LayerPromptPlan repairProposal(LayerPromptPlan prior,JSONObject review,byte[] labels,String role,BooleanSupplier cancel)throws Exception{
   int w=prior.width,h=prior.height;
-  if(labels==null||labels.length!=ImageMaskEngine.count(w,h)||!"sbr-layer-review/1".equals(review.getString("format")))throw new IOException("Semantic repair evidence");
+  boolean original=prior.originalPixels();
+  int pixels=original?ImageMaskEngine.editorCount(w,h):ImageMaskEngine.count(w,h);
+  int scale=(int)Math.ceil(FaceHintMath.minimumScale(w,h,original));
+  if(labels==null||labels.length!=pixels||!"sbr-layer-review/1".equals(review.getString("format")))throw new IOException("Semantic repair evidence");
+  if(original&&(review.optInt("width",-1)!=w||review.optInt("height",-1)!=h))throw new IOException("Repair canvas mismatch");
   JSONObject row=reviewRow(review,role);
   if(row.has("reconstruction")||row.getInt("positive_missing")+row.getInt("negative_retained")<=0)throw new IOException("No eligible prompt warning");
   String source=review.getString("source_sha256"),bg=review.isNull("background_sha256")?null:review.getString("background_sha256");
@@ -53,20 +57,29 @@ final class SemanticLayerPlan {
   for(int j=0;j<layers.length();j++){
    JSONObject layer=layers.getJSONObject(j);if(!role.equals(layer.getString("role")))continue;
    JSONArray pts=layer.getJSONArray("points");int count=pts.length();
+   Set<Integer> failures=failedPrompts(row,count);
+   if(original&&failures==null)throw new IOException("Original-resolution repair requires exact prompt evidence");
+   if(failures!=null){
+    int positive=0,negative=0;
+    for(int k:failures){if(pts.getJSONArray(k).getInt(2)==1)positive++;else negative++;}
+    if(positive!=row.getInt("positive_missing")||negative!=row.getInt("negative_retained"))throw new IOException("Prompt evidence mismatch");
+   }
    for(int k=0;k<count&&added<2&&pts.length()<SamMaskMath.MAX_POINTS;k++){
+    if(failures!=null&&!failures.contains(k))continue;
     ImageMaskEngine.check(cancel);JSONArray p=pts.getJSONArray(k);int tag=p.getInt(2);
     if(tag==1&&row.getInt("positive_missing")==0||tag==0&&row.getInt("negative_retained")==0)continue;
     int x=(int)p.getDouble(0),y=(int)p.getDouble(1),cls=labels[y*w+x]&255;
     if(cls>=12||!roleClass(role,cls)&&tag==1||roleClass(role,cls)&&tag==0)continue;
     boolean found=false;
-    for(int dist:new int[]{6,4,3}){
+    // Preserve the same analysis-space search distances at high DPI.
+    for(int dist:new int[]{6*scale,4*scale,3*scale}){
      for(int[] dir:new int[][]{{1,0},{-1,0},{0,1},{0,-1}}){
       int nx=x+dir[0]*dist,ny=y+dir[1]*dist;
-      if(nx<1||nx>=w-1||ny<1||ny>=h-1)continue;
+      if(nx<scale||nx>=w-scale||ny<scale||ny>=h-scale)continue;
       boolean solid=true;
       for(int step=0;step<=dist&&solid;step++)if((labels[(y+dir[1]*step)*w+x+dir[0]*step]&255)!=cls)solid=false;
-      for(int dy=-1;dy<=1&&solid;dy++)for(int dx=-1;dx<=1;dx++)if((labels[(ny+dy)*w+nx+dx]&255)!=cls)solid=false;
-      for(int z=0;z<pts.length()&&solid;z++){JSONArray q=pts.getJSONArray(z);if(Math.hypot(nx-q.getDouble(0),ny-q.getDouble(1))<3)solid=false;}
+      for(int dy=-scale;dy<=scale&&solid;dy++)for(int dx=-scale;dx<=scale;dx++)if((labels[(ny+dy)*w+nx+dx]&255)!=cls)solid=false;
+      for(int z=0;z<pts.length()&&solid;z++){JSONArray q=pts.getJSONArray(z);if(Math.hypot(nx-q.getDouble(0),ny-q.getDouble(1))<3*scale)solid=false;}
       if(solid){pts.put(new JSONArray().put(nx).put(ny).put(tag));added++;found=true;break;}
      }
      if(found)break;
@@ -74,7 +87,18 @@ final class SemanticLayerPlan {
    }
   }
   if(added==0)throw new IOException("No additional supported repair points");
-  return LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(StandardCharsets.UTF_8)),w,h);
+  return LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(StandardCharsets.UTF_8)),w,h,original);
+ }
+ private static Set<Integer> failedPrompts(JSONObject row,int count)throws Exception{
+  if(!row.has("prompt_count")&&!row.has("failed_prompt_indices"))return null;
+  JSONArray indices=row.getJSONArray("failed_prompt_indices");
+  if(row.getInt("prompt_count")!=count||count<1||count>SamMaskMath.MAX_POINTS||indices.length()>count)throw new IOException("Prompt evidence count");
+  Set<Integer> out=new HashSet<>();
+  for(int i=0;i<indices.length();i++){
+   int k=indices.getInt(i);if(k<0||k>=count||!out.add(k))throw new IOException("Prompt evidence index");
+  }
+  if(out.size()!=row.getInt("positive_missing")+row.getInt("negative_retained"))throw new IOException("Prompt evidence count mismatch");
+  return out;
  }
  static boolean repairImproves(JSONObject before,JSONObject after,String role)throws Exception{
   if(!before.getString("bundle_sha256").equals(after.getString("parent_bundle_sha256"))||!before.getString("source_sha256").equals(after.getString("source_sha256"))||!Objects.equals(before.optString("background_sha256"),after.optString("background_sha256")))return false;
@@ -82,10 +106,19 @@ final class SemanticLayerPlan {
   if(rows.length()!=after.getJSONArray("layers").length()||after.getInt("generated")!=1)return false;
   for(int j=0;j<rows.length();j++){
    JSONObject old=rows.getJSONObject(j),next=reviewRow(after,old.getString("role"));
-   if(!role.equals(old.getString("role"))&&!old.getString("sha256").equals(next.getString("sha256")))return false;
+   if(!role.equals(old.getString("role"))&&(!old.getString("sha256").equals(next.getString("sha256"))||
+      !Objects.equals(old.optString("frame"),next.optString("frame"))))return false;
   }
   JSONObject a=reviewRow(before,role),b=reviewRow(after,role);
   int ap=a.getInt("positive_missing"),an=a.getInt("negative_retained"),bp=b.getInt("positive_missing"),bn=b.getInt("negative_retained");
+  // Counts alone could hide an old correct point becoming wrong.
+  // New reports identify exact failures; only a strict subset is accepted.
+  Set<Integer> oldFailed=failedPrompts(a,a.optInt("prompt_count",-1));
+  Set<Integer> newFailed=failedPrompts(b,b.optInt("prompt_count",-1));
+  if(oldFailed!=null||newFailed!=null){
+   if(oldFailed==null||newFailed==null||b.getInt("prompt_count")<a.getInt("prompt_count")||
+      b.getInt("prompt_count")>a.getInt("prompt_count")+2||!oldFailed.containsAll(newFailed))return false;
+  }
   long area=a.getLong("visible_pixels"),next=b.getLong("visible_pixels");
   if(bp>ap||bn>an||bp+bn>=ap+an||next*2<area||next>area*2||b.getJSONArray("warnings").toString().contains("near_full_canvas"))return false;
   Map<String,Integer> overlaps=new HashMap<>();

@@ -1,5 +1,6 @@
 package com.sbr.avatar;
 import java.io.*;
+import java.util.Arrays;
 import org.json.*;
 import java.nio.charset.StandardCharsets;
 public class SemanticLayerPlanTest {
@@ -144,6 +145,35 @@ public class SemanticLayerPlanTest {
   LayerPromptPlan fused=SemanticLayerPlan.mergeObservedArms(full,highGuide,original,true,()->false);
   ok(fused.layers.size()==11&&fused.layers.get(10).role.equals("arm_R")&&fused.originalPixels());
   try{SemanticLayerPlan.mergeObservedArms(full,highGuide,original,false,()->false);throw new AssertionError("Missing high gate");}catch(IOException expected){}
+  // Warn only the actual failed positive at original resolution.
+  JSONObject highReport=new JSONObject(report.toString()).put("width",ow).put("height",oh);
+  JSONArray highRows=new JSONArray();
+  LayerPromptPlan.Layer eye=null;
+  for(LayerPromptPlan.Layer role:full.layers){
+   boolean target=role.role.equals("eye_R");if(target)eye=role;
+   highRows.put(new JSONObject().put("role",role.role).put("sha256",hash).put("frame",new JSONArray().put(10).put(20).put(100).put(100))
+    .put("positive_missing",target?1:0).put("negative_retained",0).put("visible_pixels",1000).put("warnings",new JSONArray())
+    .put("prompt_count",role.tags.length).put("failed_prompt_indices",target?new JSONArray().put(0):new JSONArray()));
+  }
+  highReport.put("layers",highRows);ok(eye!=null&&eye.tags[0]==1);
+  LayerPromptPlan fixed=SemanticLayerPlan.repairProposal(full,highReport,original,"eye_R",()->false);
+  LayerPromptPlan.Layer fixedEye=fixed.layers.stream().filter(q->q.role.equals("eye_R")).findFirst().orElseThrow();
+  ok(fixed.originalPixels()&&fixed.parentHash.equals("b".repeat(64))&&fixedEye.tags.length==eye.tags.length+1);
+  int px=(int)fixedEye.xy[eye.xy.length],py=(int)fixedEye.xy[eye.xy.length+1];
+  ok(fixedEye.tags[eye.tags.length]==1&&original[py*ow+px]==original[(int)eye.xy[1]*ow+(int)eye.xy[0]]);
+  for(int j=0;j<full.layers.size();j++)if(!full.layers.get(j).role.equals("eye_R"))ok(Arrays.equals(full.layers.get(j).xy,fixed.layers.get(j).xy));
+  JSONObject better=new JSONObject(highReport.toString()).put("parent_bundle_sha256","b".repeat(64)).put("generated",1);
+  JSONObject betterEye=SemanticLayerPlan.reviewRow(better,"eye_R");
+  betterEye.put("positive_missing",0).put("prompt_count",fixedEye.tags.length).put("failed_prompt_indices",new JSONArray());
+  ok(SemanticLayerPlan.repairImproves(highReport,better,"eye_R"));
+  SemanticLayerPlan.reviewRow(better,"body").put("frame",new JSONArray().put(11).put(20).put(100).put(100));
+  ok(!SemanticLayerPlan.repairImproves(highReport,better,"eye_R"));
+  SemanticLayerPlan.reviewRow(better,"body").put("frame",SemanticLayerPlan.reviewRow(highReport,"body").getJSONArray("frame"));
+  betterEye.put("negative_retained",1).put("failed_prompt_indices",new JSONArray().put(1));
+  ok(!SemanticLayerPlan.repairImproves(highReport,better,"eye_R"));
+  SemanticLayerPlan.reviewRow(highReport,"eye_R").remove("failed_prompt_indices");
+  SemanticLayerPlan.reviewRow(highReport,"eye_R").remove("prompt_count");
+  try{SemanticLayerPlan.repairProposal(full,highReport,original,"eye_R",()->false);throw new AssertionError("Missing exact evidence");}catch(IOException expected){}
   byte[] projected=SemanticLayerPlan.resizeLabels(raw,4096,8,true,()->false);
   ok(projected.length==4096*8&&projected[0]==4&&projected[4095]==5&&projected[7*4096]==8);
   ok(cache.put(cache.ticket(),hash,"pin",4096,8,projected));

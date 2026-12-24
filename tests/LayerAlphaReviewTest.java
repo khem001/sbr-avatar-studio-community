@@ -7,6 +7,9 @@ public final class LayerAlphaReviewTest{
   a.row(0,new int[]{0,0x20000000,0x21000000,0xff000000});a.row(1,new int[]{0,0,0,0});a.row(2,new int[4]);
   b.row(0,new int[]{0,0,0xff000000,0});b.row(1,new int[]{0,0xff000000,0,0});b.row(2,new int[4]);
   ok(a.count()==2&&a.nonzero==3&&a.soft==2&&a.left==2&&a.right==4&&a.top==0&&a.bottom==1&&a.edge());
+  ok(!a.promptFailed(new float[]{2,0,0,0,3,0},new float[]{1,1,0},0));
+  ok(a.promptFailed(new float[]{2,0,0,0,3,0},new float[]{1,1,0},1));
+  ok(a.promptFailed(new float[]{2,0,0,0,3,0},new float[]{1,1,0},2));
   ok(a.missed(new float[]{2,0,0,0,3,0},new float[]{1,1,0},true)==1);
   ok(a.missed(new float[]{2,0,0,0,3,0},new float[]{1,1,0},false)==1);
   ok(LayerAlphaReview.overlap(a,b)==1&&LayerAlphaReview.paired("eye_L","eye_R")&&!LayerAlphaReview.paired("eye_L","iris_L"));

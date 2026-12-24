@@ -34,14 +34,14 @@ final class LayerAlphaReview {
    }
   }
   int count(){return visible.cardinality();}
+  boolean promptFailed(float[] xy,float[] tags,int i){
+   int x=(int)xy[2*i],y=(int)xy[2*i+1];
+   if(x<0||x>=w||y<0||y>=h)throw new IllegalArgumentException("Point outside image");
+   return visible.get(y*w+x)!=(tags[i]==1);
+  }
   int missed(float[] xy,float[] tags,boolean positive){
    int missed=0;
-   for(int i=0;i<tags.length;i++){
-    if((tags[i]==1)!=positive)continue;
-    int x=(int)xy[2*i],y=(int)xy[2*i+1];
-    if(x<0||x>=w||y<0||y>=h)throw new IllegalArgumentException("Point outside image");
-    if(visible.get(y*w+x)!=positive)missed++;
-   }
+   for(int i=0;i<tags.length;i++)if((tags[i]==1)==positive&&promptFailed(xy,tags,i))missed++;
    return missed;
   }
   boolean edge(){return count()>0&&(left==0||top==0||right==w||bottom==h);}

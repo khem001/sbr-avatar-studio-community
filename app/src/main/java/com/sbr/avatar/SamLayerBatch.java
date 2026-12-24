@@ -246,6 +246,9 @@ final class SamLayerBatch{
     int missed=s.missed(layer.xy,layer.tags,true),negative=s.missed(layer.xy,layer.tags,false);
     List<String> warnings=LayerAlphaReview.warnings(s,missed,negative);
     JSONObject row=new JSONObject().put("role",layer.role).put("sha256",sha).put("reused",reuse).put("recovered",fromCheckpoint).put("visible_pixels",s.count()).put("soft_alpha_pixels",s.soft).put("bounds",new JSONArray(Arrays.asList(s.left,s.top,s.right,s.bottom))).put("positive_missing",missed).put("negative_retained",negative).put("warnings",new JSONArray(warnings));
+    JSONArray failed=new JSONArray();
+    for(int k=0;k<layer.tags.length;k++)if(s.promptFailed(layer.xy,layer.tags,k))failed.put(k);
+    row.put("prompt_count",layer.tags.length).put("failed_prompt_indices",failed);
     if(high)row.put("frame",new JSONArray(Arrays.asList(frame[0],frame[1],frame[2],frame[3])));
     if(reconstructed)row.put("reconstruction",new JSONObject().put("model_sha256",InpaintMath.SHA).put("occluder",replacement.occluder).put("pixels",replacement.pixels).put("radius",replacement.radius).put("parent_bundle_sha256",replacement.parent).put("inferred_art",true));
     else if(reuse&&prior!=null){JSONArray prevRows=new JSONObject(prior.reportJson).getJSONArray("layers");for(int j=0;j<prevRows.length();j++){JSONObject prev=prevRows.getJSONObject(j);if(layer.role.equals(prev.getString("role"))&&sha.equals(prev.getString("sha256"))&&prev.has("reconstruction"))row.put("reconstruction",prev.getJSONObject("reconstruction"));}}

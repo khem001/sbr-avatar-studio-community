@@ -841,13 +841,13 @@ public final class ImageCutoutActivity extends Activity {
    try{
    org.json.JSONObject report=new org.json.JSONObject(snap.reportJson);org.json.JSONArray rows=report.getJSONArray("layers");
    ArrayList<String> roles=new ArrayList<>();
-   for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(!snap.plan.originalPixels()&&!row.has("reconstruction")&&row.getInt("positive_missing")+row.getInt("negative_retained")>0)roles.add(row.getString("role"));}
+   for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(!row.has("reconstruction")&&row.getInt("positive_missing")+row.getInt("negative_retained")>0&&(!snap.plan.originalPixels()||row.has("failed_prompt_indices")))roles.add(row.getString("role"));}
    ArrayList<String> labels=new ArrayList<>();for(String role:roles)labels.add(role+" · ปรับ Mask");
    int maskCount=roles.size();
    for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(SamLayerBatch.colorRepairEligible(row)){String role=row.getString("role");roles.add(role);labels.add(role+" · คืนสีต้นฉบับ");}}
    int colorCount=roles.size();
    if(snap.background!=null)for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(SamLayerBatch.edgeRepairEligible(row)){String role=row.getString("role");roles.add(role);labels.add(role+" · แก้สีพื้นหลังติดขอบ");}}
-   if(roles.isEmpty()){status.setText(snap.plan.originalPixels()?"ไม่พบสีที่ซ่อมได้ · ปรับ Mask ด้วยแผน JSON จากรายงาน":"ไม่มีจุดที่ซ่อมได้จากหลักฐานปัจจุบัน");return;}
+   if(roles.isEmpty()){status.setText(snap.plan.originalPixels()?"ไม่มีจุดซ่อมที่มีหลักฐาน · ใช้แผน JSON หากต้องการแก้เพิ่มเติม":"ไม่มีจุดที่ซ่อมได้จากหลักฐานปัจจุบัน");return;}
    new AlertDialog.Builder(this).setTitle("เสนอซ่อมเฉพาะ Layer").setItems(labels.toArray(new String[0]),(d,v)->{
     if(idle()&&batchSnapshot==snap){if(v<maskCount)runSemanticRepair(snap,roles.get(v));else runColorRepair(snap,roles.get(v),v>=colorCount);}
    }).setNegativeButton("ยกเลิก",null).show();
@@ -880,6 +880,10 @@ public final class ImageCutoutActivity extends Activity {
    int w=src.getWidth(),h=src.getHeight();String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,w,0,y,w,1),()->closed||cancelled);
    org.json.JSONObject before=new org.json.JSONObject(snap.reportJson);
    if(!sha.equals(before.getString("source_sha256")))throw new IOException("ภาพต้นทางเปลี่ยน");
+   if(snap.plan.originalPixels()){
+    if(!IkiCreatorActivity.highResources(this))throw new IOException("Semantic repair RAM tier");
+    editorMemory(w,h,false);
+   }
    byte[] labels=semanticCache.get(semanticCache.ticket(),sha,SemanticInference.CACHE_KEY,w,h);
    if(labels==null)throw new IOException("ไม่มีผล AnimeSeg ใน RAM · ใช้ AnimeSeg ในเครื่องกับภาพเดิมก่อน หรือใช้แผนแก้ JSON");
    LayerPromptPlan plan=SemanticLayerPlan.repairProposal(snap.plan,before,labels,role,()->closed||cancelled);
