@@ -133,6 +133,17 @@ public class SemanticLayerPlanTest {
   }
   try{SemanticLayerPlan.create(original,ow,oh,hash,null,true,true,true,false,()->false);throw new AssertionError("Missing high-tier gate");}catch(IOException expected){}
   try{SemanticLayerPlan.create(original,ow,oh,hash,null,true,true,true,true,()->true);throw new AssertionError("Cancellation");}catch(InterruptedIOException expected){}
+  // Build an independent observed arm proposal at the original canvas.
+  // Use the same visible facial anchors and two points within a new
+  // solid clothing island; reject it if the source evidence disappears.
+  JSONObject highObserved=new JSONObject(full.boundJson(hash,null,null));
+  highObserved.getJSONArray("layers").put(new JSONObject().put("role","arm_R").put("points",new JSONArray().put(new JSONArray().put(240).put(2280).put(1)).put(new JSONArray().put(240).put(2880).put(1))));
+  LayerPromptPlan highGuide=LayerPromptPlan.read(new ByteArrayInputStream(highObserved.toString().getBytes(StandardCharsets.UTF_8)),ow,oh,true);
+  ok(SemanticLayerPlan.mergeObservedArms(full,highGuide,original,true,()->false)==full);
+  rect(original,ow,120,2088,288,1104,10);
+  LayerPromptPlan fused=SemanticLayerPlan.mergeObservedArms(full,highGuide,original,true,()->false);
+  ok(fused.layers.size()==11&&fused.layers.get(10).role.equals("arm_R")&&fused.originalPixels());
+  try{SemanticLayerPlan.mergeObservedArms(full,highGuide,original,false,()->false);throw new AssertionError("Missing high gate");}catch(IOException expected){}
   byte[] projected=SemanticLayerPlan.resizeLabels(raw,4096,8,true,()->false);
   ok(projected.length==4096*8&&projected[0]==4&&projected[4095]==5&&projected[7*4096]==8);
   ok(cache.put(cache.ticket(),hash,"pin",4096,8,projected));

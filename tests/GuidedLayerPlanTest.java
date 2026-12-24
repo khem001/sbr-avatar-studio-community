@@ -28,6 +28,27 @@ public class GuidedLayerPlanTest{
   hints.put("guided_plan_json",seven.boundJson(hash,null,null));
   ok(GuidedLayerPlan.rigHints(hints.toString(),plan,hash,null,"b".repeat(64))==null);
   ok(GuidedLayerPlan.rigHints(hints.toString(),seven,"c".repeat(64),null,"b".repeat(64))==null);
+  // Scale the same measured evidence to a 2400x3840 original.
+  int scale=24,ow=2400,oh=3840;
+  JSONObject originalHints=new JSONObject(hints.toString()).put("width",ow).put("height",oh);
+  JSONArray originalRows=originalHints.getJSONArray("landmarks");
+  for(int i=0;i<originalRows.length();i++){JSONArray v=originalRows.getJSONObject(i).getJSONArray("xy");v.put(0,v.getDouble(0)*scale);v.put(1,v.getDouble(1)*scale);}
+  float[][] originalPose=new float[pose.length][];
+  for(int i=0;i<pose.length;i++)originalPose[i]=new float[]{pose[i][0]*scale,pose[i][1]*scale};
+  LayerPromptPlan full=GuidedLayerPlan.create(originalHints,ow,oh,hash,null,true,originalPose,true);
+  ok(full.originalPixels()&&full.layers.size()==7&&full.width==ow&&full.height==oh);
+  for(int i=0;i<seven.layers.size();i++){
+   LayerPromptPlan.Layer a=seven.layers.get(i),b=full.layers.get(i);
+   ok(a.role.equals(b.role)&&java.util.Arrays.equals(a.tags,b.tags)&&a.xy.length==b.xy.length);
+   for(int k=0;k<a.xy.length;k++)ok(Math.abs(b.xy[k]-a.xy[k]*scale)<.01);
+  }
+  JSONArray originalBody=new JSONArray();
+  for(int i=0;i<BodyHintMath.IDS.length;i++)originalBody.put(new JSONObject().put("id",BodyHintMath.IDS[i]).put("xy",new JSONArray().put(originalPose[i][0]).put(originalPose[i][1])));
+  originalHints.put("guided_plan_json",full.boundJson(hash,null,null)).put("character_left_is_right",true).put("body_landmarks",originalBody);
+  String originalEvidence=GuidedLayerPlan.rigHints(originalHints.toString(),full,hash,null,"b".repeat(64));
+  ok(originalEvidence!=null&&new JSONObject(originalEvidence).getJSONObject("arms").getJSONObject("arm_L").getJSONArray("elbow").getDouble(0)==82*scale);
+  try{GuidedLayerPlan.create(originalHints,ow,oh,hash,null,true,originalPose);throw new AssertionError("Legacy admission");}catch(IOException expected){}
+  originalPose[4]=new float[]{50*scale,145*scale};ok(GuidedLayerPlan.create(originalHints,ow,oh,hash,null,true,originalPose,true).layers.size()==5);
   pose[4]=new float[]{50,145};ok(GuidedLayerPlan.create(hints,100,160,hash,null,true,pose).layers.size()==5);
   pose[4]=null;var single=GuidedLayerPlan.create(hints,100,160,hash,null,true,pose);
   ok(single.layers.size()==6&&single.layers.get(5).role.equals("arm_R"));

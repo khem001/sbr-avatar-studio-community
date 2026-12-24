@@ -10,14 +10,20 @@ import java.io.*;
 import java.util.function.BooleanSupplier;
 /** Uses the existing bundled pose model, sequentially after face inference. */
 final class BodyHintInference {
- static float[][] run(Context context,Bitmap source,BooleanSupplier cancel)throws Exception{
+ static float[][] run(Context context,Bitmap source,BooleanSupplier cancel)throws Exception{return run(context,source,cancel,false);}
+ static float[][] run(Context context,Bitmap source,BooleanSupplier cancel,boolean original)throws Exception{
   synchronized(PinnedSamModels.LOCK){
    ImageInferenceResources.requireIdle();
    ImageMaskEngine.check(cancel);
-   int w=source.getWidth(),h=source.getHeight();ImageMaskEngine.count(w,h);
+   int w=source.getWidth(),h=source.getHeight();
+   FaceHintMath.minimumScale(w,h,original);
+   int[] size=ImageMaskEngine.aiCopySize(w,h);
    PoseLandmarker.PoseLandmarkerOptions options=PoseLandmarker.PoseLandmarkerOptions.builder().setBaseOptions(BaseOptions.builder().setModelAssetPath("pose_landmarker_lite.task").build()).setRunningMode(RunningMode.IMAGE).setNumPoses(2).build();
-   MPImage image=new BitmapImageBuilder(source).build();PoseLandmarker detector=null;
+   Bitmap analysis=size[0]==w&&size[1]==h?source:Bitmap.createScaledBitmap(source,size[0],size[1],true);
+   MPImage image=null;PoseLandmarker detector=null;
    try{
+    ImageMaskEngine.check(cancel);
+    image=new BitmapImageBuilder(analysis).build();
     detector=PoseLandmarker.createFromOptions(context,options);
     var result=detector.detect(image);ImageMaskEngine.check(cancel);
     if(result.landmarks().size()!=1)return null;
@@ -28,7 +34,7 @@ final class BodyHintInference {
      if(point.visibility().orElse(0f)>=.65f&&BodyHintMath.valid(p,w,h))xy[i]=p;
     }
     return xy;
-   }finally{try{if(detector!=null)detector.close();}finally{image.close();}}
+   }finally{try{if(detector!=null)detector.close();}finally{try{if(image!=null)image.close();}finally{if(analysis!=source)analysis.recycle();}}}
   }
  }
 }

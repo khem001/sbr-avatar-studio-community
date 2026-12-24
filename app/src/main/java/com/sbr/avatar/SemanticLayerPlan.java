@@ -218,15 +218,20 @@ final class SemanticLayerPlan {
   return mergeObservedArms(semantic,observed,labels,false,cancel);
  }
  static LayerPromptPlan mergeObservedArms(LayerPromptPlan semantic,LayerPromptPlan observed,byte[] labels,boolean high,BooleanSupplier cancel)throws Exception{
-  long budget=pixelBudget(high);
-  int w=semantic.width,h=semantic.height,n=ImageMaskEngine.count(w,h);
+  int w=semantic.width,h=semantic.height;
+  boolean original=semantic.originalPixels();
+  if(original&&!high)throw new IOException("High-resolution landmark fusion requires high Creator resources");
+  long budget=original?LayerPromptPlan.ORIGINAL_WORK_PIXELS:pixelBudget(high);
+  int n=original?ImageMaskEngine.editorCount(w,h):ImageMaskEngine.count(w,h);
+  double scale=FaceHintMath.minimumScale(w,h,original);
+  int radius=(int)Math.ceil(scale);
   if(observed==null||labels==null||labels.length!=n||observed.width!=w||observed.height!=h||semantic.sourceHash==null||
       !semantic.sourceHash.equals(observed.sourceHash)||!Objects.equals(semantic.backgroundHash,observed.backgroundHash)||semantic.parentHash!=null||observed.parentHash!=null)throw new IOException("Semantic/landmark source mismatch");
   Map<String,LayerPromptPlan.Layer> base=new LinkedHashMap<>(),other=new LinkedHashMap<>();
   for(LayerPromptPlan.Layer l:semantic.layers)base.put(l.role,l);
   for(LayerPromptPlan.Layer l:observed.layers)other.put(l.role,l);
   float[] left=base.get("eye_L").xy,right=base.get("eye_R").xy;
-  double span=Math.abs(left[0]-right[0]),tolerance=Math.max(4,span*.45);
+  double span=Math.abs(left[0]-right[0]),tolerance=Math.max(4*scale,span*.45);
   for(String name:new String[]{"eye_L","eye_R","face","mouth"}){
    ImageMaskEngine.check(cancel);
    LayerPromptPlan.Layer s=base.get(name),o=other.get(name);
@@ -240,12 +245,12 @@ final class SemanticLayerPlan {
    boolean valid=true;int positives=0;
    for(int j=0;j<arm.tags.length;j++)if(arm.tags[j]==1){
     int x=(int)arm.xy[2*j],y=(int)arm.xy[2*j+1];positives++;
-    if(x<1||x>=w-1||y<1||y>=h-1||y<=base.get("mouth").xy[1]){valid=false;break;}
+    if(x<radius||x>=w-radius||y<radius||y>=h-radius||y<=base.get("mouth").xy[1]){valid=false;break;}
     // Both upper arm and forearm need solid skin/clothes support.
-    for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+    for(int dy=-radius;dy<=radius;dy++)for(int dx=-radius;dx<=radius;dx++){
      int cls=labels[(y+dy)*w+x+dx]&255;if(cls!=1&&cls!=10)valid=false;
     }
-    for(LayerPromptPlan.Layer s:base.values())for(int k=0;k<s.tags.length;k++)if(s.tags[k]==1&&Math.hypot(x-s.xy[2*k],y-s.xy[2*k+1])<4)valid=false;
+    for(LayerPromptPlan.Layer s:base.values())for(int k=0;k<s.tags.length;k++)if(s.tags[k]==1&&Math.hypot(x-s.xy[2*k],y-s.xy[2*k+1])<4*scale)valid=false;
    }
    if(valid&&positives==2)accepted.add(arm);
   }
@@ -266,7 +271,7 @@ final class SemanticLayerPlan {
    for(LayerPromptPlan.Layer sibling:accepted)if(sibling!=arm)for(int j=0;j<sibling.tags.length;j++)if(sibling.tags[j]==1)addUnique(pts,sibling.xy[2*j],sibling.xy[2*j+1],0);
    layers.put(new JSONObject().put("role",arm.role).put("points",pts));
   }
-  return LayerPromptPlan.read(new ByteArrayInputStream(merged.toString().getBytes(StandardCharsets.UTF_8)),w,h);
+  return LayerPromptPlan.read(new ByteArrayInputStream(merged.toString().getBytes(StandardCharsets.UTF_8)),w,h,original);
  }
  private static void addUnique(JSONArray pts,float x,float y,int tag)throws Exception{
   for(int i=0;i<pts.length();i++){

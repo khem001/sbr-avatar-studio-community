@@ -389,11 +389,10 @@ public final class ImageCutoutActivity extends Activity {
    names.add("รายงานคุณภาพ / แก้เฉพาะ Layer");actions.add(this::batchReview);
   }
   if(source!=null){
-   if(!high){
    names.add("AI สร้างแผน Layer จากใบหน้าและร่างกาย");actions.add(this::guidedPlanTools);
    names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
-   }else{
-    names.add("สร้างสำเนา 2048 สำหรับ Landmark / Depth / เติมภาพ");actions.add(this::aiCopy);
+   if(high){
+    names.add("สร้างสำเนา 2048 สำหรับ Depth / เติมภาพ");actions.add(this::aiCopy);
    }
    names.add(high?"AnimeSeg ในเครื่อง · แผนจากต้นฉบับ 4K (ทดลอง)":"AnimeSeg ในเครื่อง · ทดลองสร้างแผน");actions.add(this::localSemantic);
    names.add("นำเข้า Semantic Map · ใบหน้า/ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
@@ -436,19 +435,28 @@ public final class ImageCutoutActivity extends Activity {
    .setNegativeButton("ยกเลิก",null).setNeutralButton("L ซ้ายภาพ",(d,v)->{if(idle()&&source==src)draftGuidedPlan(src,bg,false);})
    .setPositiveButton("L ขวาภาพ",(d,v)->{if(idle()&&source==src)draftGuidedPlan(src,bg,true);}).show();
  }
+ private boolean admitOriginalLandmarks(Bitmap src)throws IOException{
+  int w=src.getWidth(),h=src.getHeight();
+  boolean original=ImageMaskEngine.highResolution(w,h);
+  if(original){
+   if(!IkiCreatorActivity.highResources(this))throw new IOException("Landmark 4K ต้องใช้ Creator RAM tier สูง");
+   editorMemory(w,h,false);
+  }
+  return original;
+ }
  private void draftGuidedPlan(Bitmap src,byte[] bg,boolean leftRight){
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังสร้างแผนจากจุดใบหน้า",()->{
-   samCache.clear();int w=src.getWidth(),h=src.getHeight();String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
+   samCache.clear();int w=src.getWidth(),h=src.getHeight();boolean original=admitOriginalLandmarks(src);String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
    String bgHash=LayerSourceIdentity.mask(w,h,bg,()->closed||cancelled);
-   org.json.JSONObject hints=FaceHintInference.run(this,src,()->closed||cancelled).put("source_sha256",sha);
+   org.json.JSONObject hints=FaceHintInference.run(this,src,()->closed||cancelled,original).put("source_sha256",sha);
    float[][] pose=null;String poseStatus="ไม่พบจุดร่างกายที่ใช้ได้";
-   try{aiProgress("ตรวจหัวไหล่และแขนจากภาพ");pose=BodyHintInference.run(this,src,()->closed||cancelled);if(pose!=null)poseStatus="ตรวจพบจุดร่างกาย · ผ่านเกณฑ์เฉพาะจุดที่เหมาะสม";}
+   try{aiProgress("ตรวจหัวไหล่และแขนจากภาพ");pose=BodyHintInference.run(this,src,()->closed||cancelled,original);if(pose!=null)poseStatus="ตรวจพบจุดร่างกาย · ผ่านเกณฑ์เฉพาะจุดที่เหมาะสม";}
    catch(Exception e){check();poseStatus="ใช้แผนใบหน้าแทน · ตัวตรวจท่าร่างกายไม่พร้อม";}
    check();
-   LayerPromptPlan proposed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight,pose);
+   LayerPromptPlan proposed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight,pose,original);
    // If optional arm/torso points fall outside the source foreground, keep
    // the proven five-role path rather than attempting invalid segmentation.
-   if(!guidedPointsValid(proposed,src,bg)){proposed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight);poseStatus="จุดท่าร่างกายไม่ตรงภาพ · ใช้แผนใบหน้าแทน";}
+   if(!guidedPointsValid(proposed,src,bg)){proposed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight,null,original);poseStatus="จุดท่าร่างกายไม่ตรงภาพ · ใช้แผนใบหน้าแทน";}
    if(!guidedPointsValid(proposed,src,bg))throw new IOException("จุดเสนออยู่นอกตัวละคร · ใช้แผน GPT หรือกำหนดจุดเอง");
    final LayerPromptPlan plan=proposed;final String note=poseStatus;
    hints.put("guided_plan_roles",plan.layers.size()).put("body_pose_status",note).put("guided_plan_json",plan.boundJson(sha,bgHash,null)).put("character_left_is_right",leftRight);
@@ -471,7 +479,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void confirmSemantic(Uri uri){
   final Bitmap src=source;final byte[] bg=backgroundMask;if(src==null)return;
-  new AlertDialog.Builder(this).setTitle("Semantic Map · AnimeSeg 12 สี").setMessage("ยืนยันว่า PNG สีทึบมาจากภาพเดียวกัน ขนาดตรงกัน ไม่ปรับสีหรือย่อขยาย · โปรแกรมไม่ได้รัน AnimeSeg เอง · ภาพไม่เกิน 2048 จะลองตรวจใบหน้าและแขนร่วมด้วย · คิ้วและจมูกจะเพิ่มเมื่อมีหลักฐานตำแหน่งเพียงพอ · ผมทั้งชุดอาจเสนอเป็น hair_front เพียงชั้นเดียว ต้องตรวจลำดับและส่วนที่ถูกบังเอง")
+  new AlertDialog.Builder(this).setTitle("Semantic Map · AnimeSeg 12 สี").setMessage("ยืนยันว่า PNG สีทึบมาจากภาพเดียวกัน ขนาดตรงกัน ไม่ปรับสีหรือย่อขยาย · โปรแกรมไม่ได้รัน AnimeSeg เอง · จะลองตรวจใบหน้าและแขนร่วมด้วย · ภาพใหญ่ใช้ภาพวิเคราะห์ย่อโดยรักษาพิกัดต้นฉบับ · คิ้วและจมูกจะเพิ่มเมื่อมีหลักฐานตำแหน่งเพียงพอ · ผมทั้งชุดอาจเสนอเป็น hair_front เพียงชั้นเดียว ต้องตรวจลำดับและส่วนที่ถูกบังเอง")
    .setNegativeButton("ยกเลิก",null).setNeutralButton("L ซ้ายภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(uri,src,bg,false);})
    .setPositiveButton("L ขวาภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(uri,src,bg,true);}).show();
  }
@@ -527,12 +535,12 @@ public final class ImageCutoutActivity extends Activity {
    LayerPromptPlan combined=plan;String hintJson=null,note=(uri==null?"AnimeSeg ONNX ในเครื่อง":"Semantic Map นำเข้า")+" · "+mapHash.substring(0,12)+" · ผม/เสื้อผ้าเป็นข้อเสนอ · คิ้ว/จมูก "+details+" Layer"+(facialFallback?" (ข้ามจุดเสริมที่ไม่ตรง Mask)":"");
    // Optional existing inference, sequential sessions, no new provider.
    // If either detector is unavailable or disagrees, retain the valid map.
-   if(original)note+=" · แผนพิกัดต้นฉบับ · ไม่ใช้ Landmark รุ่น 2048";
-   else try{
+   try{
+    admitOriginalLandmarks(src);
     aiProgress("ตรวจใบหน้าและแขนร่วมกับ Semantic Map");
-    org.json.JSONObject hints=FaceHintInference.run(this,src,()->closed||cancelled).put("source_sha256",sha);
-    float[][] pose=BodyHintInference.run(this,src,()->closed||cancelled);
-    LayerPromptPlan observed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight,pose);
+    org.json.JSONObject hints=FaceHintInference.run(this,src,()->closed||cancelled,original).put("source_sha256",sha);
+    float[][] pose=BodyHintInference.run(this,src,()->closed||cancelled,original);
+    LayerPromptPlan observed=GuidedLayerPlan.create(hints,w,h,sha,bgHash,leftRight,pose,original);
     LayerPromptPlan candidate=SemanticLayerPlan.mergeObservedArms(plan,observed,labels,high,()->closed||cancelled);
     if(candidate!=plan&&guidedPointsValid(candidate,src,bg)){
      org.json.JSONArray rows=new org.json.JSONArray();
@@ -619,8 +627,8 @@ public final class ImageCutoutActivity extends Activity {
    if(!idle()||source!=src)return;
    if(i==1){if(faceHints==null){status.setText("วิเคราะห์ใบหน้าก่อน");return;}createFile(EXPORT_FACE_HINTS,"application/json","SBR-face-hints.json");return;}
    job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจจุดใบหน้าด้วย MediaPipe",()->{
-    samCache.clear();String sha=LayerSourceIdentity.pixels(src.getWidth(),src.getHeight(),(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
-    org.json.JSONObject result=FaceHintInference.run(this,src,()->closed||cancelled).put("source_sha256",sha);
+    samCache.clear();boolean original=admitOriginalLandmarks(src);String sha=LayerSourceIdentity.pixels(src.getWidth(),src.getHeight(),(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
+    org.json.JSONObject result=FaceHintInference.run(this,src,()->closed||cancelled,original).put("source_sha256",sha);
     final String json=result.toString();check();runOnUiThread(()->{if(!closed&&!cancelled&&source==src)faceHints=json;});
     return "พบจุดใบหน้า "+result.getJSONArray("landmarks").length()+" จุด · ตรวจภาพและส่งออกให้ GPT · ไม่ใช่ผลแยก Layer";
    });

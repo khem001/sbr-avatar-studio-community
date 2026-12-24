@@ -40,24 +40,28 @@ final class GuidedLayerPlan {
  private static float[] at(float[] xy,int k){return new float[]{xy[k*2],xy[k*2+1]};}
  static LayerPromptPlan create(JSONObject hints,int w,int h,String source,String bg,boolean characterLeftIsRight)throws Exception{return create(hints,w,h,source,bg,characterLeftIsRight,null);}
  static LayerPromptPlan create(JSONObject hints,int w,int h,String source,String bg,boolean characterLeftIsRight,float[][] pose)throws Exception{
+  return create(hints,w,h,source,bg,characterLeftIsRight,pose,false);
+ }
+ static LayerPromptPlan create(JSONObject hints,int w,int h,String source,String bg,boolean characterLeftIsRight,float[][] pose,boolean original)throws Exception{
+  double scale=FaceHintMath.minimumScale(w,h,original);
   if(!"sbr-face-hints/1".equals(hints.getString("format"))||hints.getInt("width")!=w||hints.getInt("height")!=h||!source.equals(hints.getString("source_sha256")))throw new IOException("Face hints source mismatch");
   JSONArray list=hints.getJSONArray("landmarks");if(list.length()!=FaceHintMath.IDS.length)throw new IOException("Face hints count");float[] xy=new float[list.length()*2];
   for(int i=0;i<list.length();i++){JSONObject row=list.getJSONObject(i);if(row.getInt("id")!=FaceHintMath.IDS[i])throw new IOException("Landmark order");JSONArray v=row.getJSONArray("xy");if(v.length()!=2)throw new IOException("Landmark shape");xy[i*2]=(float)v.getDouble(0);xy[i*2+1]=(float)v.getDouble(1);}
-  FaceHintMath.validate(xy,w,h);
+  FaceHintMath.validate(xy,w,h,original);
   float[] a=FaceHintMath.center(xy,0,1),b=FaceHintMath.center(xy,4,5),mouth=FaceHintMath.center(xy,8,9),nose=at(xy,12),chin=at(xy,14),forehead=at(xy,13);
   if(a[0]>b[0]){float[] t=a;a=b;b=t;}
   float[] body={chin[0]+.45f*(chin[0]-forehead[0]),chin[1]+.45f*(chin[1]-forehead[1])};
-  BodyHintMath.Hints observed=BodyHintMath.analyze(pose,nose,chin,w,h);
+  BodyHintMath.Hints observed=BodyHintMath.analyze(pose,nose,chin,w,h,original);
   if(observed!=null&&observed.torso!=null)body=observed.torso;
   // Reject cropped, strongly tilted and ambiguous faces rather than invent a body.
-  if(chin[1]-forehead[1]<12||Math.abs(chin[0]-forehead[0])>(chin[1]-forehead[1])*.6||body[0]<0||body[0]>=w||body[1]<0||body[1]>=h||b[0]-a[0]<8)throw new IOException("Body seed unavailable; use manual/GPT plan");
+  if(chin[1]-forehead[1]<12*scale||Math.abs(chin[0]-forehead[0])>(chin[1]-forehead[1])*.6||body[0]<0||body[0]>=w||body[1]<0||body[1]>=h||b[0]-a[0]<8*scale)throw new IOException("Body seed unavailable; use manual/GPT plan");
   JSONArray layers=new JSONArray().put(layer("body",body,nose,mouth)).put(layer("face",nose,a,b,mouth,body))
    .put(layer(characterLeftIsRight?"eye_R":"eye_L",a,b,nose,mouth)).put(layer(characterLeftIsRight?"eye_L":"eye_R",b,a,nose,mouth))
    .put(layer("mouth",mouth,a,b,nose));
   if(observed!=null){
    float[][][] arms={observed.left,observed.right};
    int count=(arms[0]==null?0:1)+(arms[1]==null?0:1);
-   if((long)w*h*(5+count)<=32_000_000L){
+   if((long)w*h*(5+count)<=(original?LayerPromptPlan.ORIGINAL_WORK_PIXELS:LayerPromptPlan.STANDARD_PIXELS)){
     for(int i=0;i<2;i++){
      float[][] own=arms[i],other=arms[1-i];if(own==null)continue;
      layers.getJSONObject(0).getJSONArray("points").put(point(own[0],0)).put(point(own[1],0));
@@ -70,6 +74,6 @@ final class GuidedLayerPlan {
    }
   }
   JSONObject plan=new JSONObject().put("format","sbr-layer-prompts/2").put("width",w).put("height",h).put("useBackground",bg!=null).put("source_sha256",source).put("background_sha256",bg==null?JSONObject.NULL:bg).put("parent_bundle_sha256",JSONObject.NULL).put("layers",layers);
-  return LayerPromptPlan.read(new ByteArrayInputStream(plan.toString().getBytes(StandardCharsets.UTF_8)),w,h);
+  return LayerPromptPlan.read(new ByteArrayInputStream(plan.toString().getBytes(StandardCharsets.UTF_8)),w,h,original);
  }
 }
