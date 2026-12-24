@@ -43,7 +43,7 @@ final class LayerStructureReview {
  static JSONObject analyze(List<LayerAlphaReview.Stats> layers,byte[] depth,boolean brightNear,BooleanSupplier cancel,boolean original)throws Exception{
   if(layers.size()<1||layers.size()>32)throw new IOException("Structure layer budget");
   int w=layers.get(0).w,h=layers.get(0).h,n=ImageMaskEngine.editorCount(w,h);
-  if((long)n*layers.size()>(original&&depth==null?LayerPromptPlan.ORIGINAL_WORK_PIXELS:64_000_000L)||depth!=null&&depth.length!=n)throw new IOException("Structure pixel budget");
+  if((long)n*layers.size()>(original?LayerPromptPlan.ORIGINAL_WORK_PIXELS:64_000_000L)||depth!=null&&depth.length!=n)throw new IOException("Structure pixel budget");
   Map<String,LayerAlphaReview.Stats> map=new LinkedHashMap<>();byte[] owners=depth==null?null:new byte[n];
   for(LayerAlphaReview.Stats s:layers){
    ImageMaskEngine.check(cancel);if(s.w!=w||s.h!=h||s.count()==0||map.put(s.role,s)!=null)throw new IOException("Invalid structure layer");

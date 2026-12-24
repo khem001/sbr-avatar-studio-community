@@ -391,9 +391,7 @@ public final class ImageCutoutActivity extends Activity {
   if(source!=null){
    names.add("AI สร้างแผน Layer จากใบหน้าและร่างกาย");actions.add(this::guidedPlanTools);
    names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
-   if(high){
-    names.add("สร้างสำเนา 2048 สำหรับ Depth");actions.add(this::aiCopy);
-   }
+   if(high){names.add("สร้างสำเนา 2048");actions.add(this::aiCopy);}
    names.add(high?"AnimeSeg ในเครื่อง · แผนจากต้นฉบับ 4K (ทดลอง)":"AnimeSeg ในเครื่อง · ทดลองสร้างแผน");actions.add(this::localSemantic);
    names.add("นำเข้า Semantic Map · ใบหน้า/ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
    names.add(high?"นำเข้าแผน JSON /2 ผูกภาพต้นฉบับ":"นำเข้าแผนแยก Layer (JSON)");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
@@ -401,9 +399,7 @@ public final class ImageCutoutActivity extends Activity {
   names.add("งานที่บันทึกไว้ / ทำต่อ");actions.add(this::batchRecovery);
   if(batchSnapshot!=null){
    names.add("ทดลองเติมส่วน Layer ที่ถูกบัง");actions.add(this::hiddenLayerTools);
-   if(!high){
    names.add("วิเคราะห์โครงสร้าง 2.5D / Depth");actions.add(this::structureTools);
-   }
    names.add("ส่งออกชุด Layer (.sbrlayers)");actions.add(()->createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers"));
   }
   names.add("ข้อมูลแผนและหลักฐานสำหรับ GPT");actions.add(this::batchAgentTools);
@@ -692,13 +688,15 @@ public final class ImageCutoutActivity extends Activity {
    samCache.clear();String expected=new org.json.JSONObject(snap.reportJson).getString("source_sha256");
    String actual=LayerSourceIdentity.pixels(src.getWidth(),src.getHeight(),(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
    if(!expected.equals(actual))throw new IOException("Depth source changed");
-   byte[] depth=DepthInference.run(this,src,()->closed||cancelled,this::aiProgress);
+   byte[] depth=DepthInference.run(this,src,()->closed||cancelled,this::aiProgress,snap.plan.originalPixels());
    return publishDepthReview(snap,depth,true,"local_pinned_model",DepthMath.SHA);
   });
  }
  private void analyzeDepth(Uri uri,SamLayerBatch.Snapshot snap,boolean brightNear){
   job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังวิเคราะห์ Depth และ Layer",()->{
-   int w=snap.plan.width,h=snap.plan.height;File tmp=File.createTempFile("depth-",".tmp",work);
+   int w=snap.plan.width,h=snap.plan.height;
+   if(snap.plan.originalPixels()){if(!IkiCreatorActivity.highResources(this))throw new IOException("Depth 4K ต้องใช้ Creator RAM tier สูง");editorMemory(w,h,true);}
+   File tmp=File.createTempFile("depth-",".tmp",work);
    try{
     try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(tmp)){
      if(in==null)throw new IOException("เปิด Depth ไม่ได้");byte[] buf=new byte[65536];int n;long total=0;
@@ -706,7 +704,7 @@ public final class ImageCutoutActivity extends Activity {
     }
     BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(tmp.getPath(),bounds);
     if(!"image/png".equals(bounds.outMimeType)||bounds.outWidth!=w||bounds.outHeight!=h)throw new IOException("Depth PNG ต้องตรงขนาดภาพเดิม");
-    byte[] depth=new byte[ImageMaskEngine.count(w,h)];int[] row=new int[w];Bitmap bitmap=BitmapFactory.decodeFile(tmp.getPath());if(bitmap==null)throw new IOException("Depth decode");
+    byte[] depth=new byte[snap.plan.originalPixels()?ImageMaskEngine.editorCount(w,h):ImageMaskEngine.count(w,h)];int[] row=new int[w];Bitmap bitmap=BitmapFactory.decodeFile(tmp.getPath());if(bitmap==null)throw new IOException("Depth decode");
     try{
      for(int y=0;y<h;y++){check();bitmap.getPixels(row,0,w,0,y,w,1);for(int x=0;x<w;x++){int v=row[x],r=(v>>>16)&255;if((v>>>24)!=255||r!=((v>>>8)&255)||r!=(v&255))throw new IOException("Depth ต้องเป็น PNG เทาทึบ");depth[y*w+x]=(byte)r;}}
     }finally{bitmap.recycle();}
@@ -715,16 +713,26 @@ public final class ImageCutoutActivity extends Activity {
   });
  }
  private String publishDepthReview(SamLayerBatch.Snapshot snap,byte[] depth,boolean brightNear,String alignment,String modelHash)throws Exception{
-    int w=snap.plan.width,h=snap.plan.height;int[] row=new int[w];
+    int w=snap.plan.width,h=snap.plan.height;
+    boolean original=snap.plan.originalPixels();
+    if(original){if(!IkiCreatorActivity.highResources(this))throw new IOException("Depth review RAM tier");editorMemory(w,h,true);}
+    long stored=0;
     String depthHash=LayerSourceIdentity.mask(w,h,depth,()->closed||cancelled);
     if(!snap.bundleHash.equals(MeshRevision.hashIkiSource(new FileInputStream(snap.bundle))))throw new IOException("Layer bundle changed");
     ArrayList<LayerAlphaReview.Stats> stats=new ArrayList<>();
     for(Map.Entry<String,File> e:snap.files.entrySet()){
-     check();File f=e.getValue();if(!snap.hashes.get(e.getKey()).equals(MeshRevision.hash(new FileInputStream(f))))throw new IOException("Layer changed");
+     check();File f=e.getValue();if(!f.isFile()||f.length()>snap.plan.pngBytes()||!snap.hashes.get(e.getKey()).equals(MeshRevision.hash(new FileInputStream(f))))throw new IOException("Layer changed");
+     int[] frame=LayerAlphaReview.checkedFrame(w,h,snap.frames.get(e.getKey()));
+     int fw=frame[2],fh=frame[3];
+     if((stored+=(long)fw*fh)>LayerPromptPlan.MAX_PIXELS)throw new IOException("Depth layer pixel budget");
      Bitmap b=BitmapFactory.decodeFile(f.getPath());if(b==null)throw new IOException("Layer decode");
-     try{if(b.getWidth()!=w||b.getHeight()!=h)throw new IOException("Layer canvas");LayerAlphaReview.Stats s=new LayerAlphaReview.Stats(e.getKey(),w,h);for(int y=0;y<h;y++){check();b.getPixels(row,0,w,0,y,w,1);s.row(y,row);}stats.add(s);}finally{b.recycle();}
+     try{
+      if(b.getWidth()!=fw||b.getHeight()!=fh)throw new IOException("Layer frame");
+      int[] row=new int[fw];LayerAlphaReview.Stats s=new LayerAlphaReview.Stats(e.getKey(),w,h);
+      for(int y=0;y<fh;y++){check();b.getPixels(row,0,fw,0,y,fw,1);s.row(frame[1]+y,frame[0],row);}stats.add(s);
+     }finally{b.recycle();}
     }
-    org.json.JSONObject report=LayerStructureReview.analyze(stats,depth,brightNear,()->closed||cancelled).put("depth_sha256",depthHash).put("alignment",alignment);
+    org.json.JSONObject report=LayerStructureReview.analyze(stats,depth,brightNear,()->closed||cancelled,original).put("depth_sha256",depthHash).put("alignment",alignment);
     if(modelHash!=null)report.put("depth_model_sha256",modelHash).put("depth","local_depth_anything_v2_small").put("preprocessing","fixed_518_letterbox_bilinear_p2_p98_pilot");
     final String json=report.toString();check();runOnUiThread(()->{if(!closed&&!cancelled&&batchSnapshot==snap)structureReport=json;});
     return "วิเคราะห์ Depth แล้ว · "+report.getJSONArray("depth_order_candidates").length()+" คู่ที่อาจอยู่หน้า–หลัง · เปิดรายงานเพื่อตรวจ";
@@ -830,20 +838,16 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void semanticRepairTools(SamLayerBatch.Snapshot snap){
   if(!idle()||source!=snap.source||batchSnapshot!=snap)return;
-  if(snap.plan.originalPixels()){
-   status.setText("ชุดภาพใหญ่: ใช้แผน JSON แก้เฉพาะ Mask จากรายงาน · ยังไม่รองรับซ่อมสีและเติมภาพ");
-   batchReview();return;
-  }
-  try{
+   try{
    org.json.JSONObject report=new org.json.JSONObject(snap.reportJson);org.json.JSONArray rows=report.getJSONArray("layers");
    ArrayList<String> roles=new ArrayList<>();
-   for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(!row.has("reconstruction")&&row.getInt("positive_missing")+row.getInt("negative_retained")>0)roles.add(row.getString("role"));}
+   for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(!snap.plan.originalPixels()&&!row.has("reconstruction")&&row.getInt("positive_missing")+row.getInt("negative_retained")>0)roles.add(row.getString("role"));}
    ArrayList<String> labels=new ArrayList<>();for(String role:roles)labels.add(role+" · ปรับ Mask");
    int maskCount=roles.size();
    for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(SamLayerBatch.colorRepairEligible(row)){String role=row.getString("role");roles.add(role);labels.add(role+" · คืนสีต้นฉบับ");}}
    int colorCount=roles.size();
    if(snap.background!=null)for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(SamLayerBatch.edgeRepairEligible(row)){String role=row.getString("role");roles.add(role);labels.add(role+" · แก้สีพื้นหลังติดขอบ");}}
-   if(roles.isEmpty()){status.setText("ไม่มีจุดที่ซ่อมได้จากหลักฐานปัจจุบัน");return;}
+   if(roles.isEmpty()){status.setText(snap.plan.originalPixels()?"ไม่พบสีที่ซ่อมได้ · ปรับ Mask ด้วยแผน JSON จากรายงาน":"ไม่มีจุดที่ซ่อมได้จากหลักฐานปัจจุบัน");return;}
    new AlertDialog.Builder(this).setTitle("เสนอซ่อมเฉพาะ Layer").setItems(labels.toArray(new String[0]),(d,v)->{
     if(idle()&&batchSnapshot==snap){if(v<maskCount)runSemanticRepair(snap,roles.get(v));else runColorRepair(snap,roles.get(v),v>=colorCount);}
    }).setNegativeButton("ยกเลิก",null).show();

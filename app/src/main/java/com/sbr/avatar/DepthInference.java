@@ -12,11 +12,19 @@ final class DepthInference {
   ImageInferenceResources.require(context,bytes,false);
  }
  static byte[] run(Context context,Bitmap source,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+  return run(context,source,cancel,progress,false);
+ }
+ static byte[] run(Context context,Bitmap source,BooleanSupplier cancel,SamMaskInference.Progress progress,boolean original)throws Exception{
   synchronized(PinnedSamModels.LOCK){
+   if(original){
+    int n=ImageMaskEngine.editorCount(source.getWidth(),source.getHeight());
+    android.app.ActivityManager.MemoryInfo mem=ImageInferenceResources.memory(context);
+    if(!IkiCreatorActivity.highResources(context)||!CreatorMemoryBudget.permitEditor(mem.availMem,mem.threshold,mem.lowMemory,n,true))throw new IOException("High-resolution depth memory budget");
+   }
    guard(context,0);ImageMaskEngine.check(cancel);progress.update("Depth Anything V2 · ตรวจ SHA-256");
    PinnedSamModels models=new PinnedSamModels(new File(context.getFilesDir(),"pinned-sam-v1"));
    File file=models.verify(PinnedSamModels.Kind.DEPTH,cancel);guard(context,file.length());
-   DepthMath.Fit fit=new DepthMath.Fit(source.getWidth(),source.getHeight());
+   DepthMath.Fit fit=new DepthMath.Fit(source.getWidth(),source.getHeight(),original);
    float[] input=new float[3*DepthMath.N];Bitmap resized=Bitmap.createScaledBitmap(source,fit.w,fit.h,true);
    try{int[] row=new int[fit.w];for(int y=0;y<fit.h;y++){ImageMaskEngine.check(cancel);resized.getPixels(row,0,row.length,0,y,row.length,1);for(int x=0;x<fit.w;x++)DepthMath.rgb(input,(fit.y+y)*DepthMath.SIDE+fit.x+x,row[x]);}}finally{if(resized!=source)resized.recycle();}
    guard(context,file.length());ImageMaskEngine.check(cancel);progress.update("กำลังโหลด Depth CPU");
@@ -38,7 +46,7 @@ final class DepthInference {
      }
     }
    }
-   progress.update("กำลังจัดแนว Depth กับภาพเดิม");return DepthMath.resize(raw,fit,source.getWidth(),source.getHeight(),cancel);
+   progress.update("กำลังจัดแนว Depth กับภาพเดิม");return DepthMath.resize(raw,fit,source.getWidth(),source.getHeight(),original,cancel);
   }
  }
 }

@@ -10,8 +10,10 @@ final class DepthMath {
  static final String URL="https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/"+REV+"/onnx/model.onnx";
  static final class Fit{
   final int w,h,x,y;
-  Fit(int width,int height)throws IOException{
-   ImageMaskEngine.count(width,height);double scale=SIDE/(double)Math.max(width,height);
+  Fit(int width,int height)throws IOException{this(width,height,false);}
+  Fit(int width,int height,boolean original)throws IOException{
+   if(original)ImageMaskEngine.editorCount(width,height);else ImageMaskEngine.count(width,height);
+   double scale=SIDE/(double)Math.max(width,height);
    w=Math.max(1,(int)Math.round(width*scale));h=Math.max(1,(int)Math.round(height*scale));x=(SIDE-w)/2;y=(SIDE-h)/2;
   }
  }
@@ -25,7 +27,10 @@ final class DepthMath {
   dest[2*N+i]=(((argb&255)/255f-.406f)/.225f)*a;
  }
  static byte[] resize(float[] raw,Fit fit,int w,int h,BooleanSupplier cancel)throws IOException{
-  int n=ImageMaskEngine.count(w,h);if(raw==null||raw.length!=N)throw new IOException("Depth tensor shape");
+  return resize(raw,fit,w,h,false,cancel);
+ }
+ static byte[] resize(float[] raw,Fit fit,int w,int h,boolean original,BooleanSupplier cancel)throws IOException{
+  int n=original?ImageMaskEngine.editorCount(w,h):ImageMaskEngine.count(w,h);if(raw==null||raw.length!=N)throw new IOException("Depth tensor shape");
   for(int i=0;i<N;i++){if((i&8191)==0)ImageMaskEngine.check(cancel);if(!Float.isFinite(raw[i]))throw new IOException("Nonfinite depth");}
   float[] visible=new float[fit.w*fit.h];int at=0;
   for(int y=0;y<fit.h;y++){ImageMaskEngine.check(cancel);System.arraycopy(raw,(fit.y+y)*SIDE+fit.x,visible,at,fit.w);at+=fit.w;}

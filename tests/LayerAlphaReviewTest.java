@@ -44,6 +44,15 @@ public final class LayerAlphaReviewTest{
   original[0][4]=0xffffffff;cutout[2][2]=fixed;
   ok(LayerAlphaReview.demattePixel(original,cutout,matte,5,0,2,2)==fixed);
   ok(!LayerAlphaReview.closePremultiplied(0x80ff0000,0x81ff0000));
+  // Offset window must read the original matte stride, not the crop width.
+  cutout[2][2]=0x80ff7f7f;
+  byte[] largeMatte=new byte[4096*8];
+  for(int y=0;y<5;y++)System.arraycopy(matte,y*5,largeMatte,(y+2)*4096+3000,5);
+  ok(LayerAlphaReview.dematteWindowPixel(original,cutout,largeMatte,4096,3000,2,4,2)==fixed);
+  ok(LayerAlphaReview.dematteWindowPixel(original,cutout,largeMatte,4096,3000,2,4,1)==0xffff0000);
+  ok(LayerAlphaReview.dematteWindowPixel(original,cutout,largeMatte,4096,3000,2,4,3)==0);
+  largeMatte[4*4096+3002]=(byte)200;
+  ok(LayerAlphaReview.dematteWindowPixel(original,cutout,largeMatte,4096,3000,2,4,2)==0x80ff7f7f);
   ok(LayerAlphaReview.hair("hair_front")&&LayerAlphaReview.hair("hair_back")&&!LayerAlphaReview.hair("extra_head_hat"));
   int[] bounds={4096,4096,0,0};
   LayerAlphaReview.includeAlphaRow(bounds,3000,new int[]{0,0x01010203,0xff112233,0});

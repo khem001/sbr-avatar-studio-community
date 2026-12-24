@@ -11,6 +11,12 @@ public class DepthMathTest{
   float[] raw=new float[DepthMath.N];Arrays.fill(raw,10000);
   for(int y=0;y<fit.h;y++)for(int x=0;x<fit.w;x++)raw[(fit.y+y)*DepthMath.SIDE+x]=x;
   byte[] result=DepthMath.resize(raw,fit,200,100,()->false);ok(result.length==20000&&(result[0]&255)==0&&(result[199]&255)==255&&(result[100]&255)>100&&(result[100]&255)<150);
+  DepthMath.Fit high=new DepthMath.Fit(4096,2048,true);
+  ok(high.w==fit.w&&high.h==fit.h&&high.y==fit.y);
+  byte[] projected=DepthMath.resize(raw,high,4096,2048,true,()->false);
+  ok(projected.length==4096*2048&&(projected[0]&255)==0&&(projected[4095]&255)==255&&(projected[2048]&255)>100&&(projected[2048]&255)<150);
+  try{new DepthMath.Fit(4096,2048);throw new AssertionError();}catch(IOException expected){}
+  try{DepthMath.resize(raw,high,4096,2048,()->false);throw new AssertionError();}catch(IOException expected){}
   Arrays.fill(raw,1);try{DepthMath.resize(raw,fit,200,100,()->false);throw new AssertionError();}catch(IOException expected){}
   raw[0]=Float.NaN;try{DepthMath.resize(raw,fit,200,100,()->false);throw new AssertionError();}catch(IOException expected){}
   try{DepthMath.resize(raw,fit,200,100,()->true);throw new AssertionError();}catch(InterruptedIOException expected){}

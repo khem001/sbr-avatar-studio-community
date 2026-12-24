@@ -74,12 +74,17 @@ final class LayerAlphaReview {
  // Inverse composite only at a confirmed outer matte boundary. The
  // mask is the bound foreground mask; the rows cover a clipped 5x5 window.
  static int demattePixel(int[][] source,int[][] layer,byte[] mask,int w,int firstY,int y,int x){
-  int cy=y-firstY,p=layer[cy][x],s=source[cy][x],a=p>>>24,m=mask[y*w+x]&255;
+  return dematteWindowPixel(source,layer,mask,w,0,firstY,y,x);
+ }
+ // x is local to the padded row, y is in source coordinates.
+ // mask remains the original full-canvas mask, with no cropped copy.
+ static int dematteWindowPixel(int[][] source,int[][] layer,byte[] mask,int stride,int startX,int firstY,int y,int x){
+  int cy=y-firstY,w=source[cy].length,p=layer[cy][x],s=source[cy][x],a=p>>>24,m=mask[y*stride+startX+x]&255;
   if(a<64||a>224||Math.abs(a-m)>1||(s>>>24)!=255||!closePremultiplied(p,(a<<24)|(s&0xffffff)))return p;
   int[] loF={255,255,255},hiF={0,0,0},loB={255,255,255},hiB={0,0,0};
   int nf=0,nb=0;
   for(int j=0;j<source.length;j++)for(int i=Math.max(0,x-2);i<=Math.min(w-1,x+2);i++){
-   int v=source[j][i],l=layer[j][i],b=mask[(firstY+j)*w+i]&255;
+   int v=source[j][i],l=layer[j][i],b=mask[(firstY+j)*stride+startX+i]&255;
    if((v>>>24)!=255)continue;
    boolean fg=b==255&&(l>>>24)==255&&l==v,bg=b==0&&(l>>>24)==0;
    if(!fg&&!bg)continue;

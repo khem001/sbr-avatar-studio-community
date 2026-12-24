@@ -55,30 +55,31 @@ final class SamLayerBatch{
   if(!eligible)throw new IOException("No eligible source-color repair");
   String image=old.getString("source_sha256"),bg=old.isNull("background_sha256")?null:old.getString("background_sha256");
   JSONObject json=new JSONObject(prior.plan.boundJson(image,bg,prior.plan.parentHash)).put("parent_bundle_sha256",prior.bundleHash);
-  LayerPromptPlan plan=LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),prior.plan.width,prior.plan.height);
+  LayerPromptPlan plan=LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),prior.plan.width,prior.plan.height,prior.plan.originalPixels());
   synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,prior.source,prior.background,plan,cache,work,prior,null,role,edge,cancel,progress);}
  }
- private static int restoreColorPng(Bitmap source,File original,File out,BooleanSupplier cancel)throws Exception{
+ private static int restoreColorPng(Bitmap source,File original,File out,int[] frame,int maxBytes,BooleanSupplier cancel)throws Exception{
   Bitmap old=BitmapFactory.decodeFile(original.getPath()),candidate=null,decoded=null;
   try{
-   int w=source.getWidth(),h=source.getHeight();
-   if(old==null||old.getWidth()!=w||old.getHeight()!=h)throw new IOException("Color repair canvas");
+   LayerAlphaReview.checkedFrame(source.getWidth(),source.getHeight(),frame);
+   int w=frame[2],h=frame[3];
+   if(old==null||old.getWidth()!=w||old.getHeight()!=h)throw new IOException("Color repair frame");
    candidate=old.copy(Bitmap.Config.ARGB_8888,true);
    if(candidate==null)throw new IOException("Color repair bitmap");
    int[] src=new int[w],row=new int[w];int changed=0;
    for(int y=0;y<h;y++){
-    ImageMaskEngine.check(cancel);source.getPixels(src,0,w,0,y,w,1);old.getPixels(row,0,w,0,y,w,1);
+    ImageMaskEngine.check(cancel);source.getPixels(src,0,w,frame[0],frame[1]+y,w,1);old.getPixels(row,0,w,0,y,w,1);
     changed+=LayerAlphaReview.restoreSourceRow(src,row);candidate.setPixels(row,0,w,0,y,w,1);
    }
    if(changed==0)throw new IOException("No fully opaque source-color changes");
    try(FileOutputStream stream=new FileOutputStream(out)){if(!candidate.compress(Bitmap.CompressFormat.PNG,100,stream))throw new IOException("Color PNG encoding");stream.getFD().sync();}
    candidate.recycle();candidate=null;
-   if(out.length()>PngLayer.MAX_BYTES)throw new IOException("Color PNG budget");
+   if(out.length()>maxBytes)throw new IOException("Color PNG budget");
    decoded=BitmapFactory.decodeFile(out.getPath());
    if(decoded==null||decoded.getWidth()!=w||decoded.getHeight()!=h)throw new IOException("Color PNG decode");
    int[] actual=new int[w];
    for(int y=0;y<h;y++){
-    ImageMaskEngine.check(cancel);source.getPixels(src,0,w,0,y,w,1);old.getPixels(row,0,w,0,y,w,1);
+    ImageMaskEngine.check(cancel);source.getPixels(src,0,w,frame[0],frame[1]+y,w,1);old.getPixels(row,0,w,0,y,w,1);
     LayerAlphaReview.restoreSourceRow(src,row);decoded.getPixels(actual,0,w,0,y,w,1);
     if(!Arrays.equals(row,actual))throw new IOException("Color repair changed protected pixels");
    }
@@ -86,18 +87,23 @@ final class SamLayerBatch{
   }finally{if(old!=null)old.recycle();if(candidate!=null)candidate.recycle();if(decoded!=null)decoded.recycle();}
  }
  // Use the same bounded window calculation for candidate and verification.
- private static int repairEdgeRows(Bitmap source,Bitmap old,Bitmap output,byte[] mask,boolean verify,BooleanSupplier cancel)throws Exception{
-  int w=source.getWidth(),h=source.getHeight(),changed=0;
+ private static int repairEdgeRows(Bitmap source,Bitmap old,Bitmap output,byte[] mask,int[] frame,boolean verify,BooleanSupplier cancel)throws Exception{
+  int sw=source.getWidth(),sh=source.getHeight(),w=frame[2],h=frame[3],changed=0;
+  int startX=Math.max(0,frame[0]-2),endX=Math.min(sw,frame[0]+w+2),ww=endX-startX,offset=frame[0]-startX;
   int[] actual=new int[w],result=new int[w];
-  int[][] sr=new int[5][w],lr=new int[5][w];
+  int[][] sr=new int[5][ww],lr=new int[5][ww];
   for(int y=0;y<h;y++){
    ImageMaskEngine.check(cancel);
-   int lo=Math.max(0,y-2),hi=Math.min(h-1,y+2),n=hi-lo+1;
+   int sy=frame[1]+y,lo=Math.max(0,sy-2),hi=Math.min(sh-1,sy+2),n=hi-lo+1;
    int[][] ss=n==5?sr:Arrays.copyOf(sr,n),ll=n==5?lr:Arrays.copyOf(lr,n);
-   for(int j=0;j<n;j++){source.getPixels(ss[j],0,w,0,lo+j,w,1);old.getPixels(ll[j],0,w,0,lo+j,w,1);}
+   for(int j=0;j<n;j++){
+    source.getPixels(ss[j],0,ww,startX,lo+j,ww,1);
+    Arrays.fill(ll[j],0);
+    if(lo+j>=frame[1]&&lo+j<frame[1]+h)old.getPixels(ll[j],offset,ww,0,lo+j-frame[1],w,1);
+   }
    if(verify)output.getPixels(actual,0,w,0,y,w,1);
    for(int x=0;x<w;x++){
-    int before=ll[y-lo][x],after=LayerAlphaReview.demattePixel(ss,ll,mask,w,lo,y,x);
+    int before=ll[sy-lo][x+offset],after=LayerAlphaReview.dematteWindowPixel(ss,ll,mask,sw,startX,lo,sy,x+offset);
     result[x]=after;if(after!=before)changed++;
     if(verify&&(after==before?actual[x]!=before:!LayerAlphaReview.closePremultiplied(actual[x],after)))throw new IOException("Edge repair changed protected pixels or alpha");
    }
@@ -105,22 +111,23 @@ final class SamLayerBatch{
   }
   return changed;
  }
- private static int repairEdgePng(Bitmap source,byte[] mask,File original,File out,BooleanSupplier cancel)throws Exception{
-  int w=source.getWidth(),h=source.getHeight();
-  if(mask==null||mask.length!=ImageMaskEngine.count(w,h))throw new IOException("Edge repair mask");
+ private static int repairEdgePng(Bitmap source,byte[] mask,File original,File out,int[] frame,int maxBytes,BooleanSupplier cancel)throws Exception{
+  LayerAlphaReview.checkedFrame(source.getWidth(),source.getHeight(),frame);
+  int w=frame[2],h=frame[3];
+  if(mask==null||mask.length!=ImageMaskEngine.editorCount(source.getWidth(),source.getHeight()))throw new IOException("Edge repair mask");
   Bitmap old=BitmapFactory.decodeFile(original.getPath()),candidate=null,decoded=null;
   try{
    if(old==null||old.getWidth()!=w||old.getHeight()!=h)throw new IOException("Edge repair canvas");
    candidate=old.copy(Bitmap.Config.ARGB_8888,true);
    if(candidate==null)throw new IOException("Edge repair bitmap");
-   int changed=repairEdgeRows(source,old,candidate,mask,false,cancel);
+   int changed=repairEdgeRows(source,old,candidate,mask,frame,false,cancel);
    if(changed==0)throw new IOException("No supported matte-edge changes");
    try(FileOutputStream stream=new FileOutputStream(out)){if(!candidate.compress(Bitmap.CompressFormat.PNG,100,stream))throw new IOException("Edge PNG encoding");stream.getFD().sync();}
    candidate.recycle();candidate=null;
-   if(out.length()>PngLayer.MAX_BYTES)throw new IOException("Edge PNG budget");
+   if(out.length()>maxBytes)throw new IOException("Edge PNG budget");
    decoded=BitmapFactory.decodeFile(out.getPath());
    if(decoded==null||decoded.getWidth()!=w||decoded.getHeight()!=h)throw new IOException("Edge PNG decode");
-   if(repairEdgeRows(source,old,decoded,mask,true,cancel)!=changed)throw new IOException("Edge repair evidence changed");
+   if(repairEdgeRows(source,old,decoded,mask,frame,true,cancel)!=changed)throw new IOException("Edge repair evidence changed");
    return changed;
   }finally{if(old!=null)old.recycle();if(candidate!=null)candidate.recycle();if(decoded!=null)decoded.recycle();}
  }
@@ -128,8 +135,7 @@ final class SamLayerBatch{
   int w=source.getWidth(),h=source.getHeight();
   boolean high=plan.originalPixels();
   int n=high?ImageMaskEngine.editorCount(w,h):ImageMaskEngine.count(w,h);
-  if(high&&colorRole!=null)throw new IOException("High-resolution color repair is not yet supported; use a bound revised mask plan");
-  if(high){
+   if(high){
    if(plan.sourceHash==null)throw new IOException("Source-bound high-resolution plan required");
    android.app.ActivityManager.MemoryInfo mem=ImageInferenceResources.memory(context);
    if(!CreatorMemoryBudget.permitEditor(mem.availMem,mem.threshold,mem.lowMemory,n,false))throw new IOException("High-resolution bitmap memory budget");
@@ -182,8 +188,10 @@ final class SamLayerBatch{
     boolean recolor=layer.role.equals(colorRole);
     if(recolor){
      progress.update(step+(edgeRepair?" · remove matte edge":" · restore source color"));File prev=prior.files.get(layer.role);
-     if(prev==null||!prev.isFile()||prev.length()>PngLayer.MAX_BYTES||!prior.hashes.get(layer.role).equals(MeshRevision.hash(new FileInputStream(prev))))throw new IOException("Previous layer changed");
-     restoredColor=edgeRepair?repairEdgePng(source,usedBackground,prev,f,cancel):restoreColorPng(source,prev,f,cancel);generated++;
+     frame=prior.frames.get(layer.role);
+     LayerAlphaReview.checkedFrame(w,h,frame);
+     if(prev==null||!prev.isFile()||prev.length()>plan.pngBytes()||!prior.hashes.get(layer.role).equals(MeshRevision.hash(new FileInputStream(prev))))throw new IOException("Previous layer changed");
+     restoredColor=edgeRepair?repairEdgePng(source,usedBackground,prev,f,frame,plan.pngBytes(),cancel):restoreColorPng(source,prev,f,frame,plan.pngBytes(),cancel);generated++;
     }else if(reconstructed){
      progress.update(step+" · reconstructed candidate");File input=replacement.file;
      frame=replacement.frame.clone();

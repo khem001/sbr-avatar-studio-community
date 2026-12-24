@@ -47,6 +47,19 @@ public final class LayerStructureReviewTest {
   ok(LayerStructureReview.analyze(detailed,null,true,()->false).getJSONArray("nodes").length()==32);
   detailed.add(box("extra_body_over",1,1,4,4));
   try{LayerStructureReview.analyze(detailed,null,true,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  // Exact original-space overlap at a nonzero offset on a large canvas.
+  int ow=4096,oh=4096;byte[] highDepth=new byte[ow*oh];
+  List<LayerAlphaReview.Stats> high=new ArrayList<>();int[] solid=new int[20];Arrays.fill(solid,0xff112233);
+  for(int k=0;k<5;k++){
+   LayerAlphaReview.Stats item=new LayerAlphaReview.Stats(k==0?"face":k==1?"hair_front":"extra_body_piece_"+k,ow,oh);
+   int x=k==0?3000:k==1?3010:3100+k*30;
+   for(int y=3000;y<3020;y++){item.row(y,x,solid);for(int xx=x;xx<x+20;xx++)highDepth[y*ow+xx]=(byte)(k==1?220:30);}
+   high.add(item);
+  }
+  JSONObject highReview=LayerStructureReview.analyze(high,highDepth,true,()->false,true);
+  ok(highReview.getJSONArray("nodes").length()==5&&highReview.getJSONArray("depth_order_candidates").length()==1);
+  ok(highReview.getJSONArray("depth_order_candidates").getJSONObject(0).getString("front_candidate").equals("hair_front"));
+  try{LayerStructureReview.analyze(high,highDepth,true,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
   System.out.println("Layer structure anchors, overlaps, expanded layer budget, depth, limb hierarchy and cancellation passed");
  }
 }
