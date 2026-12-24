@@ -84,6 +84,7 @@ SBR_CORE_SOURCE = {
     "tools/sbr-mesh-core/packages/engine/src/affine.ts",
     "tools/sbr-mesh-core/packages/engine/src/clip-player.ts",
     "tools/sbr-mesh-core/packages/engine/src/deform.ts",
+    "tools/sbr-mesh-core/packages/engine/src/draw-order.ts",
     "tools/sbr-mesh-core/packages/engine/src/expression-player.ts",
     "tools/sbr-mesh-core/packages/engine/src/folds.ts",
     "tools/sbr-mesh-core/packages/engine/src/frame-clock.ts",

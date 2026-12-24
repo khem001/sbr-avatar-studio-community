@@ -61,6 +61,17 @@ class PublicSourceTest(unittest.TestCase):
                       self.inspect({path: "https://owner." + "chatgpt.site"}))
         self.assertIn((path, "non-text content"), self.inspect({path: b"\x00\xff"}))
 
+    def test_draw_order_exact_path(self):
+        path = "tools/sbr-mesh-core/packages/engine/src/draw-order.ts"
+        self.assertEqual(self.inspect({path: "export class PoseDrawOrder {}"}), [])
+        other = path.replace("draw-order", "unreviewed-draw-order")
+        self.assertIn((other, "unsafe or unexpected path"),
+                      self.inspect({other: "export {}"}))
+        self.assertIn((path, "hosted-hub-origin"),
+                      self.inspect({path: "https://owner." + "chatgpt.site"}))
+        self.assertIn((path, "non-text content"),
+                      self.inspect({path: b"\x00\xff"}))
+
     def test_review_helpers_exact_paths(self):
         for name in ("sbr-fold-policy", "sbr-review-framing"):
             path = "tools/sbr-mesh-core/examples/editor/src/" + name + ".ts"
