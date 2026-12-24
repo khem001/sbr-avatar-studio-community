@@ -137,9 +137,9 @@ public class SemanticLayerPlanTest {
   LayerPromptPlan flipRepair=SemanticLayerPlan.repairProposal(flippedSide,flipReport,flipped,"eye_L",()->false);
   LayerPromptPlan.Layer newFlip=flipRepair.layers.get(2);
   ok(newFlip.tags[newFlip.tags.length-1]==0&&flipped[(int)newFlip.xy[newFlip.xy.length-1]*w+(int)newFlip.xy[newFlip.xy.length-2]]==4);
-  byte[] ambiguous=map.clone();
-  ambiguous[(int)originalEye.xy[3]*w+(int)originalEye.xy[2]]=4;
-  try{SemanticLayerPlan.repairProposal(plan,oppositeFailure,ambiguous,"eye_R",()->false);throw new AssertionError("Same-class bilateral ambiguity");}catch(IOException expected){}
+  byte[] ambiguousBilateral=map.clone();
+  ambiguousBilateral[(int)originalEye.xy[3]*w+(int)originalEye.xy[2]]=4;
+  try{SemanticLayerPlan.repairProposal(plan,oppositeFailure,ambiguousBilateral,"eye_R",()->false);throw new AssertionError("Same-class bilateral ambiguity");}catch(IOException expected){}
   // A successful prompt repair must not expose previously contained iris.
   JSONObject clipBefore=new JSONObject(report.toString()).put("structure",new JSONObject().put("clip_coverage",new JSONArray().put(new JSONObject().put("role","iris_R").put("mask","eye_R").put("inside_pixels",100).put("visible_pixels",100))));
   JSONObject clipAfter=new JSONObject(clipBefore.toString()).put("parent_bundle_sha256","b".repeat(64)).put("generated",1);
