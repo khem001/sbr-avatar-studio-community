@@ -1671,7 +1671,7 @@ try{
   if(!new URLSearchParams(location.search).has("nestedProof"))return;
   const proto=WebGL2RenderingContext.prototype,draw=proto.drawArrays,clear=proto.clear,upload=proto.bufferSubData;
   let uploads=0,maskClears=0,started=false;
-  window.sbrNestedPixels=null;window.sbrNestedUploads=[];window.sbrNestedMaskClears=[];
+  window.sbrNestedPixels=null;window.sbrNestedUploads=[];window.sbrNestedMaskClears=[];window.sbrNestedProbe=null;
   proto.clear=function(mask){
    if(mask&this.COLOR_BUFFER_BIT){
     if(started&&maskClears>0&&window.sbrNestedMaskClears.length<8)window.sbrNestedMaskClears.push(maskClears);
@@ -1688,6 +1688,7 @@ try{
     window.sbrNestedPixels=[[-45,0],[0,0],[45,0],[65,0],[0,65]].map(([x,y])=>{
      const px=new Uint8Array(4);this.readPixels(Math.floor(w/2+(x-v.x)*fit),Math.floor(h/2+(y-v.y)*fit),1,1,this.RGBA,this.UNSIGNED_BYTE,px);return [...px];
     });
+    const probe=new Uint8Array(4);this.readPixels(Math.floor(w/2+(-70-v.x)*fit),Math.floor(h/2-v.y*fit),1,1,this.RGBA,this.UNSIGNED_BYTE,probe);window.sbrNestedProbe=[...probe];
    }
    return result;
   };
@@ -1696,7 +1697,14 @@ try{
  await page.waitForFunction(()=>window.sbrState==="loaded"&&Array.isArray(window.sbrNestedPixels),{},{timeout:30000});
  assert.deepEqual(await page.evaluate(()=>window.sbrNestedPixels),[[255,0,0,255],[0,255,0,255],[0,0,0,0],[0,255,0,255],[255,255,255,255]]);
  await page.waitForFunction(()=>window.sbrNestedUploads.length>=3);
- assert.ok((await page.evaluate(()=>window.sbrNestedUploads)).every(n=>n===1),"Dynamic mask uploads once per frame, including nested stencil reuse");
+ assert.ok((await page.evaluate(()=>window.sbrNestedUploads)).every(n=>n<=1),"Dynamic mask uploads at most once per frame, including nested stencil reuse");
+ assert.ok((await page.evaluate(()=>window.sbrNestedUploads)).includes(1),"First dynamic buffer must upload");
+ await page.evaluate(()=>{window.sbrSetTrackingHold(true);window.sbrNestedUploads=[];});
+ await page.waitForFunction(()=>window.sbrNestedUploads.length>=3);
+ assert.ok((await page.evaluate(()=>window.sbrNestedUploads)).every(n=>n===0),"Held pose reuses dynamic positions without upload");
+ await page.evaluate(()=>{window.sbrNestedUploads=[];window.sbrSetTrackingHold(false);window.setPose(20,0,0,1,1,0);});
+ await page.waitForFunction(()=>window.sbrNestedUploads.some(n=>n===1),{},{timeout:10000});
+ assert.ok((await page.evaluate(()=>window.sbrNestedUploads)).every(n=>n<=1));
  await page.waitForFunction(()=>window.sbrNestedMaskClears.length>=2);
  assert.ok((await page.evaluate(()=>window.sbrNestedMaskClears)).every(n=>n===3),"Repeated flat and nested mask groups share coverage within each frame");
  for(const invalid of ["missing-opt-in","cycle","depth"]){
@@ -1726,6 +1734,26 @@ try{
  await page.waitForFunction(()=>JSON.stringify(window.sbrNestedPixels?.[1])==="[0,0,255,255]"&&JSON.stringify(window.sbrNestedPixels?.[3])==="[255,255,0,255]",{},{timeout:10000});
  await page.evaluate(()=>window.setPose(0,0,0,0,0,0));
  await page.waitForFunction(()=>JSON.stringify(window.sbrNestedPixels?.[1])==="[0,255,0,255]",{},{timeout:10000});
+ // Same nested stencil oracle with a genuine inherited grid displacement.
+ // The only dynamic mesh is the mask; changed ancestor pose must update it,
+ // and holding afterward must reuse the exact uploaded result.
+ const inherited=structuredClone(nestedFixture);
+ const inner=inherited.parts.find(p=>p.id==="inner");
+ delete inner.warps;inner.deformer="proof_warp";
+ inherited.deformers=[{id:"proof_warp",kind:"warp",grid:{cols:1,rows:1,points:[-100,100,100,100,-100,-100,100,-100]},
+  warps:[{parameter:dynamicParam.id,keyforms:[{value:dynamicParam.min,offsets:[-20,0,-20,0,-20,0,-20,0]},{value:dynamicParam.default,offsets:Array(8).fill(0)},{value:dynamicParam.max,offsets:[20,0,20,0,20,0,20,0]}]}]}];
+ saved=Buffer.from(JSON.stringify(inherited));
+ await page.goto(origin+"/runtime.html?view=1&physics=0&nestedProof=1");
+ await page.waitForFunction(()=>window.sbrState==="loaded"&&Array.isArray(window.sbrNestedProbe),{},{timeout:30000});
+ assert.deepEqual(await page.evaluate(()=>window.sbrNestedProbe),[255,0,0,255]);
+ await page.evaluate(x=>{window.sbrNestedUploads=[];window.setPose(x,0,0,1,1,0);},dynamicParam.max);
+ await page.waitForFunction(()=>JSON.stringify(window.sbrNestedProbe)==="[0,0,0,0]"&&window.sbrNestedUploads.some(n=>n===1),{},{timeout:10000});
+ await page.evaluate(()=>{window.sbrSetTrackingHold(true);window.sbrNestedUploads=[];});
+ await page.waitForFunction(()=>window.sbrNestedUploads.length>=3);
+ assert.ok((await page.evaluate(()=>window.sbrNestedUploads)).every(n=>n===0));
+ assert.deepEqual(await page.evaluate(()=>window.sbrNestedProbe),[0,0,0,0]);
+ await page.evaluate(()=>{window.sbrSetTrackingHold(false);window.setPose(0,0,0,1,1,0);});
+ await page.waitForFunction(()=>JSON.stringify(window.sbrNestedProbe)==="[255,0,0,255]",{},{timeout:10000});
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");

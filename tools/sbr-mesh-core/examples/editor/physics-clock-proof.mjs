@@ -741,5 +741,19 @@ try{
  assert.equal(generatedTransitionClip({parameters:[],parts:[]}),undefined);
  assert.deepEqual([...generatedTransitionFrames],[0,24,48,72,96,120,168]);assert.equal(JSON.stringify(model),before);
  }
+ {
+ const {ParameterStore,ParameterSnapshot}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/parameter-store.ts"));
+ const params=new ParameterStore(["x","y","other"].map(id=>({id,min:-1,max:1,default:0})));
+ const snapshot=new ParameterSnapshot(["x","y","x"]),constant=new ParameterSnapshot([]);
+ assert.equal(snapshot.matches(params),false);assert.equal(constant.matches(params),false);
+ snapshot.record(params);constant.record(params);
+ params.set("other",1);assert.equal(snapshot.matches(params),true);
+ params.set("x",Number.EPSILON);assert.equal(snapshot.matches(params),false);
+ snapshot.record(params);params.set("x",Number.EPSILON);assert.equal(snapshot.matches(params),true);
+ params.set("y",2);assert.equal(snapshot.matches(params),false);
+ snapshot.record(params);params.set("y",99);assert.equal(snapshot.matches(params),true);
+ params.set("y",NaN);assert.equal(snapshot.matches(params),true);
+ params.reset();assert.equal(snapshot.matches(params),false);assert.equal(constant.matches(params),true);
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

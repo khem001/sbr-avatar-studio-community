@@ -1,5 +1,6 @@
 import type {
   IkiGrid2DWarp,
+  IkiDeformer,
   IkiModel,
   IkiOcclusion,
   IkiParameter,
@@ -7,7 +8,7 @@ import type {
   IkiWarp,
   IkiWarpDeformer,
 } from "@ikijs/format";
-import { ParameterStore } from "./parameter-store";
+import { ParameterStore,ParameterSnapshot } from "./parameter-store";
 import {
   type Affine,
   multiply,
@@ -16,7 +17,7 @@ import {
   toMat3,
   translate,
 } from "./affine";
-import { evaluateTransform, resolveDeformers } from "./deform";
+import { evaluateTransform, resolveDeformers,type ResolvedDeformers } from "./deform";
 import { occlusionAmount } from "./occlusion";
 import { PoseDrawOrder } from "./draw-order";
 import { checkedView, projectView, type IkiView } from "./view";
@@ -72,6 +73,9 @@ interface PartMesh {
   scratch?: Float32Array;
   /** Last synchronous frame that uploaded this mesh's dynamic positions. */
   uploadedFrame?: number;
+  /** Exact inputs of the GPU position buffer, independent of view/material. */
+  poseCache?:ParameterSnapshot;
+  uploadedPart?:IkiPart;
   warps?: IkiWarp[];
   /** The part's two-parameter keyforms, summed with `warps`. */
   warp2d?: IkiGrid2DWarp;
@@ -92,6 +96,14 @@ interface PartMesh {
  * The model's box is fitted and centred on the canvas unless the host frames
  * something else with {@link IkiPlayer.setView}.
  */
+// Mesh position dependencies: local keyforms always; baked part TRS and
+// every warp/matrix ancestor only for warp children. Affine-only part
+// transforms are uniforms and do not invalidate a local position VBO.
+function appendPositionDrivers(node:IkiPart|IkiDeformer,ids:Set<string>,bindings=true){
+  if(bindings&&"bindings" in node)for(const b of node.bindings??[])ids.add(b.parameter);
+  if("warps" in node)for(const w of node.warps??[])ids.add(w.parameter);
+  if("warp2d" in node&&node.warp2d){ids.add(node.warp2d.parameter);ids.add(node.warp2d.parameterY);}
+}
 export class IkiPlayer {
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
@@ -144,6 +156,8 @@ export class IkiPlayer {
   // Only valid within a synchronous frame, including stencil passes.
   private frameTransforms: ReturnType<typeof evaluateTransform>[]=[];
   private frameMatrices: Affine[]=[];
+  private deformerPose?:ParameterSnapshot;
+  private resolvedDeformers?:ResolvedDeformers;
   private readonly matrixUniform=new Float32Array(9);
   /**
    * Clip groups resolved once per `load()`: consumer part index (into `this.parts`)
@@ -394,6 +408,10 @@ export class IkiPlayer {
     // old parts keyed by the new loop's indices.
     const nextParts = [...model.parts].sort((a, b) => a.order - b.order);
     const nextPartMeshes = new Map<number, PartMesh>();
+    const deformerById=new Map((model.deformers??[]).map(d=>[d.id,d]));
+    const deformerDrivers=new Set<string>();
+    for(const d of deformerById.values())appendPositionDrivers(d,deformerDrivers);
+    const nextDeformerPose=new ParameterSnapshot(deformerDrivers);
     const currentPartBuffers:WebGLBuffer[]=[];
     try{
     for (let i = 0; i < nextParts.length; i++) {
@@ -484,6 +502,18 @@ export class IkiPlayer {
         );
       }
 
+      let poseCache:ParameterSnapshot|undefined;
+      if(dynamic){
+        const ids=new Set<string>();
+        appendPositionDrivers(part,ids,isWarpChild);
+        const visited=new Set<string>();
+        let ancestor:IkiDeformer|undefined=warpDeformer;
+        while(ancestor&&!visited.has(ancestor.id)){
+          visited.add(ancestor.id);appendPositionDrivers(ancestor,ids);
+          ancestor=ancestor.parent===undefined?undefined:deformerById.get(ancestor.parent);
+        }
+        poseCache=new ParameterSnapshot(ids);
+      }
       nextPartMeshes.set(i, {
         position: positionBuf,
         uv: uvBuf,
@@ -495,6 +525,7 @@ export class IkiPlayer {
         warp2d: part.warp2d,
         warpDeformer,
         local,
+        poseCache,
       });
       currentPartBuffers.length=0;
     }
@@ -552,6 +583,7 @@ export class IkiPlayer {
     this.parts = nextParts;
     this.poseDrawOrder=nextParts.some(p=>p.orderTrack)?new PoseDrawOrder(nextParts):undefined;
     this.partMeshes = nextPartMeshes;
+    this.deformerPose=nextDeformerPose;this.resolvedDeformers=undefined;
     this.partClipGroups = nextClipGroups;
     this.partOcclusions = nextOcclusions;
     this.textures = uploaded;
@@ -663,6 +695,7 @@ export class IkiPlayer {
     this.frameTransforms.length=0;this.frameMatrices.length=0;
     deletePartMeshBuffers(gl, this.partMeshes);
     this.partMeshes = new Map();
+    this.deformerPose=undefined;this.resolvedDeformers=undefined;
     this.partClipGroups.clear();
     this.partOcclusions.clear();
     this.parts = [];
@@ -769,12 +802,12 @@ export class IkiPlayer {
     // Every deformer for this frame: matrix worlds, and warp grids (grid
     // keyforms + parent matrix affine). Warp-child mesh parts sample the grids
     // instead of riding the affine dWorld·TRS chain.
-    const resolved =
-      this.model.deformers && this.model.deformers.length > 0
-        ? resolveDeformers(this.model.deformers, this.params)
-        : undefined;
-    const deformerWorlds = resolved?.worlds;
-    const warpGrids = resolved?.grids;
+    if(this.model.deformers?.length&&(!this.resolvedDeformers||!this.deformerPose?.matches(this.params))){
+      this.resolvedDeformers=resolveDeformers(this.model.deformers,this.params);
+      this.deformerPose?.record(this.params);
+    }
+    const deformerWorlds = this.resolvedDeformers?.worlds;
+    const warpGrids = this.resolvedDeformers?.grids;
 
     // u_alphaCutoff defaults to 0 (no fragment is discarded) for normal parts;
     // the mask-write pass raises it temporarily (see drawClipped).
@@ -1075,7 +1108,11 @@ export class IkiPlayer {
       // For warped meshes, compute morphed positions and upload to the
       // DYNAMIC_DRAW VBO. Warp-less meshes skip this — their VBO already
       // holds `rest` from load().
-      if (pm.warpDeformer && pm.uploadedFrame !== this.frameSerial) {
+      const firstUse=pm.scratch!==undefined&&pm.uploadedFrame!==this.frameSerial;
+      // Temporary gaze diagnostics replace the part reference: force a
+      // recalculation on that candidate and again after restoration.
+      const updatePositions=firstUse&&(pm.uploadedPart!==part||!pm.poseCache?.matches(this.params));
+      if (pm.warpDeformer && updatePositions) {
         // --- Warp-deformer (group warp) child pipeline ---
         // Coordinate invariant (top bug risk): BIND against the RAW rest grid
         // (warpDeformer.grid — no keyform offsets, no parent affine), SAMPLE
@@ -1104,8 +1141,7 @@ export class IkiPlayer {
         );
         gl.bindBuffer(gl.ARRAY_BUFFER, pm.position);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, pm.scratch!);
-        pm.uploadedFrame = this.frameSerial;
-      } else if (!pm.warpDeformer && pm.uploadedFrame !== this.frameSerial &&
+      } else if (!pm.warpDeformer && updatePositions &&
                  ((pm.warps && pm.warps.length > 0) || pm.warp2d)) {
         // scratch is always allocated for such a part (see load())
         applyPartKeyforms(
@@ -1117,8 +1153,9 @@ export class IkiPlayer {
         );
         gl.bindBuffer(gl.ARRAY_BUFFER, pm.position);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, pm.scratch!);
-        pm.uploadedFrame = this.frameSerial;
       }
+      if(updatePositions){pm.poseCache?.record(this.params);pm.uploadedPart=part;}
+      if(firstUse)pm.uploadedFrame=this.frameSerial;
 
       // Position VBO (DYNAMIC_DRAW — morphed for warped parts, rest otherwise).
       gl.bindBuffer(gl.ARRAY_BUFFER, pm.position);

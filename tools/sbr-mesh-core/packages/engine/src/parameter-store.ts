@@ -69,3 +69,25 @@ export class ParameterStore {
     return [...this.params.values()];
   }
 }
+
+/** Exact dependency snapshot for derived renderer state. No quantization,
+ * frame counter threshold or approximate comparison. Record only after the
+ * corresponding calculation succeeds; an empty dependency list is valid. */
+export class ParameterSnapshot {
+  private readonly values:Float64Array;
+  private valid=false;
+  private readonly ids:readonly string[];
+  constructor(ids:Iterable<string>){
+    this.ids=[...new Set(ids)];
+    this.values=new Float64Array(this.ids.length);
+  }
+  matches(params:ParameterStore):boolean{
+    if(!this.valid)return false;
+    for(let i=0;i<this.ids.length;i++)if(!Object.is(this.values[i],params.get(this.ids[i])))return false;
+    return true;
+  }
+  record(params:ParameterStore):void{
+    for(let i=0;i<this.ids.length;i++)this.values[i]=params.get(this.ids[i]);
+    this.valid=true;
+  }
+}
