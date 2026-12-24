@@ -644,5 +644,21 @@ try{
  assert.equal(summarizePreviewRegion(after,10,10,"edge",{x0:11,y0:0,x1:12,y1:2}).pixels,0);
  assert.ok(expressionRegionComparison("blink","eye_L"));assert.ok(expressionRegionComparison("mouth_open","mouth"));assert.ok(!expressionRegionComparison("yaw_left","eye_L"));
  }
+ {
+ const {summarizeLayerEvidence,layerEvidenceTargets}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
+ const pixels=(n,color=200)=>{const a=new Uint8Array(32*4);for(let i=0;i<n;i++){a[i*4]=color;a[i*4+3]=255;}return a;};
+ const raw=pixels(24),masked=pixels(16),full=pixels(32),omitted=pixels(32,0);
+ const partial=summarizeLayerEvidence("neutral","iris_L",raw,masked,full,omitted);
+ assert.deepEqual([partial.rawPixels,partial.maskedPixels,partial.maskReducedPixels,partial.effectPixels,partial.observation],[24,16,8,16,"partial_mask"]);
+ assert.equal(summarizeLayerEvidence("neutral","iris_L",raw,pixels(0),full,omitted).observation,"fully_masked");
+ assert.equal(summarizeLayerEvidence("neutral","iris_L",raw,raw,full,full).observation,"no_detectable_effect");
+ assert.equal(summarizeLayerEvidence("neutral","iris_L",pixels(0),pixels(0),full,full).observation,"no_raw_coverage");
+ assert.equal(summarizeLayerEvidence("neutral","iris_L",pixels(1),pixels(1),full,omitted).observation,"insufficient_resolution");
+ assert.throws(()=>summarizeLayerEvidence("neutral","iris_L",raw,masked,full,new Uint8Array(4)));
+ const m={parts:["iris_L","pupil_L","iris_R","hair_front","hair_back"].map(id=>({id}))};
+ assert.deepEqual(layerEvidenceTargets(m,"neutral"),["pupil_L","iris_R","hair_front","hair_back"]);
+ assert.deepEqual(layerEvidenceTargets(m,"yaw_left"),["pupil_L"]);
+ assert.deepEqual(layerEvidenceTargets(m,"blink"),[]);
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

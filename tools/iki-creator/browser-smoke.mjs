@@ -158,6 +158,14 @@ try{
  assert.ok(await pixelReview.locator('[data-review-region="mouth"]').count()>0);
  assert.ok(await pixelReview.locator('[data-review-region="hair_front"]').count()>0);
  assert.ok((await pixelReview.textContent()).includes("changed pixels"));
+ const irisEvidence=pixelReview.locator('[data-layer-review="iris_L"][data-layer-pose="neutral"]');
+ assert.equal(await irisEvidence.count(),1);
+ assert.ok(Number(await irisEvidence.getAttribute("data-raw"))>0);
+ assert.ok(Number(await irisEvidence.getAttribute("data-masked"))>0);
+ assert.ok(Number(await irisEvidence.getAttribute("data-effect"))>0);
+ assert.ok(await pixelReview.locator('[data-layer-review="hair_front"][data-layer-pose="neutral"]').count()===1);
+ assert.ok(await pixelReview.locator("[data-layer-review]").count()<=6);
+ assert.deepEqual(decode(await readExport()),model,"Diagnostic draws must preserve serialized model");
  {const {state,source,trace}=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.deepEqual({state,source},{state:"committed",source:sourceToken});assert.equal(trace.length,12);assert.ok(trace.every(row=>row.state==="ok"));}
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);
  // Generated white and facial borders never inherit iris gaze.

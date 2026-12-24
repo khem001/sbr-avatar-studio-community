@@ -1,5 +1,5 @@
 import { useEditorStore } from "./store";
-import {reviewView,summarizePreviewPixels,previewRegionBounds,summarizePreviewRegion,expressionRegionComparison,type PreviewQuality} from "./sbr-review-framing";
+import {reviewView,summarizePreviewPixels,previewRegionBounds,summarizePreviewRegion,expressionRegionComparison,summarizeLayerEvidence,layerEvidenceTargets,type PreviewQuality} from "./sbr-review-framing";
 import {agentModelReviewPlan} from "./rig-quality.mjs";
 import type {IkiModel} from "@ikijs/format";
 import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions } from "./local-editor-commands";
@@ -78,7 +78,7 @@ export function bindSbrPlayer(value: IkiPlayer | null, canvas: HTMLCanvasElement
 }
 // Synchronous copy of the actual existing preview renderer. No second
 // player, texture upload, PNG encode or asynchronous read of a WebGL buffer.
-function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Record<string,number>,view:ReturnType<typeof reviewView>,size?:{width:number;height:number}){
+function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Record<string,number>,view:ReturnType<typeof reviewView>,size?:{width:number;height:number},layer?:{id:string;mode:"isolated"|"raw"|"omit"}){
  const draw=(active as unknown as {renderFrame?:(size?:{width:number;height:number})=>void}).renderFrame;
  if(typeof draw!=="function")throw Error("Renderer capture unavailable");
  const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
@@ -88,7 +88,8 @@ function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Reco
  try{
   for(const p of parameters)active.setParameter(p.id,p.default);
   for(const [id,value] of Object.entries(pose))active.setParameter(id,value);
-  active.setView(view);draw.call(active,size);
+  active.setView(view);
+  if(layer){if(!size)throw Error("Layer review requires fixed size");active.renderLayerReview(size,layer.id,layer.mode);}else draw.call(active,size);
   if(!canvas.width||!canvas.height||size&&(canvas.width!==size.width||canvas.height!==size.height))throw Error("Preview dimensions unavailable");
   const scale=Math.min(1,1024/Math.max(canvas.width,canvas.height));
   copy.width=Math.max(1,Math.round(canvas.width*scale));copy.height=Math.max(1,Math.round(canvas.height*scale));
@@ -99,7 +100,7 @@ function captureReviewCanvas(active:IkiPlayer,canvas:HTMLCanvasElement,pose:Reco
  finally{active.setView(oldView);for(const [id,value] of old)active.setParameter(id,value);draw.call(active);}
 }
 export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:number):PreviewQuality{
- const result:PreviewQuality={revision,checked:0,cases:[],issues:[]};
+ const result:PreviewQuality={revision,checked:0,cases:[],issues:[],layers:[]};
  const canvas=previewCanvas;
  if(!canvas||player!==active||paused){result.issues.push("Preview unavailable");return result;}
  try{
@@ -130,6 +131,22 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
     });
     result.checked++;
     result.cases.push({name:item.name,...metrics,regions});
+    // At most six probes across the existing neutral/yaw captures. Retain
+    // only counts; diagnostic canvases and buffers are transient.
+    for(const id of layerEvidenceTargets(model,item.name)){
+     try{
+      const part=model.parts.find(p=>p.id===id)!;
+      const read=(mode:"isolated"|"raw"|"omit")=>{
+       const diagnostic=captureReviewCanvas(active,canvas,item.pose,view,size,{id,mode});
+       try{const ctx=diagnostic.getContext("2d");if(!ctx)throw Error("Layer readback unavailable");return ctx.getImageData(0,0,size.width,size.height).data;}
+       finally{diagnostic.width=diagnostic.height=0;}
+      };
+      const masked=read("isolated"),raw=part.clip||part.occlusion?read("raw"):masked,omitted=read("omit");
+      const evidence=summarizeLayerEvidence(item.name,id,raw,masked,rgba,omitted);
+      result.layers.push(evidence);
+      if(evidence.observation==="fully_masked"||evidence.observation==="no_detectable_effect"||evidence.observation==="no_raw_coverage")result.issues.push(item.name+" / "+id+": "+evidence.observation.replaceAll("_"," ")+"; confirm intended visibility");
+     }catch{result.issues.push(item.name+" / "+id+": layer evidence unavailable");}
+    }
     if(!metrics.visible)result.issues.push(item.name+": empty render");
     else if(metrics.edge)result.issues.push(item.name+": visible pixels touch frame edge");
     if(item.name!=="neutral"&&neutral>0&&metrics.visible<neutral*.25)result.issues.push(item.name+": large coverage loss");

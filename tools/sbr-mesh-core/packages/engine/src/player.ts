@@ -673,7 +673,19 @@ export class IkiPlayer {
     gl.deleteProgram(this.program);
   }
 
-  private renderFrame(captureSize?: {width:number;height:number}): void {
+  /** Synchronous diagnostic draw into the same canvas. No model mutation,
+   * texture reload or persistent layer filter. The caller must restore the
+   * normal frame after reading it in the same JS turn. Mask-source draws
+   * remain available even when their normal color draw is omitted. */
+  renderLayerReview(size:{width:number;height:number},id:string,mode:"isolated"|"raw"|"omit"):void {
+    const index=this.parts.findIndex(p=>p.id===id);
+    if(this.destroyed||!this.model||this.loadPending||index<0||!["isolated","raw","omit"].includes(mode))throw Error("Layer review unavailable");
+    if(this.gl.isContextLost())throw Error("Layer review context lost");
+    if(this.parts[index].blendMode&&this.parts[index].blendMode!=="normal")throw Error("Layer review requires normal blend");
+    this.renderFrame(size,{index,mode});
+  }
+
+  private renderFrame(captureSize?: {width:number;height:number},review?:{index:number;mode:"isolated"|"raw"|"omit"}): void {
     const { gl, canvas } = this;
 
     // Optional synchronous review capture, independent of responsive UI.
@@ -728,6 +740,13 @@ export class IkiPlayer {
     const drawOrder=this.poseDrawOrder?.resolve(this.params);
     for (let slot = 0; slot < this.parts.length; slot++) {
       const index=drawOrder?.[slot]??slot;
+      if(review){
+        if(review.mode==="omit"?index===review.index:index!==review.index)continue;
+        if(review.mode==="raw"){
+          this.drawPart(index,project,deformerWorlds,warpGrids);
+          continue;
+        }
+      }
       const maskIndices = this.partClipGroups.get(index);
       if (maskIndices && this.stencilAvailable) {
         this.drawClipped(

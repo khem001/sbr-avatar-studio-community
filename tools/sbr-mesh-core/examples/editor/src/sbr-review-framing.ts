@@ -55,7 +55,8 @@ export function reviewView(model:IkiModel){
 export type PreviewPixelMetrics={visible:number;edge:number};
 export type PreviewRegion={name:string;bounds:PixelRect;pixels:number;visible:number;solid:number;changed?:number;comparisonPixels?:number;clipped:boolean};
 type PixelRect={x0:number;y0:number;x1:number;y1:number};
-export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[]};
+export type LayerPixelEvidence={pose:string;id:string;rawPixels:number;maskedPixels:number;maskReducedPixels:number;effectPixels:number;resolution:"sampled"|"small";observation:"no_raw_coverage"|"fully_masked"|"no_detectable_effect"|"partial_mask"|"detectable_effect"|"insufficient_resolution"};
+export type PreviewQuality={revision:number;checked:number;cases:({name:string;regions:PreviewRegion[]}&PreviewPixelMetrics)[];issues:string[];layers:LayerPixelEvidence[]};
 export function summarizePreviewPixels(rgba:ArrayLike<number>,width:number,height:number):PreviewPixelMetrics{
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4)throw Error("Invalid preview pixels");
  let visible=0,edge=0;
@@ -126,4 +127,33 @@ export function summarizePreviewRegion(rgba:ArrayLike<number>,width:number,heigh
 // make an image-space change ambiguous. No new pose or render is needed.
 export function expressionRegionComparison(caseName:string,region:string){
  return (caseName==="blink"&&/^eye_[LR]$/.test(region))||((caseName==="mouth_open"||caseName==="smile")&&region==="mouth");
+}
+
+// Compare actual diagnostic renders, not mesh overlap. Omission preserves
+// mask dependencies. A zero composited difference can also mean matching
+// colors, not only concealment. Do not claim a physical occluder identity.
+export function summarizeLayerEvidence(pose:string,id:string,raw:ArrayLike<number>,masked:ArrayLike<number>,full:ArrayLike<number>,omitted:ArrayLike<number>):LayerPixelEvidence{
+ if(raw.length<4||raw.length%4||raw.length>1024*1024*4||[masked,full,omitted].some(a=>a.length!==raw.length))throw Error("Invalid layer evidence");
+ let rawPixels=0,maskedPixels=0,maskReducedPixels=0,effectPixels=0;
+ for(let i=0;i<raw.length;i+=4){
+  const a=raw[i+3],b=masked[i+3];
+  if(a>=16)rawPixels++;
+  if(b>=16)maskedPixels++;
+  if(a>=16&&a-b>=16)maskReducedPixels++;
+  // Ignore transparent RGB. Only consider the actual masked footprint.
+  const c=full[i+3],d=omitted[i+3];
+  if(b>=16&&(Math.abs(c-d)>=12||[0,1,2].some(k=>Math.abs(full[i+k]*c-omitted[i+k]*d)>=12*255)))effectPixels++;
+ }
+ const resolution=rawPixels>=16?"sampled":"small";
+ const observation=rawPixels===0?"no_raw_coverage":resolution==="small"?"insufficient_resolution":maskedPixels===0?"fully_masked":effectPixels===0?"no_detectable_effect":maskReducedPixels>0?"partial_mask":"detectable_effect";
+ return {pose,id,rawPixels,maskedPixels,maskReducedPixels,effectPixels,resolution,observation};
+}
+export function layerEvidenceTargets(model:IkiModel,pose:string){
+ const byId=new Map(model.parts.filter(p=>!p.blendMode||p.blendMode==="normal").map(p=>[p.id,p]));
+ const eye=(side:string)=>["pupil_"+side,"iris_"+side].find(id=>byId.has(id));
+ if(pose==="neutral")return [eye("L"),eye("R"),"hair_front","hair_back"].filter((id):id is string=>!!id&&byId.has(id));
+ if(pose==="yaw_left"||pose==="yaw_right"){
+  const id=eye(pose==="yaw_left"?"L":"R");return id?[id]:[];
+ }
+ return [];
 }

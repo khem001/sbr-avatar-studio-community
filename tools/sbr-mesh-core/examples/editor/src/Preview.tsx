@@ -228,7 +228,12 @@ export function Preview({ playerRef }: PreviewProps) {
             {region.name}: {region.pixels<16?"insufficient resolution":region.visible+" / "+region.pixels+" visible pixels"}{region.clipped?" · outside frame":""}{region.changed===undefined?"":" · "+region.changed+" changed pixels"}
           </div>)}
         </details>)}
-        <small>Composited regions, not individual layer visibility. Warnings require visual confirmation.</small>
+        {previewQuality.layers.length>0&&<details><summary>Layer visibility evidence · {previewQuality.layers.length} samples</summary>
+          {previewQuality.layers.map(row=><div key={row.pose+"/"+row.id} data-layer-review={row.id} data-layer-pose={row.pose} data-raw={row.rawPixels} data-masked={row.maskedPixels} data-effect={row.effectPixels}>
+            {row.pose} / {row.id}: {row.rawPixels} raw · {row.maskedPixels} after mask · {row.maskReducedPixels} reduced · {row.effectPixels} composited difference · {row.observation.replaceAll("_"," ")}
+          </div>)}
+        </details>}
+        <small>Regions are composited pixels; layer evidence compares isolated and omitted draws. A matching color or intentional cover may yield no difference. Warnings require visual confirmation.</small>
       </details>}
       <MotionTimeline playerRef={playerRef} active={motionActive} setActive={setMotionActive} blocked={!loadGeneration||idleBlocked||idleOn||!!capture||importing||expressionMix.length>0} />
       {/* The canvas is taken out of the flow: its pixel size, which the player
