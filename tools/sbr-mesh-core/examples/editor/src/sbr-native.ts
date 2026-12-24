@@ -249,7 +249,7 @@ if (androidHost) {
       if(!active||!canvas||paused||nativeImportBusy||snapshot||splitBusy()||state.importing||state.capture||state.revision!==readyRevision||!state.doc.getModel().parts.length)return 0;
       if(!input||typeof input!=="object"||Array.isArray(input))return 0;
       const pose=input as Record<string,unknown>,entries=Object.entries(pose);
-      if(entries.length>(enginePose?128:32))return 0;
+      if(entries.length>(enginePose?LIMITS.parameters:32))return 0;
       const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
       for(const [id,value] of entries){const p=byId.get(id);if(!p||typeof value!=="number"||!Number.isFinite(value)||value<p.min||value>p.max)return 0;}
       let copy:HTMLCanvasElement|undefined;

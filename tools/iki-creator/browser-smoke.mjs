@@ -2104,6 +2104,37 @@ try{
   const observed=await page.evaluate(()=>({draws:window.sbrFrames,calls:window.sbrReferenceDraws.slice(0,3),state:window.sbrState}));
   assert.equal(observed.state,"loaded");assert.ok(observed.calls.every(n=>n>=262),"Every textured mesh must reach WebGL, including masked consumers");
   console.log(JSON.stringify({reference_count_iki:counts,rendered_frames:observed.draws,mesh_draw_calls:observed.calls,physical_device:false}));
+  // Exercise the same editor review and actual PNG capture at the existing
+  // maximum model part/parameter envelope. No extra art or texture pages.
+  const expanded={...fixture,name:"Creator envelope motion review",parameters:[...parameters,...Array.from({length:124},(_,i)=>({id:"ReviewUnused_"+i,min:-1,max:1,default:0}))],
+   parts:[...parts,...Array.from({length:58},(_,i)=>({...parts[0],id:"review_extra_"+i,order:262+i,mesh:grids.get(1),bindings:undefined,transform:{x:(i%20-9.5)*13,y:-85+Math.floor(i/20)*8}}))]};
+  assert.equal(expanded.parts.length,320);assert.equal(expanded.parameters.length,256);
+  saved=Buffer.from(JSON.stringify(expanded));
+  await page.goto(origin+"/index.html?host=android");
+  await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
+  assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+  await page.waitForFunction(()=>{const r=window.sbrIkiLocalCommand({op:"inspect",offset:0});return r.ok&&r.ready&&r.parts.length>0;},{},{timeout:60000});
+  const baseline=decode(await readExport());
+  assert.equal(baseline.parts.length,320);assert.equal(baseline.parameters.length,256);
+  const state=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const clip={description:"Reference envelope turn",duration:2,fadeIn:0,fadeOut:0,curves:[{parameter:"ParamAngleX",interpolation:"linear",keys:[[0,0],[.4,24],[1.2,-24],[2,0]]}]};
+  const options={repeat:1,loop:"Idle",expression:"",next:""};
+  const result=await page.evaluate(q=>window.sbrIkiMotionReview(q),{session:state.session,revision:state.revision,clip,options});
+  assert.ok(result.ok,JSON.stringify(result));assert.equal(result.geometry,"passed");assert.equal(result.testedPoses,120);
+  assert.equal(result.completedClips,1);assert.equal(result.physicsOutputs,16);assert.ok(Object.values(result.physicsPeak).some(v=>v>0));
+  assert.ok(result.sampledParameters>=17&&result.sampledParameters<256);
+  assert.ok(result.historyBytes>0&&result.historyBytes<1024*1024);
+  const frame=await page.evaluate(({clip,options})=>{
+   const result=window.sbrIkiMotionPreviewBegin({clip,options,frame:30});
+   if(!result)return null;
+   const chunks=[];for(let offset=0;offset<result.bytes;offset+=24576)chunks.push(window.sbrIkiPreviewChunk(offset,Math.min(24576,result.bytes-offset)));
+   window.sbrIkiPreviewEnd();return {result,chunks};
+  },{clip,options});
+  assert.ok(frame,"Creator envelope motion frame refused");assert.equal(frame.result.elapsed_ms,500);
+  const image=Buffer.concat(frame.chunks.map(x=>Buffer.from(x,"base64")));
+  assert.equal(image.length,frame.result.bytes);assert.equal(image.subarray(1,4).toString(),"PNG");
+  assert.deepEqual(decode(await readExport()),baseline,"Review must not change original model or texture");
+  console.log(JSON.stringify({creator_envelope_motion:{parts:320,parameters:256,testedPoses:result.testedPoses,sampledParameters:result.sampledParameters,historyBytes:result.historyBytes,physicsOutputs:result.physicsOutputs},physical_device:false}));
  }
  assert.deepEqual(errors,[]);
  console.log("Synthetic aligned layers, embedded and split runtime, sequential texture decode and hash rejection passed");

@@ -3,7 +3,7 @@ import {reviewView,generatedTransitionClip,generatedTransitionFrames,type Transi
 // Local editor proof only. Never advertise as a remotely callable Hub operation.
 import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart,IkiExpression,IkiMotionClip,IkiMotionCurve} from "@ikijs/format";
-import {pngSize,LIMITS,splitTextureBudget} from "./sbr-limits.mjs";
+import {pngSize,LIMITS,RIG_AUTHOR_LIMITS,splitTextureBudget} from "./sbr-limits.mjs";
 import {checkFolds,foldPoses,landParts,motionTransferFrames,curveSlopes,sampleCurve,IkiMotion,ParameterStore} from "@ikijs/engine";
 import {useEditorStore} from "./store";
 import {validateSbrDocument} from "./sbr-model-import";
@@ -682,7 +682,8 @@ export class MotionRuntimeSession{
  frames=0;completed=0;done=false;
  constructor(model:IkiModel,draft:IkiMotionClip,options:MotionRuntimeOptions,private sink?:(id:string,value:number)=>void){
   const clip=validateMotionDraft(model,draft),o=parseMotionRuntimeOptions(options);
-  if(model.parameters.length>128||model.parts.length>128||(model.deformers?.length??0)>128)throw Error("Runtime review model budget");
+  // Match the already admitted creator model envelope; no change to storage or live admission.
+  if(model.parameters.length>LIMITS.parameters||model.parts.length>LIMITS.parts||(model.deformers?.length??0)>RIG_AUTHOR_LIMITS.deformers)throw Error("Runtime review model budget");
   if(o.loop!=="Idle"&&!Object.prototype.hasOwnProperty.call(model.loops??{},o.loop))throw Error("Loop unavailable");
   if(o.expression&&!model.expressions?.some(e=>e.id===o.expression))throw Error("Expression unavailable");
   const next=o.next&&Object.prototype.hasOwnProperty.call(model.motions??{},o.next)?model.motions![o.next][0]:undefined;
@@ -742,11 +743,15 @@ export function sampleGeneratedTransition(model:IkiModel){
 export function reviewMotionRuntime(model:IkiModel,clip:IkiMotionClip,options:MotionRuntimeOptions){
  const run=new MotionRuntimeSession(model,clip,options);
  const limit=Math.ceil((run.duration+5)*60)+2;
- const ids=model.parameters.map(p=>p.id),n=ids.length;
- // The existing runtime budget bounds this numeric buffer to about 4 MiB.
- // Sample the actual completed timeline, not a pessimistic timeout length.
- // Preserve first/last and up to 120 evenly-spaced frames without thousands
- // of temporary pose objects or changing the motion/physics driver.
+ // IkiMotion declares every parameter it may write, including its physics
+ // outputs and authored clips. The remaining parameters stay at the same
+ // effective defaults in both the fresh runtime and the fold sweep.
+ const driven=new Set(run.driver.drivenParameterIds);
+ const ids=model.parameters.map(p=>p.id).filter(id=>driven.has(id)),n=ids.length;
+ // Keep exact Float64 poses and the original 120-sample schedule. Worst case
+ // at 256 driven controls and 65 seconds is below 8 MiB, transient only.
+ const historyBytes=limit*n*Float64Array.BYTES_PER_ELEMENT;
+ if(historyBytes>8*1024*1024)throw Error("Runtime review history budget");
  const history=new Float64Array(limit*n);
  let frames=0;
  for(let i=0;i<limit&&!run.done;i++){
@@ -762,7 +767,7 @@ export function reviewMotionRuntime(model:IkiModel,clip:IkiMotionClip,options:Mo
   poses.push({name:"runtime:"+at,values});
  }
  const report=checkFolds(model,{poses,...reviewFoldPolicy(model)});
- return {geometry:report.offenders.length?"issues":"passed",frames:run.frames,testedPoses:report.poses,completedClips:run.completed,physicsOutputs:run.outputs.size,physicsPeak:run.peaks,issues:report.offenders.slice(0,20).map(x=>x.target.kind+":"+x.target.id+":"+x.kind),visualReview:"required" as const};
+ return {geometry:report.offenders.length?"issues":"passed",frames:run.frames,testedPoses:report.poses,completedClips:run.completed,physicsOutputs:run.outputs.size,physicsPeak:run.peaks,sampledParameters:n,historyBytes,issues:report.offenders.slice(0,20).map(x=>x.target.kind+":"+x.target.id+":"+x.kind),visualReview:"required" as const};
 }
 export class SetMotionClip implements EditCommand{
  readonly label="Custom motion";private before?:IkiModel["motions"];private captured=false;
