@@ -1003,6 +1003,24 @@ function parsePart(
     );
   }
 
+  let orderTrack:IkiPart["orderTrack"];
+  if(value.orderTrack!==undefined){
+    const track=value.orderTrack,at=path+".orderTrack";
+    if(!isObject(track))throw new IkiFormatError(at+" must be an object");
+    const parameter=str(track.parameter,at+".parameter"),d=paramDescriptors.get(parameter);
+    if(!d||d.min>=d.max)throw new IkiFormatError(at+" requires an active parameter");
+    if(!Array.isArray(track.stops)||track.stops.length<2||track.stops.length>16)throw new IkiFormatError(at+" requires 2–16 stops");
+    const base=num(value.order,path+".order");
+    let prev=-Infinity;
+    const stops=track.stops.map((stop,i)=>{
+      const s=at+".stops["+i+"]";
+      if(!isObject(stop))throw new IkiFormatError(s+" must be an object");
+      const v=num(stop.value,s+".value"),offset=num(stop.offset,s+".offset");
+      if(v<d.min||v>d.max||v<=prev||Math.abs(offset)>32768||!Number.isFinite(base+offset))throw new IkiFormatError(s+" invalid ordered value or offset");
+      prev=v;return {value:v,offset};
+    });
+    orderTrack={parameter,stops};
+  }
   const blendMode=value.blendMode;
   if(blendMode!==undefined&&blendMode!=="normal"&&blendMode!=="screen"&&blendMode!=="multiply")throw new IkiFormatError(`${path}.blendMode must be normal, screen or multiply`);
   let clip: IkiPart["clip"];
@@ -1041,6 +1059,7 @@ function parsePart(
     height: num(value.height, `${path}.height`),
     transform: parseTransform(transform, `${path}.transform`),
     order: num(value.order, `${path}.order`),
+    ...(orderTrack===undefined?{}:{orderTrack}),
     ...(blendMode===undefined?{}:{blendMode}),
     bindings: bindings?.map((b, i) =>
       parseBinding(b, `${path}.bindings[${i}]`, validParameters),
@@ -1516,6 +1535,13 @@ function parseModel(input: unknown, local: boolean): IkiModel {
     }
   }
 
+  // Neutral retains the authored base order; avoid physics-owned depth jitter.
+  for(const [i,part] of parts.entries()){
+    const track=part.orderTrack;if(!track)continue;
+    const d=parameters.find(p=>p.id===track.parameter)!;
+    if(!track.stops.some(s=>s.value===d.default&&s.offset===0)||seenOutputs.has(track.parameter))
+      throw new IkiFormatError("parts["+i+"].orderTrack requires zero neutral offset and a non-physics parameter");
+  }
   // Cross-check occlusion: occluders must exist, carry a mesh and be neither
   // clipped nor themselves occluded (one stencil bit, no nesting); a part is not
   // both clipped and occluded; a clip mask is never occluded; a physics output may not key the amount.

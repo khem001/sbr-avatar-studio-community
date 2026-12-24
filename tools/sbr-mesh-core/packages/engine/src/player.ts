@@ -18,6 +18,7 @@ import {
 } from "./affine";
 import { evaluateTransform, resolveDeformers } from "./deform";
 import { occlusionAmount } from "./occlusion";
+import { PoseDrawOrder } from "./draw-order";
 import { checkedView, projectView, type IkiView } from "./view";
 import { applyPartKeyforms } from "./warp";
 import { applyWarpToChild, type ResolvedWarpGrid } from "./warp-grid";
@@ -113,6 +114,7 @@ export class IkiPlayer {
   private model?: IkiModel;
   private view?: IkiView;
   private parts: IkiPart[] = [];
+  private poseDrawOrder?:PoseDrawOrder;
   private params = new ParameterStore([]);
   private rafId?: number;
   /** Uploaded textures, index-aligned with `model.textures`; `null` = unusable. */
@@ -548,6 +550,7 @@ export class IkiPlayer {
     this.model = model;
     this.params = nextParams;
     this.parts = nextParts;
+    this.poseDrawOrder=nextParts.some(p=>p.orderTrack)?new PoseDrawOrder(nextParts):undefined;
     this.partMeshes = nextPartMeshes;
     this.partClipGroups = nextClipGroups;
     this.partOcclusions = nextOcclusions;
@@ -663,6 +666,7 @@ export class IkiPlayer {
     this.partClipGroups.clear();
     this.partOcclusions.clear();
     this.parts = [];
+    this.poseDrawOrder=undefined;
     this.model = undefined;
     this.params = new ParameterStore([]);
     gl.deleteBuffer(this.quad);
@@ -721,7 +725,9 @@ export class IkiPlayer {
     // the mask-write pass raises it temporarily (see drawClipped).
     gl.uniform1f(this.uAlphaCutoff, 0);
     gl.uniform1i(this.uMultiplyFactor, 0);
-    for (let index = 0; index < this.parts.length; index++) {
+    const drawOrder=this.poseDrawOrder?.resolve(this.params);
+    for (let slot = 0; slot < this.parts.length; slot++) {
+      const index=drawOrder?.[slot]??slot;
       const maskIndices = this.partClipGroups.get(index);
       if (maskIndices && this.stencilAvailable) {
         this.drawClipped(

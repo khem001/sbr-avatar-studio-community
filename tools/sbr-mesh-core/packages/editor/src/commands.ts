@@ -171,6 +171,40 @@ export class SetPartOrder extends FieldCommand<number> {
   }
 }
 
+/** Apply a shared keyed curve to explicit parts in one undo transaction. */
+export class SetPartOrderTrack implements EditCommand{
+  readonly label="Set keyed draw order";
+  private before?:{id:string;track:IkiPart["orderTrack"]}[];
+  private readonly ids:string[];
+  private readonly track:IkiPart["orderTrack"];
+  constructor(ids:readonly string[],track:IkiPart["orderTrack"]){
+    this.ids=[...ids];this.track=structuredClone(track);
+  }
+  apply(doc:EditorDocument){
+    if(!this.ids.length||new Set(this.ids).size!==this.ids.length)throw Error("Invalid order targets");
+    const parts=this.ids.map(id=>doc.findPart(id));
+    const selected=new Set(this.ids),m=doc.getModel();
+    const candidate={...m,parts:m.parts.map(p=>{
+      if(!selected.has(p.id))return p;
+      const q={...p};
+      if(this.track===undefined)delete q.orderTrack;else q.orderTrack=structuredClone(this.track);
+      return q;
+    })};
+    doc.validateCandidate(candidate);
+    this.before??=parts.map(p=>({id:p.id,track:structuredClone(p.orderTrack)}));
+    for(const p of parts){
+      if(this.track===undefined)delete p.orderTrack;else p.orderTrack=structuredClone(this.track);
+    }
+  }
+  invert(doc:EditorDocument){
+    if(!this.before)throw Error("Order track history missing");
+    for(const row of this.before){
+      const p=doc.findPart(row.id);
+      if(row.track===undefined)delete p.orderTrack;else p.orderTrack=structuredClone(row.track);
+    }
+  }
+}
+
 /**
  * Edit one channel of a part's base transform. `x`/`y` are required; the rest
  * are optional and may be absent on the part. For an optional channel the
@@ -1338,6 +1372,8 @@ function validatePhysicsCandidate(
   // The stand-in part carries no occlusion, so the format's rule that an
   // occlusion cannot be keyed on a physics output never ran above.
   for (const rig of candidatePhysics) {
+    const ordered=doc.getModel().parts.find(p=>p.orderTrack?.parameter===rig.output.parameter);
+    if(ordered)throw new IkiFormatError("Physics output keys draw order: "+ordered.id);
     const part = doc
       .getModel()
       .parts.find((p) => p.occlusion?.parameter === rig.output.parameter);

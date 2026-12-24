@@ -1681,6 +1681,19 @@ try{
   await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
   assert.equal(await page.evaluate(()=>window.sbrState),"error",invalid);
  }
+ // Consumers move together with stable mask source indices. Reuse pixel oracle.
+ const keyedFixture=structuredClone(nestedFixture);
+ for(const id of ["outer","outer_reuse"])keyedFixture.parts.find(p=>p.id===id).orderTrack={
+  parameter:dynamicParam.id,stops:[{value:dynamicParam.default,offset:0},{value:dynamicParam.max,offset:-12}]
+ };
+ saved=Buffer.from(JSON.stringify(keyedFixture));
+ await page.goto(origin+"/runtime.html?view=1&physics=0&nestedProof=1");
+ await page.waitForFunction(()=>window.sbrState==="loaded"&&Array.isArray(window.sbrNestedPixels),{},{timeout:30000});
+ assert.deepEqual(await page.evaluate(()=>window.sbrNestedPixels[1]),[0,255,0,255]);
+ await page.evaluate(x=>window.setPose(x,0,0,0,0,0),dynamicParam.max);
+ await page.waitForFunction(()=>JSON.stringify(window.sbrNestedPixels?.[1])==="[0,0,255,255]"&&JSON.stringify(window.sbrNestedPixels?.[3])==="[255,255,0,255]",{},{timeout:10000});
+ await page.evaluate(()=>window.setPose(0,0,0,0,0,0));
+ await page.waitForFunction(()=>JSON.stringify(window.sbrNestedPixels?.[1])==="[0,255,0,255]",{},{timeout:10000});
  saved=Buffer.from(JSON.stringify(savedModel));
  // Exercise real runtime load + host pose and lifecycle interface.
  await page.goto(origin+"/runtime.html?view=1&physics=1");

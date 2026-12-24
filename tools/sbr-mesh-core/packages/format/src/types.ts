@@ -156,6 +156,9 @@ export interface IkiPart {
   transform: IkiTransform;
   /** Paint order; lower draws first (further back). */
   order: number;
+  /** Optional parameter-keyed offset to base paint order, held outside stops.
+   * The neutral offset must be zero. */
+  orderTrack?: {parameter:string;stops:{value:number;offset:number}[]};
   /** Optional SBR blend; omission and normal retain source-over. */
   blendMode?: "normal" | "screen" | "multiply";
   bindings?: IkiBinding[];

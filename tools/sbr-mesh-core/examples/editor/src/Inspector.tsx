@@ -11,6 +11,7 @@ import {
   SetPartDeformer,
   SetPartHeight,
   SetPartOrder,
+  SetPartOrderTrack,
   SetPartTransform,
   SetPartWidth,
   SetPhysicsRig,
@@ -34,6 +35,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { decodeImageFile } from "./atlas-image";
 import { useEditorStore } from "./store";
+import { sharedMaskGroup } from "./rig-quality.mjs";
 import { androidHost } from "./sbr-native";
 import { compatibleTextureInfo, replaceCompatibleTexture, cropHairTexture, optimizeHairTexture } from "./local-editor-commands";
 
@@ -585,6 +587,31 @@ function PhysicsRigsEditor({
   );
 }
 
+function KeyedOrderFields({part,model,runCommand}:{part:IkiPart;model:IkiModel;runCommand:(cmd:EditCommand)=>void}){
+  const [grouped,setGrouped]=useState(false);
+  const track=part.orderTrack;
+  const outputs=new Set([...(model.physics??[]).map(r=>r.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
+  const eligible=model.parameters.filter(p=>p.min<p.max&&!outputs.has(p.id));
+  const group=sharedMaskGroup(model,part.id);
+  const targets=grouped?group:[part.id];
+  const apply=(value:IkiPart["orderTrack"])=>runCommand(new SetPartOrderTrack(targets,value));
+  return <details>
+    <summary style={labelStyle}>Draw order keys</summary>
+    {group.length>1&&<label style={labelStyle}><input type="checkbox" checked={grouped} onChange={e=>setGrouped(e.currentTarget.checked)}/> Apply to {group.length} shared-mask layers</label>}
+    <select aria-label="Draw order parameter" style={inputStyle} value={track?.parameter??""} onChange={e=>{
+      const p=eligible.find(p=>p.id===e.currentTarget.value);
+      if(!p){apply(undefined);return;}
+      apply({parameter:p.id,stops:[...new Set([p.min,p.default,p.max])].sort((a,b)=>a-b).map(value=>({value,offset:0}))});
+    }}>
+      <option value="">Static order</option>
+      {eligible.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}
+    </select>
+    {track?.stops.map((stop,i)=>stop.value===eligible.find(p=>p.id===track.parameter)?.default?null:<NumberField key={stop.value} label={"Order offset @ "+stop.value} value={stop.offset} onCommit={offset=>{
+      apply({...track,stops:track.stops.map((s,j)=>i===j?{...s,offset}:s)});
+    }}/>)}
+  </details>;
+}
+
 function PartFields({
   part,
   model,
@@ -621,6 +648,7 @@ function PartFields({
         value={part.order}
         onCommit={(v) => runCommand(new SetPartOrder(id, v))}
       />
+      <KeyedOrderFields key={id} part={part} model={model} runCommand={runCommand}/>
 
       <TransformField
         label="x"

@@ -24,6 +24,7 @@ export {
   SetPartMesh,
   SetPartHeight,
   SetPartOrder,
+  SetPartOrderTrack,
   SetPartTransform,
   SetPartWidth,
   SetPhysicsRig,

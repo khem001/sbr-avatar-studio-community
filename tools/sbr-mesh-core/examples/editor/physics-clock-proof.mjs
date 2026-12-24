@@ -446,5 +446,29 @@ try{
  const measured=measurer.add({role:"highlight_R",fileName:"highlight_R.png",rgba});
  assert.ok(measured.rowRuns.some(r=>r[0]===5&&r[1]===9));
  }
+ {
+ const {parseIkiModel}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const {EditorDocument,SetPartOrderTrack}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/index.ts"));
+ const {PoseDrawOrder,orderOffset}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/draw-order.ts"));
+ const part=(id,order)=>({id,order,color:[1,1,1,1],width:10,height:10,transform:{x:0,y:0}});
+ const base=parseIkiModel({version:1,name:"order proof",canvas:{width:100,height:100},parameters:[{id:"turn",name:"Turn",min:-1,max:1,default:0}],parts:[part("a",0),part("b",1),part("c",2)]});
+ const track={parameter:"turn",stops:[{value:-1,offset:3},{value:0,offset:0},{value:1,offset:-3}]};
+ const doc=new EditorDocument(base);
+ doc.execute(new SetPartOrderTrack(["a","b"],track));
+ const keyed=doc.toIkiModel(),before=JSON.stringify(keyed);
+ assert.deepEqual(keyed.parts.slice(0,2).map(p=>p.orderTrack),[track,track]);
+ assert.deepEqual(parseIkiModel(JSON.parse(doc.serialize())),keyed);
+ assert.equal(orderOffset(track,-.5),1.5);
+ const plan=new PoseDrawOrder(keyed.parts);let value=0;const read={get:()=>value};
+ assert.deepEqual(plan.resolve(read),[0,1,2]);
+ value=-1;const moved=plan.resolve(read);assert.deepEqual(moved,[2,0,1]);assert.equal(plan.resolve(read),moved);
+ value=0;assert.deepEqual(plan.resolve(read),[0,1,2]);assert.equal(JSON.stringify(keyed),before);
+ doc.undo();assert.equal(doc.toIkiModel().parts[0].orderTrack,undefined);
+ doc.redo();assert.deepEqual(doc.toIkiModel().parts[1].orderTrack,track);
+ for(const invalid of [{...track,parameter:"missing"},{...track,stops:[{value:0,offset:1},{value:1,offset:0}]},{...track,stops:[...track.stops].reverse()}]){
+  assert.throws(()=>doc.execute(new SetPartOrderTrack(["a","b"],invalid)));
+  assert.deepEqual(doc.toIkiModel(),keyed);
+ }
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}
