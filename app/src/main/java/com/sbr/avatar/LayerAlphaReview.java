@@ -104,6 +104,85 @@ final class LayerAlphaReview {
   for(int k=0;k<original.length;k++)if((iris[k]!=0?iris[k]:plate[k])!=original[k])throw new IOException("Eye neutral pixel proof");
   return new EyeSplit(plate,iris,point,white,count);
  }
+ // Split the interior of an already isolated iris, not the composite
+ // eye. Accept only a flat majority backing and independently enclosed
+ // dark/bright islands. Never remove uncertain detail or translucent ink.
+ static final class IrisDetail{
+  final int[] plate,pupil,highlight;final int pupilPoint,highlightPoint,basePoint,pixels;
+  IrisDetail(int[] plate,int[] pupil,int[] highlight,int pp,int hp,int bp,int count){this.plate=plate;this.pupil=pupil;this.highlight=highlight;pupilPoint=pp;highlightPoint=hp;basePoint=bp;pixels=count;}
+ }
+ private static int luminance(int p){return (54*((p>>>16)&255)+183*((p>>>8)&255)+19*(p&255))/256;}
+ private static int detailIsland(BitSet set,int count,int w,int h,int il,int it,int ir,int ib,boolean pupil,java.util.function.BooleanSupplier cancel)throws IOException{
+  if(count==0)return -1;
+  if(count<(pupil?9:4))throw new IOException("Insufficient iris detail");
+  int first=set.nextSetBit(0),head=0,tail=1,l=w,t=h,r=-1,b=-1;
+  int[] queue=new int[count];queue[0]=first;
+  BitSet remaining=(BitSet)set.clone();remaining.clear(first);
+  while(head<tail){
+   if((head&4095)==0)ImageMaskEngine.check(cancel);
+   int k=queue[head++],x=k%w,y=k/w;
+   l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+   if(x>0&&remaining.get(k-1)){remaining.clear(k-1);queue[tail++]=k-1;}
+   if(x+1<w&&remaining.get(k+1)){remaining.clear(k+1);queue[tail++]=k+1;}
+   if(y>0&&remaining.get(k-w)){remaining.clear(k-w);queue[tail++]=k-w;}
+   if(y+1<h&&remaining.get(k+w)){remaining.clear(k+w);queue[tail++]=k+w;}
+  }
+  int dw=r-l+1,dh=b-t+1;
+  if(tail!=count||dw>2*dh||dh>2*dw||count*2L<(long)dw*dh)throw new IOException("Ambiguous iris detail shape");
+  double cx=(l+r)*.5,cy=(t+b)*.5;
+  if(pupil&&(Math.abs(cx-(il+ir)*.5)>(ir-il+1)*.22||Math.abs(cy-(it+ib)*.5)>(ib-it+1)*.22))throw new IOException("Dark island not central");
+  int best=first;double distance=Double.POSITIVE_INFINITY;
+  for(int k:queue){double dx=k%w-cx,dy=k/w-cy,dd=dx*dx+dy*dy;if(dd<distance){distance=dd;best=k;}}
+  return best;
+ }
+ static IrisDetail splitFlatIris(int[] original,int w,int h,java.util.function.BooleanSupplier cancel)throws IOException{
+  if(w<7||h<7||w>1024||h>1024||original==null||original.length!=w*h)throw new IOException("Bounded iris frame required");
+  int base=0,balance=0,opaque=0,il=w,it=h,ir=-1,ib=-1;
+  for(int y=0;y<h;y++){
+   ImageMaskEngine.check(cancel);
+   for(int x=0;x<w;x++){
+    int v=original[y*w+x],a=v>>>24;if(a==0)continue;
+    if(a!=255)throw new IOException("Translucent iris detail");
+    opaque++;il=Math.min(il,x);ir=Math.max(ir,x);it=Math.min(it,y);ib=Math.max(ib,y);
+    if(balance==0){base=v;balance=1;}else balance+=v==base?1:-1;
+   }
+  }
+  int baseY=luminance(base),bp=-1,whites=0,pc=0,hc=0;
+  BitSet dark=new BitSet(original.length),bright=new BitSet(original.length);
+  for(int y=0;y<h;y++){
+   ImageMaskEngine.check(cancel);
+   for(int x=0;x<w;x++){
+    int k=y*w+x,v=original[k];if((v>>>24)==0)continue;
+    if(v==base){whites++;if(bp<0)bp=k;continue;}
+    int yv=luminance(v);
+    if(yv<=48&&baseY-yv>=32){dark.set(k);pc++;}
+    else if(Math.min((v>>>16)&255,Math.min((v>>>8)&255,v&255))>=220&&yv-baseY>=40){bright.set(k);hc++;}
+    else throw new IOException("Iris shading or uncertain detail");
+   }
+  }
+  if(whites*2L<=opaque||pc+hc==0||pc*2L>opaque||hc*5L>opaque)throw new IOException("No dominant flat iris backing");
+  // Each detail must be completely enclosed by the iris and separated
+  // from the other detail by actual backing pixels (no guessed overlap).
+  for(int k=0;k<original.length;k++){
+   if((k&4095)==0)ImageMaskEngine.check(cancel);
+   if(!dark.get(k)&&!bright.get(k))continue;
+   int x=k%w,y=k/w;if(x==0||x==w-1||y==0||y==h-1)throw new IOException("Detail touches iris frame");
+   for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+    int q=(y+dy)*w+x+dx;
+    if(original[q]!=base&&!(dark.get(k)?dark.get(q):bright.get(q)))throw new IOException("Detail touches contour or another detail");
+   }
+  }
+  int pp=detailIsland(dark,pc,w,h,il,it,ir,ib,true,cancel),hp=detailIsland(bright,hc,w,h,il,it,ir,ib,false,cancel);
+  int[] plate=original.clone(),pupil=pc==0?null:new int[original.length],highlight=hc==0?null:new int[original.length];
+  for(int k=0;k<original.length;k++){
+   if((k&4095)==0)ImageMaskEngine.check(cancel);
+   if(dark.get(k)){plate[k]=base;pupil[k]=original[k];}
+   if(bright.get(k)){plate[k]=base;highlight[k]=original[k];}
+   int combined=highlight!=null&&highlight[k]!=0?highlight[k]:pupil!=null&&pupil[k]!=0?pupil[k]:plate[k];
+   if(combined!=original[k])throw new IOException("Iris neutral pixel proof");
+  }
+  return new IrisDetail(plate,pupil,highlight,pp,hp,bp,pc+hc);
+ }
  // Compare aligned, nearly opaque pixels only; avoid interpreting
  // premultiplication rounding and newly inferred hidden artwork as defects.
  static final class ColorComparison{

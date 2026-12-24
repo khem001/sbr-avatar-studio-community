@@ -79,6 +79,24 @@ public final class LayerAlphaReviewTest{
   int[] transparent=flat.clone();transparent[7*ew+10]=0x80325a91;
   try{LayerAlphaReview.splitFlatEye(transparent,ew,eh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
   try{LayerAlphaReview.splitFlatEye(flat,ew,eh,()->true);throw new AssertionError();}catch(java.io.InterruptedIOException expected){}
+  // Enclosed dark pupil and independent bright reflection on flat iris.
+  int dw=32,dh=24,base=0xff386a9a,dark=0xff151821,glint=0xfffafcff;
+  int[] irisArt=new int[dw*dh];
+  for(int y=3;y<21;y++)Arrays.fill(irisArt,y*dw+5,y*dw+27,base);
+  for(int y=9;y<15;y++)Arrays.fill(irisArt,y*dw+13,y*dw+19,dark);
+  for(int y=5;y<8;y++)Arrays.fill(irisArt,y*dw+8,y*dw+11,glint);
+  var detail=LayerAlphaReview.splitFlatIris(irisArt,dw,dh,()->false);
+  ok(detail.pixels==45&&detail.pupil[detail.pupilPoint]==dark&&detail.highlight[detail.highlightPoint]==glint&&detail.plate[detail.basePoint]==base);
+  for(int k=0;k<irisArt.length;k++)ok((detail.highlight[k]!=0?detail.highlight[k]:detail.pupil[k]!=0?detail.pupil[k]:detail.plate[k])==irisArt[k]);
+  int[] pupilOnly=irisArt.clone();for(int k=0;k<pupilOnly.length;k++)if(pupilOnly[k]==glint)pupilOnly[k]=base;
+  var pd=LayerAlphaReview.splitFlatIris(pupilOnly,dw,dh,()->false);ok(pd.pupil!=null&&pd.highlight==null&&pd.pixels==36);
+  int[] touching=irisArt.clone();touching[9*dw+12]=glint;
+  try{LayerAlphaReview.splitFlatIris(touching,dw,dh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  int[] shade=irisArt.clone();shade[4*dw+6]=0xff396b9b;
+  try{LayerAlphaReview.splitFlatIris(shade,dw,dh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  int[] edgeInk=irisArt.clone();edgeInk[3*dw+5]=dark;
+  try{LayerAlphaReview.splitFlatIris(edgeInk,dw,dh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  try{LayerAlphaReview.splitFlatIris(irisArt,dw,dh,()->true);throw new AssertionError();}catch(java.io.InterruptedIOException expected){}
   System.out.println("Layer alpha, prompt consistency, overlap and coverage tests passed");
  }
 }

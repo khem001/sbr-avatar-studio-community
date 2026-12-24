@@ -21,10 +21,20 @@ final class SamLayerBatch{
   void discard(){bundle.delete();for(File f:files.values())f.delete();}
  }
  private static final class EyeEdit{
-  final String eye,iris;final int[] frame;final LayerAlphaReview.EyeSplit pixels;
-  EyeEdit(String eye,int[] frame,LayerAlphaReview.EyeSplit pixels){this.eye=eye;iris="iris_"+eye.substring(4);this.frame=frame.clone();this.pixels=pixels;}
-  boolean owns(String role){return eye.equals(role)||iris.equals(role);}
-  int[] pixels(String role){return eye.equals(role)?pixels.plate:pixels.iris;}
+  final String eye,iris;final int[] frame;final int count;
+  final Map<String,int[]> art=new LinkedHashMap<>();final Map<String,Integer> points=new LinkedHashMap<>();final int basePoint;
+  EyeEdit(String eye,int[] frame,LayerAlphaReview.EyeSplit split){
+   this.eye=eye;iris="iris_"+eye.substring(4);this.frame=frame.clone();count=split.pixels;basePoint=split.whitePoint;
+   art.put(eye,split.plate);art.put(iris,split.iris);points.put(iris,split.irisPoint);
+  }
+  EyeEdit(String iris,int[] frame,LayerAlphaReview.IrisDetail detail){
+   this.iris=iris;String side=iris.substring(5);eye="eye_"+side;this.frame=frame.clone();count=detail.pixels;basePoint=detail.basePoint;
+   art.put(iris,detail.plate);
+   if(detail.pupil!=null){art.put("pupil_"+side,detail.pupil);points.put("pupil_"+side,detail.pupilPoint);}
+   if(detail.highlight!=null){art.put("highlight_"+side,detail.highlight);points.put("highlight_"+side,detail.highlightPoint);}
+  }
+  boolean owns(String role){return art.containsKey(role);}
+  int[] pixels(String role){return art.get(role);}
  }
  static Snapshot splitEye(Context context,Snapshot prior,String role,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   synchronized(LayerBatchCheckpoint.LOCK){
@@ -51,14 +61,51 @@ final class SamLayerBatch{
     }
    }finally{if(bitmap!=null)bitmap.recycle();}
    EyeEdit edit=new EyeEdit(role,frame,LayerAlphaReview.splitFlatEye(pixels,fw,fh,cancel));
+   return commitEyeEdit(context,prior,report,edit,cache,work,cancel,progress);
+  }
+ }
+ static Snapshot splitIris(Context context,Snapshot prior,String role,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+  synchronized(LayerBatchCheckpoint.LOCK){
+   if(!role.matches("iris_[LR]"))throw new IOException("Iris role required");
+   String side=role.substring(5);
+   if(!prior.files.containsKey("eye_"+side)||prior.files.containsKey("pupil_"+side)||prior.files.containsKey("highlight_"+side))throw new IOException("Iris detail requires an eye and no existing detail roles");
+   JSONObject report=new JSONObject(prior.reportJson),row=SemanticLayerPlan.reviewRow(report,role);
+   JSONObject split=row.optJSONObject("eye_split");
+   // An already derived iris is eligible only if its original-pixel
+   // provenance is intact; the opaque source comparison below is decisive.
+   boolean previousSplit=split!=null&&split.optBoolean("neutral_exact",false)&&role.equals(split.optString("iris"))&&!row.has("reconstruction")&&!row.optBoolean("recovered",true);
+   File input=prior.files.get(role);
+   if(input==null||!input.isFile()||input.length()>prior.plan.pngBytes()||(!sourceRepairEligible(row)&&!previousSplit)||!prior.hashes.get(role).equals(row.getString("sha256"))||
+     !prior.hashes.get(role).equals(MeshRevision.hash(new FileInputStream(input))))throw new IOException("Iris source evidence unavailable");
+   int[] frame=LayerAlphaReview.checkedFrame(prior.plan.width,prior.plan.height,prior.frames.get(role));
+   int fw=frame[2],fh=frame[3];
+   if(fw>1024||fh>1024)throw new IOException("Iris split requires compact source frame");
+   prior.plan.inspectPng(Files.readAllBytes(input.toPath()));
+   Bitmap bitmap=BitmapFactory.decodeFile(input.getPath());int[] pixels=new int[fw*fh];
+   try{
+    if(bitmap==null||bitmap.getWidth()!=fw||bitmap.getHeight()!=fh)throw new IOException("Iris frame mismatch");
+    bitmap.getPixels(pixels,0,fw,0,0,fw,fh);
+    int[] sourceRow=new int[fw];
+    for(int y=0;y<fh;y++){
+     ImageMaskEngine.check(cancel);prior.source.getPixels(sourceRow,0,fw,frame[0],frame[1]+y,fw,1);
+     for(int x=0;x<fw;x++)if((pixels[y*fw+x]>>>24)==255&&pixels[y*fw+x]!=sourceRow[x])throw new IOException("Iris pixels differ from source");
+    }
+   }finally{if(bitmap!=null)bitmap.recycle();}
+   EyeEdit edit=new EyeEdit(role,frame,LayerAlphaReview.splitFlatIris(pixels,fw,fh,cancel));
+   return commitEyeEdit(context,prior,report,edit,cache,work,cancel,progress);
+  }
+ }
+ private static Snapshot commitEyeEdit(Context context,Snapshot prior,JSONObject report,EyeEdit edit,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
    String image=report.getString("source_sha256"),bg=report.isNull("background_sha256")?null:report.getString("background_sha256");
    JSONObject json=new JSONObject(prior.plan.boundJson(image,bg,prior.plan.parentHash)).put("parent_bundle_sha256",prior.bundleHash);
-   JSONArray points=new JSONArray();
-   for(int index:new int[]{edit.pixels.irisPoint,edit.pixels.whitePoint})points.put(new JSONArray().put(frame[0]+index%fw).put(frame[1]+index/fw).put(index==edit.pixels.irisPoint?1:0));
-   json.getJSONArray("layers").put(new JSONObject().put("role",edit.iris).put("points",points));
+   int[] frame=edit.frame;int fw=frame[2];
+   for(Map.Entry<String,Integer> entry:edit.points.entrySet()){
+    JSONArray points=new JSONArray();
+    for(int index:new int[]{entry.getValue(),edit.basePoint})points.put(new JSONArray().put(frame[0]+index%fw).put(frame[1]+index/fw).put(index==entry.getValue()?1:0));
+    json.getJSONArray("layers").put(new JSONObject().put("role",entry.getKey()).put("points",points));
+   }
    LayerPromptPlan plan=LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),prior.plan.width,prior.plan.height,prior.plan.originalPixels());
    return runLocked(context,prior.source,prior.background,plan,cache,work,prior,null,null,false,cancel,progress,edit);
-  }
  }
  private static boolean samePrompt(LayerPromptPlan.Layer a,LayerPromptPlan.Layer b){return Arrays.equals(a.xy,b.xy)&&Arrays.equals(a.tags,b.tags);}
  static Snapshot run(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
@@ -312,7 +359,7 @@ final class SamLayerBatch{
     if(high)row.put("frame",new JSONArray(Arrays.asList(frame[0],frame[1],frame[2],frame[3])));
     if(reconstructed)row.put("reconstruction",new JSONObject().put("model_sha256",InpaintMath.SHA).put("occluder",replacement.occluder).put("pixels",replacement.pixels).put("radius",replacement.radius).put("parent_bundle_sha256",replacement.parent).put("inferred_art",true));
     else if(reuse&&prior!=null){JSONArray prevRows=new JSONObject(prior.reportJson).getJSONArray("layers");for(int j=0;j<prevRows.length();j++){JSONObject prev=prevRows.getJSONObject(j);if(layer.role.equals(prev.getString("role"))&&sha.equals(prev.getString("sha256"))&&prev.has("reconstruction"))row.put("reconstruction",prev.getJSONObject("reconstruction"));}}
-    if(eyeDerived)row.put("eye_split",new JSONObject().put("eye",eyeEdit.eye).put("iris",eyeEdit.iris).put("backing","inferred_flat_observed_color").put("neutral_exact",true).put("pixels",eyeEdit.pixels.pixels));
+    if(eyeDerived)row.put("eye_split",new JSONObject().put("eye",eyeEdit.eye).put("iris",eyeEdit.iris).put("backing","inferred_flat_observed_color").put("neutral_exact",true).put("pixels",eyeEdit.count).put("derived_roles",new JSONArray(eyeEdit.art.keySet())));
     else if(reuse&&prior!=null){
      JSONObject oldRow=SemanticLayerPlan.reviewRow(new JSONObject(prior.reportJson),layer.role);
      if(oldRow.has("eye_split"))row.put("eye_split",oldRow.getJSONObject("eye_split"));
