@@ -10,8 +10,10 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,motionInteractionPoses,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,transferPartGridMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,hairEmptyMarginPlan,localFoldRepairCandidate,eyeRepairGroup,type SeamMotionLink} from "./rig-quality.mjs";
-import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
+import {landingParameterIds,motionInteractionPoses,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartGridMotion,connectedMotionBrushWeights,rigResourceAudit,hairEmptyMarginPlan,localFoldRepairCandidate,eyeRepairGroup} from "./rig-quality.mjs";
+import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality,meshPointPoses,planTransferBatch,seamLandingGap,type MotionTransferJob} from "./sbr-bounded-rig";
+export {meshPointPoses,reviewSeamMotion,previewSeamRepair} from "./sbr-bounded-rig";
+export type {MotionTransferJob} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
 const advancedAgentOps=["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"] as const;
@@ -99,26 +101,6 @@ export function smoothMeshPoints(model:IkiModel,partId:string,points:number[],st
  }
  if(!moves.length)throw Error("Selected mesh is already smooth");
  return new MoveMeshPoints(partId,moves);
-}
-export function meshPointPoses(model:IkiModel,partId:string){
- const part=model.parts.find(p=>p.id===partId);
- if(!part?.mesh)throw Error("Mesh not found");
- const parents=new Set<string>();let parent=part.deformer;
- while(parent){if(parents.has(parent))throw Error("Deformer cycle");parents.add(parent);parent=model.deformers?.find(d=>d.id===parent)?.parent;}
- const poses=new Map<string,Record<string,number>>();
- const targets=keyTargets(model).filter(t=>t.kind==="part"?t.id===partId:parents.has(t.id));
- // Do not skip large authored targets that keyInfo cannot represent.
- const nodes=[part,...(model.deformers??[]).filter(d=>d.kind==="warp"&&parents.has(d.id))];
- let expected=0;
- for(const node of nodes)if("warps" in node||"warp2d" in node){
-  const n=node as {warps?:unknown[];warp2d?:unknown};expected+=(n.warps?.length??0)+(n.warp2d?1:0);
- }
- if(targets.length!==expected)throw Error("Authored mesh exceeds safe review budget");
- for(const t of targets){
-  const info=keyInfo(model,t);if(!info)throw Error("Authored keyform exceeds safe review budget");
-  for(const pose of info.poses)poses.set(JSON.stringify(Object.entries(pose).sort()),pose);
- }
- return [...poses.values()];
 }
 // Add an interior vertex to one triangle, retaining every original vertex,
 // UV, boundary edge, parameter and authored offset. Nonlinear warp children
@@ -349,149 +331,6 @@ export class BakeAccessoryAttachment implements EditCommand{
   const p=doc.findPart(this.targetId);
   if(this.before.warps===undefined)delete p.warps;else p.warps=structuredClone(this.before.warps);
  }
-}
-export type MotionTransferJob={source:string;target:string;parameter:string;mode:"seam"|"surface";links:SeamMotionLink[];strength:number;replace:boolean};
-function seamLandingGap(a:ArrayLike<number>,b:ArrayLike<number>,link:SeamMotionLink){
- const x=link.source*2,y=link.target*2,end=link.sourceEnd,weight=link.fraction;
- const ax=end===undefined?a[x]:a[x]*(1-weight!)+a[end*2]*weight!;
- const ay=end===undefined?a[x+1]:a[x+1]*(1-weight!)+a[end*2+1]*weight!;
- return Math.hypot(ax-b[y],ay-b[y+1]);
-}
-// Plan against a disposable candidate. The document is untouched until every
-// requested transfer, neutral landing and combined sampled fold gate succeeds.
-function planPartMotion(m:IkiModel,job:MotionTransferJob){
-  const p=m.parts.find(v=>v.id===job.target),source=m.parts.find(v=>v.id===job.source),driver=m.parameters.find(v=>v.id===job.parameter);
-  if(!p||!source)throw Error("Transfer part missing");
-  const protectedPart=(q:IkiPart)=>!!q.clip||!!q.occlusion||m.parts.some(v=>v.clip?.masks.includes(q.id)||v.occlusion?.by.includes(q.id));
-  // First increment: independent non-mask siblings; no new parameter or
-  // physics output manipulation. Source and target are never reparented.
-  if(!driver||protectedPart(p)||protectedPart(source)||m.physicsChains?.some(c=>c.segments.some(s=>s.output.parameter===driver.id)))throw Error("Unsupported transfer driver or mask dependency");
-  const framesSpace=motionTransferFrames(m,source,p);
-  const next=transferPartMotion(source,p,driver.id,driver.default,job.mode,job.links,job.strength,job.replace,framesSpace);
-  if(JSON.stringify(next)===JSON.stringify(p.warps))throw Error("Motion is unchanged");
-  const candidate={...m,parts:m.parts.map(q=>q===p?{...p,warps:next}:q)};
-  const ids=[p.id,source.id],a=landParts(m,{},ids),b=landParts(candidate,{},ids);
-  for(const id of ids){const old=a.get(id),now=b.get(id);if(!old||!now||old.length!==now.length||old.some((v,i)=>!Number.isFinite(now[i])||Math.abs(v-now[i])>.002))throw Error("Transfer changes neutral landing");}
-  const poses=new Map<string,Record<string,number>>();
-  const add=(values:Record<string,number>)=>{const key=JSON.stringify(Object.entries(values).sort());if(!poses.has(key)){if(poses.size>=512)throw Error("Transfer pose budget");poses.set(key,values);}};
-  add({});for(const part of [p,source])for(const values of meshPointPoses(m,part.id))add(values);
-  const frames=next.find(w=>w.parameter===driver.id)!.keyforms;
-  const values=frames.flatMap((f,i)=>i?[(frames[i-1].value+f.value)/2,f.value]:[f.value]);
-  for(const v of values){
-   const pose={[driver.id]:v};add(pose);
-   if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
-    const landed=landParts(candidate,pose,ids),sv=landed.get(source.id),tv=landed.get(p.id);
-    if(!sv||!tv)throw Error("Seam landing unavailable");
-    for(const l of job.links)if(l.weight===1&&seamLandingGap(sv,tv,l)>.06)throw Error("Seam landing differs");
-   }
-  }
-  // Include the newly transferred channel and existing sibling/parent
-  // drivers at combined extrema, rather than inspecting isolated keys only.
-  const edited=candidate.parts.find(q=>q.id===p.id)!;
-  for(const values of motionInteractionPoses(candidate,edited,[driver.id]))add(values);
-  for(const values of motionInteractionPoses(candidate,source,[driver.id]))add(values);
-  if(framesSpace&&job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1))for(const pose of poses.values()){
-   const landed=landParts(candidate,pose,ids),sv=landed.get(source.id),tv=landed.get(p.id);
-   if(!sv||!tv||job.links.some(l=>l.weight===1&&seamLandingGap(sv,tv,l)>.06))throw Error("Cross-deformer seam landing differs");
-  }
-  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),...reviewFoldPolicy(candidate)});
-  if(report.offenders.length)throw Error("Transfer fold gate");
-  return next;
-}
-/** Read-only measured seam gap across authored stops and midpoints. */
-export function reviewSeamMotion(m:IkiModel,sourceId:string,targetId:string,parameters:string[],links:MotionTransferJob["links"]){
- const a=m.parts.find(p=>p.id===sourceId),b=m.parts.find(p=>p.id===targetId);
- if(!a?.mesh||!b?.mesh||a===b||!links.length||links.length>64||!parameters.length||parameters.length>8)throw Error("Seam review budget");
- const used=new Set<number>();
- for(const l of links){if(!Number.isSafeInteger(l.source)||!Number.isSafeInteger(l.target)||l.source<0||l.target<0||l.source*2+1>=a.mesh.vertices.length||l.target*2+1>=b.mesh.vertices.length||used.has(l.target))throw Error("Invalid seam link");
-  if(l.sourceEnd!==undefined||l.fraction!==undefined){
-   if(l.sourceEnd===undefined||!Number.isSafeInteger(l.sourceEnd)||l.sourceEnd<0||l.sourceEnd*2+1>=a.mesh.vertices.length||l.sourceEnd===l.source||l.fraction===undefined||!Number.isFinite(l.fraction)||l.fraction<=0||l.fraction>=1)throw Error("Invalid interpolated seam link");
-  }
-  used.add(l.target);}
- const unique=new Map<string,Record<string,number>>();
- const add=(pose:Record<string,number>)=>{
-  const normalized=Object.fromEntries(Object.entries(pose).filter(([id,v])=>m.parameters.find(p=>p.id===id)?.default!==v));
-  const key=JSON.stringify(Object.entries(normalized).sort());
-  if(!unique.has(key)){if(unique.size>=512)throw Error("Seam sample budget");unique.set(key,normalized);}
- };
- add({});
- const drivers=[];
- for(const id of new Set(parameters)){
-  const d=m.parameters.find(p=>p.id===id),w=a.warps?.find(w=>w.parameter===id);
-  if(!d||!w)throw Error("Seam channel unavailable");
-  drivers.push(d);
-  const target=b.warps?.find(w=>w.parameter===id);
-  const stops=[...new Set([d.min,d.default,d.max,...w.keyforms.map(f=>f.value),...(target?.keyforms.map(f=>f.value)??[])])].sort((a,b)=>a-b);
-  for(let i=0;i<stops.length;i++){if(i)add({[id]:(stops[i]+stops[i-1])/2});add({[id]:stops[i]});}
- }
- // Coupled extrema catch gaps which isolated channel tests can miss.
- for(let i=0;i<drivers.length;i++)for(let j=i+1;j<drivers.length;j++){
-  const x=drivers[i],y=drivers[j];
-  for(const u of [x.min,x.max])for(const v of [y.min,y.max])add({[x.id]:u,[y.id]:v});
- }
- const poses=[...unique.values()];
- let worst=0,rest=0,worstPose:Record<string,number>={};
- for(const [i,pose] of poses.entries()){
-  const land=landParts(m,pose,[sourceId,targetId]),s=land.get(sourceId),t=land.get(targetId);
-  if(!s||!t)throw Error("Seam landing unavailable");
-  for(const l of links){const gap=seamLandingGap(s,t,l);if(!Number.isFinite(gap))throw Error("Nonfinite seam gap");if(i===0)rest=Math.max(rest,gap);if(gap>worst){worst=gap;worstPose=pose;}}
- }
- return {links:links.length,poses:poses.length,rest,worst,worstPose};
-}
-// The same candidate planner serves manual edits and automatic seam repair.
-// No writes until the complete candidate passes all existing gates.
-function planTransferBatch(m:IkiModel,jobs:MotionTransferJob[]){
-  if(!jobs.length||jobs.length>8)throw Error("Transfer batch budget");
-  const targets=new Set(jobs.map(j=>j.target)),keys=new Set<string>(),drivers=new Set<string>();
-  for(const job of jobs){
-   const key=JSON.stringify([job.target,job.parameter]);
-   if(targets.has(job.source)||keys.has(key))throw Error("Dependent or duplicate transfer");
-   keys.add(key);drivers.add(job.parameter);
-  }
-  let candidate:IkiModel={...m,parts:m.parts.slice()};
-  for(const job of jobs){
-   const next=planPartMotion(candidate,job);
-   candidate={...candidate,parts:candidate.parts.map(p=>p.id===job.target?{...p,warps:next}:p)};
-  }
-  const poses: {name:string;values:Record<string,number>}[]=[{name:"transfer-neutral",values:{}}];
-  const channels=m.parameters.filter(p=>drivers.has(p.id));
-  for(let i=0;i<channels.length;i++)for(let j=i+1;j<channels.length;j++){
-   const a=channels[i],b=channels[j];
-   for(const x of [a.min,a.max])for(const y of [b.min,b.max])poses.push({name:"transfer-pair:"+poses.length,values:{[a.id]:x,[b.id]:y}});
-  }
-  if(poses.length>128)throw Error("Combined transfer pose budget");
-  const report=checkFolds(candidate,{poses,...reviewFoldPolicy(candidate)});
-  if(report.offenders.length)throw Error("Combined transfer fold gate");
-  // Ensure full-weight seams also hold at sampled combined driver extrema.
-  for(const job of jobs)if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
-   for(const {values} of poses){
-    const landed=landParts(candidate,values,[job.source,job.target]),a=landed.get(job.source),b=landed.get(job.target);
-    if(!a||!b||job.links.some(l=>l.weight===1&&seamLandingGap(a,b,l)>.06))throw Error("Combined seam landing differs");
-   }
-  }
-  return {candidate,targets};
-}
-/** Read-only repair proposal for exact matching mesh siblings.
- * Refuse ambiguous correspondence, neutral drift, already closed seams,
- * and any candidate that fails the original transfer and fold gates. */
-export function previewSeamRepair(m:IkiModel,sourceId:string,targetId:string,parameters:string[]){
- const source=m.parts.find(p=>p.id===sourceId),target=m.parts.find(p=>p.id===targetId);
- if(!source||!target)throw Error("Select source and target");
- const links=suggestInterpolatedSeamLinks(source,target,motionTransferFrames(m,source,target));
- const before=reviewSeamMotion(m,sourceId,targetId,parameters,links);
- if(before.rest>.06)throw Error("Seam must already meet at rest");
- if(before.worst<=.06)throw Error("Matching seam already within tolerance");
- const jobs:MotionTransferJob[]=[];
- for(const parameter of new Set(parameters)){
-  // Do not overwrite channels whose matching vertices already agree.
-  if(reviewSeamMotion(m,sourceId,targetId,[parameter],links).worst<=.06)continue;
-  jobs.push({source:sourceId,target:targetId,parameter,mode:"seam",links,strength:1,replace:true});
- }
- if(!jobs.length)throw Error("Combined-only seam gap needs manual review");
- const {candidate}=planTransferBatch(m,jobs);
- const after=reviewSeamMotion(candidate,sourceId,targetId,parameters,links);
- if(after.rest>before.rest+.002||after.worst>.06||before.worst-after.worst<=.01)throw Error("No safe measurable seam repair");
- return {before,after,jobs,interpolated:links.filter(l=>l.sourceEnd!==undefined).length};
 }
 export class TransferPartMotionBatch implements EditCommand{
  readonly label:string="Transfer motion channels";

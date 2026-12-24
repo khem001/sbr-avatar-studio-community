@@ -1,13 +1,14 @@
 import {reviewFoldPolicy} from "./sbr-fold-policy";
 import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION } from "@ikijs/editor";
-import { checkFolds, foldPoses, landParts, type FoldPose, type FoldTarget } from "@ikijs/engine";
+import { checkFolds, foldPoses, landParts, motionTransferFrames, type FoldPose, type FoldTarget } from "@ikijs/engine";
 import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { LIMITS,RIG_AUTHOR_LIMITS,requireChainBudget,validateGeometryEnvelope,splitTextureBudget } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses,eyeRepairGroup,localFoldRepairCandidate } from "./rig-quality.mjs";
+import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses,eyeRepairGroup,localFoldRepairCandidate,motionInteractionPoses,transferPartMotion,suggestInterpolatedSeamLinks,type SeamMotionLink } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
+import { keyTargets,keyInfo } from "./keyform-edit";
 
 // Bound the split to one additional pose per context. Explicit left/right
 // panels move independently; otherwise partition the stable sorted roles.
@@ -403,6 +404,215 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
     if(!checked.issues.length)return {candidate,ids:[...ids],changes,strength,adjacent,review:checked};
   }
   return undefined;
+}
+
+export function meshPointPoses(model:IkiModel,partId:string){
+ const part=model.parts.find(p=>p.id===partId);
+ if(!part?.mesh)throw Error("Mesh not found");
+ const parents=new Set<string>();let parent=part.deformer;
+ while(parent){if(parents.has(parent))throw Error("Deformer cycle");parents.add(parent);parent=model.deformers?.find(d=>d.id===parent)?.parent;}
+ const poses=new Map<string,Record<string,number>>();
+ const targets=keyTargets(model).filter(t=>t.kind==="part"?t.id===partId:parents.has(t.id));
+ // Do not skip large authored targets that keyInfo cannot represent.
+ const nodes=[part,...(model.deformers??[]).filter(d=>d.kind==="warp"&&parents.has(d.id))];
+ let expected=0;
+ for(const node of nodes)if("warps" in node||"warp2d" in node){
+  const n=node as {warps?:unknown[];warp2d?:unknown};expected+=(n.warps?.length??0)+(n.warp2d?1:0);
+ }
+ if(targets.length!==expected)throw Error("Authored mesh exceeds safe review budget");
+ for(const t of targets){
+  const info=keyInfo(model,t);if(!info)throw Error("Authored keyform exceeds safe review budget");
+  for(const pose of info.poses)poses.set(JSON.stringify(Object.entries(pose).sort()),pose);
+ }
+ return [...poses.values()];
+}
+export type MotionTransferJob={source:string;target:string;parameter:string;mode:"seam"|"surface";links:SeamMotionLink[];strength:number;replace:boolean};
+export function seamLandingGap(a:ArrayLike<number>,b:ArrayLike<number>,link:SeamMotionLink){
+ const x=link.source*2,y=link.target*2,end=link.sourceEnd,weight=link.fraction;
+ const ax=end===undefined?a[x]:a[x]*(1-weight!)+a[end*2]*weight!;
+ const ay=end===undefined?a[x+1]:a[x+1]*(1-weight!)+a[end*2+1]*weight!;
+ return Math.hypot(ax-b[y],ay-b[y+1]);
+}
+// Plan against a disposable candidate. The document is untouched until every
+// requested transfer, neutral landing and combined sampled fold gate succeeds.
+function planPartMotion(m:IkiModel,job:MotionTransferJob){
+  const p=m.parts.find(v=>v.id===job.target),source=m.parts.find(v=>v.id===job.source),driver=m.parameters.find(v=>v.id===job.parameter);
+  if(!p||!source)throw Error("Transfer part missing");
+  const protectedPart=(q:IkiPart)=>!!q.clip||!!q.occlusion||m.parts.some(v=>v.clip?.masks.includes(q.id)||v.occlusion?.by.includes(q.id));
+  // First increment: independent non-mask siblings; no new parameter or
+  // physics output manipulation. Source and target are never reparented.
+  if(!driver||protectedPart(p)||protectedPart(source)||m.physicsChains?.some(c=>c.segments.some(s=>s.output.parameter===driver.id)))throw Error("Unsupported transfer driver or mask dependency");
+  const framesSpace=motionTransferFrames(m,source,p);
+  const next=transferPartMotion(source,p,driver.id,driver.default,job.mode,job.links,job.strength,job.replace,framesSpace);
+  if(JSON.stringify(next)===JSON.stringify(p.warps))throw Error("Motion is unchanged");
+  const candidate={...m,parts:m.parts.map(q=>q===p?{...p,warps:next}:q)};
+  const ids=[p.id,source.id],a=landParts(m,{},ids),b=landParts(candidate,{},ids);
+  for(const id of ids){const old=a.get(id),now=b.get(id);if(!old||!now||old.length!==now.length||old.some((v,i)=>!Number.isFinite(now[i])||Math.abs(v-now[i])>.002))throw Error("Transfer changes neutral landing");}
+  const poses=new Map<string,Record<string,number>>();
+  const add=(values:Record<string,number>)=>{const key=JSON.stringify(Object.entries(values).sort());if(!poses.has(key)){if(poses.size>=512)throw Error("Transfer pose budget");poses.set(key,values);}};
+  add({});for(const part of [p,source])for(const values of meshPointPoses(m,part.id))add(values);
+  const frames=next.find(w=>w.parameter===driver.id)!.keyforms;
+  const values=frames.flatMap((f,i)=>i?[(frames[i-1].value+f.value)/2,f.value]:[f.value]);
+  for(const v of values){
+   const pose={[driver.id]:v};add(pose);
+   if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
+    const landed=landParts(candidate,pose,ids),sv=landed.get(source.id),tv=landed.get(p.id);
+    if(!sv||!tv)throw Error("Seam landing unavailable");
+    for(const l of job.links)if(l.weight===1&&seamLandingGap(sv,tv,l)>.06)throw Error("Seam landing differs");
+   }
+  }
+  // Include the newly transferred channel and existing sibling/parent
+  // drivers at combined extrema, rather than inspecting isolated keys only.
+  const edited=candidate.parts.find(q=>q.id===p.id)!;
+  for(const values of motionInteractionPoses(candidate,edited,[driver.id]))add(values);
+  for(const values of motionInteractionPoses(candidate,source,[driver.id]))add(values);
+  if(framesSpace&&job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1))for(const pose of poses.values()){
+   const landed=landParts(candidate,pose,ids),sv=landed.get(source.id),tv=landed.get(p.id);
+   if(!sv||!tv||job.links.some(l=>l.weight===1&&seamLandingGap(sv,tv,l)>.06))throw Error("Cross-deformer seam landing differs");
+  }
+  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),...reviewFoldPolicy(candidate)});
+  if(report.offenders.length)throw Error("Transfer fold gate");
+  return next;
+}
+/** Read-only measured seam gap across authored stops and midpoints. */
+export function reviewSeamMotion(m:IkiModel,sourceId:string,targetId:string,parameters:string[],links:MotionTransferJob["links"]){
+ const a=m.parts.find(p=>p.id===sourceId),b=m.parts.find(p=>p.id===targetId);
+ if(!a?.mesh||!b?.mesh||a===b||!links.length||links.length>64||!parameters.length||parameters.length>8)throw Error("Seam review budget");
+ const used=new Set<number>();
+ for(const l of links){if(!Number.isSafeInteger(l.source)||!Number.isSafeInteger(l.target)||l.source<0||l.target<0||l.source*2+1>=a.mesh.vertices.length||l.target*2+1>=b.mesh.vertices.length||used.has(l.target))throw Error("Invalid seam link");
+  if(l.sourceEnd!==undefined||l.fraction!==undefined){
+   if(l.sourceEnd===undefined||!Number.isSafeInteger(l.sourceEnd)||l.sourceEnd<0||l.sourceEnd*2+1>=a.mesh.vertices.length||l.sourceEnd===l.source||l.fraction===undefined||!Number.isFinite(l.fraction)||l.fraction<=0||l.fraction>=1)throw Error("Invalid interpolated seam link");
+  }
+  used.add(l.target);}
+ const unique=new Map<string,Record<string,number>>();
+ const add=(pose:Record<string,number>)=>{
+  const normalized=Object.fromEntries(Object.entries(pose).filter(([id,v])=>m.parameters.find(p=>p.id===id)?.default!==v));
+  const key=JSON.stringify(Object.entries(normalized).sort());
+  if(!unique.has(key)){if(unique.size>=512)throw Error("Seam sample budget");unique.set(key,normalized);}
+ };
+ add({});
+ const drivers=[];
+ for(const id of new Set(parameters)){
+  const d=m.parameters.find(p=>p.id===id),w=a.warps?.find(w=>w.parameter===id);
+  if(!d||!w)throw Error("Seam channel unavailable");
+  drivers.push(d);
+  const target=b.warps?.find(w=>w.parameter===id);
+  const stops=[...new Set([d.min,d.default,d.max,...w.keyforms.map(f=>f.value),...(target?.keyforms.map(f=>f.value)??[])])].sort((a,b)=>a-b);
+  for(let i=0;i<stops.length;i++){if(i)add({[id]:(stops[i]+stops[i-1])/2});add({[id]:stops[i]});}
+ }
+ // Coupled extrema catch gaps which isolated channel tests can miss.
+ for(let i=0;i<drivers.length;i++)for(let j=i+1;j<drivers.length;j++){
+  const x=drivers[i],y=drivers[j];
+  for(const u of [x.min,x.max])for(const v of [y.min,y.max])add({[x.id]:u,[y.id]:v});
+ }
+ const poses=[...unique.values()];
+ let worst=0,rest=0,worstPose:Record<string,number>={};
+ for(const [i,pose] of poses.entries()){
+  const land=landParts(m,pose,[sourceId,targetId]),s=land.get(sourceId),t=land.get(targetId);
+  if(!s||!t)throw Error("Seam landing unavailable");
+  for(const l of links){const gap=seamLandingGap(s,t,l);if(!Number.isFinite(gap))throw Error("Nonfinite seam gap");if(i===0)rest=Math.max(rest,gap);if(gap>worst){worst=gap;worstPose=pose;}}
+ }
+ return {links:links.length,poses:poses.length,rest,worst,worstPose};
+}
+// The same candidate planner serves manual edits and automatic seam repair.
+// No writes until the complete candidate passes all existing gates.
+export function planTransferBatch(m:IkiModel,jobs:MotionTransferJob[]){
+  if(!jobs.length||jobs.length>8)throw Error("Transfer batch budget");
+  const targets=new Set(jobs.map(j=>j.target)),keys=new Set<string>(),drivers=new Set<string>();
+  for(const job of jobs){
+   const key=JSON.stringify([job.target,job.parameter]);
+   if(targets.has(job.source)||keys.has(key))throw Error("Dependent or duplicate transfer");
+   keys.add(key);drivers.add(job.parameter);
+  }
+  let candidate:IkiModel={...m,parts:m.parts.slice()};
+  for(const job of jobs){
+   const next=planPartMotion(candidate,job);
+   candidate={...candidate,parts:candidate.parts.map(p=>p.id===job.target?{...p,warps:next}:p)};
+  }
+  const poses: {name:string;values:Record<string,number>}[]=[{name:"transfer-neutral",values:{}}];
+  const channels=m.parameters.filter(p=>drivers.has(p.id));
+  for(let i=0;i<channels.length;i++)for(let j=i+1;j<channels.length;j++){
+   const a=channels[i],b=channels[j];
+   for(const x of [a.min,a.max])for(const y of [b.min,b.max])poses.push({name:"transfer-pair:"+poses.length,values:{[a.id]:x,[b.id]:y}});
+  }
+  if(poses.length>128)throw Error("Combined transfer pose budget");
+  const report=checkFolds(candidate,{poses,...reviewFoldPolicy(candidate)});
+  if(report.offenders.length)throw Error("Combined transfer fold gate");
+  // Ensure full-weight seams also hold at sampled combined driver extrema.
+  for(const job of jobs)if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
+   for(const {values} of poses){
+    const landed=landParts(candidate,values,[job.source,job.target]),a=landed.get(job.source),b=landed.get(job.target);
+    if(!a||!b||job.links.some(l=>l.weight===1&&seamLandingGap(a,b,l)>.06))throw Error("Combined seam landing differs");
+   }
+  }
+  return {candidate,targets};
+}
+/** Read-only repair proposal for exact matching mesh siblings.
+ * Refuse ambiguous correspondence, neutral drift, already closed seams,
+ * and any candidate that fails the original transfer and fold gates. */
+function planMatchingSeamRepair(m:IkiModel,sourceId:string,targetId:string,parameters:string[],selected?:SeamMotionLink[]){
+ const source=m.parts.find(p=>p.id===sourceId),target=m.parts.find(p=>p.id===targetId);
+ if(!source||!target)throw Error("Select source and target");
+ const links=selected??suggestInterpolatedSeamLinks(source,target,motionTransferFrames(m,source,target));
+ const before=reviewSeamMotion(m,sourceId,targetId,parameters,links);
+ if(before.rest>.06)throw Error("Seam must already meet at rest");
+ if(before.worst<=.06)throw Error("Matching seam already within tolerance");
+ const jobs:MotionTransferJob[]=[];
+ for(const parameter of new Set(parameters)){
+  // Do not overwrite channels whose matching vertices already agree.
+  if(reviewSeamMotion(m,sourceId,targetId,[parameter],links).worst<=.06)continue;
+  jobs.push({source:sourceId,target:targetId,parameter,mode:"seam",links,strength:1,replace:true});
+ }
+ if(!jobs.length)throw Error("Combined-only seam gap needs manual review");
+ const {candidate}=planTransferBatch(m,jobs);
+ const after=reviewSeamMotion(candidate,sourceId,targetId,parameters,links);
+ if(after.rest>before.rest+.002||after.worst>.06||before.worst-after.worst<=.01)throw Error("No safe measurable seam repair");
+ return {candidate,before,after,jobs,interpolated:links.filter(l=>l.sourceEnd!==undefined).length};
+}
+export function previewSeamRepair(m:IkiModel,sourceId:string,targetId:string,parameters:string[]){
+ const {candidate:_,...proposal}=planMatchingSeamRepair(m,sourceId,targetId,parameters);
+ return proposal;
+}
+/** Source-supported matching boundary repair, only for generated flexible
+ * head attachments. The measured solid-alpha row limits which exact seam
+ * vertices can change; no inferred correspondence for detached layers. */
+export type GeneratedSeamContact={source:string;target:string;root:number;x:number;y:number;minX:number;maxX:number};
+export async function repairGeneratedSeams(model:IkiModel,contacts:readonly GeneratedSeamContact[],status:(s:string)=>void){
+ let candidate=model;
+ const repaired:{source:string;target:string;before:number;after:number;links:number;channels:string[]}[]=[];
+ let examined=0,skipped=0;
+ const targets=new Set<string>(),sources=new Set(contacts.map(c=>c.source));
+ // A bounded draft-only pass, never a retry loop or runtime process.
+ for(const contact of contacts){
+  if(examined>=8)break;
+  examined++;
+  const {source:sourceId,target:targetId,root,x,y,minX,maxX}=contact;
+  const source=candidate.parts.find(p=>p.id===sourceId),target=candidate.parts.find(p=>p.id===targetId);
+  if(!source?.mesh||!target?.mesh||targets.has(targetId)||sources.has(targetId)||!["hair_front","hair_back","face"].includes(sourceId)||
+     !isFlexibleAccessory(targetId)||targetId.startsWith("extra_body_")||source.deformer!==target.deformer||
+     ![root,x,y,minX,maxX].every(Number.isFinite)||root<.125||root>.375||minX>=maxX||x<minX||x>maxX){skipped++;continue;}
+  // Only the observed row and root band, not free tips or an entire
+  // overlapping accessory. Existing planner validates the full seam.
+  if(Math.abs(target.transform.y-y)>target.height/2+1){skipped++;continue;}
+  const channels=[P.AngleX,P.AngleY].filter(id=>source.warps?.some(w=>w.parameter===id));
+  if(!channels.length){skipped++;continue;}
+  try{
+   const links=suggestInterpolatedSeamLinks(source,target).filter(link=>{
+    const i=link.target*2,vx=target.mesh!.vertices[i],vy=target.mesh!.vertices[i+1];
+    const px=target.transform.x+vx*target.width,py=target.transform.y+vy*target.height;
+    return px>=minX-.025&&px<=maxX+.025&&Math.abs(py-y)<=1&&swayProgress(targetId,vy,root)<=1e-8;
+   });
+   if(links.length<2){skipped++;continue;}
+   const result=planMatchingSeamRepair(candidate,sourceId,targetId,channels,links);
+   candidate=result.candidate;targets.add(targetId);
+   repaired.push({source:sourceId,target:targetId,before:result.before.worst,after:result.after.worst,links:links.length,channels:result.jobs.map(j=>j.parameter)});
+  }catch{skipped++;}
+ }
+ if(!repaired.length)return {candidate:model,repaired,examined,skipped,complete:examined===contacts.length};
+ // Review all original parts and poses, not just the repaired boundary.
+ const checked=await reviewRigQuality(candidate,status);
+ if(checked.issues.length)return {candidate:model,repaired:[],examined,skipped:skipped+repaired.length,complete:examined===contacts.length};
+ return {candidate,repaired,examined,skipped,complete:examined===contacts.length};
 }
 
 type MeshBounds={minX:number;minY:number;maxX:number;maxY:number};
@@ -811,6 +1021,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     }
   }
   const generatedSway=new Set<string>();
+  const generatedSeams:GeneratedSeamContact[]=[];
   const groups=new Map<string,typeof original>();
   for(const layer of measured.extras){
     const b=layer.bbox,kind=layer.role.split("_")[1],chain=chainByRole.get(layer.role);
@@ -874,7 +1085,11 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
         const observed=preferred===role?layer.contact?.anchor:undefined;
         const contact=observed?{x:observed.x-w/2,y:h/2-observed.y,minX:observed.minX-w/2,maxX:observed.maxX-w/2,root:layer.contact!.root}:undefined;
         const follow=attachmentWarps(source,part,[P.AngleX,P.AngleY],true,contact);
-        if(follow.length){part.warps=[...(part.warps??[]),...follow];break;}
+        if(follow.length){
+          part.warps=[...(part.warps??[]),...follow];
+          if(contact)generatedSeams.push({source:source.id,target:part.id,...contact});
+          break;
+        }
       }
     }
     const group=groups.get(anchor)??[];group.push(part);groups.set(anchor,group);
@@ -993,6 +1208,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   }
   stage("IKI_RIG_QUALITY");
   const review=await reviewRigQuality(candidate,status);
+  let reviewedModel=candidate;
   if(review.issues.length){
     const sway=await repairGeneratedSway(candidate,review,generatedSway,status);
     const face=sway?undefined:await repairGeneratedFace(candidate,review,generatedFace,status);
@@ -1010,10 +1226,28 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     const final=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
     const checked=await reviewRigQuality(final,status);
     if(checked.issues.length)throw Error("Targeted repair failed final document review");
+    reviewedModel=final;
     if(sway)status("Motion repaired: "+sway.ids.join(", ")+" · "+sway.mode+" offsets retained "+Object.entries(sway.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", "));
     if(face)status("Facial motion repaired: "+face.changes.map(v=>v.id+" / "+v.parameter+(v.parameterY?" + "+v.parameterY:"")).join("; ")+" · visual confirmation required");
   }
-  const crossings=await reviewGarmentCrossings(review.issues.length?(blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true)):candidate,status);
+  if(generatedSeams.length){
+    const seams=await repairGeneratedSeams(reviewedModel,generatedSeams,status);
+    if(seams.repaired.length){
+      // Only changed target channels are installed, including newly
+      // authored follow channels. All other objects remain untouched.
+      for(const row of seams.repaired){
+        const target=doc.findPart(row.target),next=seams.candidate.parts.find(p=>p.id===row.target)!;
+        const previous=target.warps??[];
+        target.warps=next.warps!.map(w=>row.channels.includes(w.parameter)?structuredClone(w):previous.find(v=>v.parameter===w.parameter)!);
+      }
+      reviewedModel=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
+      const verified=await reviewRigQuality(reviewedModel,status);
+      if(verified.issues.length)throw Error("Generated seam repair failed final document review");
+      status("Matching attachment seams repaired: "+seams.repaired.map(r=>r.target+" "+r.before.toFixed(3)+" → "+r.after.toFixed(3)+" px").join("; ")+" · visual confirmation required");
+    }
+    if(!seams.complete)status("Attachment seam review incomplete: remaining contacts require review");
+  }
+  const crossings=await reviewGarmentCrossings(reviewedModel,status);
   if(crossings.findings.length||!crossings.complete)status("Garment mesh crossing review: "+crossings.findings.map(f=>f.left+" / "+f.right).join("; ")+(crossings.complete?"":" (incomplete budget)")+"; visual confirmation required");
   return doc;
 }

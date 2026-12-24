@@ -529,5 +529,31 @@ try{
  const neutralBad=structuredClone(model);neutralBad.parts[2].warps[0].keyforms[1].offsets[2]=-1.4;
  assert.equal(await repairGeneratedFace(neutralBad,review,new Set(["pupil_L"]),()=>{}),undefined);
  }
+ {
+ const {repairGeneratedSeams}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
+ const part=(id,y)=>({id,width:20,height:20,order:0,color:[1,1,1,1],transform:{x:0,y},mesh:structuredClone(mesh)});
+ const source=part("hair_front",0),target=part("extra_head_ribbon",-20);
+ source.warps=[{parameter:P.AngleX,keyforms:[-1,0,1].map(value=>({value,offsets:Array.from({length:8},(_,i)=>i%2?0:.02*value)}))}];
+ const model={version:1,name:"generated seam",canvas:{width:100,height:100},parameters:[{id:P.AngleX,min:-1,max:1,default:0}],parts:[source,target]};
+ const contact={source:source.id,target:target.id,root:.25,x:0,y:-10,minX:-10,maxX:10};
+ const old=JSON.stringify(model);
+ const fixed=await repairGeneratedSeams(model,[contact],()=>{});
+ assert.equal(fixed.repaired.length,1);assert.equal(fixed.repaired[0].links,2);
+ assert.ok(fixed.repaired[0].before>.3&&fixed.repaired[0].after<.002);
+ const result=fixed.candidate.parts[1];
+ assert.equal(result.mesh,target.mesh);
+ assert.deepEqual(result.warps[0].keyforms[2].offsets.slice(0,4),[0,0,0,0]);
+ assert.equal(result.warps[0].keyforms[2].offsets[4],.02);
+ assert.equal(fixed.candidate.parts[0],source);
+ assert.equal(JSON.stringify(model),old);
+ const stable=await repairGeneratedSeams(fixed.candidate,[contact],()=>{});
+ assert.equal(stable.repaired.length,0);
+ for(const c of [{...contact,y:-20},{...contact,minX:-1,maxX:1},{...contact,root:0}]){
+  const rejected=await repairGeneratedSeams(model,[c],()=>{});
+  assert.equal(rejected.repaired.length,0);assert.equal(rejected.candidate,model);
+ }
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}
