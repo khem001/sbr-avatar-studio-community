@@ -61,6 +61,7 @@ export interface IkiLoadResult {
  * direction is not enforced, but mesh generators must match this.
  */
 interface PartMesh {
+  vao: WebGLVertexArrayObject;
   position: WebGLBuffer;
   uv: WebGLBuffer;
   index: WebGLBuffer;
@@ -108,6 +109,7 @@ export class IkiPlayer {
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
   private readonly quad: WebGLBuffer;
+  private readonly quadVao:WebGLVertexArrayObject;
   private readonly uMatrix: WebGLUniformLocation;
   private readonly uColor: WebGLUniformLocation;
   private readonly uUseTexture: WebGLUniformLocation;
@@ -153,6 +155,9 @@ export class IkiPlayer {
   // bindings between frames, so never carry texture state across frames.
   private frameSerial = 0;
   private frameTexture: WebGLTexture | undefined;
+  private frameVao?:WebGLVertexArrayObject;
+  private frameUseTexture?:boolean;
+  private frameUseMeshUv?:boolean;
   // Only valid within a synchronous frame, including stencil passes.
   private frameTransforms: ReturnType<typeof evaluateTransform>[]=[];
   private frameMatrices: Affine[]=[];
@@ -206,12 +211,21 @@ export class IkiPlayer {
     this.uUseMeshUv = getUniform(gl, this.program, "u_useMeshUv");
     this.uAlphaCutoff = getUniform(gl, this.program, "u_alphaCutoff");
     this.uMultiplyFactor = getUniform(gl, this.program, "u_multiplyFactor");
-    // Fetch attribute locations here so renderFrame can set them explicitly
-    // per draw path (mesh vs quad), rather than hiding the wiring in createUnitQuad.
+    // Attribute locations are fixed for this program. Capture them once in
+    // the quad and mesh VAOs, not repeatedly during painter/stencil passes.
     this.aPos = gl.getAttribLocation(this.program, "a_pos");
     this.aUv = gl.getAttribLocation(this.program, "a_uv");
 
     this.quad = createUnitQuad(gl);
+    const quadVao=gl.createVertexArray();
+    if(!quadVao){gl.deleteBuffer(this.quad);gl.deleteProgram(this.program);throw Error("Iki: failed to allocate quad vertex array");}
+    this.quadVao=quadVao;
+    gl.bindVertexArray(quadVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER,this.quad);
+    gl.enableVertexAttribArray(this.aPos);
+    gl.vertexAttribPointer(this.aPos,2,gl.FLOAT,false,0,0);
+    gl.disableVertexAttribArray(this.aUv);
+    gl.bindVertexArray(null);
 
     gl.enable(gl.BLEND);
     // Premultiplied-alpha "over": the shader already multiplied rgb by alpha.
@@ -413,6 +427,7 @@ export class IkiPlayer {
     for(const d of deformerById.values())appendPositionDrivers(d,deformerDrivers);
     const nextDeformerPose=new ParameterSnapshot(deformerDrivers);
     const currentPartBuffers:WebGLBuffer[]=[];
+    let currentVao:WebGLVertexArrayObject|null=null;
     try{
     for (let i = 0; i < nextParts.length; i++) {
       const part = nextParts[i];
@@ -438,7 +453,10 @@ export class IkiPlayer {
       }
 
       currentPartBuffers.push(indexBuf);
-      // All three buffers allocated — upload data.
+      // All three buffers allocated — upload data into an isolated VAO.
+      currentVao=gl.createVertexArray();
+      if(!currentVao)throw Error("Iki: failed to allocate mesh vertex array");
+      gl.bindVertexArray(currentVao);
       const rest = new Float32Array(mesh.vertices);
       // A mesh part whose `deformer` references a kind:"warp" deformer is a warp
       // child: it morphs every frame (bind→sample against the grid) even with no
@@ -465,7 +483,7 @@ export class IkiPlayer {
         ? new Float32Array(mesh.vertices.length)
         : undefined;
 
-      // Clear first so the check after the three uploads reflects only them.
+      // Clear first so the check after uploads and attribute setup reflects only them.
       drainGlErrors(gl);
 
       gl.bindBuffer(gl.ARRAY_BUFFER, positionBuf);
@@ -489,6 +507,15 @@ export class IkiPlayer {
         new Uint16Array(mesh.indices),
         gl.STATIC_DRAW,
       );
+
+      // VAO captures attribute pointers, enable flags and element buffer.
+      // ARRAY_BUFFER itself is not VAO state; dynamic uploads still bind it.
+      gl.bindBuffer(gl.ARRAY_BUFFER,positionBuf);
+      gl.enableVertexAttribArray(this.aPos);
+      gl.vertexAttribPointer(this.aPos,2,gl.FLOAT,false,0,0);
+      gl.bindBuffer(gl.ARRAY_BUFFER,uvBuf);
+      gl.enableVertexAttribArray(this.aUv);
+      gl.vertexAttribPointer(this.aUv,2,gl.FLOAT,false,0,0);
 
       // Allocation was checked above, but `bufferData` can still raise
       // OUT_OF_MEMORY and leave a valid-but-EMPTY buffer, which draws garbage or
@@ -515,6 +542,7 @@ export class IkiPlayer {
         poseCache=new ParameterSnapshot(ids);
       }
       nextPartMeshes.set(i, {
+        vao:currentVao,
         position: positionBuf,
         uv: uvBuf,
         index: indexBuf,
@@ -528,7 +556,9 @@ export class IkiPlayer {
         poseCache,
       });
       currentPartBuffers.length=0;
+      currentVao=null;
     }
+    gl.bindVertexArray(null);
 
     // Resolve clip groups once: consumer part index → mask part indices. The
     // model is already validated (every mask id maps to a unique mesh part), so
@@ -594,6 +624,8 @@ export class IkiPlayer {
       superseded: false,
     };
     }catch(error){
+      gl.bindVertexArray(null);
+      if(currentVao)gl.deleteVertexArray(currentVao);
       for(const b of currentPartBuffers)gl.deleteBuffer(b);
       deletePartMeshBuffers(gl,nextPartMeshes);discard();throw error;
     }
@@ -702,6 +734,8 @@ export class IkiPlayer {
     this.poseDrawOrder=undefined;
     this.model = undefined;
     this.params = new ParameterStore([]);
+    gl.bindVertexArray(null);
+    gl.deleteVertexArray(this.quadVao);
     gl.deleteBuffer(this.quad);
     gl.deleteProgram(this.program);
   }
@@ -794,6 +828,8 @@ export class IkiPlayer {
     gl.useProgram(this.program);
     ++this.frameSerial;
     this.frameTexture = undefined;
+    // Reset across frames: model loads and canvas resizes may change GL state.
+    this.frameVao=undefined;this.frameUseTexture=undefined;this.frameUseMeshUv=undefined;
     this.frameClipCoverage = undefined;
     this.frameTransforms.length=0;this.frameMatrices.length=0;
     gl.activeTexture(gl.TEXTURE0);
@@ -1080,17 +1116,24 @@ export class IkiPlayer {
     gl.uniformMatrix3fv(this.uMatrix, false, toMat3(m,this.matrixUniform));
     gl.uniform4f(this.uColor, r, g, b, a * t.opacity * fade);
 
+    const textured=!!(part.texture&&texture),meshUv=!!part.mesh;
+    if(this.frameUseTexture!==textured){
+      gl.uniform1i(this.uUseTexture,textured?1:0);this.frameUseTexture=textured;
+    }
+    if(this.frameUseMeshUv!==meshUv){
+      gl.uniform1i(this.uUseMeshUv,meshUv?1:0);this.frameUseMeshUv=meshUv;
+    }
     if (part.texture && texture) {
-      const { uv } = part.texture;
-      gl.uniform1i(this.uUseTexture, 1);
       if (this.frameTexture !== texture) {
         gl.bindTexture(gl.TEXTURE_2D, texture);
         this.frameTexture = texture;
       }
-      gl.uniform2f(this.uUvOffset, uv.x, uv.y);
-      gl.uniform2f(this.uUvScale, uv.width, uv.height);
-    } else {
-      gl.uniform1i(this.uUseTexture, 0);
+      // The mesh shader branch reads a_uv, never the quad atlas rectangle.
+      if(!meshUv){
+        const {uv}=part.texture;
+        gl.uniform2f(this.uUvOffset, uv.x, uv.y);
+        gl.uniform2f(this.uUvScale, uv.width, uv.height);
+      }
     }
 
     if (part.mesh) {
@@ -1102,8 +1145,6 @@ export class IkiPlayer {
         // deform.ts and ensures engine bugs are never silently hidden.
         throw new Error(`Iki: mesh buffers missing for part "${part.id}"`);
       }
-
-      gl.uniform1i(this.uUseMeshUv, 1);
 
       // For warped meshes, compute morphed positions and upload to the
       // DYNAMIC_DRAW VBO. Warp-less meshes skip this — their VBO already
@@ -1157,28 +1198,13 @@ export class IkiPlayer {
       if(updatePositions){pm.poseCache?.record(this.params);pm.uploadedPart=part;}
       if(firstUse)pm.uploadedFrame=this.frameSerial;
 
-      // Position VBO (DYNAMIC_DRAW — morphed for warped parts, rest otherwise).
-      gl.bindBuffer(gl.ARRAY_BUFFER, pm.position);
-      gl.enableVertexAttribArray(this.aPos);
-      gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 0, 0);
-
-      // UV VBO (STATIC_DRAW — mesh UVs are passed straight through, no flip).
-      gl.bindBuffer(gl.ARRAY_BUFFER, pm.uv);
-      gl.enableVertexAttribArray(this.aUv);
-      gl.vertexAttribPointer(this.aUv, 2, gl.FLOAT, false, 0, 0);
-
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pm.index);
+      // VAO keeps the original mesh pointers across position-buffer updates.
+      // Consecutive passes over this same geometry need no state switch.
+      if(this.frameVao!==pm.vao){gl.bindVertexArray(pm.vao);this.frameVao=pm.vao;}
       this.drawMaterial(mode,()=>gl.drawElements(gl.TRIANGLES, pm.indexCount, gl.UNSIGNED_SHORT, 0));
     } else {
-      // --- Implicit-quad draw path ---
-      // Disable a_uv so no stale mesh UV buffer from a preceding mesh part is
-      // sourced. The quad shader branch derives UV from a_pos, not a_uv.
-      gl.uniform1i(this.uUseMeshUv, 0);
-      gl.disableVertexAttribArray(this.aUv);
-
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
-      gl.enableVertexAttribArray(this.aPos);
-      gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 0, 0);
+      // The quad VAO has a_uv disabled; switching from a mesh cannot leak it.
+      if(this.frameVao!==this.quadVao){gl.bindVertexArray(this.quadVao);this.frameVao=this.quadVao;}
 
       this.drawMaterial(mode,()=>gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4));
     }
@@ -1302,8 +1328,7 @@ function createUnitQuad(gl: WebGL2RenderingContext): WebGLBuffer {
     new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]),
     gl.STATIC_DRAW,
   );
-  // Attribute pointers are set explicitly in renderFrame per draw path;
-  // createUnitQuad only owns buffer allocation and data upload.
+  // The constructor captures the attribute pointer in the quad VAO.
   return buffer;
 }
 
@@ -1328,6 +1353,7 @@ function deletePartMeshBuffers(
   meshes: Map<number, PartMesh>,
 ): void {
   for (const pm of meshes.values()) {
+    gl.deleteVertexArray(pm.vao);
     gl.deleteBuffer(pm.position);
     gl.deleteBuffer(pm.uv);
     gl.deleteBuffer(pm.index);

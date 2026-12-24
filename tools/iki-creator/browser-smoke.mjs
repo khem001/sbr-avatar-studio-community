@@ -2112,13 +2112,17 @@ try{
   saved=Buffer.from(JSON.stringify(fixture));
   await page.addInitScript(()=>{
    if(!new URLSearchParams(location.search).has("referenceProof"))return;
-   const proto=WebGL2RenderingContext.prototype,clear=proto.clear,draw=proto.drawElements;
-   let current=0,started=false;
-   window.sbrReferenceDraws=[];
+   const proto=WebGL2RenderingContext.prototype,clear=proto.clear,draw=proto.drawElements,pointer=proto.vertexAttribPointer,create=proto.createVertexArray,remove=proto.deleteVertexArray,uv=proto.uniform2f;
+   let current=0,started=false,pointers=0,uvCalls=0;
+   window.sbrReferenceDraws=[];window.sbrReferenceStates=[];window.sbrReferenceVaos={created:0,deleted:0};
+   proto.createVertexArray=function(){const v=create.call(this);if(v)window.sbrReferenceVaos.created++;return v;};
+   proto.deleteVertexArray=function(v){if(v)window.sbrReferenceVaos.deleted++;return remove.call(this,v);};
+   proto.vertexAttribPointer=function(...args){if(started)pointers++;return pointer.apply(this,args);};
+   proto.uniform2f=function(...args){if(started)uvCalls++;return uv.apply(this,args);};
    proto.clear=function(mask){
     if(mask&this.COLOR_BUFFER_BIT){
-     if(started&&current>0&&window.sbrReferenceDraws.length<8)window.sbrReferenceDraws.push(current);
-     started=true;current=0;
+     if(started&&current>0&&window.sbrReferenceDraws.length<8){window.sbrReferenceDraws.push(current);window.sbrReferenceStates.push({pointers,uvCalls});}
+     started=true;current=0;pointers=0;uvCalls=0;
     }
     return clear.call(this,mask);
    };
@@ -2129,9 +2133,14 @@ try{
   assert.equal(await page.evaluate(()=>window.sbrState),"loaded");
   await page.evaluate(()=>window.setPose(20,0,0,1,1,0));
   await page.waitForFunction(()=>window.sbrFrames>=4&&window.sbrReferenceDraws.length>=3,{},{timeout:30000});
-  const observed=await page.evaluate(()=>({draws:window.sbrFrames,calls:window.sbrReferenceDraws.slice(0,3),state:window.sbrState}));
+  const observed=await page.evaluate(()=>({draws:window.sbrFrames,calls:window.sbrReferenceDraws.slice(0,3),states:window.sbrReferenceStates.slice(0,3),vaos:window.sbrReferenceVaos,state:window.sbrState}));
   assert.equal(observed.state,"loaded");assert.ok(observed.calls.every(n=>n>=262),"Every textured mesh must reach WebGL, including masked consumers");
-  console.log(JSON.stringify({reference_count_iki:counts,rendered_frames:observed.draws,mesh_draw_calls:observed.calls,physical_device:false}));
+  assert.equal(observed.states.length,3);
+  assert.ok(observed.states.every(s=>s.pointers===0&&s.uvCalls===0),"Mesh frames need no attribute pointer rebuild or quad UV uniforms");
+  assert.equal(observed.vaos.created,263,"One VAO per mesh and one quad VAO");
+  const released=await page.evaluate(()=>{window.dispatchEvent(new Event("pagehide"));return window.sbrReferenceVaos;});
+  assert.equal(released.deleted,released.created,"Runtime teardown must release every VAO");
+  console.log(JSON.stringify({reference_count_iki:counts,rendered_frames:observed.draws,mesh_draw_calls:observed.calls,attribute_and_uv_state:observed.states,vao_lifecycle:released,physical_device:false}));
   // Exercise the same editor review and actual PNG capture at the existing
   // maximum model part/parameter envelope. No extra art or texture pages.
   const expanded={...fixture,name:"Creator envelope motion review",parameters:[...parameters,...Array.from({length:124},(_,i)=>({id:"ReviewUnused_"+i,min:-1,max:1,default:0}))],
