@@ -15,7 +15,7 @@ final class SemanticLayerPlan {
    return ticket==epoch&&sha!=null&&sha.equals(source)&&key!=null&&key.equals(model)&&w==width&&h==height&&labels!=null?labels.clone():null;
   }
   synchronized boolean put(long ticket,String sha,String key,int w,int h,byte[] value)throws IOException{
-   if(ticket!=epoch||sha==null||key==null||value==null||value.length!=ImageMaskEngine.count(w,h))return false;
+   if(ticket!=epoch||sha==null||key==null||value==null||value.length!=ImageMaskEngine.editorCount(w,h))return false;
    for(byte v:value)if((v&255)>=12)return false;
    source=sha;model=key;width=w;height=h;labels=value.clone();return true;
   }
@@ -103,7 +103,10 @@ final class SemanticLayerPlan {
   input[2*N+at]=(((argb&255)/255f*a+(1-a))-.406f)/.225f;
  }
  static byte[] resizeLabels(int[] raw,int w,int h,BooleanSupplier cancel)throws IOException{
-  int n=ImageMaskEngine.count(w,h);
+  return resizeLabels(raw,w,h,false,cancel);
+ }
+ static byte[] resizeLabels(int[] raw,int w,int h,boolean original,BooleanSupplier cancel)throws IOException{
+  int n=original?ImageMaskEngine.editorCount(w,h):ImageMaskEngine.count(w,h);
   if(raw==null||raw.length!=N)throw new IOException("Semantic tensor shape");
   for(int i=0;i<N;i++){if((i&8191)==0)ImageMaskEngine.check(cancel);if(raw[i]<0||raw[i]>=12)throw new IOException("Semantic class out of range");}
   byte[] out=new byte[n];
@@ -291,12 +294,33 @@ final class SemanticLayerPlan {
  static LayerPromptPlan create(byte[] labels,int w,int h,String source,String bg,boolean leftRight,boolean hairFront,boolean facialDetails,BooleanSupplier cancel)throws Exception{
   return create(labels,w,h,source,bg,leftRight,hairFront,facialDetails,false,cancel);
  }
+ // Sample at pixel centers. The exact same integer mapping is used
+ // when restoring the selected prompts to the original canvas.
+ static int sourcePixel(int at,int small,int large){
+  return Math.min(large-1,(int)((2L*at+1)*large/(2L*small)));
+ }
  static LayerPromptPlan create(byte[] labels,int w,int h,String source,String bg,boolean leftRight,boolean hairFront,boolean facialDetails,boolean high,BooleanSupplier cancel)throws Exception{
-  long budget=pixelBudget(high);
-  int n=ImageMaskEngine.count(w,h);
+  final int sourceW=w,sourceH=h;
+  boolean original=ImageMaskEngine.highResolution(w,h);
+  if(original&&!high)throw new IOException("High-resolution semantic plan requires high Creator resources");
+  long budget=original?LayerPromptPlan.ORIGINAL_WORK_PIXELS:pixelBudget(high);
+  // n is the ORIGINAL canvas work per role, not the planning grid area.
+  int n=original?ImageMaskEngine.editorCount(w,h):ImageMaskEngine.count(w,h);
   if(labels==null||labels.length!=n)throw new IOException("Semantic map dimensions");
   for(int i=0;i<n;i++){if((i&65535)==0)ImageMaskEngine.check(cancel);if((labels[i]&255)>=PALETTE.length)throw new IOException("Unknown semantic class");}
-  Components components=new Components(n);
+  if(original){
+   double scale=1024.0/Math.max(w,h);
+   int pw=Math.max(1,(int)Math.round(w*scale)),ph=Math.max(1,(int)Math.round(h*scale));
+   byte[] sampled=new byte[pw*ph];
+   for(int y=0;y<ph;y++){
+    ImageMaskEngine.check(cancel);int sy=sourcePixel(y,ph,h);
+    for(int x=0;x<pw;x++)sampled[y*pw+x]=labels[sy*w+sourcePixel(x,pw,w)];
+   }
+   // Bound the connected-component queue by <= 1024^2, not 4096^2.
+   // Native semantic evidence is already low-resolution categorical data.
+   labels=sampled;w=pw;h=ph;
+  }
+  Components components=new Components(w*h);
   Seed face=components.seed(labels,w,h,2,0,cancel),a=components.seed(labels,w,h,4,0,cancel),b=components.seed(labels,w,h,5,0,cancel),mouth=components.seed(labels,w,h,9,0,cancel);
   if(face==null||a==null||b==null||mouth==null)throw new IOException("Map needs face, two eyes and mouth with interior pixels");
   boolean swap=a.x>b.x;
@@ -355,8 +379,19 @@ final class SemanticLayerPlan {
     }
    }
   }
-  JSONObject plan=new JSONObject().put("format","sbr-layer-prompts/2").put("width",w).put("height",h).put("useBackground",bg!=null)
+  if(original){
+   for(int i=0;i<layers.length();i++){
+    JSONArray points=layers.getJSONObject(i).getJSONArray("points");
+    for(int j=0;j<points.length();j++){
+     ImageMaskEngine.check(cancel);
+     JSONArray point=points.getJSONArray(j);
+     point.put(0,sourcePixel(point.getInt(0),w,sourceW));
+     point.put(1,sourcePixel(point.getInt(1),h,sourceH));
+    }
+   }
+  }
+  JSONObject plan=new JSONObject().put("format","sbr-layer-prompts/2").put("width",sourceW).put("height",sourceH).put("useBackground",bg!=null)
    .put("source_sha256",source).put("background_sha256",bg==null?JSONObject.NULL:bg).put("parent_bundle_sha256",JSONObject.NULL).put("layers",layers);
-  return LayerPromptPlan.read(new ByteArrayInputStream(plan.toString().getBytes(StandardCharsets.UTF_8)),w,h);
+  return LayerPromptPlan.read(new ByteArrayInputStream(plan.toString().getBytes(StandardCharsets.UTF_8)),sourceW,sourceH,original);
  }
 }

@@ -221,7 +221,7 @@ public final class ImageCutoutActivity extends Activity {
   long bytes=0;java.util.Set<Bitmap> seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Bitmap,Boolean>());
   for(Bitmap b:new Bitmap[]{source,originalSource,result})if(b!=null&&!b.isRecycled()&&seen.add(b))bytes+=b.getAllocationByteCount();
   if(mask!=null)bytes+=mask.length;if(backgroundMask!=null&&backgroundMask!=mask)bytes+=backgroundMask.length;
-  imageUsage.setText("ภาพ "+source.getWidth()+" × "+source.getHeight()+" · Bitmap/Mask ที่ถืออยู่ "+CreatorTextureUsage.mib(bytes)+" MiB\nไม่รวม RAM ทั้งแอปหรือ GPU"+(manualHigh()?"\n4K · Polygon / MobileSAM / PNG · One Click ใช้แผน JSON ที่ผูกภาพ":""));
+  imageUsage.setText("ภาพ "+source.getWidth()+" × "+source.getHeight()+" · Bitmap/Mask ที่ถืออยู่ "+CreatorTextureUsage.mib(bytes)+" MiB\nไม่รวม RAM ทั้งแอปหรือ GPU"+(manualHigh()?"\n4K · Polygon / MobileSAM / PNG · One Click · AnimeSeg / แผน JSON ที่ผูกภาพ":""));
  }
  private void refreshLayers(){updateImageUsage();StringBuilder s=new StringBuilder();for(String k:AlignedRigSource.ORDER){File f=new File(work,k+".png");if(f.isFile()){if(s.length()>0)s.append(", ");s.append(k);}}layerStatus.setText(s.length()==0?"ยังไม่มีเลเยอร์":"เลเยอร์: "+s);}
  private void pick(){if(source!=null)new AlertDialog.Builder(this).setTitle("เปลี่ยนภาพต้นฉบับ?").setMessage("จะเริ่มโปรเจกต์ใหม่เมื่อโหลดภาพสำเร็จ · บันทึกงานเดิมก่อนหากต้องการกลับมาทำต่อ").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือก",(d,w)->pickFile()).show();else pickFile();}
@@ -391,12 +391,12 @@ public final class ImageCutoutActivity extends Activity {
   if(source!=null){
    if(!high){
    names.add("AI สร้างแผน Layer จากใบหน้าและร่างกาย");actions.add(this::guidedPlanTools);
-   names.add("AnimeSeg ในเครื่อง · ทดลองสร้างแผน");actions.add(this::localSemantic);
-   names.add("นำเข้า Semantic Map · ใบหน้า/ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
    names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
    }else{
-    names.add("สร้างสำเนา 2048 สำหรับ AnimeSeg / Depth / เติมภาพ");actions.add(this::aiCopy);
+    names.add("สร้างสำเนา 2048 สำหรับ Landmark / Depth / เติมภาพ");actions.add(this::aiCopy);
    }
+   names.add(high?"AnimeSeg ในเครื่อง · แผนจากต้นฉบับ 4K (ทดลอง)":"AnimeSeg ในเครื่อง · ทดลองสร้างแผน");actions.add(this::localSemantic);
+   names.add("นำเข้า Semantic Map · ใบหน้า/ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
    names.add(high?"นำเข้าแผน JSON /2 ผูกภาพต้นฉบับ":"นำเข้าแผนแยก Layer (JSON)");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
   }else{names.add("เปิดภาพ");actions.add(this::pick);}
   names.add("งานที่บันทึกไว้ / ทำต่อ");actions.add(this::batchRecovery);
@@ -471,7 +471,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void confirmSemantic(Uri uri){
   final Bitmap src=source;final byte[] bg=backgroundMask;if(src==null)return;
-  new AlertDialog.Builder(this).setTitle("Semantic Map · AnimeSeg 12 สี").setMessage("ยืนยันว่า PNG สีทึบมาจากภาพเดียวกัน ขนาดตรงกัน ไม่ปรับสีหรือย่อขยาย · โปรแกรมไม่ได้รัน AnimeSeg เอง แต่จะลองตรวจใบหน้าและแขนด้วยโมเดลในเครื่องร่วมกัน · คิ้วและจมูกจะเพิ่มเมื่อมีหลักฐานตำแหน่งเพียงพอ · ผมทั้งชุดอาจเสนอเป็น hair_front เพียงชั้นเดียว ต้องตรวจลำดับและส่วนที่ถูกบังเอง")
+  new AlertDialog.Builder(this).setTitle("Semantic Map · AnimeSeg 12 สี").setMessage("ยืนยันว่า PNG สีทึบมาจากภาพเดียวกัน ขนาดตรงกัน ไม่ปรับสีหรือย่อขยาย · โปรแกรมไม่ได้รัน AnimeSeg เอง · ภาพไม่เกิน 2048 จะลองตรวจใบหน้าและแขนร่วมด้วย · คิ้วและจมูกจะเพิ่มเมื่อมีหลักฐานตำแหน่งเพียงพอ · ผมทั้งชุดอาจเสนอเป็น hair_front เพียงชั้นเดียว ต้องตรวจลำดับและส่วนที่ถูกบังเอง")
    .setNegativeButton("ยกเลิก",null).setNeutralButton("L ซ้ายภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(uri,src,bg,false);})
    .setPositiveButton("L ขวาภาพ",(d,v)->{if(idle()&&source==src&&backgroundMask==bg)semanticHairChoice(uri,src,bg,true);}).show();
  }
@@ -483,6 +483,11 @@ public final class ImageCutoutActivity extends Activity {
  private void draftSemantic(Uri uri,Bitmap src,byte[] bg,boolean leftRight,boolean hairFront){
   job(DiagnosticLog.Event.IMAGE_SAM,"กำลังตรวจ Semantic Map",()->{
    samCache.clear();int w=src.getWidth(),h=src.getHeight();
+   boolean original=ImageMaskEngine.highResolution(w,h),high=IkiCreatorActivity.highResources(this);
+   if(original){
+    if(!high)throw new IOException("Semantic 4K ต้องใช้ Creator RAM tier สูง");
+    editorMemory(w,h,uri!=null);
+   }
    String sha=LayerSourceIdentity.pixels(w,h,(y,row)->src.getPixels(row,0,row.length,0,y,row.length,1),()->closed||cancelled);
    byte[] labels;String localMetrics="";
    if(uri==null){
@@ -492,7 +497,7 @@ public final class ImageCutoutActivity extends Activity {
     labels=inference.labels;localMetrics=inference.summary();aiProgress(localMetrics);
    }else{
    File tmp=File.createTempFile("semantic-",".tmp",work);
-   labels=new byte[ImageMaskEngine.count(w,h)];
+   labels=new byte[original?ImageMaskEngine.editorCount(w,h):ImageMaskEngine.count(w,h)];
    try{
     try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(tmp)){
      if(in==null)throw new IOException("เปิด Semantic Map ไม่ได้");byte[] buffer=new byte[65536];int n;long total=0;
@@ -508,7 +513,6 @@ public final class ImageCutoutActivity extends Activity {
    }
    String bgHash=LayerSourceIdentity.mask(w,h,bg,()->closed||cancelled);
    String mapHash=LayerSourceIdentity.mask(w,h,labels,()->closed||cancelled);
-   boolean high=IkiCreatorActivity.highResources(this);
    LayerPromptPlan plan=SemanticLayerPlan.create(labels,w,h,sha,bgHash,leftRight,hairFront,true,high,()->closed||cancelled);
    boolean facialFallback=false;
    if(!guidedPointsValid(plan,src,bg)){
@@ -523,7 +527,8 @@ public final class ImageCutoutActivity extends Activity {
    LayerPromptPlan combined=plan;String hintJson=null,note=(uri==null?"AnimeSeg ONNX ในเครื่อง":"Semantic Map นำเข้า")+" · "+mapHash.substring(0,12)+" · ผม/เสื้อผ้าเป็นข้อเสนอ · คิ้ว/จมูก "+details+" Layer"+(facialFallback?" (ข้ามจุดเสริมที่ไม่ตรง Mask)":"");
    // Optional existing inference, sequential sessions, no new provider.
    // If either detector is unavailable or disagrees, retain the valid map.
-   try{
+   if(original)note+=" · แผนพิกัดต้นฉบับ · ไม่ใช้ Landmark รุ่น 2048";
+   else try{
     aiProgress("ตรวจใบหน้าและแขนร่วมกับ Semantic Map");
     org.json.JSONObject hints=FaceHintInference.run(this,src,()->closed||cancelled).put("source_sha256",sha);
     float[][] pose=BodyHintInference.run(this,src,()->closed||cancelled);

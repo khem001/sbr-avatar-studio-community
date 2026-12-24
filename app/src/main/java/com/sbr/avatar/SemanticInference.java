@@ -47,7 +47,13 @@ final class SemanticInference {
  static final String CACHE_KEY=PinnedSamModels.Kind.SEMANTIC.sha+":rgb-white-768-v1";
  static Result run(Context context,Bitmap source,String sourceHash,SemanticLayerPlan.Cache cache,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   synchronized(PinnedSamModels.LOCK){
-   ImageMaskEngine.count(source.getWidth(),source.getHeight());
+   int w=source.getWidth(),h=source.getHeight();
+   boolean original=ImageMaskEngine.highResolution(w,h);
+   if(original){
+    int pixels=ImageMaskEngine.editorCount(w,h);
+    ActivityManager.MemoryInfo mem=ImageInferenceResources.memory(context);
+    if(!IkiCreatorActivity.highResources(context)||!CreatorMemoryBudget.permitEditor(mem.availMem,mem.threshold,mem.lowMemory,pixels,false))throw new IOException("High-resolution semantic memory budget");
+   }else ImageMaskEngine.count(w,h);
    ImageMaskEngine.check(cancel);progress.update("AnimeSeg ONNX · ตรวจ SHA-256");
    Settings settings=new Settings(context);
    long ticket=cache.ticket();
@@ -101,7 +107,7 @@ final class SemanticInference {
    }catch(OrtException e){throw new IOException("AnimeSeg ORT 1.20 · "+stage+": "+e.getMessage(),e);}
    progress.update("กำลังจัดแนวคลาสกลับสู่ภาพต้นฉบับ");
    start=SystemClock.elapsedRealtime();
-   byte[] labels=SemanticLayerPlan.resizeLabels(raw,source.getWidth(),source.getHeight(),cancel);
+   byte[] labels=SemanticLayerPlan.resizeLabels(raw,w,h,original,cancel);
    ImageMaskEngine.check(cancel);cache.put(ticket,sourceHash,CACHE_KEY,source.getWidth(),source.getHeight(),labels);
    return new Result(labels,verifyMs,prepareMs,loadMs,inferenceMs,SystemClock.elapsedRealtime()-start,pssBefore,pssLoaded,pssOutput,settings.threads,settings.trial,headroom);
   }

@@ -116,6 +116,28 @@ public class SemanticLayerPlanTest {
   SemanticLayerPlan.reviewRow(after,"body").put("sha256","c".repeat(64));ok(!SemanticLayerPlan.repairImproves(report,after,"eye_R"));
   map[0]=99;try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}map[0]=0;
   rect(map,w,25,40,15,10,2);try{SemanticLayerPlan.create(map,w,h,hash,null,true,true,()->false);throw new AssertionError();}catch(IOException expected){}
+  // Same detailed map in a 2400x3360 original canvas. Preserve source
+  // class membership of every mapped prompt and the original /2 identity.
+  int ow=2400,oh=3360;byte[] original=new byte[ow*oh];
+  for(int y=0;y<oh;y++)for(int x=0;x<ow;x++)original[y*ow+x]=detailed[(y/24)*w+x/24];
+  LayerPromptPlan full=SemanticLayerPlan.create(original,ow,oh,hash,null,true,true,true,true,()->false);
+  ok(full.originalPixels()&&full.width==ow&&full.height==oh&&full.layers.size()==10&&full.sourceHash.equals(hash));
+  ok(full.pixels()>LayerPromptPlan.MAX_PIXELS&&full.pixels()<=LayerPromptPlan.ORIGINAL_WORK_PIXELS);
+  for(LayerPromptPlan.Layer layer:full.layers){
+   LayerPromptPlan.Layer old=features.layers.stream().filter(l->l.role.equals(layer.role)).findFirst().orElseThrow();
+   int cls=detailed[(int)old.xy[1]*w+(int)old.xy[0]]&255;
+   for(int i=0;i<layer.tags.length;i++)if(layer.tags[i]==1){
+    int x=(int)layer.xy[i*2],y=(int)layer.xy[i*2+1];
+    ok(x>=0&&x<ow&&y>=0&&y<oh&&(original[y*ow+x]&255)==cls);
+   }
+  }
+  try{SemanticLayerPlan.create(original,ow,oh,hash,null,true,true,true,false,()->false);throw new AssertionError("Missing high-tier gate");}catch(IOException expected){}
+  try{SemanticLayerPlan.create(original,ow,oh,hash,null,true,true,true,true,()->true);throw new AssertionError("Cancellation");}catch(InterruptedIOException expected){}
+  byte[] projected=SemanticLayerPlan.resizeLabels(raw,4096,8,true,()->false);
+  ok(projected.length==4096*8&&projected[0]==4&&projected[4095]==5&&projected[7*4096]==8);
+  ok(cache.put(cache.ticket(),hash,"pin",4096,8,projected));
+  ok(java.util.Arrays.equals(cache.get(cache.ticket(),hash,"pin",4096,8),projected));
+  try{SemanticLayerPlan.resizeLabels(raw,4096,8,()->false);throw new AssertionError("Legacy limit");}catch(IOException expected){}
   System.out.println("Semantic palette, supported points, optional clothing/hair, source binding and refusal passed");
  }
 }
