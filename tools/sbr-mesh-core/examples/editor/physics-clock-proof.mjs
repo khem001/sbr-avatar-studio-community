@@ -555,5 +555,37 @@ try{
   assert.equal(rejected.repaired.length,0);assert.equal(rejected.candidate,model);
  }
  }
+ {
+ const {planGeneratedDrawOrder}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {PoseDrawOrder}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/draw-order.ts"));
+ const {parseIkiModel,StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
+ const part=(id,x,order)=>({id,order,width:20,height:20,color:[1,1,1,1],transform:{x,y:0},mesh:structuredClone(mesh)});
+ const face=part("face",0,0),a=part("hair_side_R",-15,1),b=part("hair_side_L",15,2),front=part("hair_front",0,3);
+ b.warps=[{parameter:P.AngleX,keyforms:[{value:-30,offsets:Array(8).fill(0)},{value:0,offsets:Array(8).fill(0)},{value:30,offsets:[-1.2,0,-1.2,0,-1.2,0,-1.2,0]}]}];
+ const model=parseIkiModel({version:1,name:"bilateral order",canvas:{width:100,height:100},parameters:[{id:P.AngleX,min:-30,max:30,default:0}],parts:[face,a,b,front]});
+ const owned=new Set(["hair_side_L","hair_side_R"]),before=JSON.stringify(model);
+ const updates=planGeneratedDrawOrder(model,owned);
+ assert.deepEqual(updates.map(p=>p.id),["hair_side_R","hair_side_L"]);
+ const candidate=parseIkiModel({...model,parts:model.parts.map(p=>({...p,orderTrack:updates.find(q=>q.id===p.id)?.track}))});
+ const plan=new PoseDrawOrder(candidate.parts);let value=0;const read={get:()=>value};
+ assert.deepEqual(plan.resolve(read),[0,1,2,3]);
+ value=30;assert.deepEqual(plan.resolve(read),[0,2,1,3]);
+ value=-30;assert.deepEqual(plan.resolve(read),[0,1,2,3]);
+ value=0;assert.deepEqual(plan.resolve(read),[0,1,2,3]);
+ assert.equal(JSON.stringify(model),before);
+ assert.deepEqual(planGeneratedDrawOrder(model,new Set(["hair_side_L"])),[]);
+ assert.deepEqual(planGeneratedDrawOrder(candidate,owned),[]);
+ const separated=structuredClone(model);delete separated.parts[2].warps;
+ assert.deepEqual(planGeneratedDrawOrder(separated,owned),[]);
+ const intervening=structuredClone(model);intervening.parts[3].order=1.5;
+ assert.deepEqual(planGeneratedDrawOrder(intervening,owned),[]);
+ const restOverlap=structuredClone(model);restOverlap.parts[2].transform.x=0;
+ assert.deepEqual(planGeneratedDrawOrder(restOverlap,owned),[]);
+ const early=structuredClone(model);early.parts[2].warps[0].keyforms.splice(2,0,{value:1,offsets:[-1.2,0,-1.2,0,-1.2,0,-1.2,0]});
+ assert.deepEqual(planGeneratedDrawOrder(early,owned),[]);
+ const masked=structuredClone(model);masked.parts[3].clip={masks:["hair_side_L"]};
+ assert.deepEqual(planGeneratedDrawOrder(masked,owned),[]);
+ }
  console.log("Physics clock, dropped input, recovery, Float32 fold boundary, blink compression, full-body framing, fitted cloth sway, facial transitions, two-axis secondary motion and reproducible fold evidence passed");
 }finally{await vite.close();}

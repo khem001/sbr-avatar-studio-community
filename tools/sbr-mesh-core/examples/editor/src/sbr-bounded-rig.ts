@@ -644,6 +644,68 @@ function trianglesCross(a:Triangle,b:Triangle){
   }
   return true;
 }
+/** Conservative generated bilateral painter order. Iki's existing turn
+ * convention (auto-rig/solve.ts farStops, fields.ts sideOf) makes the
+ * +x side far at positive yaw, the -x side far at negative yaw.
+ * This is a semantic near-over-far policy for adjacent matching pairs,
+ * not a general depth solver. A mesh overlap alone cannot choose depth.
+ */
+export function planGeneratedDrawOrder(model:IkiModel,generated:ReadonlySet<string>){
+ const driver=model.parameters.find(p=>p.id===P.AngleX);
+ const face=model.parts.find(p=>p.id==="face");
+ const updates:{id:string;track:NonNullable<IkiPart["orderTrack"]>}[]=[];
+ if(!driver||driver.default!==0||driver.min>=0||driver.max<=0||!face?.mesh||
+    model.parts.some(p=>p.orderTrack)||model.physics?.some(r=>r.output.parameter===driver.id)||
+    model.physicsChains?.some(c=>c.segments.some(s=>s.output.parameter===driver.id)))return updates;
+ const ordered=[...model.parts].sort((a,b)=>a.order-b.order);
+ const protectedPart=(p:IkiPart)=>!!p.clip||!!p.occlusion||(p.blendMode!==undefined&&p.blendMode!=="normal")||model.parts.some(q=>q.clip?.masks.includes(p.id)||q.occlusion?.by.includes(p.id));
+ const eligible=(p:IkiPart)=>generated.has(p.id)&&!!p.mesh&&p.deformer===face.deformer&&!protectedPart(p)&&
+   (/^hair_side_[LR]$/.test(p.id)||(/^(extra_ear_|extra_head_)/.test(p.id)&&animalSwayKind(p.id)==="ear"&&/_[LR]$/.test(p.id)));
+ const rest=landParts(model,{},["face",...ordered.filter(eligible).map(p=>p.id)]);
+ const faceBounds=landedBounds(rest.get("face")!),axis=(faceBounds.minX+faceBounds.maxX)/2;
+ let checks=0;
+ for(let n=0;n+1<ordered.length;n++){
+  const a=ordered[n],b=ordered[n+1];
+  if(!eligible(a)||!eligible(b)||a.id.slice(0,-2)!==b.id.slice(0,-2)||a.id.slice(-2)===b.id.slice(-2)||a.order>=b.order||
+     ordered[n-1]?.order===a.order||ordered[n+2]?.order===b.order)continue;
+  const av=rest.get(a.id)!,bv=rest.get(b.id)!,ab=landedBounds(av),bb=landedBounds(bv);
+  const ax=(ab.minX+ab.maxX)/2-axis,bx=(bb.minX+bb.maxX)/2-axis;
+  // Opposite measured sides, no rest overlap. L/R labels alone are not
+  // trusted to determine the projected side.
+  if(ax*bx>=0||Math.abs(ax)<.01||Math.abs(bx)<.01||boundsOverlap(ab,bb))continue;
+  const end=bx>0?driver.max:driver.min,ids=[a.id,b.id];
+  const landed=landParts(model,{[driver.id]:end},ids);
+  const x=landed.get(a.id)!,y=landed.get(b.id)!;
+  if(!boundsOverlap(landedBounds(x),landedBounds(y)))continue;
+  // Confirm positive triangle intersection, rather than a bbox touch.
+  let overlap=false;
+  const ai=a.mesh!.indices,bi=b.mesh!.indices;
+  search:for(let i=0;i<ai.length;i+=3){
+   const t=landedTriangle(x,ai,i);
+   for(let j=0;j<bi.length;j+=3){
+    if(++checks>100000)return updates;
+    if(trianglesCross(t,landedTriangle(y,bi,j))){overlap=true;break search;}
+   }
+  }
+  if(!overlap)continue;
+  // Switch early, while the pair is still spatially separated at sampled
+  // yaw values. Avoid changing the order over an already overlapping pair.
+  const switchEnd=end/8;
+  if([0,1,2,3,4].some(i=>{
+   const pose=landParts(model,{[driver.id]:switchEnd*i/4},ids);
+   return boundsOverlap(landedBounds(pose.get(a.id)!),landedBounds(pose.get(b.id)!));
+  }))continue;
+  const gap=b.order-a.order;
+  if(!Number.isFinite(gap)||gap>32768)continue;
+  const track=(offset:number)=>({parameter:driver.id,stops:[{value:driver.min,offset:end<0?offset:0},{value:switchEnd,offset},{value:0,offset:0},{value:driver.max,offset:end>0?offset:0}].sort((p,q)=>p.value-q.value)});
+  // Both effective orders stay within their original adjacent interval;
+  // no unrelated layer or mask is moved. At neutral, offsets are zero.
+  updates.push({id:a.id,track:track(gap)},{id:b.id,track:track(-gap)});
+  n++;
+ }
+ return updates;
+}
+
 /** Diagnostic only: explicit bilateral garment panels separated at rest,
  * tested using landed mesh triangles and existing secondary-motion poses.
  * Mesh overlap is not proof of visible pixel collision or wrong draw order. */
@@ -1246,6 +1308,12 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       status("Matching attachment seams repaired: "+seams.repaired.map(r=>r.target+" "+r.before.toFixed(3)+" → "+r.after.toFixed(3)+" px").join("; ")+" · visual confirmation required");
     }
     if(!seams.complete)status("Attachment seam review incomplete: remaining contacts require review");
+  }
+  const orders=planGeneratedDrawOrder(reviewedModel,new Set([...generatedFace,...measured.extras.map(l=>l.role)]));
+  if(orders.length){
+    for(const {id,track} of orders)doc.findPart(id).orderTrack=structuredClone(track);
+    reviewedModel=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
+    status("Generated bilateral draw order: "+orders.map(o=>o.id).join(", ")+" · visual confirmation required");
   }
   const crossings=await reviewGarmentCrossings(reviewedModel,status);
   if(crossings.findings.length||!crossings.complete)status("Garment mesh crossing review: "+crossings.findings.map(f=>f.left+" / "+f.right).join("; ")+(crossings.complete?"":" (incomplete budget)")+"; visual confirmation required");
