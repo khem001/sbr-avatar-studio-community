@@ -1103,35 +1103,14 @@ export function sourceAlphaOverlap(part,mask){
 }
 
 
-// Bounded one-channel motion transfer. No inferred semantic correspondence,
-// hidden pixels, live glue constraints or extrapolation outside source triangles.
-export function transferPartMotion(source,target,parameter,neutral,mode,links,strength,replace){
- const plain=p=>p.mesh&&p.mesh.vertices.length>=6&&p.mesh.vertices.length<=1250&&p.mesh.indices.length<=3456&&p.width>0&&p.height>0&&!p.warp2d&&!p.bindings?.length&&(p.transform.rotation??0)===0&&(p.transform.scaleX??1)===1&&(p.transform.scaleY??1)===1;
- if(source.id===target.id||!plain(source)||!plain(target)||source.deformer!==target.deformer||!Number.isFinite(neutral)||!Number.isFinite(strength)||strength<=0||strength>1||typeof replace!=="boolean"||!Array.isArray(links)||!["seam","surface"].includes(mode))throw Error("Incompatible motion transfer");
- const src=source.warps?.filter(w=>w.parameter===parameter)??[],dst=target.warps?.filter(w=>w.parameter===parameter)??[];
- if(src.length!==1||dst.length>1||dst.length&&!replace)throw Error("Select source channel and explicitly replace existing motion");
- const a=src[0],b=dst[0],sv=source.mesh.vertices,tv=target.mesh.vertices;
- function valid(w,n){
-  return w.keyforms.length>=2&&w.keyforms.length<=128&&w.keyforms.every((f,i)=>Number.isFinite(f.value)&&(!i||f.value>w.keyforms[i-1].value)&&f.offsets.length===n&&f.offsets.every(Number.isFinite))&&w.keyforms.some(f=>f.value===neutral&&f.offsets.every(v=>v===0));
- }
- if(!valid(a,sv.length)||b&&!valid(b,tv.length))throw Error("Transfer requires valid authored stops and zero neutral");
- // Union preserves every original target breakpoint and every source
- // breakpoint. Piecewise-linear blending stays exact between those stops.
- const stops=[...new Set([...a.keyforms.map(f=>f.value),...(b?.keyforms.map(f=>f.value)??[])])].sort((x,y)=>x-y);
- if(stops.length>128||stops.length*tv.length>160000)throw Error("Transfer work budget");
- const sample=(frames,value)=>{
-  const exact=frames.find(f=>f.value===value);
-  if(exact)return exact.offsets;
-  if(value<frames[0].value)return frames[0].offsets;
-  if(value>frames.at(-1).value)return frames.at(-1).offsets;
-  const i=frames.findIndex(f=>f.value>value),lo=frames[i-1],hi=frames[i],t=(value-lo.value)/(hi.value-lo.value);
-  return lo.offsets.map((v,j)=>v+(hi.offsets[j]-v)*t);
- };
+// One rest-space correspondence shared by 1D and 2D transfers.
+function motionTransferMap(source,target,mode,links,strength){
+ const sv=source.mesh.vertices,tv=target.mesh.vertices;
  const mapped=[];
  if(mode==="seam"){
   if(!links.length||links.length>64)throw Error("Seam link budget");
   const seen=new Set(),interpolated=links.some(l=>l.sourceEnd!==undefined||l.fraction!==undefined);
-  const permitted=interpolated?suggestInterpolatedSeamLinks(source,target):[];
+  const permitted=interpolated?suggestInterpolatedSeamLinks({...source,warp2d:undefined},{...target,warp2d:undefined}):[];
   for(const {source:si,target:ti,weight,sourceEnd,fraction} of links){
    if(!Number.isSafeInteger(si)||!Number.isSafeInteger(ti)||si<0||ti<0||si*2+1>=sv.length||ti*2+1>=tv.length||seen.has(ti)||!Number.isFinite(weight)||weight<=0||weight>1)throw Error("Invalid or duplicate seam link");
    seen.add(ti);
@@ -1162,19 +1141,89 @@ export function transferPartMotion(source,target,parameter,neutral,mode,links,st
    mapped.push(hit);
   }
  }
- const keyforms=stops.map(value=>{
-  const sourceOffsets=sample(a.keyforms,value);
-  const offsets=b?sample(b.keyforms,value).slice():tv.map(()=>0);
+ return mapped;
+}
+function blendTransferredOffsets(source,target,mode,mapped,sourceOffsets,offsets){
   for(const {ti,ids,weights,weight} of mapped)for(let axis=0;axis<2;axis++){
    let v=ids.reduce((sum,si,i)=>sum+sourceOffsets[si*2+axis]*weights[i],0);
    if(mode==="seam")v*=axis?source.height/target.height:source.width/target.width;
    const j=ti*2+axis;offsets[j]=weight===1?v:offsets[j]+weight*(v-offsets[j]);
   }
+}
+// Bounded one-channel motion transfer. No inferred semantic correspondence,
+// hidden pixels, live glue constraints or extrapolation outside source triangles.
+export function transferPartMotion(source,target,parameter,neutral,mode,links,strength,replace){
+ const plain=p=>p.mesh&&p.mesh.vertices.length>=6&&p.mesh.vertices.length<=1250&&p.mesh.indices.length<=3456&&p.width>0&&p.height>0&&!p.warp2d&&!p.bindings?.length&&(p.transform.rotation??0)===0&&(p.transform.scaleX??1)===1&&(p.transform.scaleY??1)===1;
+ if(source.id===target.id||!plain(source)||!plain(target)||source.deformer!==target.deformer||!Number.isFinite(neutral)||!Number.isFinite(strength)||strength<=0||strength>1||typeof replace!=="boolean"||!Array.isArray(links)||!["seam","surface"].includes(mode))throw Error("Incompatible motion transfer");
+ const src=source.warps?.filter(w=>w.parameter===parameter)??[],dst=target.warps?.filter(w=>w.parameter===parameter)??[];
+ if(src.length!==1||dst.length>1||dst.length&&!replace)throw Error("Select source channel and explicitly replace existing motion");
+ const a=src[0],b=dst[0],sv=source.mesh.vertices,tv=target.mesh.vertices;
+ function valid(w,n){
+  return w.keyforms.length>=2&&w.keyforms.length<=128&&w.keyforms.every((f,i)=>Number.isFinite(f.value)&&(!i||f.value>w.keyforms[i-1].value)&&f.offsets.length===n&&f.offsets.every(Number.isFinite))&&w.keyforms.some(f=>f.value===neutral&&f.offsets.every(v=>v===0));
+ }
+ if(!valid(a,sv.length)||b&&!valid(b,tv.length))throw Error("Transfer requires valid authored stops and zero neutral");
+ // Union preserves every original target breakpoint and every source
+ // breakpoint. Piecewise-linear blending stays exact between those stops.
+ const stops=[...new Set([...a.keyforms.map(f=>f.value),...(b?.keyforms.map(f=>f.value)??[])])].sort((x,y)=>x-y);
+ if(stops.length>128||stops.length*tv.length>160000)throw Error("Transfer work budget");
+ const sample=(frames,value)=>{
+  const exact=frames.find(f=>f.value===value);
+  if(exact)return exact.offsets;
+  if(value<frames[0].value)return frames[0].offsets;
+  if(value>frames.at(-1).value)return frames.at(-1).offsets;
+  const i=frames.findIndex(f=>f.value>value),lo=frames[i-1],hi=frames[i],t=(value-lo.value)/(hi.value-lo.value);
+  return lo.offsets.map((v,j)=>v+(hi.offsets[j]-v)*t);
+ };
+ const mapped=motionTransferMap(source,target,mode,links,strength);
+ const keyforms=stops.map(value=>{
+  const sourceOffsets=sample(a.keyforms,value);
+  const offsets=b?sample(b.keyforms,value).slice():tv.map(()=>0);
+  blendTransferredOffsets(source,target,mode,mapped,sourceOffsets,offsets);
   return {value,offsets};
  });
  const next={parameter,keyforms},warps=b?(target.warps??[]).map(w=>w===b?next:w):[...(target.warps??[]),next];
  if(!attachmentGradientSafe(target.mesh,warps))throw Error("Transfer exceeds combined deformation budget");
  return warps;
+}
+
+// Existing row-major bilinear warp semantics, with exact authored cells
+// returned directly. No extrapolation and no mutation of input offsets.
+function gridSample(grid,x,y){
+ const bracket=(values,v)=>{
+  if(v<=values[0])return [0,0,0];
+  const last=values.length-1;
+  if(v>=values[last])return [last,last,0];
+  const hi=values.findIndex(n=>n>=v);
+  if(values[hi]===v)return [hi,hi,0];
+  return [hi-1,hi,(v-values[hi-1])/(values[hi]-values[hi-1])];
+ };
+ const [i,j,u]=bracket(grid.valuesX,x),[k,l,v]=bracket(grid.valuesY,y),w=grid.valuesX.length;
+ const a=grid.keyforms2d[k*w+i].offsets;
+ if(i===j&&k===l)return a;
+ const b=grid.keyforms2d[k*w+j].offsets,c=grid.keyforms2d[l*w+i].offsets,d=grid.keyforms2d[l*w+j].offsets;
+ return a.map((z,n)=>{const top=z+(b[n]-z)*u,bot=c[n]+(d[n]-c[n])*u;return top+(bot-top)*v;});
+}
+export function transferPartGridMotion(source,target,neutral,mode,links,strength,replace){
+ const a=source.warp2d,b=target.warp2d;
+ const plain=p=>p.mesh&&p.mesh.vertices.length>=6&&p.mesh.vertices.length<=1250&&p.mesh.indices.length<=3456&&p.width>0&&p.height>0&&!p.bindings?.length&&(p.transform.rotation??0)===0&&(p.transform.scaleX??1)===1&&(p.transform.scaleY??1)===1;
+ if(!a||a.parameter===a.parameterY||source.id===target.id||!plain(source)||!plain(target)||source.deformer!==target.deformer||!Array.isArray(links)||!["seam","surface"].includes(mode)||!Number.isFinite(strength)||strength<=0||strength>1||typeof replace!=="boolean"||b&&(!replace||b.parameter!==a.parameter||b.parameterY!==a.parameterY))throw Error("Incompatible 2D motion transfer");
+ const nx=neutral[a.parameter],ny=neutral[a.parameterY],sv=source.mesh.vertices,tv=target.mesh.vertices;
+ const axis=vs=>Array.isArray(vs)&&vs.length>=2&&vs.length<=128&&vs.every((v,i)=>Number.isFinite(v)&&(!i||v>vs[i-1]));
+ const valid=(g,n)=>axis(g.valuesX)&&axis(g.valuesY)&&g.valuesX.includes(nx)&&g.valuesY.includes(ny)&&g.keyforms2d.length===g.valuesX.length*g.valuesY.length&&g.keyforms2d.length<=128&&g.keyforms2d.every(f=>f.offsets.length===n&&f.offsets.every(Number.isFinite))&&gridSample(g,nx,ny).every(v=>v===0);
+ if(!Number.isFinite(nx)||!Number.isFinite(ny)||!valid(a,sv.length)||b&&!valid(b,tv.length))throw Error("Grid transfer requires valid authored lattice and zero neutral");
+ const union=(x,y)=>[...new Set([...x,...(y??[])])].sort((u,v)=>u-v);
+ const valuesX=union(a.valuesX,b?.valuesX),valuesY=union(a.valuesY,b?.valuesY),count=valuesX.length*valuesY.length;
+ if(count>128||count*tv.length>160000)throw Error("Transfer work budget");
+ const mapped=motionTransferMap(source,target,mode,links,strength);
+ const keyforms2d=valuesY.flatMap(y=>valuesX.map(x=>{
+  const offsets=b?gridSample(b,x,y).slice():tv.map(()=>0);
+  blendTransferredOffsets(source,target,mode,mapped,gridSample(a,x,y),offsets);
+  return {offsets};
+ }));
+ // A bilinear interpolation is a convex mixture of its corners. The same
+ // per-triangle gradient bound applies to the grid plus existing 1D warps.
+ if(!attachmentGradientSafe(target.mesh,[...(target.warps??[]),{keyforms:keyforms2d}]))throw Error("Transfer exceeds combined deformation budget");
+ return {parameter:a.parameter,parameterY:a.parameterY,valuesX,valuesY,keyforms2d};
 }
 
 /** Exact, mutually unique boundary vertex candidates in shared parent space.

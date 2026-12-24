@@ -69,3 +69,5 @@ export function garmentSwayRole(role:string):boolean;
 export function handGripReviewPoses(model:IkiModel):Record<string,number>[];
 
 export function hairEmptyMarginPlan(mesh:IkiMesh,rgba:ArrayLike<number>,rect:{x:number;y:number;w:number;h:number},atlasWidth:number,atlasHeight:number):{vertices:number[];indices:number[];removedTriangles:number;removedVertices:number};
+
+export function transferPartGridMotion(source:import("@ikijs/format").IkiPart,target:import("@ikijs/format").IkiPart,neutral:Record<string,number>,mode:"seam"|"surface",links:SeamMotionLink[],strength:number,replace:boolean):import("@ikijs/format").IkiGrid2DWarp;

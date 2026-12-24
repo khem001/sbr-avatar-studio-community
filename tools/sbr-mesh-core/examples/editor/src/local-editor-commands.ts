@@ -10,13 +10,13 @@ import {validateSbrDocument} from "./sbr-model-import";
 import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyform-edit";
 import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
-import {landingParameterIds,motionInteractionPoses,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,hairEmptyMarginPlan,localFoldRepairCandidate,eyeRepairGroup,type SeamMotionLink} from "./rig-quality.mjs";
+import {landingParameterIds,motionInteractionPoses,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartMotion,transferPartGridMotion,connectedMotionBrushWeights,suggestInterpolatedSeamLinks,rigResourceAudit,hairEmptyMarginPlan,localFoldRepairCandidate,eyeRepairGroup,type SeamMotionLink} from "./rig-quality.mjs";
 import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
 // Agent-only local catalog. Do not extend the Android legacy/native allowlist.
 const advancedAgentOps=["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"] as const;
 const detailedAgentOps=["mesh.points","mesh.smooth","keyform.points"] as const;
-const transferAgentOps=["keyform.transfer"] as const;
+const transferAgentOps=["keyform.transfer","keyform.transfer_grid"] as const;
 const templateAgentOps=["keyform.transfer_batch","keyform.create"] as const;
 const poseAgentOps=["parameter.create","keyform.create2d","keyform.pose_batch"] as const;
 const physicsAgentOps=["physics.tune_batch"] as const;
@@ -506,6 +506,46 @@ export class TransferPartMotion extends TransferPartMotionBatch{
  readonly label="Transfer part motion";
  constructor(source:string,target:string,parameter:string,mode:"seam"|"surface",links:MotionTransferJob["links"],strength:number,replace:boolean){super([{source,target,parameter,mode,links,strength,replace}]);}
 }
+// Local-only 2D transfer; uses the existing mesh correspondence, fold and
+// neutral landing gates. Never mutate the document during review.
+export class TransferPartGridMotion implements EditCommand{
+ readonly label="Transfer 2D motion";
+ private before?:{grid:IkiPart["warp2d"]};
+ constructor(private job:MotionTransferJob){this.job=structuredClone(job);}
+ apply(doc:EditorDocument){
+  const m=doc.getModel(),p=doc.findPart(this.job.target),source=doc.findPart(this.job.source),grid=source.warp2d;
+  const protectedPart=(q:IkiPart)=>!!q.clip||!!q.occlusion||m.parts.some(v=>v.clip?.masks.includes(q.id)||v.occlusion?.by.includes(q.id));
+  if(!grid||grid.parameter!==this.job.parameter||protectedPart(p)||protectedPart(source))throw Error("Unsupported grid or mask dependency");
+  const active=[grid.parameter,grid.parameterY],owned=new Set([...(m.physics??[]).map(r=>r.output.parameter),...(m.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
+  if(active.some(id=>owned.has(id)||!m.parameters.some(d=>d.id===id)))throw Error("Unsupported grid driver");
+  const neutral=Object.fromEntries(m.parameters.map(d=>[d.id,d.default]));
+  const next=transferPartGridMotion(source,p,neutral,this.job.mode,this.job.links,this.job.strength,this.job.replace);
+  if(JSON.stringify(next)===JSON.stringify(p.warp2d))throw Error("Motion is unchanged");
+  const edited={...p,warp2d:next},candidate={...m,parts:m.parts.map(q=>q===p?edited:q)};
+  doc.validateCandidate(candidate);
+  const ids=[source.id,p.id],rest=landParts(m,{},ids),now=landParts(candidate,{},ids);
+  for(const id of ids){const a=rest.get(id),b=now.get(id);if(!a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||Math.abs(v-b[i])>.002))throw Error("Transfer changes neutral landing");}
+  const poses=new Map<string,Record<string,number>>();
+  const add=(v:Record<string,number>)=>{const key=JSON.stringify(Object.entries(v).sort());if(!poses.has(key)){if(poses.size>=512)throw Error("Transfer pose budget");poses.set(key,v);}};
+  const samples=(vs:number[])=>vs.flatMap((v,i)=>i?[(vs[i-1]+v)/2,v]:[v]);
+  add({});for(const q of [source,p])for(const v of meshPointPoses(m,q.id))add(v);
+  for(const x of samples(next.valuesX))for(const y of samples(next.valuesY))add({[active[0]]:x,[active[1]]:y});
+  for(const q of [source,edited])for(const v of motionInteractionPoses(candidate,q,active))add(v);
+  const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"grid-transfer:"+i,values})),...reviewFoldPolicy(candidate)});
+  if(report.offenders.length)throw Error("Transfer fold gate");
+  if(this.job.mode==="seam"&&this.job.strength===1&&this.job.links.some(l=>l.weight===1))for(const pose of poses.values()){
+   const landed=landParts(candidate,pose,ids),a=landed.get(source.id),b=landed.get(p.id);
+   if(!a||!b||this.job.links.some(l=>l.weight===1&&seamLandingGap(a,b,l)>.06))throw Error("Grid seam landing differs");
+  }
+  this.before??={grid:structuredClone(p.warp2d)};
+  p.warp2d=next;
+ }
+ invert(doc:EditorDocument){
+  if(!this.before)throw Error("Grid transfer history missing");
+  const p=doc.findPart(this.job.target);
+  if(this.before.grid===undefined)delete p.warp2d;else p.warp2d=structuredClone(this.before.grid);
+ }
+}
 // Author a new empty 1D channel on an existing driver. Subsequent existing
 // point/bulk-point edits supply actual offsets, never guessed motion.
 export class CreatePartKeyform implements EditCommand{
@@ -628,6 +668,10 @@ function buildAdvancedAgent(a:Record<string,unknown>):EditCommand{
  }
  case "keyform.transfer_batch":exact(a,["type","jobs"]);if(!Array.isArray(a.jobs)||!a.jobs.length||a.jobs.length>8)throw Error("Transfer batch budget");return new TransferPartMotionBatch(a.jobs.map(v=>transferJob(obj(v))));
  case "keyform.create":exact(a,["type","id","parameter","stops"]);if(!Array.isArray(a.stops)||a.stops.length<2||a.stops.length>16)throw Error("Keyform stops budget");return new CreatePartKeyform(id(a.id),id(a.parameter),a.stops.map(v=>num(v,-100000,100000)));
+ case "keyform.transfer_grid":{
+  exact(a,["type","source","target","parameter","mode","links","strength","replace"]);
+  const {type:_,...job}=a;return new TransferPartGridMotion(transferJob(job));
+ }
  case "keyform.transfer":{
   exact(a,["type","source","target","parameter","mode","links","strength","replace"]);
   const {type:_,...job}=a;return new TransferPartMotionBatch([transferJob(job)]);

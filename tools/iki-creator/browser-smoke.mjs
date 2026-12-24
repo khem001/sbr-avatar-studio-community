@@ -220,7 +220,7 @@ try{
   assert.deepEqual(plan.advancedOperations,["mesh.refine_layer","keyform.rebuild","keyform.motion_weight","part.mask","part.blend","part.mask_group_order","part.attachment","part.sway"]);
   assert.deepEqual(plan.legacyOperations,state.operations);
   assert.deepEqual(plan.detailedOperations,["mesh.points","mesh.smooth","keyform.points"]);
-  assert.deepEqual(plan.transferOperations,["keyform.transfer"]);
+  assert.deepEqual(plan.transferOperations,["keyform.transfer","keyform.transfer_grid"]);
   assert.deepEqual(plan.templateOperations,["keyform.transfer_batch","keyform.create"]);
   assert.deepEqual(plan.poseOperations,["parameter.create","keyform.create2d","keyform.pose_batch"]);
   assert.deepEqual(plan.physicsOperations,["physics.tune_batch"]);
@@ -1209,6 +1209,14 @@ try{
   const pose=await applyEdit({type:"keyform.pose_batch",jobs:jobs2});assert.ok(pose.ok,JSON.stringify(pose));
   const moved=structuredClone(withLattice);moved.parts.find(p=>p.id===transferTarget.id).warp2d.keyforms2d[8].offsets[0]=.005;moved.parts.find(p=>p.id===transferSource.id).warps[0].keyforms[2].offsets[0]=.015;
   assert.deepEqual(await snapshot(),moved);
+  const gridJob={type:"keyform.transfer_grid",source:transferTarget.id,target:transferSource.id,parameter:driver.id,mode:"surface",links:[],strength:1,replace:false};
+  assert.equal((await applyEdit({...gridJob,parameter:"missing"})).ok,false);
+  assert.deepEqual(await snapshot(),moved);
+  const gridApplied=await applyEdit(gridJob);assert.ok(gridApplied.ok,JSON.stringify(gridApplied));
+  const both=structuredClone(moved);both.parts.find(p=>p.id===transferSource.id).warp2d=both.parts.find(p=>p.id===transferTarget.id).warp2d;
+  assert.deepEqual(await snapshot(),both);
+  assert.equal((await applyEdit(gridJob)).ok,false);
+  await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),moved);
   await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),withLattice);
   await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),withDriver);
   await page.getByRole("button",{name:"Undo",exact:true}).click();assert.deepEqual(await snapshot(),before);

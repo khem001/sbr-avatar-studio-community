@@ -856,3 +856,26 @@ test("interaction poses combine edited 1D and 2D channels only with real landing
  assert.throws(()=>motionInteractionPoses(model,part,["unrelated"]));
  assert.deepEqual(model,before);
 });
+
+test("2D motion transfer shares seam mapping, retains unequal lattice stops and unrelated channels",async()=>{
+ const {transferPartGridMotion}=await import("./rig-quality.mjs");
+ const mesh={vertices:[-.5,-.5,.5,-.5,0,.5],indices:[0,1,2]};
+ const lattice=(xs,ys,f)=>({parameter:"x",parameterY:"y",valuesX:xs,valuesY:ys,keyforms2d:ys.flatMap(y=>xs.map(x=>({offsets:Array.from({length:6},(_,i)=>i%2?0:f(x,y))})))});
+ const source={id:"a",width:20,height:20,transform:{x:0,y:0},mesh,warp2d:lattice([-1,0,.5,1],[-1,0,1],(x,y)=>.02*x*y)};
+ const target={id:"b",width:20,height:20,transform:{x:0,y:0},mesh,warp2d:lattice([-1,-.5,0,1],[-1,0,.5,1],(x,y)=>.01*x*y),warps:[{parameter:"other",keyforms:[{value:0,offsets:Array(6).fill(0)},{value:1,offsets:Array(6).fill(0)}]}]};
+ const before=structuredClone({source,target}),neutral={x:0,y:0},links=[{source:0,target:0,weight:.5}];
+ const grid=transferPartGridMotion(source,target,neutral,"seam",links,1,true);
+ assert.deepEqual(grid.valuesX,[-1,-.5,0,.5,1]);assert.deepEqual(grid.valuesY,[-1,0,.5,1]);
+ for(let j=0;j<grid.valuesY.length;j++)for(let i=0;i<grid.valuesX.length;i++){
+  const xy=grid.valuesX[i]*grid.valuesY[j],o=grid.keyforms2d[j*grid.valuesX.length+i].offsets;
+  assert.ok(Math.abs(o[0]-.015*xy)<1e-12);assert.ok(Math.abs(o[2]-.01*xy)<1e-12);assert.ok(Math.abs(o[4]-.01*xy)<1e-12);
+ }
+ const fresh={...target,warp2d:undefined};
+ const copied=transferPartGridMotion(source,fresh,neutral,"surface",[],1,false);
+ assert.deepEqual(copied.valuesX,source.warp2d.valuesX);assert.deepEqual(copied.valuesY,source.warp2d.valuesY);
+ for(let k=0;k<copied.keyforms2d.length;k++)for(let i=0;i<6;i++)assert.ok(Math.abs(copied.keyforms2d[k].offsets[i]-source.warp2d.keyforms2d[k].offsets[i])<1e-12);
+ assert.deepEqual({source,target},before);
+ assert.throws(()=>transferPartGridMotion(source,target,neutral,"seam",links,1,false));
+ assert.throws(()=>transferPartGridMotion(source,{...target,deformer:"other"},neutral,"seam",links,1,true));
+ assert.throws(()=>transferPartGridMotion(source,target,neutral,"seam",[{source:0,target:1,weight:1}],1,true));
+});
