@@ -7,7 +7,7 @@ import org.json.*;
 /** Explicit semantic hints from a person or GPT. No automatic role recognition. */
 final class LayerPromptPlan{
  static final int MAX_BYTES=65536,MAX_LAYERS=32;
- static final long STANDARD_PIXELS=32_000_000L,MAX_PIXELS=64_000_000L;
+ static final long STANDARD_PIXELS=32_000_000L,MAX_PIXELS=64_000_000L,ORIGINAL_WORK_PIXELS=256_000_000L;
  long pixels(){return (long)width*height*layers.size();}
  boolean originalPixels(){return ImageMaskEngine.highResolution(width,height);}
  boolean needsHighResources(){return originalPixels()||pixels()>STANDARD_PIXELS;}
@@ -77,7 +77,7 @@ final class LayerPromptPlan{
   if(high&&(!originalPixels||!bound))throw new IOException("High-resolution batch requires an exact source-bound /2 plan");
   if(high)ImageMaskEngine.editorCount(width,height);else ImageMaskEngine.count(width,height);
   JSONArray list=o.getJSONArray("layers");
-  if(list.length()<4||list.length()>MAX_LAYERS||(long)width*height*list.length()>MAX_PIXELS)throw new IOException("Layer or pixel budget (32 roles / 64 million canvas pixels)");
+  if(list.length()<4||list.length()>MAX_LAYERS||(long)width*height*list.length()>(high?ORIGINAL_WORK_PIXELS:MAX_PIXELS))throw new IOException("Layer count or measurement work budget");
   List<Layer> layers=new ArrayList<>();Set<String> roles=new HashSet<>();
   for(int i=0;i<list.length();i++){
    JSONObject l=list.getJSONObject(i);keys(l,"role","points");

@@ -55,8 +55,11 @@ public final class LayerPromptPlanTest{
   try{LayerPromptPlan.read(new ByteArrayInputStream(original.getBytes(StandardCharsets.UTF_8)),4096,3072);throw new AssertionError("Legacy gate changed");}catch(IOException expected){}
   String unbound=s.replace("\"width\":100","\"width\":4096").replace("\"height\":200","\"height\":3072");
   try{LayerPromptPlan.read(new ByteArrayInputStream(unbound.getBytes(StandardCharsets.UTF_8)),4096,3072,true);throw new AssertionError("Unbound original accepted");}catch(IOException expected){}
-  String tooMany=original.replace("\"height\":3072","\"height\":4096");
-  try{LayerPromptPlan.read(new ByteArrayInputStream(tooMany.getBytes(StandardCharsets.UTF_8)),4096,4096,true);throw new AssertionError("Aligned budget bypassed");}catch(IOException expected){}
+  String square=original.replace("\"height\":3072","\"height\":4096");
+  LayerPromptPlan squarePlan=LayerPromptPlan.read(new ByteArrayInputStream(square.getBytes(StandardCharsets.UTF_8)),4096,4096,true);
+  if(squarePlan.pixels()!=83_886_080L)throw new AssertionError("Framed square work");
+  String tooMany=expanded.replace("\"width\":100","\"width\":4096").replace("\"height\":200","\"height\":4096");
+  try{LayerPromptPlan.read(new ByteArrayInputStream(tooMany.getBytes(StandardCharsets.UTF_8)),4096,4096,true);throw new AssertionError("Virtual work budget bypassed");}catch(IOException expected){}
   System.out.println("Layer prompt roles, expanded budget, additive revisions and schema passed");
  }
 }

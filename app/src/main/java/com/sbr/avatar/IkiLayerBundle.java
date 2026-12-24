@@ -69,8 +69,16 @@ final class IkiLayerBundle {
  }
  static boolean bundleSpace(long usable,long nextBytes){return nextBytes>=0&&nextBytes<=MAX&&usable>=CreatorProjectStore.RESERVE&&usable-CreatorProjectStore.RESERVE>=nextBytes;}
  // Only source-bound local batch calls this; no remote admission change.
- static void writeOriginalBatch(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed)throws Exception{
-  writeInternal(destination,manifest,reader,allowed,true,null,true);
+ static void writeOriginalBatch(File destination,int w,int h,Map<String,String> manifest,Map<String,int[]> frames,Reader reader,BooleanSupplier allowed)throws Exception{
+  ImageMaskEngine.editorCount(w,h);
+  if(manifest.isEmpty()||manifest.size()>32||!manifest.keySet().equals(frames.keySet())||(long)w*h*manifest.size()>LayerPromptPlan.ORIGINAL_WORK_PIXELS)throw new IOException("Original batch frame work budget");
+  Map<String,Frame> checked=new LinkedHashMap<>();long pixels=0;
+  for(String name:manifest.keySet()){
+   int[] f=LayerAlphaReview.checkedFrame(w,h,frames.get(name));
+   if((pixels+=(long)f[2]*f[3])>LayerPromptPlan.MAX_PIXELS)throw new IOException("Original batch cropped pixel budget");
+   checked.put(name,new Frame(f[0],f[1],f[2],f[3]));
+  }
+  writeInternal(destination,manifest,reader,allowed,true,new Framed(w,h,new LinkedHashMap<>(manifest),checked),true);
  }
  private static void writeInternal(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed,boolean high,Framed framed,boolean originalPixels)throws Exception{
   if(manifest==null||manifest.isEmpty()||manifest.size()>32||!allowed.getAsBoolean())throw new IOException("Layer count or permission");

@@ -45,6 +45,13 @@ public final class LayerAlphaReviewTest{
   ok(LayerAlphaReview.demattePixel(original,cutout,matte,5,0,2,2)==fixed);
   ok(!LayerAlphaReview.closePremultiplied(0x80ff0000,0x81ff0000));
   ok(LayerAlphaReview.hair("hair_front")&&LayerAlphaReview.hair("hair_back")&&!LayerAlphaReview.hair("extra_head_hat"));
+  int[] bounds={4096,4096,0,0};
+  LayerAlphaReview.includeAlphaRow(bounds,3000,new int[]{0,0x01010203,0xff112233,0});
+  ok(Arrays.equals(bounds,new int[]{1,3000,3,3001}));
+  LayerAlphaReview.Stats framed=new LayerAlphaReview.Stats("face",4096,4096);
+  framed.row(3000,3000,new int[]{0x01010203,0xff112233});
+  ok(framed.nonzero==2&&framed.soft==1&&framed.count()==1&&framed.left==3001&&framed.top==3000);
+  ok(framed.missed(new float[]{3001,3000,2999,3000},new float[]{1,0},true)==0);
   System.out.println("Layer alpha, prompt consistency, overlap and coverage tests passed");
  }
 }

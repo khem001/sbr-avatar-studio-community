@@ -61,6 +61,16 @@ public final class LayerBatchCheckpointTest {
    LayerBatchCheckpoint second=LayerBatchCheckpoint.open(highRoot,restored,hash,null,()->false);
    ok(Arrays.equals(second.load("body",()->false),png));
    reject(()->second.save("face",PngLayerTest.png(2048,8),()->false));
+   byte[] crop=PngLayerTest.png(8,4);int[] frame={3000,2,8,4};
+   second.save("face",crop,frame,()->false);
+   LayerBatchCheckpoint.Entry entry=second.loadEntry("face",()->false);
+   ok(Arrays.equals(entry.png,crop)&&Arrays.equals(entry.frame,frame));
+   reject(()->second.save("face",crop,new int[]{3001,2,8,4},()->false));
+   reject(()->second.save("mouth",crop,new int[]{4090,2,8,4},()->false));
+   File marker=new File(highRoot,"face.sha256");
+   String originalMarker=Files.readString(marker.toPath());Files.writeString(marker.toPath(),originalMarker.replace(":3000:",":3001:"));
+   reject(()->second.loadEntry("face",()->false));Files.writeString(marker.toPath(),originalMarker);
+   ok(Arrays.equals(second.loadEntry("face",()->false).frame,frame));
    reject(()->LayerBatchCheckpoint.open(highRoot,restored,other,null,()->false));
   }finally{LayerBatchCheckpoint.discard(highRoot);}
   System.out.println("Layer checkpoint restart, exact plan, orphan retry, cancellation, corruption and discard passed");

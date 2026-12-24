@@ -397,7 +397,7 @@ public final class ImageCutoutActivity extends Activity {
    }else{
     names.add("สร้างสำเนา 2048 สำหรับ AnimeSeg / Depth / เติมภาพ");actions.add(this::aiCopy);
    }
-   names.add(high?"นำเข้าแผน JSON /2 ผูกภาพต้นฉบับ (งบรวม 64 ล้าน px)":"นำเข้าแผนแยก Layer (JSON)");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
+   names.add(high?"นำเข้าแผน JSON /2 ผูกภาพต้นฉบับ":"นำเข้าแผนแยก Layer (JSON)");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
   }else{names.add("เปิดภาพ");actions.add(this::pick);}
   names.add("งานที่บันทึกไว้ / ทำต่อ");actions.add(this::batchRecovery);
   if(batchSnapshot!=null){
@@ -703,7 +703,8 @@ public final class ImageCutoutActivity extends Activity {
     for(Map.Entry<String,File> e:snap.files.entrySet()){
      check();File f=e.getValue();if(!f.isFile()||f.length()>snap.plan.pngBytes()||!snap.hashes.get(e.getKey()).equals(MeshRevision.hash(new FileInputStream(f))))throw new IOException("Layer hash mismatch");
      BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getPath(),bounds);
-     if(bounds.outWidth!=snap.plan.width||bounds.outHeight!=snap.plan.height)throw new IOException("Layer canvas mismatch");
+     int[] frame=snap.frames.get(e.getKey());
+     if(frame==null||bounds.outWidth!=frame[2]||bounds.outHeight!=frame[3])throw new IOException("Layer frame mismatch");
      BitmapFactory.Options options=new BitmapFactory.Options();options.inPreferredConfig=Bitmap.Config.ARGB_8888;options.inSampleSize=1;
      while(Math.max(bounds.outWidth,bounds.outHeight)/options.inSampleSize>384)options.inSampleSize*=2;
      Bitmap thumb=BitmapFactory.decodeFile(f.getPath(),options);if(thumb==null)throw new IOException("Layer preview unavailable");thumbs.add(thumb);
@@ -724,7 +725,8 @@ public final class ImageCutoutActivity extends Activity {
       }
      }catch(org.json.JSONException ignored){}
      int i=0;for(String role:snap.files.keySet()){
-      label(rows,role,14);ImageView img=new ImageView(this);img.setImageBitmap(thumbs.get(i++));img.setBackgroundColor(0xff78747f);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+      int[] frame=snap.frames.get(role);
+      label(rows,role+(snap.plan.originalPixels()?" · "+frame[2]+" × "+frame[3]+" @ "+frame[0]+", "+frame[1]:""),14);ImageView img=new ImageView(this);img.setImageBitmap(thumbs.get(i++));img.setBackgroundColor(0xff78747f);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
       rows.addView(img,new LinearLayout.LayoutParams(-1,dp(180)));
      }
      label(rows,snap.report,12);

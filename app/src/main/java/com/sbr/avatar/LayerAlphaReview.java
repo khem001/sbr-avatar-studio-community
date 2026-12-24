@@ -4,15 +4,32 @@ import java.util.*;
 /** Pixel diagnostics only: warnings are not semantic or visual approval. */
 final class LayerAlphaReview {
  static final int THRESHOLD=32;
+ // Tight nonzero-alpha rectangle, not the diagnostic visibility threshold.
+ // Retain even alpha=1 edges and measure after the existing mask multiply.
+ static void includeAlphaRow(int[] bounds,int y,int[] row){
+  for(int x=0;x<row.length;x++)if((row[x]>>>24)!=0){
+   bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);
+   bounds[2]=Math.max(bounds[2],x+1);bounds[3]=Math.max(bounds[3],y+1);
+  }
+ }
+ static int[] checkedFrame(int w,int h,int[] frame)throws IOException{
+  if(frame==null||frame.length!=4||frame[0]<0||frame[1]<0||frame[2]<1||frame[3]<1||frame[2]>w||frame[3]>h||frame[0]>w-frame[2]||frame[1]>h-frame[3])throw new IOException("Layer frame outside source");
+  return frame;
+ }
  static final class Stats{
   final String role;final int w,h;final BitSet visible=new BitSet();
   int left,top,right,bottom,soft,nonzero;
   Stats(String role,int w,int h)throws IOException{ImageMaskEngine.editorCount(w,h);this.role=role;this.w=w;this.h=h;left=w;top=h;}
   void row(int y,int[] row){
-   if(y<0||y>=h||row.length!=w)throw new IllegalArgumentException("Row shape");
-   for(int x=0;x<w;x++){
-    int a=row[x]>>>24;if(a>0)nonzero++;if(a>0&&a<255)soft++;
+   if(row.length!=w)throw new IllegalArgumentException("Row shape");
+   row(y,0,row);
+  }
+  void row(int y,int start,int[] row){
+   if(y<0||y>=h||start<0||row.length<1||start>w-row.length)throw new IllegalArgumentException("Row shape");
+   for(int i=0;i<row.length;i++){
+    int a=row[i]>>>24;if(a>0)nonzero++;if(a>0&&a<255)soft++;
     if(a<=THRESHOLD)continue;
+    int x=start+i;
     visible.set(y*w+x);left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x+1);bottom=Math.max(bottom,y+1);
    }
   }

@@ -67,31 +67,51 @@ final class LayerBatchCheckpoint {
   if(!roles.contains(role)||!role.matches("[A-Za-z0-9_]{1,64}"))throw new IOException("Recovery role");
   return new File(root,role+suffix);
  }
- private String verify(byte[] png)throws Exception{
+ static final class Entry{
+  final byte[] png;final int[] frame;
+  Entry(byte[] png,int[] frame){this.png=png;this.frame=frame;}
+ }
+ private int[] fullFrame(){return new int[]{0,0,width,height};}
+ private String verify(byte[] png,int[] frame)throws Exception{
+  LayerAlphaReview.checkedFrame(width,height,frame);
+  if(!originalPixels()&&!Arrays.equals(frame,fullFrame()))throw new IOException("Legacy recovery requires aligned PNG");
   if(originalPixels())PngLayer.inspectCreator(png);else PngLayer.inspect(png);
   ByteBuffer b=ByteBuffer.wrap(png);
-  if(b.getInt(16)!=width||b.getInt(20)!=height)throw new IOException("Recovery canvas mismatch");
+  if(b.getInt(16)!=frame[2]||b.getInt(20)!=frame[3])throw new IOException("Recovery canvas mismatch");
   return MeshRevision.hash(new ByteArrayInputStream(png));
  }
- byte[] load(String role,BooleanSupplier cancel)throws Exception{
-  ImageMaskEngine.check(cancel);File marker=file(role,".sha256");
-  if(!marker.exists())return null; // orphan PNG after interruption is not committed
-  String expected=new String(bounded(marker,64),StandardCharsets.US_ASCII);
-  byte[] png=bounded(file(role,".png"),originalPixels()?PngLayer.CREATOR_MAX_BYTES:PngLayer.MAX_BYTES);
-  if(!expected.equals(verify(png)))throw new IOException("Recovery PNG hash mismatch: "+role);
-  ImageMaskEngine.check(cancel);return png;
+ private String marker(String hash,int[] frame)throws Exception{
+  if(Arrays.equals(frame,fullFrame()))return hash; // read and write the original aligned format
+  String data=hash+":"+frame[0]+":"+frame[1]+":"+frame[2]+":"+frame[3];
+  return data+":"+MeshRevision.hash(new ByteArrayInputStream(data.getBytes(StandardCharsets.US_ASCII)));
  }
- void save(String role,byte[] png,BooleanSupplier cancel)throws Exception{
-  String hash=verify(png);
+ Entry loadEntry(String role,BooleanSupplier cancel)throws Exception{
+  ImageMaskEngine.check(cancel);File marker=file(role,".sha256");
+  if(!marker.exists())return null;
+  String expected=new String(bounded(marker,160),StandardCharsets.US_ASCII);
+  int[] frame=fullFrame();
+  if(expected.length()!=64){
+   if(!originalPixels()||!expected.matches("[a-f0-9]{64}(:[0-9]{1,4}){4}:[a-f0-9]{64}"))throw new IOException("Recovery frame marker");
+   String[] fields=expected.split(":");
+   frame=new int[]{Integer.parseInt(fields[1]),Integer.parseInt(fields[2]),Integer.parseInt(fields[3]),Integer.parseInt(fields[4])};
+  }
+  byte[] png=bounded(file(role,".png"),originalPixels()?PngLayer.CREATOR_MAX_BYTES:PngLayer.MAX_BYTES);
+  if(!expected.equals(marker(verify(png,frame),frame)))throw new IOException("Recovery PNG/frame hash mismatch: "+role);
+  ImageMaskEngine.check(cancel);return new Entry(png,frame);
+ }
+ byte[] load(String role,BooleanSupplier cancel)throws Exception{Entry e=loadEntry(role,cancel);return e==null?null:e.png;}
+ void save(String role,byte[] png,BooleanSupplier cancel)throws Exception{save(role,png,fullFrame(),cancel);}
+ void save(String role,byte[] png,int[] frame,BooleanSupplier cancel)throws Exception{
+  String hash=verify(png,frame);
   if(!plan.equals(new String(bounded(planFile(root),LayerPromptPlan.MAX_BYTES),StandardCharsets.UTF_8)))throw new IOException("Recovery plan changed");
-  byte[] old=load(role,cancel);
-  if(old!=null){if(!Arrays.equals(old,png))throw new IOException("Committed recovery PNG is immutable");return;}
+  Entry old=loadEntry(role,cancel);
+  if(old!=null){if(!Arrays.equals(old.png,png)||!Arrays.equals(old.frame,frame))throw new IOException("Committed recovery PNG/frame is immutable");return;}
   long total=png.length;
   for(String other:roles)if(!other.equals(role))total+=file(other,".png").length();
   if(total>MAX_TOTAL)throw new IOException("Recovery PNG budget");
   write(root,file(role,".png"),png,cancel);
   // Commit marker written after the verified PNG; no marker means retry this role.
-  write(root,file(role,".sha256"),hash.getBytes(StandardCharsets.US_ASCII),cancel);
+  write(root,file(role,".sha256"),marker(hash,frame).getBytes(StandardCharsets.US_ASCII),cancel);
  }
  static void discard(File root)throws IOException{
   synchronized(LOCK){
