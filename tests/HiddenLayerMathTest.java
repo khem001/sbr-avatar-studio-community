@@ -38,6 +38,25 @@ public class HiddenLayerMathTest{
   ok(HiddenLayerMath.count(HiddenLayerMath.regionMask(edge,cw,ch,edgeRegion,()->false))==1);
   try{HiddenLayerMath.inferenceRegion(new byte[cw*ch],cw,ch,()->false);throw new AssertionError();}catch(IOException expected){}
   try{HiddenLayerMath.inferenceRegion(full,cw,ch,()->true);throw new AssertionError();}catch(InterruptedIOException expected){}
+  // High-resolution source with tightly framed, touching art. No
+  // 4096-square arrays: the original-pixel contact region is bounded.
+  int[] target={3000,2800,120,100},cover={3110,2800,60,100};
+  int[] contact=HiddenLayerMath.contactRegion(4096,4096,target,cover,16);
+  ok(Arrays.equals(contact,new int[]{3014,2704,218,292}));
+  int rw2=contact[2],rh2=contact[3];byte[] ta=new byte[rw2*rh2],ca=new byte[rw2*rh2];
+  for(int y=0;y<rh2;y++)for(int x=0;x<rw2;x++){
+   int sx=contact[0]+x,sy=contact[1]+y;
+   if(sx>=3000&&sx<3120&&sy>=2800&&sy<2900)ta[y*rw2+x]=(byte)255;
+   if(sx>=3110&&sx<3170&&sy>=2800&&sy<2900)ca[y*rw2+x]=(byte)255;
+  }
+  byte[] patch=HiddenLayerMath.candidate(ta,ca,rw2,rh2,16,()->false);
+  ok(HiddenLayerMath.count(patch)==1600);
+  ok(Arrays.equals(HiddenLayerMath.filledFrame(4096,4096,target,contact,patch,()->false),new int[]{3000,2800,136,100}));
+  ok(Arrays.equals(HiddenLayerMath.rowIntersection(2990,2800,30,target),new int[]{10,0,0,20}));
+  ok(HiddenLayerMath.rowIntersection(2990,2799,30,target)==null);
+  try{HiddenLayerMath.contactRegion(4096,4096,target,new int[]{0,0,100,100},16);throw new AssertionError();}catch(IOException expected){}
+  try{HiddenLayerMath.contactRegion(4096,4096,new int[]{0,0,4096,4096},new int[]{0,0,4096,4096},16);throw new AssertionError();}catch(IOException expected){}
+  try{HiddenLayerMath.filledFrame(4096,4096,target,contact,patch,()->true);throw new AssertionError();}catch(InterruptedIOException expected){}
   System.out.println("Hidden candidate adjacency, alpha preservation, contextual inference regions, bounds and cancellation passed");
  }
 }

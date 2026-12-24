@@ -392,7 +392,7 @@ public final class ImageCutoutActivity extends Activity {
    names.add("AI สร้างแผน Layer จากใบหน้าและร่างกาย");actions.add(this::guidedPlanTools);
    names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
    if(high){
-    names.add("สร้างสำเนา 2048 สำหรับ Depth / เติมภาพ");actions.add(this::aiCopy);
+    names.add("สร้างสำเนา 2048 สำหรับ Depth");actions.add(this::aiCopy);
    }
    names.add(high?"AnimeSeg ในเครื่อง · แผนจากต้นฉบับ 4K (ทดลอง)":"AnimeSeg ในเครื่อง · ทดลองสร้างแผน");actions.add(this::localSemantic);
    names.add("นำเข้า Semantic Map · ใบหน้า/ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
@@ -400,8 +400,8 @@ public final class ImageCutoutActivity extends Activity {
   }else{names.add("เปิดภาพ");actions.add(this::pick);}
   names.add("งานที่บันทึกไว้ / ทำต่อ");actions.add(this::batchRecovery);
   if(batchSnapshot!=null){
-   if(!high){
    names.add("ทดลองเติมส่วน Layer ที่ถูกบัง");actions.add(this::hiddenLayerTools);
+   if(!high){
    names.add("วิเคราะห์โครงสร้าง 2.5D / Depth");actions.add(this::structureTools);
    }
    names.add("ส่งออกชุด Layer (.sbrlayers)");actions.add(()->createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers"));
@@ -593,13 +593,34 @@ public final class ImageCutoutActivity extends Activity {
    }).setNegativeButton("ยกเลิก",null).show();
   }).setNegativeButton("ยกเลิก",null).show();
  }
+ // Common output-space preview so an expanded frame cannot disguise a
+ // change of scale or placement between the before and after images.
+ private Bitmap hiddenPreview(File file,int[] frame,int[] common)throws IOException{
+  float scale=Math.min(1f,384f/Math.max(common[2],common[3]));
+  BitmapFactory.Options opt=new BitmapFactory.Options();opt.inSampleSize=1;
+  while(Math.max(frame[2],frame[3])/opt.inSampleSize>768)opt.inSampleSize*=2;
+  Bitmap src=BitmapFactory.decodeFile(file.getPath(),opt);if(src==null)throw new IOException("Hidden preview decode");
+  Bitmap out=null;boolean ok=false;
+  try{
+   out=Bitmap.createBitmap(Math.max(1,Math.round(common[2]*scale)),Math.max(1,Math.round(common[3]*scale)),Bitmap.Config.ARGB_8888);
+   float x=(frame[0]-common[0])*scale,y=(frame[1]-common[1])*scale;
+   new Canvas(out).drawBitmap(src,null,new android.graphics.RectF(x,y,x+frame[2]*scale,y+frame[3]*scale),new Paint(Paint.FILTER_BITMAP_FLAG));
+   ok=true;return out;
+  }finally{src.recycle();if(!ok&&out!=null)out.recycle();}
+ }
  private void generateHidden(SamLayerBatch.Snapshot snap,String target,String cover,int radius){
   job(DiagnosticLog.Event.IMAGE_INPAINT,"กำลังเติมชิ้นส่วนที่ถูกบัง",()->{
    samCache.clear();HiddenLayerRepair.Candidate candidate=HiddenLayerRepair.run(this,snap,target,cover,radius,work,()->closed||cancelled,this::aiProgress);
    Bitmap before=null,after=null;boolean delivered=false;
    try{
     BitmapFactory.Options opt=new BitmapFactory.Options();opt.inSampleSize=1;while(Math.max(snap.plan.width,snap.plan.height)/opt.inSampleSize>384)opt.inSampleSize*=2;
-    before=BitmapFactory.decodeFile(snap.files.get(target).getPath(),opt);after=BitmapFactory.decodeFile(candidate.file.getPath(),opt);if(before==null||after==null)throw new IOException("Candidate preview");
+    if(snap.plan.originalPixels()){
+     before=hiddenPreview(snap.files.get(target),snap.frames.get(target),candidate.frame);
+     after=hiddenPreview(candidate.file,candidate.frame,candidate.frame);
+    }else{
+     before=BitmapFactory.decodeFile(snap.files.get(target).getPath(),opt);after=BitmapFactory.decodeFile(candidate.file.getPath(),opt);
+    }
+    if(before==null||after==null)throw new IOException("Candidate preview");
     check();final Bitmap a=before,b=after;runOnUiThread(()->{
      if(closed||cancelled||batchSnapshot!=snap){candidate.file.delete();a.recycle();b.recycle();return;}
      LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);ScrollView scroll=new ScrollView(this);scroll.addView(rows);
