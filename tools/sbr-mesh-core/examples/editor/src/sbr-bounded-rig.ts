@@ -16,7 +16,7 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
   const byId=new Map(model.parameters.map(p=>[p.id,p]));
   const head=[P.AngleX,P.AngleY,P.AngleZ],body=[P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ];
   const hair=new Set<string>([P.HairSwayX,P.HairSwayZ,P.HairBackSway,"SbrHairSideL","SbrHairSideR","SbrHairBackPitch"]);
-  const outputs=(model.physics??[]).map(r=>r.output.parameter).filter(id=>hair.has(id)||id.startsWith("SbrSway_"));
+  const outputs=(model.physics??[]).map(r=>r.output.parameter).filter(id=>hair.has(id)||id.startsWith("SbrSway_")||id.startsWith("SbrClothPitch_"));
   const chains=(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>({id:s.output.parameter,body:c.anchorDeformer.startsWith("sbrAutoAnchor_")})));
   if(!outputs.length&&!chains.length)return [];
   const poses=new Map<string,Record<string,number>>();
@@ -26,7 +26,7 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
       const add=(id:string,end:"min"|"max")=>{const p=byId.get(id);if(p&&p.min!==p.max)values[id]=p[end];};
       for(const id of head)add(id,h);
       for(const id of body)add(id,b);
-      for(const id of outputs)add(id,id.startsWith("SbrSway_extra_body_")?sb:sh);
+      for(const id of outputs)add(id,id.startsWith("SbrSway_extra_body_")||id.startsWith("SbrClothPitch_")?sb:sh);
       for(const c of chains)add(c.id,c.body?sb:sh);
       poses.set(JSON.stringify(values),values);
       // Front and rear hair springs may be out of phase at a reversal.
@@ -45,7 +45,9 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
       }
       // Opposite cloth / body phase and shifted stance are independent
       // sources of deformation, not just the all-positive extreme.
-      const cloth=outputs.filter(id=>garmentSwayRole(id.slice("SbrSway_".length)));
+      const cloth=outputs.filter(id=>id.startsWith("SbrSway_")&&garmentSwayRole(id.slice("SbrSway_".length)));
+      const pitch=outputs.filter(id=>id.startsWith("SbrClothPitch_"));
+      if(pitch.length){const phase={...values};for(const id of pitch)phase[id]=byId.get(id)![sb==="min"?"max":"min"];poses.set(JSON.stringify(phase),phase);}
       if(cloth.length){
         const opposite={...values};
         for(const id of cloth){const p=byId.get(id);if(p)opposite[id]=p[sb==="min"?"max":"min"];}
@@ -177,7 +179,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
     for(const id of [side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight,"SbrWrist_"+side,"ParamWrist"+side])set(id,phase);
     return values;
   };
-  const cloth=(model.physics??[]).map(r=>r.output.parameter).filter(id=>id.startsWith("SbrSway_")&&garmentSwayRole(id.slice("SbrSway_".length)));
+  const cloth=(model.physics??[]).map(r=>r.output.parameter).filter(id=>id.startsWith("SbrClothPitch_")||id.startsWith("SbrSway_")&&garmentSwayRole(id.slice("SbrSway_".length)));
   for(const phase of ["min","max"] as const)for(const fraction of [.5,1]){
     const other=phase==="min"?"max":"min";
     for(const right of [phase,other] as const){
@@ -334,6 +336,25 @@ export function fitSupplementalSway(model:IkiModel,part:IkiPart,root=0){
   }
   return lo>0&&best.some(f=>f.offsets.some(v=>v!==0))?best:undefined;
 }
+// A separate vertical hem response to body pitch. Its displacement
+// grows quadratically below the same root band as horizontal sway.
+// Check all nine combined corners against the original lattice. The
+// vertical gradient is bounded by 2*extent/(1-root), below .12 here.
+export function fitGarmentPitch(model:IkiModel,part:IkiPart,root:number,sway:ReturnType<typeof supplementalSwayFrames>){
+  if(!garmentSwayRole(part.id)||!part.mesh||!Number.isFinite(root)||root<.25||root>.375)return undefined;
+  const extent=Math.min(.025,part.width*.04/part.height);
+  const frames=(strength:number)=>[-1,0,1].map(value=>({value,offsets:part.mesh!.vertices.map((_,i)=>{
+    if(i%2===0||value===0)return 0;
+    const t=swayProgress(part.id,part.mesh!.vertices[i],root);
+    return t===0?0:value*extent*strength*t*t;
+  })}));
+  const fits=(pitch:ReturnType<typeof frames>)=>supplementalSwayHasRoom(model,part,sway.flatMap(a=>pitch.map(b=>({value:a.value,offsets:a.offsets.map((v,i)=>v+b.offsets[i])}))));
+  for(const strength of [1,.75,.5,.25]){
+    const pitch=frames(strength);
+    if(pitch.some(f=>f.offsets.some(v=>v!==0))&&fits(pitch))return pitch;
+  }
+  return undefined;
+}
 function addSupplementalSway(model:IkiModel,part:IkiPart,root=0){
   if(!isFlexibleAccessory(part.id)||!part.mesh)return;
   const garment=garmentSwayRole(part.id);
@@ -362,6 +383,14 @@ function addSupplementalSway(model:IkiModel,part:IkiPart,root=0){
   }else if(garment){
     if(!model.parameters.some(p=>p.id===P.BodyAngleX))throw Error("Garment sway yaw driver missing");
     (model.physics??=[]).push({id:"sbrSpring_"+part.id,inputs:[{parameter:driver,weight:.7,mode:"lag"},{parameter:P.BodyAngleX,weight:.3,mode:"lag"}],output:{parameter,scale:.65},mass:1,stiffness:38,damping:7});
+    const pitchDriver=model.parameters.find(p=>p.id===P.BodyAngleY&&p.min<p.max);
+    const pitch=pitchDriver&&model.parameters.length<LIMITS.parameters?fitGarmentPitch(model,part,Math.max(.25,root),frames):undefined;
+    if(pitch){
+      const id="SbrClothPitch_"+part.id;
+      part.warps.push({parameter:id,keyforms:pitch});
+      model.parameters.push({id,name:"Hem pitch "+part.id,min:-1,max:1,default:0});
+      model.physics!.push({id:"sbrHem_"+part.id,input:{parameter:P.BodyAngleY,weight:1,mode:"lag"},output:{parameter:id,scale:.65},mass:1,stiffness:46,damping:7.5});
+    }
   }else{
     // Ribbon, earring and scarf use the same spring for roll and yaw.
     // Keep roll-only compatibility if the model has no yaw control.

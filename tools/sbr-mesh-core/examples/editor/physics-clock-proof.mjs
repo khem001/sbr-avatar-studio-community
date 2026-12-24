@@ -211,6 +211,20 @@ try{
  assert.ok(fitted[1].offsets.every(v=>v===0));
  assert.equal(JSON.stringify(cloth),source);
  assert.equal(fitSupplementalSway(lattice,{...cloth,transform:{x:41,y:0}},.25),undefined);
+ {
+  const {fitGarmentPitch}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+  const pitch=fitGarmentPitch(lattice,cloth,.25,fitted);
+  assert.ok(pitch);
+  assert.ok(pitch[1].offsets.every(v=>v===0));
+  assert.ok(pitch[2].offsets.slice(0,4).every(v=>v===0));
+  assert.ok(pitch[2].offsets[5]>0&&pitch[2].offsets[5]<=.025);
+  assert.ok(pitch.every(f=>f.offsets.every((v,i)=>i%2===1||v===0)));
+  const combined=fitted.flatMap(a=>pitch.map(b=>({value:a.value,offsets:a.offsets.map((v,i)=>v+b.offsets[i])})));
+  assert.ok(supplementalSwayHasRoom(lattice,cloth,combined));
+  assert.equal(fitGarmentPitch(lattice,{...cloth,transform:{x:39.5,y:-40}},.25,fitted),undefined);
+  assert.equal(fitGarmentPitch(lattice,{...cloth,id:"extra_body_shirt"},.25,fitted),undefined);
+  assert.equal(JSON.stringify(cloth),source);
+ }
  // Use actual declared parameter ids for asymmetric facial transitions.
  const {facialTransitionPoses}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
