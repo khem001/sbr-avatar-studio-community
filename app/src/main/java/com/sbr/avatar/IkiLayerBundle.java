@@ -13,6 +13,7 @@ final class IkiLayerBundle {
  static final long MAX=44L*1024*1024,PIXELS=32_000_000L;
  interface Reader{byte[] read(String hash)throws Exception;}
  static final long FRAMED_WORK_PIXELS=64_000_000L;
+ private static final long ORIGINAL_WORK_PIXELS=256_000_000L,ORIGINAL_LAYER_PIXELS=64_000_000L;
  static final class Frame {
   final int x,y,width,height;
   Frame(int x,int y,int width,int height){this.x=x;this.y=y;this.width=width;this.height=height;}
@@ -35,12 +36,16 @@ final class IkiLayerBundle {
   return (Integer)v;
  }
  /** Strict manifest; PNG bytes and dimensions are checked again on assembly. */
- static Framed framedManifest(JSONObject args)throws Exception{
+ static Framed framedManifest(JSONObject args)throws Exception{return framedManifest(args,false);}
+ private static Framed framedManifest(JSONObject args,boolean original)throws Exception{
   exact(args,"canvas","layers");JSONObject c=args.getJSONObject("canvas");exact(c,"width","height");
-  int w=integer(c,"width",1,PngLayer.MAX_DIM),h=integer(c,"height",1,PngLayer.MAX_DIM);
+  int side=original?PngLayer.CREATOR_MAX_DIM:PngLayer.MAX_DIM;
+  int w=integer(c,"width",1,side),h=integer(c,"height",1,side);
   JSONArray rows=args.getJSONArray("layers");int n=rows.length();
-  if(n<1||n>32||(long)w*h*n>FRAMED_WORK_PIXELS)throw new IOException("Framed layer work budget");
-  Map<String,String> hashes=new TreeMap<>();Map<String,Frame> frames=new TreeMap<>();
+  if(n<1||n>32||(long)w*h*n>(original?ORIGINAL_WORK_PIXELS:FRAMED_WORK_PIXELS))throw new IOException("Framed layer work budget");
+  // Preserve the existing remote canonical name order and local plan order.
+  Map<String,String> hashes=original?new LinkedHashMap<>():new TreeMap<>();
+  Map<String,Frame> frames=original?new LinkedHashMap<>():new TreeMap<>();
   Set<String> seen=new HashSet<>();long pixels=0;
   for(int i=0;i<n;i++){
    JSONObject row=rows.getJSONObject(i);exact(row,"name","sha256","x","y","width","height");
@@ -50,7 +55,7 @@ final class IkiLayerBundle {
      throw new IOException("Layer identity");
    int x=integer(row,"x",0,w-1),y=integer(row,"y",0,h-1);
    int fw=integer(row,"width",1,w-x),fh=integer(row,"height",1,h-y);
-   if((pixels+=(long)fw*fh)>PIXELS)throw new IOException("Layer pixel budget");
+   if((pixels+=(long)fw*fh)>(original?ORIGINAL_LAYER_PIXELS:PIXELS))throw new IOException("Layer pixel budget");
    hashes.put((String)name,(String)hash);frames.put((String)name,new Frame(x,y,fw,fh));
   }
   return new Framed(w,h,hashes,frames);
@@ -70,15 +75,15 @@ final class IkiLayerBundle {
  static boolean bundleSpace(long usable,long nextBytes){return nextBytes>=0&&nextBytes<=MAX&&usable>=CreatorProjectStore.RESERVE&&usable-CreatorProjectStore.RESERVE>=nextBytes;}
  // Only source-bound local batch calls this; no remote admission change.
  static void writeOriginalBatch(File destination,int w,int h,Map<String,String> manifest,Map<String,int[]> frames,Reader reader,BooleanSupplier allowed)throws Exception{
-  ImageMaskEngine.editorCount(w,h);
-  if(manifest.isEmpty()||manifest.size()>32||!manifest.keySet().equals(frames.keySet())||(long)w*h*manifest.size()>LayerPromptPlan.ORIGINAL_WORK_PIXELS)throw new IOException("Original batch frame work budget");
-  Map<String,Frame> checked=new LinkedHashMap<>();long pixels=0;
+  if(manifest==null||frames==null||manifest.isEmpty()||manifest.size()>32||!manifest.keySet().equals(frames.keySet()))throw new IOException("Original batch frame manifest");
+  JSONArray rows=new JSONArray();
   for(String name:manifest.keySet()){
-   int[] f=LayerAlphaReview.checkedFrame(w,h,frames.get(name));
-   if((pixels+=(long)f[2]*f[3])>LayerPromptPlan.MAX_PIXELS)throw new IOException("Original batch cropped pixel budget");
-   checked.put(name,new Frame(f[0],f[1],f[2],f[3]));
+   int[] f=frames.get(name);
+   if(f==null||f.length!=4)throw new IOException("Original batch frame shape");
+   rows.put(new JSONObject().put("name",name).put("sha256",manifest.get(name)).put("x",f[0]).put("y",f[1]).put("width",f[2]).put("height",f[3]));
   }
-  writeInternal(destination,manifest,reader,allowed,true,new Framed(w,h,new LinkedHashMap<>(manifest),checked),true);
+  Framed checked=framedManifest(new JSONObject().put("canvas",new JSONObject().put("width",w).put("height",h)).put("layers",rows),true);
+  writeInternal(destination,checked.hashes,reader,allowed,true,checked,true);
  }
  private static void writeInternal(File destination,Map<String,String> manifest,Reader reader,BooleanSupplier allowed,boolean high,Framed framed,boolean originalPixels)throws Exception{
   if(manifest==null||manifest.isEmpty()||manifest.size()>32||!allowed.getAsBoolean())throw new IOException("Layer count or permission");
@@ -102,7 +107,7 @@ final class IkiLayerBundle {
      if(framed!=null){
       if(frame==null||pw!=frame.width||ph!=frame.height)throw new IOException("Layer frame PNG dimensions differ");
      }else if(w==0){w=pw;h=ph;}else if(pw!=w||ph!=h)throw new IOException("Layer canvases differ");
-     if((pixels+=px)>(high?64_000_000L:PIXELS))throw new IOException("Layer pixel budget");
+     if((pixels+=px)>(high?ORIGINAL_LAYER_PIXELS:PIXELS))throw new IOException("Layer pixel budget");
      long encodedLength=((long)png.length+2)/3*4;
      if((encoded+=encodedLength)>MAX-65536)throw new IOException("Bundle budget");
      // Flush previous rows so usable space reflects already-written bytes.

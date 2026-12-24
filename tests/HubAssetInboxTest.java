@@ -94,6 +94,31 @@ public final class HubAssetInboxTest{
   check(rejected&&Arrays.equals(framedBytes,Files.readAllBytes(framedFile.toPath())));
   rejected=false;try{box.writeIkiFramedBundle(framedFile,IkiLayerBundle.framedManifest(framed),()->false);}catch(Exception e){rejected=true;}
   check(rejected&&Arrays.equals(framedBytes,Files.readAllBytes(framedFile.toPath())));
+  // The local original-resolution path uses the same strict frame
+  // validator but not the remote profile or any image-inference classes.
+  File local=new File(root,"local-original.json");
+  byte[] wide=PngLayerTest.png(2304,4);
+  String wideHash=MeshRevision.hash(new ByteArrayInputStream(wide));
+  Map<String,String> localManifest=new LinkedHashMap<>();
+  localManifest.put("face.png",wideHash);localManifest.put("body.png",hash);
+  Map<String,int[]> localFrames=new LinkedHashMap<>();
+  localFrames.put("face.png",new int[]{1024,3000,2304,4});
+  localFrames.put("body.png",new int[]{0,0,pw,ph});
+  IkiLayerBundle.Reader readLocal=key->key.equals(wideHash)?wide:png;
+  IkiLayerBundle.writeOriginalBatch(local,4096,4096,localManifest,localFrames,readLocal,()->true);
+  byte[] localBytes=Files.readAllBytes(local.toPath());
+  org.json.JSONObject localJson=new org.json.JSONObject(Files.readString(local.toPath()));
+  check("sbrlayers/2".equals(localJson.getString("format"))&&localJson.getJSONObject("canvas").getInt("width")==4096);
+  org.json.JSONObject firstLocal=localJson.getJSONArray("layers").getJSONObject(0);
+  check("face.png".equals(firstLocal.getString("name"))&&firstLocal.getInt("x")==1024&&firstLocal.getInt("y")==3000&&Arrays.equals(Base64.getDecoder().decode(firstLocal.getString("png")),wide));
+  org.json.JSONObject remoteLarge=new org.json.JSONObject().put("canvas",new org.json.JSONObject().put("width",4096).put("height",4096)).put("layers",new org.json.JSONArray().put(new org.json.JSONObject().put("name","face.png").put("sha256",wideHash).put("x",1024).put("y",3000).put("width",2304).put("height",4)));
+  rejected=false;try{IkiLayerBundle.framedManifest(remoteLarge);}catch(IOException e){rejected=true;}check(rejected);
+  localFrames.put("face.png",new int[]{2000,3000,2304,4});
+  rejected=false;try{IkiLayerBundle.writeOriginalBatch(local,4096,4096,localManifest,localFrames,readLocal,()->true);}catch(IOException e){rejected=true;}
+  check(rejected&&Arrays.equals(localBytes,Files.readAllBytes(local.toPath())));
+  localFrames.put("face.png",new int[]{1024,3000,2303,4});
+  rejected=false;try{IkiLayerBundle.writeOriginalBatch(local,4096,4096,localManifest,localFrames,readLocal,()->true);}catch(IOException e){rejected=true;}
+  check(rejected&&Arrays.equals(localBytes,Files.readAllBytes(local.toPath())));
   HubAssetInbox expanded=new HubAssetInbox(root,"qa-device",true);
   org.json.JSONObject expandedUsage=expanded.inventory(()->true);
   check(expandedUsage.getInt("file_limit")==Integer.MAX_VALUE&&expandedUsage.getLong("global_limit_bytes")==HubAssetInbox.diskLimit(expandedUsage.getLong("global_bytes"),expandedUsage.getLong("free_bytes")));
