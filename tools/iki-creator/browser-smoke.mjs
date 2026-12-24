@@ -1669,13 +1669,18 @@ try{
  saved=Buffer.from(JSON.stringify(nestedFixture));
  await page.addInitScript(()=>{
   if(!new URLSearchParams(location.search).has("nestedProof"))return;
-  const proto=WebGL2RenderingContext.prototype,draw=proto.drawArrays,clear=proto.clear,upload=proto.bufferSubData;
-  let uploads=0,maskClears=0,started=false;
+  const proto=WebGL2RenderingContext.prototype,draw=proto.drawArrays,clear=proto.clear,upload=proto.bufferSubData,meshDraw=proto.drawElements,colorMask=proto.colorMask;
+  let uploads=0,maskClears=0,started=false,coverageOnly=false,writes=0;
+  window.sbrMaskWrites=[];window.sbrMaskBits=0;
+  proto.colorMask=function(...args){coverageOnly=args.every(v=>v===false);return colorMask.apply(this,args);};
+  proto.drawElements=function(...args){if(coverageOnly)writes++;return meshDraw.apply(this,args);};
   window.sbrNestedPixels=null;window.sbrNestedUploads=[];window.sbrNestedMaskClears=[];window.sbrNestedProbe=null;
   proto.clear=function(mask){
    if(mask&this.COLOR_BUFFER_BIT){
     if(started&&maskClears>0&&window.sbrNestedMaskClears.length<8)window.sbrNestedMaskClears.push(maskClears);
-    started=true;uploads=0;maskClears=0;
+    if(started&&writes>0&&window.sbrMaskWrites.length<8)window.sbrMaskWrites.push(writes);
+    window.sbrMaskBits=this.getParameter(this.STENCIL_BITS);
+    started=true;uploads=0;maskClears=0;writes=0;
    }else if(mask&this.STENCIL_BUFFER_BIT)maskClears++;
    return clear.call(this,mask);
   };
@@ -1706,7 +1711,7 @@ try{
  await page.waitForFunction(()=>window.sbrNestedUploads.some(n=>n===1),{},{timeout:10000});
  assert.ok((await page.evaluate(()=>window.sbrNestedUploads)).every(n=>n<=1));
  await page.waitForFunction(()=>window.sbrNestedMaskClears.length>=2);
- assert.ok((await page.evaluate(()=>window.sbrNestedMaskClears)).every(n=>n===3),"Repeated flat and nested mask groups share coverage within each frame");
+ assert.ok(await page.evaluate(()=>window.sbrNestedMaskClears.every(n=>n===(window.sbrMaskBits>=5?2:3))),"Repeated flat and nested mask groups share coverage within each frame");
  for(const invalid of ["missing-opt-in","cycle","depth"]){
   const bad=structuredClone(nestedFixture);
   if(invalid==="missing-opt-in")delete bad.parts.find(p=>p.id==="outer").clip.nested;
@@ -1721,6 +1726,41 @@ try{
   await page.waitForFunction(()=>["loaded","error","contextlost"].includes(window.sbrState),{},{timeout:30000});
   assert.equal(await page.evaluate(()=>window.sbrState),"error",invalid);
  }
+ // Interleaved flat unions and occlusion share the same high stencil bits.
+ // The final sentinel is the existing pixel readback hook.
+ const interleaved=structuredClone(nestedFixture);
+ interleaved.parts=[
+  piece("a",-30,100,[1,0,0,1],0),
+  piece("b",30,100,[0,0,1,1],1),
+  piece("a_first",0,160,[0,1,0,1],2,{masks:["a"]}),
+  piece("b_first",0,160,[1,1,0,1],3,{masks:["b"]}),
+  {...piece("occluded",0,160,[1,1,1,1],4),occlusion:{by:["a"],parameter:dynamicParam.id,stops:[{value:dynamicParam.min,amount:0},{value:dynamicParam.default,amount:0},{value:dynamicParam.max,amount:1}]}},
+  piece("a_again",-30,20,[0,1,0,1],5,{masks:["a"]}),
+  {id:"sentinel",width:20,height:20,order:6,color:[1,1,1,1],transform:{x:0,y:65}}
+ ];
+ saved=Buffer.from(JSON.stringify(interleaved));
+ await page.goto(origin+"/runtime.html?view=1&physics=0&nestedProof=1");
+ await page.waitForFunction(()=>window.sbrState==="loaded"&&Array.isArray(window.sbrNestedPixels),{},{timeout:30000});
+ assert.deepEqual(await page.evaluate(()=>window.sbrNestedPixels[1]),[255,255,255,255]);
+ await page.evaluate(x=>window.setPose(x,0,0,1,1,0),dynamicParam.max);
+ await page.waitForFunction(()=>JSON.stringify(window.sbrNestedPixels?.[1])==="[255,255,0,255]"&&JSON.stringify(window.sbrNestedPixels?.[0])==="[0,255,0,255]",{},{timeout:10000});
+ await page.evaluate(()=>{window.sbrSetTrackingHold(true);window.sbrMaskWrites=[];});
+ await page.waitForFunction(()=>window.sbrMaskWrites.length>=3);
+ assert.ok(await page.evaluate(()=>window.sbrMaskWrites.every(n=>n===(window.sbrMaskBits>=6?2:3))),"Interleaved clipping and occlusion reuse exact coverage, or safely replace limited bits");
+ // Force eviction: five distinct flat groups, then reuse the first.
+ // If a replaced bit were not cleared, the final green draw would leak
+ // into the fifth source's coverage at x=65.
+ const eviction=structuredClone(nestedFixture);
+ const centers=[-45,-20,0,45,65];
+ eviction.parts=centers.map((x,i)=>piece("source_"+i,x,12,[1,0,0,1],i));
+ for(let i=0;i<5;i++)eviction.parts.push(piece("consumer_"+i,0,160,[0,0,1,1],5+i,{masks:["source_"+i]}));
+ eviction.parts.push(piece("consumer_again",0,160,[0,1,0,1],10,{masks:["source_0"]}),{id:"sentinel",width:20,height:20,order:11,color:[1,1,1,1],transform:{x:0,y:65}});
+ saved=Buffer.from(JSON.stringify(eviction));
+ await page.goto(origin+"/runtime.html?view=1&physics=0&nestedProof=1");
+ await page.waitForFunction(()=>window.sbrState==="loaded"&&Array.isArray(window.sbrNestedPixels),{},{timeout:30000});
+ assert.deepEqual(await page.evaluate(()=>window.sbrNestedPixels),[[0,255,0,255],[0,0,255,255],[0,0,255,255],[0,0,255,255],[255,255,255,255]]);
+ await page.waitForFunction(()=>window.sbrMaskWrites.length>=2);
+ assert.ok(await page.evaluate(()=>window.sbrMaskWrites.every(n=>n===6)),"Eviction rebuilds exactly the requested union");
  // Consumers move together with stable mask source indices. Reuse pixel oracle.
  const keyedFixture=structuredClone(nestedFixture);
  for(const id of ["outer","outer_reuse"])keyedFixture.parts.find(p=>p.id===id).orderTrack={

@@ -171,6 +171,11 @@ export class IkiPlayer {
   private partClipGroups = new Map<number, number[]>();
   // Valid only inside one frame; any different stencil write replaces it.
   private frameClipCoverage: {indices:number[];nested:boolean}|undefined;
+  // Low four bits belong to nested scratch. Remaining bits hold flat
+  // unions across nonadjacent consumers, including occlusion. With fewer
+  // than five stencil bits, use a single shared low bit as before.
+  private readonly frameFlatCoverage:{indices:number[];bit:number}[]=[];
+  private flatReplace=0;
   /**
    * Occlusion resolved once per `load()`: occluded part index → its occluders'
    * part indices and its field. Empty for a model without the field, and then
@@ -613,6 +618,7 @@ export class IkiPlayer {
     this.parts = nextParts;
     this.poseDrawOrder=nextParts.some(p=>p.orderTrack)?new PoseDrawOrder(nextParts):undefined;
     this.partMeshes = nextPartMeshes;
+    this.frameFlatCoverage.length=0;this.frameClipCoverage=undefined;
     this.deformerPose=nextDeformerPose;this.resolvedDeformers=undefined;
     this.partClipGroups = nextClipGroups;
     this.partOcclusions = nextOcclusions;
@@ -725,6 +731,7 @@ export class IkiPlayer {
     this.textureKeys.clear();this.loadPending=false;
     this.frameTexture = undefined;
     this.frameTransforms.length=0;this.frameMatrices.length=0;
+    this.frameFlatCoverage.length=0;this.frameClipCoverage=undefined;
     deletePartMeshBuffers(gl, this.partMeshes);
     this.partMeshes = new Map();
     this.deformerPose=undefined;this.resolvedDeformers=undefined;
@@ -811,6 +818,8 @@ export class IkiPlayer {
 
     gl.viewport(0, 0, width, height);
     gl.clearColor(0, 0, 0, 0);
+    gl.stencilMask(0xff);
+    gl.clearStencil(0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
 
     if (!this.model) return;
@@ -831,6 +840,7 @@ export class IkiPlayer {
     // Reset across frames: model loads and canvas resizes may change GL state.
     this.frameVao=undefined;this.frameUseTexture=undefined;this.frameUseMeshUv=undefined;
     this.frameClipCoverage = undefined;
+    this.frameFlatCoverage.length=0;this.flatReplace=0;
     this.frameTransforms.length=0;this.frameMatrices.length=0;
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(this.uTex, 0);
@@ -922,34 +932,30 @@ export class IkiPlayer {
   ): void {
     const { gl } = this;
 
-    this.frameClipCoverage=undefined;
-    gl.clear(gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.STENCIL_TEST);
-    gl.colorMask(false, false, false, false);
-    gl.stencilMask(0xff);
-    gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-    gl.uniform1f(this.uAlphaCutoff, MASK_ALPHA_CUTOFF);
-    for (const occluderIndex of occluderIndices) {
-      this.drawPart(occluderIndex, project, deformerWorlds, warpGrids, 1, true);
-    }
+    try{
+      const bit=this.flatCoverage(occluderIndices,project,deformerWorlds,warpGrids);
+      gl.uniform1f(this.uAlphaCutoff,0);
+      gl.colorMask(true,true,true,true);
+      gl.stencilMask(0);
+      gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP);
+      gl.stencilFunc(gl.NOTEQUAL,bit,bit);
+      this.drawPart(index,project,deformerWorlds,warpGrids);
+      if(amount<1){
+        gl.stencilFunc(gl.EQUAL,bit,bit);
+        this.drawPart(index,project,deformerWorlds,warpGrids,1-amount);
+      }
+    }finally{this.restoreCoverageState();}
+  }
 
-    gl.uniform1f(this.uAlphaCutoff, 0);
-    gl.colorMask(true, true, true, true);
-
-    gl.stencilMask(0x00);
-    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-    gl.stencilFunc(gl.NOTEQUAL, 1, 0xff);
-    this.drawPart(index, project, deformerWorlds, warpGrids);
-    if (amount < 1) {
-      gl.stencilFunc(gl.EQUAL, 1, 0xff);
-      this.drawPart(index, project, deformerWorlds, warpGrids, 1 - amount);
-    }
-
+  private restoreCoverageState():void{
+    const gl=this.gl;
+    gl.uniform1f(this.uAlphaCutoff,0);
+    gl.colorMask(true,true,true,true);
     gl.disable(gl.STENCIL_TEST);
     gl.stencilMask(0xff);
-    gl.stencilFunc(gl.ALWAYS, 0, 0xff);
-    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+    gl.stencilFunc(gl.ALWAYS,0,0xff);
+    gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP);
   }
 
   /**
@@ -981,6 +987,8 @@ export class IkiPlayer {
       try{
         if(!reuse){
           this.frameClipCoverage=undefined;
+          // Low-bit fallback shares nested scratch and cannot survive it.
+          if(this.stencilBits<5){this.frameFlatCoverage.length=0;this.flatReplace=0;}
           this.writeNestedUnion(maskIndices,0,project,deformerWorlds,warpGrids);
           this.frameClipCoverage={indices:maskIndices,nested};
         }
@@ -990,50 +998,50 @@ export class IkiPlayer {
         gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP);
         gl.stencilFunc(gl.EQUAL,1,1);
         this.drawPart(index,project,deformerWorlds,warpGrids);
-      }finally{
-        gl.uniform1f(this.uAlphaCutoff,0);
-        gl.colorMask(true,true,true,true);
-        gl.disable(gl.STENCIL_TEST);
-        gl.stencilMask(0xff);
-        gl.stencilFunc(gl.ALWAYS,0,0xff);
-        gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP);
-      }
+      }finally{this.restoreCoverageState();}
       return;
     }
 
-    // 1. Write coverage into the stencil (REPLACE 1), no color. Each mask is
-    //    drawn with its per-frame deformed geometry; u_alphaCutoff discards the
-    //    transparent fringe so only opaque coverage marks the stencil. Multiple
-    //    masks union naturally (all write 1).
     gl.enable(gl.STENCIL_TEST);
-    if(!reuse){
-      this.frameClipCoverage=undefined;
-      gl.stencilMask(0xff);
-      gl.clear(gl.STENCIL_BUFFER_BIT);
-      gl.colorMask(false, false, false, false);
-      gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-      gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-      gl.uniform1f(this.uAlphaCutoff, MASK_ALPHA_CUTOFF);
-      for (const maskIndex of maskIndices) {
-        this.drawPart(maskIndex, project, deformerWorlds, warpGrids, 1, true);
-      }
-      this.frameClipCoverage={indices:maskIndices,nested};
+    try{
+      const bit=this.flatCoverage(maskIndices,project,deformerWorlds,warpGrids);
+      gl.uniform1f(this.uAlphaCutoff,0);
+      gl.colorMask(true,true,true,true);
+      gl.stencilMask(0);
+      gl.stencilFunc(gl.EQUAL,bit,bit);
+      gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP);
+      this.drawPart(index,project,deformerWorlds,warpGrids);
+    }finally{this.restoreCoverageState();}
+  }
+
+  /** Exact flat alpha union. Only the selected bit is cleared on eviction;
+   * other unions and nested scratch are unaffected. No cross-frame state
+   * or framebuffer/texture allocation. FIFO replacement is bounded by
+   * the actual context stencil bit count (at most four high bits). */
+  private flatCoverage(indices:number[],project:Affine,deformerWorlds:Map<string,Affine>|undefined,warpGrids:Map<string,ResolvedWarpGrid>|undefined):number{
+    const slots=this.frameFlatCoverage;
+    const prior=slots.find(s=>s.indices.length===indices.length&&s.indices.every((v,i)=>v===indices[i]));
+    if(prior)return prior.bit;
+    const gl=this.gl,high=this.stencilBits>=5;
+    const capacity=high?Math.min(4,this.stencilBits-4):1;
+    const replace=slots.length>=capacity;
+    const slot=replace?this.flatReplace:slots.length;
+    const bit=1<<(high?slot+4:0);
+    gl.stencilMask(bit);
+    // Fresh high bits are zero from the frame's full clear. The low bit
+    // may contain nested scratch even after its cached entry was dropped.
+    if(replace||!high){
+      gl.clearStencil(0);gl.clear(gl.STENCIL_BUFFER_BIT);
     }
-
-    // 2. Draw the consumer only where stencil == 1; restore color writes first.
-    gl.uniform1f(this.uAlphaCutoff, 0);
-    gl.colorMask(true, true, true, true);
-    gl.stencilMask(0x00);
-    gl.stencilFunc(gl.EQUAL, 1, 0xff);
-    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-    this.drawPart(index, project, deformerWorlds, warpGrids);
-
-    // 3. Restore every stencil state this pass changed (colorMask + u_alphaCutoff
-    //    already restored above) so the next unmasked part renders normally.
-    gl.disable(gl.STENCIL_TEST);
-    gl.stencilMask(0xff);
-    gl.stencilFunc(gl.ALWAYS, 0, 0xff);
-    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+    if(!high)this.frameClipCoverage=undefined;
+    gl.colorMask(false,false,false,false);
+    gl.stencilFunc(gl.ALWAYS,bit,bit);
+    gl.stencilOp(gl.KEEP,gl.KEEP,gl.REPLACE);
+    gl.uniform1f(this.uAlphaCutoff,MASK_ALPHA_CUTOFF);
+    for(const index of indices)this.drawPart(index,project,deformerWorlds,warpGrids,1,true);
+    slots[slot]={indices,bit};
+    if(replace)this.flatReplace=(slot+1)%capacity;
+    return bit;
   }
 
   /** Build the union at bit 2^depth. Each clipped source intersects its
