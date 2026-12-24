@@ -64,6 +64,21 @@ public final class LayerAlphaReviewTest{
   framed.row(3000,3000,new int[]{0x01010203,0xff112233});
   ok(framed.nonzero==2&&framed.soft==1&&framed.count()==1&&framed.left==3001&&framed.top==3000);
   ok(framed.missed(new float[]{3001,3000,2999,3000},new float[]{1,0},true)==0);
+  int ew=24,eh=16,white=0xffeeeef0,ink=0xff325a91;
+  int[] flat=new int[ew*eh];
+  for(int y=2;y<14;y++)Arrays.fill(flat,y*ew+2,y*ew+22,white);
+  for(int y=4;y<12;y++)Arrays.fill(flat,y*ew+8,y*ew+16,ink);
+  flat[7*ew+10]=0xffffffff;flat[8*ew+11]=0xff101010;
+  var split=LayerAlphaReview.splitFlatEye(flat,ew,eh,()->false);
+  ok(split.pixels==64&&split.plate[7*ew+10]==white&&split.iris[7*ew+10]==0xffffffff&&split.iris[split.irisPoint]!=0&&split.plate[split.whitePoint]==white);
+  for(int k=0;k<flat.length;k++)ok((split.iris[k]!=0?split.iris[k]:split.plate[k])==flat[k]);
+  int[] separate=flat.clone();separate[3*ew+4]=ink;
+  try{LayerAlphaReview.splitFlatEye(separate,ew,eh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  int[] touches=flat.clone();touches[2*ew+9]=ink;
+  try{LayerAlphaReview.splitFlatEye(touches,ew,eh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  int[] transparent=flat.clone();transparent[7*ew+10]=0x80325a91;
+  try{LayerAlphaReview.splitFlatEye(transparent,ew,eh,()->false);throw new AssertionError();}catch(java.io.IOException expected){}
+  try{LayerAlphaReview.splitFlatEye(flat,ew,eh,()->true);throw new AssertionError();}catch(java.io.InterruptedIOException expected){}
   System.out.println("Layer alpha, prompt consistency, overlap and coverage tests passed");
  }
 }

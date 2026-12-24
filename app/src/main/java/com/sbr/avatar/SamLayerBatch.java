@@ -20,6 +20,46 @@ final class SamLayerBatch{
   }
   void discard(){bundle.delete();for(File f:files.values())f.delete();}
  }
+ private static final class EyeEdit{
+  final String eye,iris;final int[] frame;final LayerAlphaReview.EyeSplit pixels;
+  EyeEdit(String eye,int[] frame,LayerAlphaReview.EyeSplit pixels){this.eye=eye;iris="iris_"+eye.substring(4);this.frame=frame.clone();this.pixels=pixels;}
+  boolean owns(String role){return eye.equals(role)||iris.equals(role);}
+  int[] pixels(String role){return eye.equals(role)?pixels.plate:pixels.iris;}
+ }
+ static Snapshot splitEye(Context context,Snapshot prior,String role,SamEmbeddingCache cache,File work,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+  synchronized(LayerBatchCheckpoint.LOCK){
+   if(!role.matches("eye_[LR]"))throw new IOException("Eye role required");
+   String side=role.substring(4);
+   for(String name:new String[]{"iris","pupil","highlight"})if(prior.files.containsKey(name+"_"+side))throw new IOException("Eye already has separate gaze art");
+   JSONObject report=new JSONObject(prior.reportJson),row=SemanticLayerPlan.reviewRow(report,role);
+   File input=prior.files.get(role);
+   if(input==null||!input.isFile()||input.length()>prior.plan.pngBytes()||!sourceRepairEligible(row)||!prior.hashes.get(role).equals(row.getString("sha256"))||
+     !prior.hashes.get(role).equals(MeshRevision.hash(new FileInputStream(input))))throw new IOException("Eye source evidence unavailable");
+   int[] frame=LayerAlphaReview.checkedFrame(prior.plan.width,prior.plan.height,prior.frames.get(role));
+   int fw=frame[2],fh=frame[3];
+   if(fw>1024||fh>1024)throw new IOException("Eye split requires a compact source frame (use framed layers)");
+   prior.plan.inspectPng(Files.readAllBytes(input.toPath()));
+   Bitmap bitmap=BitmapFactory.decodeFile(input.getPath());
+   int[] pixels=new int[fw*fh];
+   try{
+    if(bitmap==null||bitmap.getWidth()!=fw||bitmap.getHeight()!=fh)throw new IOException("Eye frame mismatch");
+    bitmap.getPixels(pixels,0,fw,0,0,fw,fh);
+    int[] sourceRow=new int[fw];
+    for(int y=0;y<fh;y++){
+     ImageMaskEngine.check(cancel);prior.source.getPixels(sourceRow,0,fw,frame[0],frame[1]+y,fw,1);
+     for(int x=0;x<fw;x++)if((pixels[y*fw+x]>>>24)==255&&pixels[y*fw+x]!=sourceRow[x])throw new IOException("Opaque eye pixels differ from source");
+    }
+   }finally{if(bitmap!=null)bitmap.recycle();}
+   EyeEdit edit=new EyeEdit(role,frame,LayerAlphaReview.splitFlatEye(pixels,fw,fh,cancel));
+   String image=report.getString("source_sha256"),bg=report.isNull("background_sha256")?null:report.getString("background_sha256");
+   JSONObject json=new JSONObject(prior.plan.boundJson(image,bg,prior.plan.parentHash)).put("parent_bundle_sha256",prior.bundleHash);
+   JSONArray points=new JSONArray();
+   for(int index:new int[]{edit.pixels.irisPoint,edit.pixels.whitePoint})points.put(new JSONArray().put(frame[0]+index%fw).put(frame[1]+index/fw).put(index==edit.pixels.irisPoint?1:0));
+   json.getJSONArray("layers").put(new JSONObject().put("role",edit.iris).put("points",points));
+   LayerPromptPlan plan=LayerPromptPlan.read(new ByteArrayInputStream(json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),prior.plan.width,prior.plan.height,prior.plan.originalPixels());
+   return runLocked(context,prior.source,prior.background,plan,cache,work,prior,null,null,false,cancel,progress,edit);
+  }
+ }
  private static boolean samePrompt(LayerPromptPlan.Layer a,LayerPromptPlan.Layer b){return Arrays.equals(a.xy,b.xy)&&Arrays.equals(a.tags,b.tags);}
  static Snapshot run(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
   synchronized(LayerBatchCheckpoint.LOCK){return runLocked(context,source,background,plan,cache,work,prior,null,null,false,cancel,progress);}
@@ -132,6 +172,9 @@ final class SamLayerBatch{
   }finally{if(old!=null)old.recycle();if(candidate!=null)candidate.recycle();if(decoded!=null)decoded.recycle();}
  }
  private static Snapshot runLocked(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,HiddenLayerRepair.Candidate replacement,String colorRole,boolean edgeRepair,BooleanSupplier cancel,SamMaskInference.Progress progress)throws Exception{
+  return runLocked(context,source,background,plan,cache,work,prior,replacement,colorRole,edgeRepair,cancel,progress,null);
+ }
+ private static Snapshot runLocked(Context context,Bitmap source,byte[] background,LayerPromptPlan plan,SamEmbeddingCache cache,File work,Snapshot prior,HiddenLayerRepair.Candidate replacement,String colorRole,boolean edgeRepair,BooleanSupplier cancel,SamMaskInference.Progress progress,EyeEdit eyeEdit)throws Exception{
   int w=source.getWidth(),h=source.getHeight();
   boolean high=plan.originalPixels();
   int n=high?ImageMaskEngine.editorCount(w,h):ImageMaskEngine.count(w,h);
@@ -152,12 +195,17 @@ final class SamLayerBatch{
    for(LayerPromptPlan.Layer l:prior.plan.layers)old.put(l.role,l);
    extension=plan.extensionOf(prior.plan,prior.bundleHash);
    if(extension&&(replacement!=null||colorRole!=null))throw new IOException("Hidden repair cannot extend roles");
+   JSONObject previousReport=new JSONObject(prior.reportJson);
+   for(LayerPromptPlan.Layer layer:plan.layers)if(old.containsKey(layer.role)){
+    JSONObject oldRow=SemanticLayerPlan.reviewRow(previousReport,layer.role);
+    if(oldRow.has("eye_split")&&(!samePrompt(layer,old.get(layer.role))||layer.role.equals(colorRole)||(replacement!=null&&layer.role.equals(replacement.role))))throw new IOException("Separated eye pair requires a new source batch for repaint");
+   }
    if(!prior.bundleHash.equals(MeshRevision.hashIkiSource(new FileInputStream(prior.bundle))))throw new IOException("Previous bundle changed");
   }
   if(work.getUsableSpace()<CreatorProjectStore.RESERVE+80L*1024*1024)throw new IOException("Batch storage budget");
   File extensionRoot=new File(context.getFilesDir(),"layer-extension-recovery-v1");
   LayerBatchCheckpoint checkpoint=prior==null?LayerBatchCheckpoint.open(new File(context.getFilesDir(),"layer-batch-recovery-v1"),plan,imageHash,backgroundHash,cancel):
-   extension?LayerBatchCheckpoint.openExtension(extensionRoot,plan,prior.plan,prior.bundleHash,imageHash,backgroundHash,cancel):null;
+   extension&&eyeEdit==null?LayerBatchCheckpoint.openExtension(extensionRoot,plan,prior.plan,prior.bundleHash,imageHash,backgroundHash,cancel):null;
   String prefix="ai-"+UUID.randomUUID()+"-";
   File dest=new File(work,prefix+"layers.sbrlayers");
   Map<String,File> files=new LinkedHashMap<>();Map<String,String> hashes=new LinkedHashMap<>();
@@ -183,10 +231,20 @@ final class SamLayerBatch{
     boolean fromCheckpoint=restored!=null;
     int[] frame=new int[]{0,0,w,h};
     boolean reconstructed=replacement!=null&&replacement.role.equals(layer.role);
-    boolean reuse=!layer.role.equals(colorRole)&&!reconstructed&&(fromCheckpoint||prior!=null&&old.containsKey(layer.role)&&samePrompt(layer,old.get(layer.role)));
+    boolean eyeDerived=eyeEdit!=null&&eyeEdit.owns(layer.role);
+    boolean reuse=!eyeDerived&&!layer.role.equals(colorRole)&&!reconstructed&&(fromCheckpoint||prior!=null&&old.containsKey(layer.role)&&samePrompt(layer,old.get(layer.role)));
     int restoredColor=0;
     boolean recolor=layer.role.equals(colorRole);
-    if(recolor){
+    if(eyeDerived){
+     frame=eyeEdit.frame;
+     progress.update(step+" · verified flat eye split");
+     Bitmap out=Bitmap.createBitmap(frame[2],frame[3],Bitmap.Config.ARGB_8888);
+     try{
+      out.setPixels(eyeEdit.pixels(layer.role),0,frame[2],0,0,frame[2],frame[3]);
+      try(FileOutputStream stream=new FileOutputStream(f)){if(!out.compress(Bitmap.CompressFormat.PNG,100,stream))throw new IOException("Eye PNG encode");stream.getFD().sync();}
+     }finally{out.recycle();}
+     generated++;
+    }else if(recolor){
      progress.update(step+(edgeRepair?" · remove matte edge":" · restore source color"));File prev=prior.files.get(layer.role);
      frame=prior.frames.get(layer.role);
      LayerAlphaReview.checkedFrame(w,h,frame);
@@ -239,7 +297,9 @@ final class SamLayerBatch{
      int fw=frame[2],fh=frame[3];
      if(decoded.getWidth()!=fw||decoded.getHeight()!=fh)throw new IOException("Layer frame changed");
      int[] row=new int[fw],original=new int[fw];
-     for(int y=0;y<fh;y++){ImageMaskEngine.check(cancel);decoded.getPixels(row,0,fw,0,y,fw,1);s.row(frame[1]+y,frame[0],row);source.getPixels(original,0,fw,frame[0],frame[1]+y,fw,1);color.row(original,row);}
+     for(int y=0;y<fh;y++){ImageMaskEngine.check(cancel);decoded.getPixels(row,0,fw,0,y,fw,1);
+      if(eyeDerived)for(int x=0;x<fw;x++)if(row[x]!=eyeEdit.pixels(layer.role)[y*fw+x])throw new IOException("Eye PNG changed neutral pixels");
+      s.row(frame[1]+y,frame[0],row);source.getPixels(original,0,fw,frame[0],frame[1]+y,fw,1);color.row(original,row);}
     }finally{decoded.recycle();}
     if(s.count()==0||s.nonzero==n&&s.soft==0)throw new IOException("Empty or opaque layer: "+layer.role);
     if(checkpoint!=null&&checkpoint.tracks(layer.role)&&!fromCheckpoint)checkpoint.save(layer.role,png,frame,cancel);
@@ -252,7 +312,12 @@ final class SamLayerBatch{
     if(high)row.put("frame",new JSONArray(Arrays.asList(frame[0],frame[1],frame[2],frame[3])));
     if(reconstructed)row.put("reconstruction",new JSONObject().put("model_sha256",InpaintMath.SHA).put("occluder",replacement.occluder).put("pixels",replacement.pixels).put("radius",replacement.radius).put("parent_bundle_sha256",replacement.parent).put("inferred_art",true));
     else if(reuse&&prior!=null){JSONArray prevRows=new JSONObject(prior.reportJson).getJSONArray("layers");for(int j=0;j<prevRows.length();j++){JSONObject prev=prevRows.getJSONObject(j);if(layer.role.equals(prev.getString("role"))&&sha.equals(prev.getString("sha256"))&&prev.has("reconstruction"))row.put("reconstruction",prev.getJSONObject("reconstruction"));}}
-    boolean inferred=row.has("reconstruction")||reconstructed||fromCheckpoint;
+    if(eyeDerived)row.put("eye_split",new JSONObject().put("eye",eyeEdit.eye).put("iris",eyeEdit.iris).put("backing","inferred_flat_observed_color").put("neutral_exact",true).put("pixels",eyeEdit.pixels.pixels));
+    else if(reuse&&prior!=null){
+     JSONObject oldRow=SemanticLayerPlan.reviewRow(new JSONObject(prior.reportJson),layer.role);
+     if(oldRow.has("eye_split"))row.put("eye_split",oldRow.getJSONObject("eye_split"));
+    }
+    boolean inferred=row.has("eye_split")||row.has("reconstruction")||reconstructed||fromCheckpoint;
     if(reuse&&prior!=null){JSONArray prevRows=new JSONObject(prior.reportJson).getJSONArray("layers");for(int j=0;j<prevRows.length();j++){JSONObject prev=prevRows.getJSONObject(j);if(layer.role.equals(prev.getString("role"))&&sha.equals(prev.getString("sha256"))){JSONObject oldColor=prev.optJSONObject("source_color");inferred|=prev.optBoolean("recovered",true)||oldColor==null||oldColor.optBoolean("inferred_or_recovered",true);}}}
     if(recolor){
      if(!edgeRepair&&color.review())throw new IOException("Source-color warning remains; preserve original");
@@ -279,6 +344,13 @@ final class SamLayerBatch{
    }
    String changedRole=replacement!=null?replacement.role:colorRole;
    if(changedRole!=null)for(String role:prior.hashes.keySet())if(!role.equals(changedRole)&&(!Objects.equals(prior.hashes.get(role),hashes.get(role))||!Arrays.equals(prior.frames.get(role),frames.get(role))))throw new IOException("Unrelated layer changed");
+   if(eyeEdit!=null){
+    for(String role:prior.hashes.keySet())if(!eyeEdit.owns(role)&&(!Objects.equals(prior.hashes.get(role),hashes.get(role))||!Arrays.equals(prior.frames.get(role),frames.get(role))))throw new IOException("Unrelated eye split layer changed");
+    for(int k=0;k<rows.length();k++){
+     JSONObject row=rows.getJSONObject(k);
+     if(eyeEdit.owns(row.getString("role"))&&(row.getInt("positive_missing")>0||row.getInt("negative_retained")>0))throw new IOException("Eye split prompt verification");
+    }
+   }
    int uncovered=foregroundKnown?LayerAlphaReview.uncovered(foreground,stats):-1;
    if(foregroundKnown)report.append("Uncovered foreground: ").append(uncovered).append(" / ").append(foreground.cardinality()).append(" px\n");
    else report.append("Foreground coverage unavailable (opaque image without background mask)\n");
@@ -292,7 +364,7 @@ final class SamLayerBatch{
    ImageMaskEngine.check(cancel);
    String json=new JSONObject().put("format","sbr-layer-review/1").put("bundle_sha256",hash).put("source_sha256",imageHash).put("background_sha256",backgroundHash==null?JSONObject.NULL:backgroundHash).put("parent_bundle_sha256",prior==null?JSONObject.NULL:prior.bundleHash).put("width",w).put("height",h).put("generated",generated).put("reused",reused).put("recovered",recovered).put("warned_layers",warned).put("layers",rows).put("paired_overlap",pairs).put("foreground_pixels",foregroundKnown?foreground.cardinality():JSONObject.NULL).put("uncovered_foreground",foregroundKnown?uncovered:JSONObject.NULL).put("structure",structure).put("stored_layer_pixels",cropPixels).put("visual_review","required").toString();
    Snapshot snapshot=new Snapshot(dest,plan,source,usedBackground,files,hashes,frames,"Generated: "+generated+" · Reused: "+reused+" · Recovered: "+recovered+" · Warned layers: "+warned+"\n"+report,json,hash);
-   if(extension)LayerBatchCheckpoint.discard(extensionRoot);
+   if(extension&&eyeEdit==null)LayerBatchCheckpoint.discard(extensionRoot);
    success=true;return snapshot;
   }finally{cache.clear();if(!success){dest.delete();for(File f:files.values())f.delete();}}
  }

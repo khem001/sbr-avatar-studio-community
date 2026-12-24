@@ -398,6 +398,7 @@ public final class ImageCutoutActivity extends Activity {
   }else{names.add("เปิดภาพ");actions.add(this::pick);}
   names.add("งานที่บันทึกไว้ / ทำต่อ");actions.add(this::batchRecovery);
   if(batchSnapshot!=null){
+   names.add("ทดลองแยกม่านตา · ตาขาวสีเรียบ");actions.add(this::splitFlatEyeTools);
    names.add("ทดลองเติมส่วน Layer ที่ถูกบัง");actions.add(this::hiddenLayerTools);
    names.add("วิเคราะห์โครงสร้าง 2.5D / Depth");actions.add(this::structureTools);
    names.add("ส่งออกชุด Layer (.sbrlayers)");actions.add(()->createFile(EXPORT_LAYER_BATCH,"application/json","SBR-AI-layers.sbrlayers"));
@@ -574,6 +575,38 @@ public final class ImageCutoutActivity extends Activity {
    if((src.getPixel(x,y)>>>24)<=32||bg!=null&&(bg[y*w+x]&255)<=32)return false;
   }
   return true;
+ }
+ private void splitFlatEyeTools(){
+  final SamLayerBatch.Snapshot snap=batchSnapshot;if(snap==null)return;
+  String[] roles=java.util.Arrays.stream(new String[]{"eye_L","eye_R"}).filter(role->snap.files.containsKey(role)&&!snap.files.containsKey("iris_"+role.substring(4))).toArray(String[]::new);
+  if(roles.length==0){status.setText("ไม่มีตาที่แยกได้");return;}
+  new AlertDialog.Builder(this).setTitle("แยกม่านตา · เฉพาะตาขาวสีเรียบ").setItems(roles,(dialog,i)->{
+   if(!idle()||batchSnapshot!=snap)return;String role=roles[i];
+   job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจพิกเซลดวงตา",()->{
+    SamLayerBatch.Snapshot candidate=SamLayerBatch.splitEye(this,snap,role,samCache,work,()->closed||cancelled,this::aiProgress);
+    Bitmap before=null,plate=null,iris=null;boolean delivered=false;
+    try{
+     int[] frame=snap.frames.get(role);String ir="iris_"+role.substring(4);
+     before=hiddenPreview(snap.files.get(role),frame,frame);
+     plate=hiddenPreview(candidate.files.get(role),candidate.frames.get(role),frame);
+     iris=hiddenPreview(candidate.files.get(ir),candidate.frames.get(ir),frame);
+     check();final Bitmap a=before,b=plate,c=iris;
+     runOnUiThread(()->{
+      if(closed||cancelled||batchSnapshot!=snap){candidate.discard();a.recycle();b.recycle();c.recycle();return;}
+      LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);ScrollView scroll=new ScrollView(this);scroll.addView(rows);
+      Bitmap[] images={a,b,c};String[] titles={"ตาเดิม","พื้นตาขาว · สีอนุมาน","ม่านตาจากพิกเซลเดิม"};
+      for(int k=0;k<images.length;k++){label(rows,titles[k],14);ImageView img=new ImageView(this);img.setImageBitmap(images[k]);img.setBackgroundColor(0xff78747f);img.setScaleType(ImageView.ScaleType.FIT_CENTER);rows.addView(img,new LinearLayout.LayoutParams(-1,dp(140)));}
+      final boolean[] accepted={false};
+      AlertDialog d=new AlertDialog.Builder(this).setTitle("ตรวจผลแยก "+role).setMessage("ภาพประกอบเมื่อมองตรงตรงกับ PNG เดิม · พื้นใต้ม่านตาเป็นสีอนุมาน · ต้องตรวจการขยับสายตาใน Rig").setView(scroll)
+       .setNegativeButton("เก็บชุดเดิม",null).setPositiveButton("ใช้ผลและตรวจภาพ",(dd,v)->{
+        if(!idle()||batchSnapshot!=snap||source!=snap.source||snap.plan.useBackground&&backgroundMask!=snap.background)return;
+        accepted[0]=true;clearBatch();batchSnapshot=candidate;batchReady=candidate.bundle;reviewBatchImages();
+       }).create();
+      d.setOnDismissListener(dd->{a.recycle();b.recycle();c.recycle();if(!accepted[0])candidate.discard();});d.show();
+     });delivered=true;return "ตรวจผลแยกตาแล้ว · รอยืนยัน";
+    }finally{if(!delivered){candidate.discard();if(before!=null)before.recycle();if(plate!=null)plate.recycle();if(iris!=null)iris.recycle();}}
+   });
+  }).setNegativeButton("ปิด",null).show();
  }
  private void hiddenLayerTools(){
   final SamLayerBatch.Snapshot snap=batchSnapshot;if(snap==null)return;
@@ -841,7 +874,7 @@ public final class ImageCutoutActivity extends Activity {
    try{
    org.json.JSONObject report=new org.json.JSONObject(snap.reportJson);org.json.JSONArray rows=report.getJSONArray("layers");
    ArrayList<String> roles=new ArrayList<>();
-   for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(!row.has("reconstruction")&&row.getInt("positive_missing")+row.getInt("negative_retained")>0&&(!snap.plan.originalPixels()||row.has("failed_prompt_indices")))roles.add(row.getString("role"));}
+   for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(!row.has("eye_split")&&!row.has("reconstruction")&&row.getInt("positive_missing")+row.getInt("negative_retained")>0&&(!snap.plan.originalPixels()||row.has("failed_prompt_indices")))roles.add(row.getString("role"));}
    ArrayList<String> labels=new ArrayList<>();for(String role:roles)labels.add(role+" · ปรับ Mask");
    int maskCount=roles.size();
    for(int j=0;j<rows.length();j++){org.json.JSONObject row=rows.getJSONObject(j);if(SamLayerBatch.colorRepairEligible(row)){String role=row.getString("role");roles.add(role);labels.add(role+" · คืนสีต้นฉบับ");}}

@@ -70,7 +70,7 @@ final class SemanticLayerPlan {
   if(labels==null||labels.length!=pixels||!"sbr-layer-review/1".equals(review.getString("format")))throw new IOException("Semantic repair evidence");
   if(original&&(review.optInt("width",-1)!=w||review.optInt("height",-1)!=h))throw new IOException("Repair canvas mismatch");
   JSONObject row=reviewRow(review,role);
-  if(row.has("reconstruction")||row.getInt("positive_missing")+row.getInt("negative_retained")<=0)throw new IOException("No eligible prompt warning");
+  if(row.has("eye_split")||row.has("reconstruction")||row.getInt("positive_missing")+row.getInt("negative_retained")<=0)throw new IOException("No eligible prompt warning");
   String source=review.getString("source_sha256"),bg=review.isNull("background_sha256")?null:review.getString("background_sha256");
   prior.bind(source,bg,prior.parentHash);
   int featureClass=pairedFeatureClass(prior,labels,role);

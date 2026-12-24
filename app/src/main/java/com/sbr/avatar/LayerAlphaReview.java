@@ -46,6 +46,64 @@ final class LayerAlphaReview {
   }
   boolean edge(){return count()>0&&(left==0||top==0||right==w||bottom==h);}
  }
+ // A narrowly supported flat-sclera eye split. No anatomical guess from
+ // the AnimeSeg eye class: require an enclosed connected nonwhite island
+ // and one exactly repeated opaque pale backing color. Refuse shaded,
+ // boundary-touching, multiple-island or translucent interior artwork.
+ static final class EyeSplit{
+  final int[] plate,iris;final int irisPoint,whitePoint,pixels;
+  EyeSplit(int[] plate,int[] iris,int irisPoint,int whitePoint,int pixels){this.plate=plate;this.iris=iris;this.irisPoint=irisPoint;this.whitePoint=whitePoint;this.pixels=pixels;}
+ }
+ static EyeSplit splitFlatEye(int[] original,int w,int h,java.util.function.BooleanSupplier cancel)throws IOException{
+  if(w<7||h<7||w>1024||h>1024||original==null||original.length!=w*h)throw new IOException("Bounded eye frame required");
+  int color=0,balance=0,opaque=0;
+  for(int i=0;i<original.length;i++){
+   if((i&4095)==0)ImageMaskEngine.check(cancel);
+   int v=original[i];if((v>>>24)!=255)continue;opaque++;
+   if(balance==0){color=v;balance=1;}else balance+=v==color?1:-1;
+  }
+  int r=(color>>>16)&255,g=(color>>>8)&255,b=color&255;
+  if(Math.min(r,Math.min(g,b))<160||Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b))>30)throw new IOException("No flat pale sclera evidence");
+  int whites=0,count=0,first=-1,white=-1,left=w,right=-1,top=h,bottom=-1;boolean contrast=false;
+  BitSet island=new BitSet(original.length);
+  for(int y=0;y<h;y++){
+   ImageMaskEngine.check(cancel);
+   for(int x=0;x<w;x++){
+    int k=y*w+x,v=original[k],alpha=v>>>24;
+    if(alpha==0)continue;
+    if(alpha!=255){if((v&0xffffff)!=(color&0xffffff))throw new IOException("Ambiguous translucent eye ink");continue;}
+    if(v==color){whites++;if(white<0)white=k;continue;}
+    if(x==0||x==w-1||y==0||y==h-1)throw new IOException("Eye ink reaches frame edge");
+    for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++)if((original[(y+dy)*w+x+dx]>>>24)!=255)throw new IOException("Eye ink reaches visible contour");
+    island.set(k);if(first<0)first=k;count++;
+    left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+    int delta=Math.max(Math.abs(((v>>>16)&255)-r),Math.max(Math.abs(((v>>>8)&255)-g),Math.abs((v&255)-b)));
+    contrast|=delta>=32;
+   }
+  }
+  int iw=right-left+1,ih=bottom-top+1;
+  if(!contrast||first<0||whites*2L<=opaque||count<9||iw<3||ih<3||iw>2*ih||ih>2*iw||count*2L<(long)iw*ih||count*10L<opaque)
+   throw new IOException("Ambiguous iris shape or color");
+  // Verify one connected island, without allocating full-size queues.
+  int[] queue=new int[count];int head=0,tail=1;queue[0]=first;island.clear(first);
+  while(head<tail){
+   if((head&4095)==0)ImageMaskEngine.check(cancel);
+   int k=queue[head++],x=k%w,y=k/w;
+   for(int q:new int[]{x>0?k-1:-1,x<w-1?k+1:-1,y>0?k-w:-1,y<h-1?k+w:-1})
+    if(q>=0&&island.get(q)){island.clear(q);queue[tail++]=q;}
+  }
+  if(tail!=count)throw new IOException("Multiple eye ink islands");
+  int[] plate=original.clone(),iris=new int[original.length];int point=first;double best=Double.POSITIVE_INFINITY;
+  for(int k:queue){
+   ImageMaskEngine.check(cancel);
+   plate[k]=color;iris[k]=original[k];
+   double dx=k%w-(left+right)*.5,dy=k/w-(top+bottom)*.5,dist=dx*dx+dy*dy;
+   if(dist<best){best=dist;point=k;}
+  }
+  // Source-over at neutral is exact: iris is opaque or fully absent.
+  for(int k=0;k<original.length;k++)if((iris[k]!=0?iris[k]:plate[k])!=original[k])throw new IOException("Eye neutral pixel proof");
+  return new EyeSplit(plate,iris,point,white,count);
+ }
  // Compare aligned, nearly opaque pixels only; avoid interpreting
  // premultiplication rounding and newly inferred hidden artwork as defects.
  static final class ColorComparison{
