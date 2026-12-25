@@ -784,16 +784,21 @@ function landedTriangle(v:Float32Array,indices:readonly number[],i:number):Trian
 }
 // Strict positive interior overlap via separating axes. Touching edges
 // and degenerate triangles are not crossing evidence.
-function trianglesCross(a:Triangle,b:Triangle){
-  const area=(t:Triangle)=>Math.abs((t[2]-t[0])*(t[5]-t[1])-(t[3]-t[1])*(t[4]-t[0]));
-  if(!(area(a)>.0001&&area(b)>.0001))return false;
-  for(const t of [a,b])for(let i=0;i<6;i+=2){
+function triangleArea(t:Triangle){
+  return Math.abs((t[2]-t[0])*(t[5]-t[1])-(t[3]-t[1])*(t[4]-t[0]));
+}
+export function trianglesCross(a:Triangle,b:Triangle){
+  if(!(triangleArea(a)>.0001&&triangleArea(b)>.0001))return false;
+  // Same normalized separating axes and strict overlap threshold; avoid
+  // creating projection arrays and spread arguments for every tested axis.
+  for(let side=0;side<2;side++)for(let i=0;i<6;i+=2){
+    const t=side===0?a:b;
     const j=(i+2)%6,dx=t[j]-t[i],dy=t[j+1]-t[i+1],length=Math.hypot(dx,dy);
     if(length<.000001)return false;
     const nx=-dy/length,ny=dx/length;
-    const pa=[a[0]*nx+a[1]*ny,a[2]*nx+a[3]*ny,a[4]*nx+a[5]*ny];
-    const pb=[b[0]*nx+b[1]*ny,b[2]*nx+b[3]*ny,b[4]*nx+b[5]*ny];
-    if(Math.min(Math.max(...pa),Math.max(...pb))-Math.max(Math.min(...pa),Math.min(...pb))<=.01)return false;
+    const a0=a[0]*nx+a[1]*ny,a1=a[2]*nx+a[3]*ny,a2=a[4]*nx+a[5]*ny;
+    const b0=b[0]*nx+b[1]*ny,b1=b[2]*nx+b[3]*ny,b2=b[4]*nx+b[5]*ny;
+    if(Math.min(Math.max(a0,a1,a2),Math.max(b0,b1,b2))-Math.max(Math.min(a0,a1,a2),Math.min(b0,b1,b2))<=.01)return false;
   }
   return true;
 }
@@ -880,9 +885,13 @@ export async function reviewGarmentCrossings(model:IkiModel,status:(s:string)=>v
   const seen=new Set<string>();
   let checks=0;
   const poses=secondaryMotionPoses(model);
+  // Keep prepared geometry only within an existing synchronous eight-pose
+  // slice. Rebuild after yielding: no scratch survives an async boundary.
+  let land:ReturnType<typeof prepareLandParts>|undefined;
   for(let n=0;n<poses.length;n++){
     if(seen.size===pairs.length)break;
-    const pose=poses[n],landed=landParts(model,pose,ids);
+    land??=prepareLandParts(model,ids);
+    const pose=poses[n],landed=land(pose);
     for(const {left,right} of pairs){
       if(seen.has(left.id))continue;
       const a=landed.get(left.id)!,b=landed.get(right.id)!;
@@ -899,7 +908,7 @@ export async function reviewGarmentCrossings(model:IkiModel,status:(s:string)=>v
         }
       }
     }
-    if(n%8===7){status("Checking garment crossings "+(n+1)+"/"+poses.length);await new Promise<void>(resolve=>setTimeout(resolve,0));}
+    if(n%8===7){land=undefined;status("Checking garment crossings "+(n+1)+"/"+poses.length);await new Promise<void>(resolve=>setTimeout(resolve,0));}
   }
   return {findings,complete:true,pairs:pairs.length,checks};
 }

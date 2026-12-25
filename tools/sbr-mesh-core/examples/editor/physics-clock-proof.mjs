@@ -537,7 +537,7 @@ try{
  const authored=structuredClone(hem);authored.physics[0].id="customHem";
  assert.equal(await repairGeneratedSway(authored,hemBad,new Set([hemId]),()=>{}),undefined);
  // Diagnostic: separate bilateral panels cross only when driven.
- const {reviewGarmentCrossings}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {reviewGarmentCrossings,trianglesCross,secondaryMotionPoses}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const crossing=structuredClone(swayModel);
  const leftId="extra_body_cape_panel_L",rightId="extra_body_cape_panel_R",leftParam="SbrSway_"+leftId;
  const left=crossing.parts[0];left.id=leftId;left.transform.x=-18;
@@ -552,6 +552,41 @@ try{
  assert.equal(JSON.stringify(crossing),crossBefore);
  const intended=structuredClone(crossing);intended.parts[1].transform.x=-18;
  assert.equal((await reviewGarmentCrossings(intended,()=>{})).pairs,0);
+ // Independent pre-optimization SAT predicate, including exact boundary
+ // cases and deterministic floating-point triangles.
+ const originalCross=(a,b)=>{
+  const area=t=>Math.abs((t[2]-t[0])*(t[5]-t[1])-(t[3]-t[1])*(t[4]-t[0]));
+  if(!(area(a)>.0001&&area(b)>.0001))return false;
+  for(const t of [a,b])for(let i=0;i<6;i+=2){
+   const j=(i+2)%6,dx=t[j]-t[i],dy=t[j+1]-t[i+1],length=Math.hypot(dx,dy);
+   if(length<.000001)return false;
+   const nx=-dy/length,ny=dx/length;
+   const pa=[a[0]*nx+a[1]*ny,a[2]*nx+a[3]*ny,a[4]*nx+a[5]*ny];
+   const pb=[b[0]*nx+b[1]*ny,b[2]*nx+b[3]*ny,b[4]*nx+b[5]*ny];
+   if(Math.min(Math.max(...pa),Math.max(...pb))-Math.max(Math.min(...pa),Math.min(...pb))<=.01)return false;
+  }
+  return true;
+ };
+ const tri=[0,0,2,0,0,2];
+ for(const b of [tri,[2,0,4,0,2,2],[1.99,0,3.99,0,1.99,2],[1.98,0,3.98,0,1.98,2],[0,0,0,0,0,0],[NaN,0,2,0,0,2]])assert.equal(trianglesCross(tri,b),originalCross(tri,b));
+ let random=0x184a;
+ const sample=()=>Array.from({length:6},()=>{random=(Math.imul(random,1664525)+1013904223)>>>0;return random/4294967296*10-5;});
+ for(let i=0;i<2048;i++){const a=sample(),b=sample();assert.equal(trianglesCross(a,b),originalCross(a,b));}
+ // Exercise multiple async slices of the actual non-crossing diagnostic.
+ const many=structuredClone(clear);
+ many.parameters.push({id:P.BodyAngleX,min:-10,max:10,default:0},{id:P.HairSwayX,min:-1,max:1,default:0},{id:P.HairBackSway,min:-1,max:1,default:0});
+ for(const id of [P.HairSwayX,P.HairBackSway])many.physics.push({...many.physics[0],id:"test_"+id,output:{...many.physics[0].output,parameter:id}});
+ const poses=secondaryMotionPoses(many);
+ assert.ok(poses.length>8);
+ const baseline=await reviewGarmentCrossings(many,()=>{});
+ assert.deepEqual(baseline,{findings:[],complete:true,pairs:1,checks:0});
+ let reads=0,yields=0;
+ const vertices=many.parts[0].mesh.vertices;
+ Object.defineProperty(many.parts[0].mesh,"vertices",{get:()=>{reads++;return vertices;},enumerable:true});
+ const observed=await reviewGarmentCrossings(many,()=>{yields++;});
+ assert.deepEqual(observed,baseline);
+ assert.equal(yields,Math.floor(poses.length/8));
+ assert.ok(reads>0&&reads<poses.length,"Prepare garment geometry per synchronous slice, not per pose");
  }
  {
  const {adaptiveAccessorySpring,accessoryLagInputs,accessoryMotionProfile,addSupplementalSway}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
