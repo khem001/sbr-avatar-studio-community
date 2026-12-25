@@ -471,7 +471,7 @@ try{
  assert.equal((await reviewGarmentCrossings(intended,()=>{})).pairs,0);
  }
  {
- const {adaptiveAccessorySpring,accessoryLagInputs}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {adaptiveAccessorySpring,accessoryLagInputs,accessoryMotionProfile,addSupplementalSway}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const short=adaptiveAccessorySpring({width:40,height:50},1000,.25,40,6);
  const long=adaptiveAccessorySpring({width:40,height:240},1000,.25,40,6);
  assert.ok(short.stiffness>long.stiffness);
@@ -493,6 +493,44 @@ try{
  assert.deepEqual(accessoryLagInputs({parameters},true,.65,.35),[{parameter:P.BodyAngleZ,weight:.65,mode:"lag"},{parameter:P.BodyAngleX,weight:.35,mode:"lag"}]);
  const locked=parameters.map(p=>p.id===P.BodyAngleX?{...p,min:0,max:0}:p);
  assert.ok(!accessoryLagInputs({parameters:locked},false,.65,.35).some(i=>i.parameter===P.BodyAngleX));
+ const torsoOnly=parameters.filter(p=>p.id===P.BodyAngleX||p.id===P.BodyAngleZ);
+ assert.deepEqual(accessoryLagInputs({parameters:torsoOnly},false,.65,.35),[{parameter:P.BodyAngleZ,weight:.65,mode:"lag"},{parameter:P.BodyAngleX,weight:.35,mode:"lag"}]);
+ assert.deepEqual(accessoryLagInputs({parameters:locked},true,.65,.35),[{parameter:P.BodyAngleZ,weight:1,mode:"lag"}]);
+ assert.deepEqual(accessoryLagInputs({parameters:[]},false,.65,.35),[]);
+ const roles=["extra_ear_earring_L","extra_head_hair_ribbon_R","extra_head_tassel_L","extra_body_scarf"];
+ const mesh={vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],uvs:[0,0,1,0,0,1,1,1],indices:[0,2,1,1,2,3]};
+ const part=id=>({id,width:20,height:40,order:0,color:[1,1,1,1],transform:{x:0,y:0},mesh:structuredClone(mesh)});
+ const created=roles.map(id=>{
+  const p=part(id),m={canvas:{width:1000,height:1000},parameters:structuredClone(parameters),parts:[p]};
+  const original=JSON.stringify(p.mesh);
+  addSupplementalSway(m,p,.25);
+  assert.equal(m.physics.length,1);assert.equal(m.parameters.length,parameters.length+1);
+  assert.equal(m.physics[0].output.parameter,"SbrSway_"+id);
+  assert.equal(p.warps.length,1);
+  assert.ok(p.warps[0].keyforms[1].offsets.every(v=>v===0));
+  assert.ok(p.warps[0].keyforms[2].offsets.slice(0,4).every(v=>v===0));
+  assert.equal(JSON.stringify(p.mesh),original);
+  const profile=accessoryMotionProfile(id),expected=adaptiveAccessorySpring(p,m.canvas.height,.25,profile.stiffness,profile.damping);
+  assert.equal(m.physics[0].stiffness,expected.stiffness);assert.equal(m.physics[0].damping,expected.damping);
+  return m.physics[0];
+ });
+ assert.ok(created[0].stiffness>created[1].stiffness&&created[1].stiffness>created[2].stiffness&&created[2].stiffness>created[3].stiffness);
+ assert.equal(accessoryMotionProfile("extra_head_hat"),undefined);
+ assert.equal(accessoryMotionProfile("extra_body_cape_panel_L"),undefined);
+ const inactive=part(roles[0]),noMotion={canvas:{width:1000,height:1000},parameters:parameters.map(p=>({...p,min:0,max:0})),parts:[inactive]};
+ const inactiveBefore=JSON.stringify(noMotion);addSupplementalSway(noMotion,inactive,.25);assert.equal(JSON.stringify(noMotion),inactiveBefore);
+ const pinned=part(roles[0]);pinned.mesh.vertices=[-.5,.5,.5,.5,-.5,.3,.5,.3];
+ const pinnedModel={canvas:{width:1000,height:1000},parameters:structuredClone(parameters),parts:[pinned]};
+ const pinnedBefore=JSON.stringify(pinnedModel);addSupplementalSway(pinnedModel,pinned,.25);assert.equal(JSON.stringify(pinnedModel),pinnedBefore);
+ const panel=part("extra_body_cape_panel_L");panel.deformer="bodyWarp";
+ const garment={canvas:{width:1000,height:1000},parameters:[...structuredClone(locked),{id:P.BodyAngleY,min:-1,max:1,default:0}],parts:[panel],deformers:[{id:"bodyWarp",kind:"warp",grid:{cols:1,rows:1,points:[-100,100,100,100,-100,-100,100,-100]}}]};
+ addSupplementalSway(garment,panel,.25);
+ assert.equal(garment.physics.length,2);
+ assert.deepEqual(garment.physics[0].inputs,[{parameter:P.BodyAngleZ,weight:1,mode:"lag"}]);
+ assert.equal(garment.physics[1].input.parameter,P.BodyAngleY);
+ assert.equal(panel.warps.length,2);
+ assert.ok(panel.warps.every(w=>w.keyforms[2].offsets.slice(0,4).every(v=>v===0)));
+
  }
  {
  const {clipPlanOf}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/roles.ts"));
