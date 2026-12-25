@@ -77,32 +77,32 @@ public final class IkiCreatorActivity extends Activity {
    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
     Uri u=r.getUrl();String p=u.getPath();
     if("data".equals(u.getScheme()))return null;
-    if(!"https".equals(u.getScheme())||!"iki.sbr.invalid".equals(u.getHost())||u.getPort()!=-1||!"GET".equals(r.getMethod())||p==null)return blocked();
+    if(!IkiResourceRoute.local(u.getScheme(),u.getHost(),u.getPort(),r.getMethod(),p))return RendererResourceGuard.blockedIki();
     try{
      if(p.equals("/iki/local-model")&&!r.isForMainFrame()&&openDraft){
       IkiDraftStore.Draft draft=drafts().open();
       if(draft.source!=null)IkiLayerBundle.verified(sourceDirectory(),draft.source);
-      if(draft.parent!=null&&(!draft.parentHash.equals(ModelLibrary.runtimeRightsHash(IkiCreatorActivity.this,draft.parent))||!draft.parentHash.equals(MeshRevision.hashIkiFile(ModelLibrary.ikiFile(IkiCreatorActivity.this,draft.parent)))))return blocked();
+      if(draft.parent!=null&&(!draft.parentHash.equals(ModelLibrary.runtimeRightsHash(IkiCreatorActivity.this,draft.parent))||!draft.parentHash.equals(MeshRevision.hashIkiFile(ModelLibrary.ikiFile(IkiCreatorActivity.this,draft.parent)))))return RendererResourceGuard.blockedIki();
       IkiSplitModel candidate=IkiSplitModel.open(draft.file,()->closed);boolean adopted=false;
       try{
        candidate.requireDeviceBudget(home.contains("ramTier=high")&&highResources(IkiCreatorActivity.this));
-       if(!draft.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(draft.file))))return blocked();
-       synchronized(IkiCreatorActivity.this){if(closed)return blocked();if(openArchive!=null)openArchive.close();openArchive=candidate;recoveredSource=draft.source;parentModel=draft.parent;parentHash=draft.parentHash;openDraft=false;adopted=true;}
+       if(!draft.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(draft.file))))return RendererResourceGuard.blockedIki();
+       synchronized(IkiCreatorActivity.this){if(closed)return RendererResourceGuard.blockedIki();if(openArchive!=null)openArchive.close();openArchive=candidate;recoveredSource=draft.source;parentModel=draft.parent;parentHash=draft.parentHash;openDraft=false;adopted=true;}
        return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),candidate.descriptor());
       }finally{if(!adopted)candidate.close();}
      }
-     if(p.equals("/iki/local-model")&&!r.isForMainFrame()){String id=openModel,hash=openHash;if(id==null||hash==null)return blocked();File f=ModelLibrary.ikiFile(IkiCreatorActivity.this,id);if(!hash.equals(MeshRevision.hashIkiFile(f)))return blocked();InputStream stream;
+     if(p.equals("/iki/local-model")&&!r.isForMainFrame()){String id=openModel,hash=openHash;if(id==null||hash==null)return RendererResourceGuard.blockedIki();File f=ModelLibrary.ikiFile(IkiCreatorActivity.this,id);if(!hash.equals(MeshRevision.hashIkiFile(f)))return RendererResourceGuard.blockedIki();InputStream stream;
       if(IkiSplitModel.isArchive(f)){IkiSplitModel candidate=IkiSplitModel.open(f,()->closed);boolean adopted=false;
-       try{candidate.requireDeviceBudget(home.contains("ramTier=high")&&highResources(IkiCreatorActivity.this));if(!hash.equals(MeshRevision.hashIkiFile(f)))return blocked();synchronized(IkiCreatorActivity.this){if(closed)return blocked();if(openArchive!=null)openArchive.close();openArchive=candidate;stream=candidate.descriptor();adopted=true;}}
+       try{candidate.requireDeviceBudget(home.contains("ramTier=high")&&highResources(IkiCreatorActivity.this));if(!hash.equals(MeshRevision.hashIkiFile(f)))return RendererResourceGuard.blockedIki();synchronized(IkiCreatorActivity.this){if(closed)return RendererResourceGuard.blockedIki();if(openArchive!=null)openArchive.close();openArchive=candidate;stream=candidate.descriptor();adopted=true;}}
        finally{if(!adopted)candidate.close();}}
       else stream=new FileInputStream(f);
       openModel=null;return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),stream);}
-     if(!r.isForMainFrame()&&u.getQuery()==null&&p.matches("/iki/local-texture/[a-f0-9]{64}\\.png")){IkiSplitModel archive=openArchive;if(archive==null||closed)return blocked();return new WebResourceResponse("image/png",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),archive.texture(p.substring("/iki/local-texture/".length(),p.length()-4)));}
-     if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return blocked();if(guidedToken!=null){File verified=CreatorBatchHandoff.verified(getCacheDir(),guidedToken,guidedSource);if(!verified.equals(f))return blocked();}synchronized(consumedBundles){if(closed||stagedBundle!=f||consumedBundles.size()>=4)return blocked();String token=UUID.randomUUID().toString();InputStream stream=new FileInputStream(f);consumedBundles.put(token,f);stagedBundle=null;Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-SBR-Source",token);if(guidedToken!=null&&guidedArmHints!=null)headers.put("X-SBR-Arm-Hints",guidedArmHints);return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,stream);}}
-     if(!p.equals("/iki/index.html")&&!p.matches("/iki/assets/[a-zA-Z0-9_.-]+\\.(js|css)"))return blocked();
-     String mime=p.endsWith(".js")?"application/javascript":p.endsWith(".css")?"text/css":"text/html";
+     String textureHash=IkiResourceRoute.textureHash(p,u.getQuery(),r.isForMainFrame());
+     if(textureHash!=null){IkiSplitModel archive=openArchive;if(archive==null||closed)return RendererResourceGuard.blockedIki();return new WebResourceResponse("image/png",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),archive.texture(textureHash));}
+     if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return RendererResourceGuard.blockedIki();if(guidedToken!=null){File verified=CreatorBatchHandoff.verified(getCacheDir(),guidedToken,guidedSource);if(!verified.equals(f))return RendererResourceGuard.blockedIki();}synchronized(consumedBundles){if(closed||stagedBundle!=f||consumedBundles.size()>=4)return RendererResourceGuard.blockedIki();String token=UUID.randomUUID().toString();InputStream stream=new FileInputStream(f);consumedBundles.put(token,f);stagedBundle=null;Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-SBR-Source",token);if(guidedToken!=null&&guidedArmHints!=null)headers.put("X-SBR-Arm-Hints",guidedArmHints);return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,stream);}}
+     String mime=IkiResourceRoute.assetMime(p,false);if(mime==null)return RendererResourceGuard.blockedIki();
      return new WebResourceResponse(mime,"UTF-8",getAssets().open(p.substring(1)));
-    }catch(Exception e){return blocked();}
+    }catch(Exception e){return RendererResourceGuard.blockedIki();}
    }
   });
   web.setWebChromeClient(new WebChromeClient(){
@@ -114,7 +114,6 @@ public final class IkiCreatorActivity extends Activity {
   });
   root.addView(web,new LinearLayout.LayoutParams(-1,0,1));StudioStyle.content(this,root,false);web.loadUrl(home);
  }
- private static WebResourceResponse blocked(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
  private void setSaving(boolean value){saving=value;save.setEnabled(!value);psdButton.setEnabled(!value&&guidedToken==null);moreButton.setEnabled(!value);}
  private void confirmSave(){
   if(!LibraryStorage.enough(directory().getUsableSpace(),1)){status.setText("พื้นที่ว่างไม่พอ");return;}

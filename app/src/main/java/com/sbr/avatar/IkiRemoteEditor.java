@@ -61,9 +61,9 @@ final class IkiRemoteEditor {
     @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse response){if(r.isForMainFrame())failRenderer(new IOException("Iki renderer page load failed"));}
     @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
      Uri u=r.getUrl();String p=u.getPath();
-     if(!allowed())return deny();
+     if(!allowed())return RendererResourceGuard.blockedIki();
      if("data".equals(u.getScheme()))return null;
-     if(!"https".equals(u.getScheme())||!"iki.sbr.invalid".equals(u.getHost())||u.getPort()!=-1||!"GET".equals(r.getMethod())||p==null)return deny();
+     if(!IkiResourceRoute.local(u.getScheme(),u.getHost(),u.getPort(),r.getMethod(),p))return RendererResourceGuard.blockedIki();
      try{
       if(!r.isForMainFrame()&&u.getQuery()==null&&p.equals(create?"/iki/local-layers":"/iki/local-model")){
        IkiSplitModel current=archive;
@@ -71,21 +71,21 @@ final class IkiRemoteEditor {
       }
       Replacement selected=replacement;
       if(!r.isForMainFrame()&&u.getQuery()==null&&selected!=null&&p.equals("/iki/local-replacement/"+selected.hash+".png")){
-       if(!allowed())return deny();return new WebResourceResponse("image/png",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(selected.bytes));
+       if(!allowed())return RendererResourceGuard.blockedIki();return new WebResourceResponse("image/png",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(selected.bytes));
       }
-      if(!r.isForMainFrame()&&u.getQuery()==null&&p.matches("/iki/local-texture/[a-f0-9]{64}\\.png")){
-       IkiSplitModel current=archive;if(current==null||!allowed())return deny();
-       return new WebResourceResponse("image/png",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),current.texture(p.substring("/iki/local-texture/".length(),p.length()-4)));
+      String textureHash=IkiResourceRoute.textureHash(p,u.getQuery(),r.isForMainFrame());
+      if(textureHash!=null){
+       IkiSplitModel current=archive;if(current==null||!allowed())return RendererResourceGuard.blockedIki();
+       return new WebResourceResponse("image/png",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),current.texture(textureHash));
       }
-      if(!p.equals("/iki/index.html")&&!p.matches("/iki/assets/[A-Za-z0-9_.-]+\\.(js|css)"))return deny();
-      return new WebResourceResponse(p.endsWith(".js")?"application/javascript":p.endsWith(".css")?"text/css":"text/html","UTF-8",context.getAssets().open(p.substring(1)));
-     }catch(Exception e){return deny();}
+      String mime=IkiResourceRoute.assetMime(p,false);if(mime==null)return RendererResourceGuard.blockedIki();
+      return new WebResourceResponse(mime,"UTF-8",context.getAssets().open(p.substring(1)));
+     }catch(Exception e){return RendererResourceGuard.blockedIki();}
     }
    });
    host.addView(web,new FrameLayout.LayoutParams(-1,-1));web.loadUrl(home);
   }catch(Exception|OutOfMemoryError e){failRenderer(new IOException(e instanceof OutOfMemoryError?"Iki renderer memory exhausted":"Iki private renderer unavailable",e));}
  }
- private static WebResourceResponse deny(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
  private void failRenderer(IOException error){if(closed)return;rendererFailure=error;loaded.completeExceptionally(error);close();}
  private void close(){
   if(closed)return;closed=true;loaded.completeExceptionally(new IOException("Iki renderer closed"));

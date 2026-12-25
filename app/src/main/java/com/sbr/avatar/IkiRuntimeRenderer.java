@@ -44,21 +44,20 @@ final class IkiRuntimeRenderer {
   synchronized(IkiRuntimeRenderer.class){if(sessions.size()>=4)throw new IOException("Iki renderer session limit");sessions.put(v,new Session(c,id,f,split,high));}
   try{v.getSettings().setBlockNetworkLoads(false);v.loadUrl(ORIGIN+"/iki/runtime.html?view=1&ramTier="+(high?"high":"standard")+options);}catch(RuntimeException e){release(v);throw e;}
  }
- private static WebResourceResponse deny(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
  static WebResourceResponse intercept(WebView v,WebResourceRequest r){
   Session s=get(v);if(s==null)return null;
   Uri u=r.getUrl();String p=u.getPath();
   if("data".equals(u.getScheme()))return null;
-  if(!"https".equals(u.getScheme())||!"iki.sbr.invalid".equals(u.getHost())||u.getPort()!=-1||!"GET".equals(r.getMethod())||p==null)return deny();
+  if(!IkiResourceRoute.local(u.getScheme(),u.getHost(),u.getPort(),r.getMethod(),p))return RendererResourceGuard.blockedIki();
   try{
    Map<String,String> headers=Collections.singletonMap("Cache-Control","no-store");
    if(p.equals("/iki/local-model")&&!r.isForMainFrame())return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,s.descriptor());
-   if(s.split&&!r.isForMainFrame()&&u.getQuery()==null&&p.matches("/iki/local-texture/[a-f0-9]{64}\\.png")){
-    String hash=p.substring("/iki/local-texture/".length(),p.length()-4);
+   String hash=IkiResourceRoute.textureHash(p,u.getQuery(),r.isForMainFrame());
+   if(s.split&&hash!=null){
     return new WebResourceResponse("image/png",null,200,"OK",headers,s.texture(hash));
    }
-   if(!p.equals("/iki/runtime.html")&&!p.matches("/iki/assets/[A-Za-z0-9_.-]+\\.(js|css)"))return deny();
-   return new WebResourceResponse(p.endsWith(".js")?"application/javascript":p.endsWith(".css")?"text/css":"text/html","UTF-8",200,"OK",headers,s.context.getAssets().open(p.substring(1)));
-  }catch(Exception e){return deny();}
+   String mime=IkiResourceRoute.assetMime(p,true);if(mime==null)return RendererResourceGuard.blockedIki();
+   return new WebResourceResponse(mime,"UTF-8",200,"OK",headers,s.context.getAssets().open(p.substring(1)));
+  }catch(Exception e){return RendererResourceGuard.blockedIki();}
  }
 }
