@@ -114,7 +114,7 @@ public final class PresentationLiveActivity extends Activity {
   WebView local=RendererHost.create(this);avatar=local;
   local.setWebViewClient(new RendererResourceGuard.Client(){
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest q){return true;}
-   @Override public void onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==avatar){avatar=null;RendererHost.release(v);avatarError("Renderer ตัวละครหยุดทำงาน");}return true;}
+   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==avatar){avatar=null;RendererHost.release(v);avatarError("Renderer ตัวละครหยุดทำงาน");}return true;}
   });
   avatarPanel.addView(local,0,new FrameLayout.LayoutParams(-1,-1));
   // Wait for real measured dimensions before creating model textures.
