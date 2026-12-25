@@ -288,7 +288,7 @@ try{
  {
  const {landParts,prepareLandParts}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
  const model=structuredClone(preparedModel);
- model.deformers.push({kind:"matrix",id:"matrix",transform:{x:5,y:-2},bindings:[{parameter:"open",channel:"translateX",from:-3,to:3}]});
+ model.deformers.push({kind:"matrix",id:"matrix",pivot:{x:0,y:0},transform:{x:5,y:-2},bindings:[{parameter:"open",channel:"translateX",from:-3,to:3}]});
  model.parts.push({...structuredClone(model.parts[0]),id:"matrix_part",deformer:"matrix"});
  model.parts.push({id:"quad",width:12,height:8,transform:{x:10,y:-10},order:1});
  const ids=["test_eye","missing","matrix_part","quad","test_eye"];
