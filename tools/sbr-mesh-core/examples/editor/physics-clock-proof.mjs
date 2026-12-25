@@ -969,6 +969,50 @@ try{
  assert.deepEqual(previewPixelDifference([200,0,0,255],[0,0,0,255]),{changed:1,exact:1});
  assert.deepEqual(previewPixelDifference([201,0,0,255],[200,0,0,255]),{changed:0,exact:1});
  assert.throws(()=>previewPixelDifference([0],[0]));
+ {
+ const {readNeutralBaseline,summarizePreviewRegion,summarizeLayerEvidence,measureMaskFallback,gazeCompositeEvidence}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
+ // Only an empty unmodified baseline request can reuse the prior pixels.
+ const neutral=new Uint8ClampedArray([0,0,0,255]),fresh=new Uint8ClampedArray([1,0,0,255]);
+ let calls=0;const read=()=>{calls++;return fresh;};
+ assert.equal(readNeutralBaseline({},neutral,read),neutral);assert.equal(calls,0);
+ assert.equal(readNeutralBaseline({x:0},neutral,read),fresh);
+ assert.equal(readNeutralBaseline({x:1e-12},neutral,read),fresh);
+ assert.equal(readNeutralBaseline({},undefined,read),fresh);assert.equal(calls,3);
+ // Compare every public metric to the previous per-channel predicates.
+ const exact=(a,b,i)=>a[i+3]!==b[i+3]||[0,1,2].some(k=>a[i+k]*a[i+3]!==b[i+k]*b[i+3]);
+ const changed=(a,b,i)=>Math.abs(a[i+3]-b[i+3])>=12||[0,1,2].some(k=>Math.abs(a[i+k]*a[i+3]-b[i+k]*b[i+3])>=12*255);
+ let seed=0x43821;
+ const bytes=()=>Uint8ClampedArray.from({length:16*16*4},()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed>>>24;});
+ for(let pass=0;pass<24;pass++){
+  const a=bytes(),b=bytes(),eye=bytes(),raw=bytes(),masked=bytes();
+  // Force exact and threshold boundary cases amid the seeded data.
+  a.set([200,0,0,0,0,0,0,255,0,0,0,255,10,20,30,128,10,20,30,0]);
+  b.set([0,0,0,0,11,0,0,255,12,0,0,255,10,20,30,128,10,20,30,12]);
+  let n=0,e=0,visible=0,outside=0,alphaChanged=0,gained=0,lost=0,maskOutside=0,unrelated=0,effect=0,rawCount=0,maskedCount=0,reduced=0;
+  for(let i=0;i<a.length;i+=4){
+   if(a[i+3]||b[i+3])visible++;
+   if(exact(a,b,i)){e++;if(!eye[i+3])outside++;}
+   if(changed(a,b,i))n++;
+   if(a[i+3]!==b[i+3])alphaChanged++;
+   const x=raw[i+3],y=masked[i+3];
+   if(y>=16&&x<16)gained++;
+   if(y>0&&y>x&&!eye[i+3])maskOutside++;
+   if(y<x)lost++;
+   if(exact(a,b,i)&&y<=x)unrelated++;
+   if(x>=16)rawCount++;
+   if(y>=16)maskedCount++;
+   if(x>=16&&x-y>=16)reduced++;
+   if(y>=16&&changed(a,b,i))effect++;
+  }
+  assert.deepEqual(previewPixelDifference(a,b),{changed:n,exact:e});
+  assert.deepEqual(gazeCompositeEvidence(a,b,eye),{changed:n,outside,alphaChanged});
+  assert.deepEqual(measureMaskFallback(raw,masked,eye,a,b),{gained,outside:maskOutside,lost,changed:n,unrelated,alphaChanged});
+  const layer=summarizeLayerEvidence("neutral","iris_L",raw,masked,a,b);
+  assert.deepEqual([layer.rawPixels,layer.maskedPixels,layer.maskReducedPixels,layer.effectPixels],[rawCount,maskedCount,reduced,effect]);
+  const box={x0:0,y0:0,x1:16,y1:16},region=summarizePreviewRegion(a,16,16,"eye_L",box,b,box);
+  assert.equal(region.changed,n);assert.equal(region.comparisonPixels,visible);
+ }
+ }
  }
  {
  const {measureMaskFallback,planVisualMaskFallback}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");

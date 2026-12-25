@@ -112,6 +112,20 @@ export function preparePreviewRegionBounds(model:IkiModel){
  const {groups,ids}=regionSelection(model),land=prepareLandParts(model,ids);
  return (pose:Record<string,number>,view:IkiView,width:number,height:number)=>projectRegions(groups,land(pose),view,width,height);
 }
+// Compare the same alpha-weighted RGB values as the original pixel oracle,
+ // with no per-pixel array/callback and no repeated channel multiplication.
+function pixelDelta(a:ArrayLike<number>,b:ArrayLike<number>,i:number,x:number,y:number){
+ const ar=a[i]*x,br=b[i]*y,ag=a[i+1]*x,bg=b[i+1]*y,ab=a[i+2]*x,bb=b[i+2]*y;
+ const exact=x!==y||ar!==br||ag!==bg||ab!==bb;
+ const changed=Math.abs(x-y)>=12||Math.abs(ar-br)>=12*255||Math.abs(ag-bg)>=12*255||Math.abs(ab-bb)>=12*255;
+ return (exact?1:0)|(changed?2:0);
+}
+/** Reuse only the full, unmodified neutral composite already read in the
+ * same synchronous review, at its identical view and size. Diagnostic
+ * candidates and nonempty poses must always be rendered independently. */
+export function readNeutralBaseline(pose:Record<string,number>,neutral:Uint8ClampedArray|undefined,read:(pose:Record<string,number>)=>Uint8ClampedArray){
+ return neutral&&Object.keys(pose).length===0?neutral:read(pose);
+}
 export function summarizePreviewRegion(rgba:ArrayLike<number>,width:number,height:number,name:string,bounds:PixelRect,baseline?:ArrayLike<number>,baselineBounds?:PixelRect):PreviewRegion{
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4||baseline&&baseline.length!==rgba.length)throw Error("Invalid region pixels");
  const valid=(b:PixelRect)=>[b.x0,b.y0,b.x1,b.y1].every(Number.isSafeInteger)&&b.x1>b.x0&&b.y1>b.y0;
@@ -132,7 +146,7 @@ export function summarizePreviewRegion(rgba:ArrayLike<number>,width:number,heigh
     const i=(y*width+x)*4,a=rgba[i+3],b=baseline[i+3];
     if(!a&&!b)continue;
     comparisonPixels++;
-    if(Math.abs(a-b)>=12||[0,1,2].some(k=>Math.abs(rgba[i+k]*a-baseline[i+k]*b)>=12*255))changed++;
+    if(pixelDelta(rgba,baseline,i,a,b)&2)changed++;
    }
   row.changed=changed;row.comparisonPixels=comparisonPixels;
  }
@@ -157,7 +171,7 @@ export function summarizeLayerEvidence(pose:string,id:string,raw:ArrayLike<numbe
   if(a>=16&&a-b>=16)maskReducedPixels++;
   // Ignore transparent RGB. Only consider the actual masked footprint.
   const c=full[i+3],d=omitted[i+3];
-  if(b>=16&&(Math.abs(c-d)>=12||[0,1,2].some(k=>Math.abs(full[i+k]*c-omitted[i+k]*d)>=12*255)))effectPixels++;
+  if(b>=16&&(pixelDelta(full,omitted,i,c,d)&2))effectPixels++;
  }
  const resolution=rawPixels>=16?"sampled":"small";
  const observation=rawPixels===0?"no_raw_coverage":resolution==="small"?"insufficient_resolution":maskedPixels===0?"fully_masked":effectPixels===0?"no_detectable_effect":maskReducedPixels>0?"partial_mask":"detectable_effect";
@@ -181,8 +195,9 @@ export function previewPixelDifference(a:ArrayLike<number>,b:ArrayLike<number>){
  for(let i=0;i<a.length;i+=4){
   const x=a[i+3],y=b[i+3];
   if(!x&&!y)continue;
-  if(x!==y||[0,1,2].some(k=>a[i+k]*x!==b[i+k]*y))exact++;
-  if(Math.abs(x-y)>=12||[0,1,2].some(k=>Math.abs(a[i+k]*x-b[i+k]*y)>=12*255))changed++;
+  const delta=pixelDelta(a,b,i,x,y);
+  if(delta&1)exact++;
+  if(delta&2)changed++;
  }
  return {changed,exact};
 }
@@ -240,9 +255,9 @@ export function measureMaskFallback(before:ArrayLike<number>,after:ArrayLike<num
   if(b>0&&b>a&&iris[i+3]===0)outside++;
   if(b<a)lost++;
   if(x!==y)alphaChanged++;
-  const diff=Math.abs(x-y)>=12||[0,1,2].some(k=>Math.abs(full[i+k]*x-candidate[i+k]*y)>=12*255);
-  if(diff)changed++;
-  if((x!==y||[0,1,2].some(k=>full[i+k]*x!==candidate[i+k]*y))&&b<=a)unrelated++;
+  const delta=pixelDelta(full,candidate,i,x,y);
+  if(delta&2)changed++;
+  if((delta&1)&&b<=a)unrelated++;
  }
  return {gained,outside,lost,changed,unrelated,alphaChanged};
 }
@@ -285,9 +300,10 @@ export function gazeCompositeEvidence(before:ArrayLike<number>,after:ArrayLike<n
  for(let i=0;i<before.length;i+=4){
   const a=before[i+3],b=after[i+3];
   if(a!==b)alphaChanged++;
-  if(a!==b||[0,1,2].some(k=>before[i+k]*a!==after[i+k]*b)){
+  const delta=pixelDelta(before,after,i,a,b);
+  if(delta&1){
    if(!eye[i+3])outside++;
-   if(Math.abs(a-b)>=12||[0,1,2].some(k=>Math.abs(before[i+k]*a-after[i+k]*b)>=12*255))changed++;
+   if(delta&2)changed++;
   }
  }
  return {changed,outside,alphaChanged};

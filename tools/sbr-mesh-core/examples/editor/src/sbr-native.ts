@@ -1,5 +1,5 @@
 import { useEditorStore } from "./store";
-import {reviewView,summarizePreviewPixels,preparePreviewRegionBounds,summarizePreviewRegion,expressionRegionComparison,summarizeLayerEvidence,layerEvidenceTargets,previewPixelDifference,planVisualOrderFallback,planVisualMaskFallback,measureMaskFallback,planVisualMotionFallback,type GazeBindingUpdate,type PreviewQuality,type TransitionReview} from "./sbr-review-framing";
+import {reviewView,summarizePreviewPixels,preparePreviewRegionBounds,readNeutralBaseline,summarizePreviewRegion,expressionRegionComparison,summarizeLayerEvidence,layerEvidenceTargets,previewPixelDifference,planVisualOrderFallback,planVisualMaskFallback,measureMaskFallback,planVisualMotionFallback,type GazeBindingUpdate,type PreviewQuality,type TransitionReview} from "./sbr-review-framing";
 import {agentModelReviewPlan} from "./rig-quality.mjs";
 import type {IkiModel} from "@ikijs/format";
 import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions, sampleGeneratedTransition } from "./local-editor-commands";
@@ -125,10 +125,11 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
  capture=openReviewCapture(active,canvas);
  const captureImage=capture.capture;
  const view=reviewView(model),plan=agentModelReviewPlan(model);
+ let neutralPixels:Uint8ClampedArray|undefined;
  try{
   // Existing pose plan; small bounded readback only after new generation.
   const size={width:384,height:384};
-  let neutral=0,neutralPixels:Uint8ClampedArray|undefined;
+  let neutral=0;
   const regionBounds=preparePreviewRegionBounds(model);
   const neutralBounds=new Map<string,ReturnType<typeof regionBounds>[number]["bounds"]>();
   for(const item of plan.cases){
@@ -183,7 +184,7 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
     try{const ctx=copy.getContext("2d");if(!ctx)throw Error("Order readback unavailable");return ctx.getImageData(0,0,size.width,size.height).data;}
     finally{copy.width=copy.height=0;}
    };
-   const fallback=planVisualOrderFallback(model,(ids,pose)=>previewPixelDifference(read(pose),read(pose,ids)));
+   const fallback=planVisualOrderFallback(model,(ids,pose)=>previewPixelDifference(readNeutralBaseline(pose,neutralPixels,read),read(pose,ids)));
    if(fallback)result.orderFallback=fallback;
   }catch{result.issues.push("Generated order comparison incomplete");}
  }
@@ -196,7 +197,7 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
     finally{copy.width=copy.height=0;}
    };
    const fallback=planVisualMaskFallback(model,result,plan.cases,(id,iris,pose,affected)=>{
-    const full=read(pose),candidate=read(pose,undefined,{id,mode:"full"});
+    const full=readNeutralBaseline(pose,neutralPixels,read),candidate=read(pose,undefined,{id,mode:"full"});
     if(!affected)return previewPixelDifference(full,candidate);
     return measureMaskFallback(read(pose,{id,mode:"isolated"}),read(pose,undefined,{id,mode:"isolated"}),read(pose,{id:iris,mode:"isolated"}),full,candidate);
    });
@@ -206,14 +207,16 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
  if(allowOrderFallback&&!result.orderFallback&&!result.maskFallback&&result.checked===plan.cases.length&&!result.issues.some(s=>s.includes("empty render")||s.includes("incomplete")||s.includes("unavailable"))){
   try{
    const size={width:384,height:384};
-   const fallback=planVisualMotionFallback(model,result,plan.cases,(pose,layer,updates)=>{
+   const read=(pose:Record<string,number>,layer?:{id:string;mode:"isolated"|"raw"|"omit"},updates?:readonly GazeBindingUpdate[])=>{
     const copy=captureImage(pose,view,size,layer,undefined,undefined,updates);
     try{const ctx=copy.getContext("2d");if(!ctx)throw Error("Gaze readback unavailable");return ctx.getImageData(0,0,size.width,size.height).data;}
     finally{copy.width=copy.height=0;}
-   });
+   };
+   const fallback=planVisualMotionFallback(model,result,plan.cases,(pose,layer,updates)=>!layer&&!updates?readNeutralBaseline(pose,neutralPixels,read):read(pose,layer,updates));
    if(fallback)result.motionFallback=fallback;
   }catch{result.issues.push("Generated gaze comparison incomplete");}
  }
+ neutralPixels=undefined;
  // A pending repair will receive the same review on its accepted revision.
  // Otherwise sample the actual runtime, including its computed physics.
  if(!result.orderFallback&&!result.maskFallback&&!result.motionFallback&&result.checked===plan.cases.length){
