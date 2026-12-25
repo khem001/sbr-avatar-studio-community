@@ -89,7 +89,8 @@ export class PhysicsMotion {
   private readonly inputs: readonly (readonly RigInput[])[];
   private readonly targets: {target:number;lag:number}[];
   // The regular update samples all targets before emitting any output.
-  // Reuse each shared parameter read within that update, never across frames.
+  // Reuse each shared normalized parameter within that update, never across frames.
+  // NaN marks an invalid sample; each weighted input still owns lastShare.
   private readonly frameReads = new Map<string, number>();
   private readonly read: (id: string) => number;
   private readonly sink: (id: string, value: number) => void;
@@ -203,14 +204,17 @@ export class PhysicsMotion {
     let target = 0;
     let lag = 0;
     for (const input of this.inputs[index]) {
-      const param = this.params.get(input.parameter);
-      let value:number;
-      if(reads?.has(input.parameter))value=reads.get(input.parameter)!;
-      else{value=this.read(input.parameter);reads?.set(input.parameter,value);}
+      let normalized:number;
+      if(reads?.has(input.parameter))normalized=reads.get(input.parameter)!;
+      else{
+        const param=this.params.get(input.parameter),value=this.read(input.parameter);
+        normalized=Number.isFinite(value)?(param?signedNormalized(value,param):0):NaN;
+        reads?.set(input.parameter,normalized);
+      }
       // Match ParameterStore's dropped-input behavior: a bad sample holds
       // the last finite contribution, not a sudden neutral or NaN.
-      if (Number.isFinite(value)) {
-        const share = (param ? signedNormalized(value, param) : 0) * input.weight;
+      if (Number.isFinite(normalized)) {
+        const share = normalized * input.weight;
         if (Number.isFinite(share)) input.lastShare = share;
       }
       target += input.lastShare;

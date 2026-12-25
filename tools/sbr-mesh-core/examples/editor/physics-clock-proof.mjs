@@ -381,6 +381,33 @@ try{
   assert.deepEqual([...pairedOut],[...singleOut]);
  }
  assert.deepEqual(combined.resets,[0,0]);
+ {
+  // Compare shared normalization to independent actual drivers, including
+  // different weights, modes, missing inputs, clamped asymmetric rest,
+  // invalid samples and an output that is read during sequential seeding.
+  let normalizedReads=0,source=0;
+  const observed={id:"head",min:-2,max:3,get default(){normalizedReads++;return .7;}};
+  const parameters=[observed,{id:"sway",min:-20,max:20,default:2},{id:"sway2",min:-20,max:20,default:-3}];
+  const rigs=[{...spring,inputs:[{parameter:"head",weight:.6,mode:"lag"},{parameter:"missing",weight:.4,mode:"follow"}]},
+   {...spring2,inputs:[{parameter:"head",weight:-.4,mode:"follow"},{parameter:"sway",weight:.5,mode:"lag"}]}];
+  const actual=new Map(),expected=new Map();
+  const read=out=>id=>id==="head"?source:out.get(id)??0;
+  const sink=out=>(id,v)=>out.set(id,v);
+  const sharedDriver=new PhysicsMotion(rigs,parameters,read(actual),sink(actual));
+  // Independent instances sample before any sink writes in ordinary
+  // updates, just like the combined driver. Seed uses sequential writes.
+  let sample=expected;
+  const independent=rigs.map(r=>new PhysicsMotion([r],parameters,id=>read(sample)(id),sink(expected)));
+  sharedDriver.update(0);independent.forEach(v=>v.update(0));assert.deepEqual([...actual],[...expected]);
+  for(let n=1;n<=180;n++){
+   source=n%11===0?NaN:n%19===0?Infinity:Math.sin(n*.29)*5;
+   const before=normalizedReads;sharedDriver.update(n*17);
+   assert.equal(normalizedReads-before,Number.isFinite(source)?1:0);
+   sample=new Map(expected);independent.forEach(v=>v.update(n*17));
+   assert.deepEqual([...actual],[...expected]);
+  }
+  assert.deepEqual(sharedDriver.resets,[0,0]);
+ }
  // Generic translated triangle; no owner art or exact source geometry.
  // In Float32 landing a nominal 10% opening measures slightly below 0.1.
  const foldModel={canvas:{width:768,height:768},parameters:[{id:"open",name:"Open",min:-1,max:1,default:1}],deformers:[],parts:[{id:"test_eye",width:24,height:64,order:0,transform:{x:0,y:300},mesh:{vertices:[-.5,-.5,.5,-.5,-.5,.5],uvs:[0,1,1,1,0,0],indices:[0,1,2]},warps:[{parameter:"open",keyforms:[{value:-1,offsets:[0,0,0,0,0,-2]},{value:1,offsets:[0,0,0,0,0,0]}]}]}]};

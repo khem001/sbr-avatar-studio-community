@@ -6,8 +6,9 @@ export function frameCap(value,fallback=60){
 export class RenderClock{
  constructor(cap){this.cap=frameCap(cap);this.next=null;this.last=null;}
  reset(){this.next=null;this.last=null;}
+ accepts(now){return Number.isFinite(now)&&(this.last===null||now>this.last);}
  due(now,cap){
-  if(!Number.isFinite(now)||(this.last!==null&&now<=this.last))return false;
+  if(!this.accepts(now))return false;
   const limit=frameCap(cap,this.cap);
   if(limit!==this.cap){this.cap=limit;this.reset();}
   this.last=now;

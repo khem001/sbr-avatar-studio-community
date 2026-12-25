@@ -65,6 +65,9 @@ function trackedBase(i:number,v:number[]){
 }
 function tick(now:number){
  if(dead||paused||!player)return;
+ // The same display-clock admission governs motion and rendering. A
+ // duplicate/backward callback must not advance or reseed any driver.
+ if(!renderClock.accepts(now)){raf=requestAnimationFrame(tick);return;}
  const v=pose.step(now);
  if(!pose.held){
   for(let i=0;i<ids.length;i++)player.setParameter(ids[i],trackedBase(i,v));
