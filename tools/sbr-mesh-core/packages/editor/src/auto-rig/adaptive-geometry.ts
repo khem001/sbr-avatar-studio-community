@@ -55,6 +55,31 @@ export function shoulderContactX(
  const target=Math.max(band.left+.5,Math.min(band.right-.5,x));
  return Math.abs(target-x)<=Math.min(radius*.5,child.bbox.w*.2)?target:x;
 }
+/** Keep the nominal shoulder whenever its contact band exists. If the
+ * nominal row misses the torso, look only toward the painted proximal
+ * end, within half the cap radius and 5% of the arm height. A connected
+ * child path and the same three-row overlap proof are required. */
+export function shoulderContactPoint(
+ child:Parameters<typeof sharedAttachmentBand>[0],
+ parent:Parameters<typeof sharedAttachmentBand>[1],
+ row:number,x:number,radius:number,
+):{row:number;x:number}{
+ const fallback={row,x:shoulderContactX(child,parent,row,x,radius)};
+ if(!Number.isFinite(radius)||radius<=0||!child.rowRuns||!parent.rowRuns||
+    !Number.isFinite(row)||!Number.isFinite(x)||sharedAttachmentBand(child,parent,row,x))return fallback;
+ const limit=Math.floor(Math.min(radius*.5,child.bbox.h*.05));
+ const nominal=Math.floor(row)-child.bbox.y;
+ for(let delta=1;delta<=limit;delta++){
+  const candidate=row-delta,k=Math.floor(candidate)-child.bbox.y;
+  if(!connectedJointBand(child.rowRuns,k-1,nominal))break;
+  const band=sharedAttachmentBand(child,parent,candidate,x);
+  if(!band)continue;
+  const target=Math.max(band.left+.5,Math.min(band.right-.5,x));
+  if(Math.abs(target-x)>Math.min(radius*.5,child.bbox.w*.2))continue;
+  return {row:candidate,x:target};
+ }
+ return fallback;
+}
 /** Add rows near abrupt silhouette changes, never remove a base row.
  * Base endpoints and special rig knots are preserved. */
 export function contourRows(base: number[], runs: number[][] | undefined, height: number, limit = 4): number[] {

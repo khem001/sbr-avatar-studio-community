@@ -204,3 +204,20 @@ test("shoulder and neck attachment require stable painted overlap, not bounding 
  const shifting={...parent,rowRuns:parent.rowRuns.map((r,i)=>i===19?[20,28]:i===21?[32,40]:r)};
  assert.equal(sharedAttachmentBand(child,shifting,20,30),undefined);
 });
+
+test("proximal shoulder correction requires nearby connected source contact",async()=>{
+ const {shoulderContactPoint}=await import("../sbr-mesh-core/packages/editor/src/auto-rig/adaptive-geometry.ts");
+ const child={bbox:{x:20,y:10,w:20,h:100},rowRuns:Array.from({length:100},()=>[20,40])};
+ const torso=(height,x=31)=>({bbox:{x:0,y:0,w:50,h:height},rowRuns:Array.from({length:height},()=>[x,50])});
+ const before=JSON.stringify(child);
+ assert.deepEqual(shoulderContactPoint(child,torso(19),20.5,30,10),{row:17.5,x:31.5});
+ assert.deepEqual(shoulderContactPoint(child,torso(60),20.5,30,10),{row:20.5,x:31.5});
+ assert.deepEqual(shoulderContactPoint(child,torso(60),20.5,35,10),{row:20.5,x:35});
+ assert.deepEqual(shoulderContactPoint(child,torso(13),20.5,30,10),{row:20.5,x:30});
+ assert.deepEqual(shoulderContactPoint(child,torso(19,35),20.5,30,10),{row:20.5,x:30});
+ const gap={...child,rowRuns:child.rowRuns.map((r,i)=>i===9?[]:r)};
+ assert.deepEqual(shoulderContactPoint(gap,torso(19),20.5,30,10),{row:20.5,x:30});
+ assert.deepEqual(shoulderContactPoint(child,{...torso(19),rowRuns:undefined},20.5,30,10),{row:20.5,x:30});
+ assert.deepEqual(shoulderContactPoint(child,torso(19),20.5,30,0),{row:20.5,x:30});
+ assert.equal(JSON.stringify(child),before);
+});

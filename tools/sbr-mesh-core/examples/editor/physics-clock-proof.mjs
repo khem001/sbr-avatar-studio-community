@@ -928,6 +928,25 @@ try{
  doc.retainLocalTexture(asset("e"));doc.undo();stage("f");assert.ok(doc.localTexture(fifth));
  }
  {
+ // Exercise the real hanging-arm generator and matrix hierarchy, not
+ // merely the standalone source contact heuristic.
+ const {armGeometry,armDeformers,armParts}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/arms.ts"));
+ const arm={role:"arm_R",fileName:"arm_R.png",canvasW:100,canvasH:160,bbox:{x:20,y:10,w:20,h:100},cropW:20,cropH:100,rowRuns:Array.from({length:100},()=>[20,40])};
+ const body={role:"body",fileName:"body.png",canvasW:100,canvasH:160,bbox:{x:31,y:0,w:19,h:19},cropW:19,cropH:19,rowRuns:Array.from({length:19},()=>[31,50])};
+ const original=JSON.stringify({arm,body}),nominal=armGeometry(arm,0),measured=armGeometry(arm,0,body);
+ assert.deepEqual(nominal.shoulder,{x:-20,y:59.5});
+ assert.deepEqual(measured.shoulder,{x:-18.5,y:62.5});
+ assert.equal(measured.shoulderRadius,nominal.shoulderRadius);
+ assert.ok(measured.elbow.y<measured.shoulder.y);
+ const [root,forearm]=armDeformers("arm_R",measured);
+ assert.equal(root.parent,"bodyWarp");assert.deepEqual(root.pivot,measured.shoulder);
+ assert.equal(forearm.parent,root.id);assert.deepEqual(forearm.pivot,measured.elbow);
+ assert.deepEqual(root.bindings,armDeformers("arm_R",nominal)[0].bindings);
+ const parts=armParts("arm_R",arm,measured,0);
+ assert.equal(parts.length,3);assert.ok(parts.every(p=>p.mesh.vertices.every(Number.isFinite)));
+ assert.equal(JSON.stringify({arm,body}),original);
+ }
+ {
  // The high-resolution browser fixture exposed a pixel-dependent short
  // waist ramp. Keep the same source anchor, pivot and motion envelope.
  const {bodyLattice,buildBodyWarp,hipLine}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/body.ts"));
