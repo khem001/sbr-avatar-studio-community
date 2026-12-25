@@ -19,5 +19,16 @@ final class StreamCompletion {
    return origin+(slot*1000+fps-1)/fps;
   }
  }
+ // Separate cleanup actions even if a platform release fails. No retries or
+ // swallowing VM exhaustion: callers retain ownership of their resources.
+ static void release(Runnable action){try{action.run();}catch(RuntimeException|LinkageError ignored){}}
+ // The sidecar writer retains ownership until its finally block runs.
+ static final class SidecarCleanup{
+  private boolean finished,discarded;
+  private final Runnable delete;
+  SidecarCleanup(Runnable delete){this.delete=delete;}
+  synchronized void writerFinished(){if(finished)return;finished=true;if(discarded)release(delete);}
+  synchronized void discard(){if(discarded)return;discarded=true;if(finished)release(delete);}
+ }
  static boolean startExpired(long started,long now){return now>=started&&now-started>=START_TIMEOUT_MS;}
 }

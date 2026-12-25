@@ -11,8 +11,10 @@ final class StreamMic {
  private volatile long firstSampleNs=Long.MIN_VALUE,frames=0;
  private volatile boolean hardwareClock=false;
  private Thread worker;
- StreamMic(File raw,int gain,boolean suppress,long epoch){this.raw=raw;this.gain=gain;this.suppress=suppress;videoEpoch=epoch;}
- void start(){worker=new Thread(this::capture,"SBR-Mic");worker.start();}
+ private final StreamCompletion.SidecarCleanup cleanup;
+ StreamMic(File raw,int gain,boolean suppress,long epoch){this.raw=raw;this.gain=gain;this.suppress=suppress;videoEpoch=epoch;cleanup=new StreamCompletion.SidecarCleanup(()->raw.delete());}
+ void start(){try{worker=new Thread(this::capture,"SBR-Mic");worker.start();}catch(RuntimeException|Error e){cleanup.writerFinished();throw e;}}
+ void discard(){cleanup.discard();}
  void requestStop(){stop=true;}
  boolean finish() throws InterruptedException {requestStop();if(worker==null)return false;worker.join(3500);return !worker.isAlive()&&frames>0&&failure==null&&firstSampleNs!=Long.MIN_VALUE&&raw.length()==frames*2;}
  boolean hardwareClock(){return hardwareClock;}
@@ -49,6 +51,9 @@ final class StreamMic {
     }
    }
   }catch(Exception e){failure=e.getMessage()==null?"ไมค์ไม่พร้อม":e.getMessage();}
-  finally{if(ns!=null)try{ns.release();}catch(Exception ignored){}if(ar!=null){try{ar.stop();}catch(Exception ignored){}try{ar.release();}catch(Exception ignored){}}}
+  finally{
+   try{if(ns!=null)try{ns.release();}catch(Exception ignored){}if(ar!=null){try{ar.stop();}catch(Exception ignored){}try{ar.release();}catch(Exception ignored){}}}
+   finally{cleanup.writerFinished();}
+  }
  }
 }

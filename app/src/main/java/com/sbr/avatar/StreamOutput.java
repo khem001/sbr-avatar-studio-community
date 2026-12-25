@@ -157,7 +157,7 @@ final class StreamOutput {
    }
    // Skip missed slots without drifting from the configured output rate.
    gl.postAtTime(this,frameSchedule.next(SystemClock.uptimeMillis()));
-  }catch(Exception e){error("รวมภาพไม่สำเร็จ: "+e.getMessage());}
+  }catch(OutOfMemoryError e){error("RAM ไม่พอสำหรับการรวมภาพ");}catch(Exception|LinkageError e){error("รวมภาพไม่สำเร็จ: "+e.getMessage());}
  }};
  private void drain(boolean eos)throws Exception{
   long end=SystemClock.uptimeMillis()+(eos?2500:0);
@@ -171,22 +171,42 @@ final class StreamOutput {
    if((info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0)return;
   }
  }
- private static void quiet(Runnable action){try{action.run();}catch(Exception ignored){}}
+ private static void quiet(Runnable action){StreamCompletion.release(action);}
+ // GL-thread only, after encoder drain. Drop Java references even when an
+ // individual platform release fails; the EGL context owns remaining GL names.
+ private void releaseGpu(){
+  if(codec!=null){if(codecStarted)quiet(codec::stop);quiet(codec::release);codec=null;}codecStarted=false;
+  if(mux!=null){quiet(mux::release);mux=null;}muxStarted=false;
+  if(game!=null)quiet(()->game.setOnFrameAvailableListener(null));
+  if(avatar!=null)quiet(()->avatar.setOnFrameAvailableListener(null));
+  if(gameSurface!=null){quiet(gameSurface::release);gameSurface=null;}
+  if(avatarSurface!=null){quiet(avatarSurface::release);avatarSurface=null;}
+  if(game!=null){quiet(game::release);game=null;}
+  if(avatar!=null){quiet(avatar::release);avatar=null;}
+  if(display!=EGL14.EGL_NO_DISPLAY){
+   quiet(()->{if(egl!=EGL14.EGL_NO_CONTEXT&&egl.equals(EGL14.eglGetCurrentContext())){
+    if(program!=0)GLES20.glDeleteProgram(program);
+    if(gameTex!=0||avatarTex!=0)GLES20.glDeleteTextures(2,new int[]{gameTex,avatarTex},0);
+   }});
+   quiet(()->EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT));
+   if(target!=EGL14.EGL_NO_SURFACE)quiet(()->EGL14.eglDestroySurface(display,target));
+   if(egl!=EGL14.EGL_NO_CONTEXT)quiet(()->EGL14.eglDestroyContext(display,egl));
+   quiet(()->EGL14.eglTerminate(display));
+  }
+  quiet(()->EGL14.eglReleaseThread());
+  target=EGL14.EGL_NO_SURFACE;egl=EGL14.EGL_NO_CONTEXT;display=EGL14.EGL_NO_DISPLAY;program=gameTex=avatarTex=0;
+  if(encoder!=null){quiet(encoder::release);encoder=null;}
+ }
  private void complete(File saved,String audio){if(completion.finish())main.post(()->listener.finished(saved,audio));}
  void close(){
   if(!completion.begin())return;closing=true;enabled=false;if(mic!=null)mic.requestStop();
   if(presentation!=null){try{presentation.dismiss();}catch(Exception ignored){}presentation=null;}
   if(avatarDisplay!=null){quiet(avatarDisplay::release);avatarDisplay=null;}if(gameDisplay!=null){quiet(gameDisplay::release);gameDisplay=null;}
-  if(projection!=null){try{projection.unregisterCallback(callback);projection.stop();}catch(Exception ignored){}projection=null;}
+  if(projection!=null){quiet(()->projection.unregisterCallback(callback));quiet(projection::stop);projection=null;}
   if(gl==null){if(thread.isAlive())thread.quitSafely();videoTemp.delete();complete(null,"");return;}
   gl.removeCallbacks(tick);gl.post(()->{
-   boolean ok=false;try{if(codecStarted&&frames>0){codec.signalEndOfInputStream();drain(true);}if(muxStarted){mux.stop();muxStarted=false;ok=validOutput;}}catch(Exception ignored){}
-   if(codec!=null){if(codecStarted)quiet(codec::stop);quiet(codec::release);codec=null;}
-   if(mux!=null){quiet(mux::release);mux=null;}
-   if(gameSurface!=null)quiet(gameSurface::release);if(avatarSurface!=null)quiet(avatarSurface::release);
-   if(game!=null)quiet(game::release);if(avatar!=null)quiet(avatar::release);
-   if(display!=EGL14.EGL_NO_DISPLAY){quiet(()->EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT));if(target!=EGL14.EGL_NO_SURFACE)quiet(()->EGL14.eglDestroySurface(display,target));if(egl!=EGL14.EGL_NO_CONTEXT)quiet(()->EGL14.eglDestroyContext(display,egl));quiet(()->EGL14.eglTerminate(display));}
-   if(encoder!=null)quiet(encoder::release);
+   boolean ok=false;try{if(codecStarted&&frames>0){codec.signalEndOfInputStream();drain(true);}if(muxStarted){mux.stop();muxStarted=false;ok=validOutput;}}catch(Exception|LinkageError|OutOfMemoryError ignored){}
+   finally{releaseGpu();}
    File result=null;if(ok)try{if(StreamAudioMux.validVideo(videoTemp,false)){java.nio.file.Files.move(videoTemp.toPath(),file.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);result=file;}}catch(Exception ignored){}
    videoTemp.delete();String audioStatus=micEnabled?(voicePack!=null?"เสียง AI ไม่สำเร็จ · เก็บวิดีโอไม่มีเสียง":"ไมค์/การรวมเสียงไม่สำเร็จ · เก็บวิดีโอไม่มีเสียง"):"ไม่มีเสียง (ตามที่เลือก)";
    try{
@@ -204,7 +224,11 @@ final class StreamOutput {
     }else if(micEnabled&&mic!=null&&mic.failure()!=null&&mic.failure().startsWith("เวลาไมค์")){
      audioStatus=mic.failure()+" · เก็บวิดีโอไม่มีเสียง";
     }
-   }catch(OutOfMemoryError exhausted){audioStatus="RAM ไม่พอ · เก็บวิดีโอไม่มีเสียง";}catch(Exception|LinkageError e){if(e.getMessage()!=null&&(e.getMessage().startsWith("RAM ว่าง")||e.getMessage().startsWith("เครื่องร้อน")||e.getMessage().startsWith("พื้นที่")||e.getMessage().startsWith("ช่วงเสียง")||e.getMessage().startsWith("MP4 รวมเสียง")))audioStatus=e.getMessage()+" · เก็บวิดีโอไม่มีเสียง";}finally{raw.delete();aiPcm.delete();aac.delete();combined.delete();}
+   }catch(OutOfMemoryError exhausted){audioStatus="RAM ไม่พอ · เก็บวิดีโอไม่มีเสียง";}catch(Exception|LinkageError e){if(e.getMessage()!=null&&(e.getMessage().startsWith("RAM ว่าง")||e.getMessage().startsWith("เครื่องร้อน")||e.getMessage().startsWith("พื้นที่")||e.getMessage().startsWith("ช่วงเสียง")||e.getMessage().startsWith("MP4 รวมเสียง")))audioStatus=e.getMessage()+" · เก็บวิดีโอไม่มีเสียง";}finally{
+    StreamMic capturedMic=mic;mic=null;
+    if(capturedMic!=null)capturedMic.discard();else quiet(()->raw.delete());
+    quiet(()->aiPcm.delete());quiet(()->aac.delete());quiet(()->combined.delete());
+   }
    complete(result,audioStatus);thread.quitSafely();
   });
  }

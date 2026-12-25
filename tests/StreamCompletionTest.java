@@ -19,6 +19,21 @@ public class StreamCompletionTest{
   long hitch=now+123456,next=schedule.next(hitch);
   check(next>hitch&&next-hitch<=34);
   check(schedule.next(next)>next);
-  System.out.println("Stream completion ownership, startup deadline and exact output cadence passed");
+  AtomicInteger released=new AtomicInteger();
+  StreamCompletion.release(()->{throw new IllegalStateException("failed callback removal");});
+  StreamCompletion.release(()->{throw new LinkageError("failed native release");});
+  StreamCompletion.release(()->released.incrementAndGet());check(released.get()==1);
+  AtomicInteger deleted=new AtomicInteger();
+  StreamCompletion.SidecarCleanup early=new StreamCompletion.SidecarCleanup(()->deleted.incrementAndGet());
+  early.discard();check(deleted.get()==0);early.writerFinished();check(deleted.get()==1);
+  early.discard();early.writerFinished();check(deleted.get()==1);
+  StreamCompletion.SidecarCleanup late=new StreamCompletion.SidecarCleanup(()->deleted.incrementAndGet());
+  late.writerFinished();check(deleted.get()==1);late.discard();check(deleted.get()==2);
+  for(int i=0;i<100;i++){
+   StreamCompletion.SidecarCleanup concurrent=new StreamCompletion.SidecarCleanup(()->deleted.incrementAndGet());
+   Thread writer=new Thread(concurrent::writerFinished),discard=new Thread(concurrent::discard);
+   writer.start();discard.start();writer.join();discard.join();check(deleted.get()==i+3);
+  }
+  System.out.println("Stream completion ownership, startup deadline, exact output cadence and deferred sidecar cleanup passed");
  }
 }
