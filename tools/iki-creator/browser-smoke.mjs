@@ -137,6 +137,25 @@ try{
  });
  const sourceToken="a1234567-1234-4234-8234-123456789abc";
  await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(bundle)}));
+ // Verify the real review copy against a freshly cleared canvas, including
+ // alpha after changing poses. The test observes the actual WebGL source.
+ await page.evaluate(()=>{
+  const draw=CanvasRenderingContext2D.prototype.drawImage;
+  const targets=new Set(),sizes=new Set();
+  let draws=0,mismatches=0;
+  CanvasRenderingContext2D.prototype.drawImage=function(source,...args){
+   draw.call(this,source,...args);
+   const c=this.canvas;
+   if(source!==document.querySelector("main canvas")||c.width!==c.height||![384,256].includes(c.width)||args.length!==4)return;
+   targets.add(c);sizes.add(c.width);draws++;
+   const fresh=document.createElement("canvas");fresh.width=c.width;fresh.height=c.height;
+   const ctx=fresh.getContext("2d");draw.call(ctx,source,...args);
+   const expected=ctx.getImageData(0,0,c.width,c.height).data,actual=this.getImageData(0,0,c.width,c.height).data;
+   if(expected.some((v,i)=>v!==actual[i]))mismatches++;
+   fresh.width=fresh.height=0;
+  };
+  window.sbrReviewScratchProof=()=>{CanvasRenderingContext2D.prototype.drawImage=draw;return {draws,mismatches,canvases:targets.size,sizes:[...sizes].sort(),released:[...targets].every(c=>c.width===0&&c.height===0)};};
+ });
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
  // Surface a rejected native import immediately instead of timing out
  // waiting for an export of a model that was never committed.
@@ -155,6 +174,12 @@ try{
  assert.ok(Number(await pixelReview.getAttribute("data-checked"))>=5);
  assert.ok(Number(await pixelReview.getAttribute("data-capture-draws"))>=Number(await pixelReview.getAttribute("data-checked"))+7);
  assert.equal(Number(await pixelReview.getAttribute("data-restore-draws")),1,"Generated review restores live preview exactly once");
+ const scratch=await page.evaluate(()=>window.sbrReviewScratchProof());
+ assert.equal(scratch.draws,Number(await pixelReview.getAttribute("data-capture-draws")));
+ assert.equal(scratch.canvases,1,"Generated review reuses one transient canvas");
+ assert.deepEqual(scratch.sizes,[256,384]);
+ assert.equal(scratch.mismatches,0,"Every reused readback matches a fresh canvas exactly");
+ assert.equal(scratch.released,true,"Review releases its canvas backing");
  assert.ok(!(await pixelReview.textContent()).includes("empty render"));
  assert.ok(await pixelReview.locator('[data-review-region="eye_L"]').count()>0);
  assert.ok(await pixelReview.locator('[data-review-region="mouth"]').count()>0);
