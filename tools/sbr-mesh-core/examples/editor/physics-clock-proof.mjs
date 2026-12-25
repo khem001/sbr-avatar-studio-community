@@ -746,7 +746,7 @@ try{
  assert.equal(await repairGeneratedFace(coupled,combinedReview,new Set(),()=>{}),undefined);
  }
  {
- const {repairGeneratedSeams,reviewSeamMotion,reviewInstalledGeneratedRig}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {repairGeneratedSeams,reviewSeamMotion,reviewInstalledGeneratedRig,seamLandingGap}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
  const mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
  const part=(id,y)=>({id,width:20,height:20,order:0,color:[1,1,1,1],transform:{x:0,y},mesh:structuredClone(mesh)});
@@ -783,6 +783,32 @@ try{
  const both=reviewSeamMotion(mixed,source.id,target.id,[P.AngleX,P.AngleY],links);
  assert.ok(both.worst>.078&&both.worst<.082);
  assert.equal(Math.abs(both.worstPose[P.AngleX]),.5);assert.equal(Math.abs(both.worstPose[P.AngleY]),.5);
+ // Compare the production seam sweep to independent one-shot engine
+ // landing at every original isolated and mixed sample, in original order.
+ const {landParts}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
+ const expectedPoses=[{}];
+ const stops=[-1,-.75,-.5,-.25,0,.25,.5,.75,1];
+ for(const id of [P.AngleX,P.AngleY])for(const value of stops)if(value!==0)expectedPoses.push({[id]:value});
+ for(const x of [-1,-.5,.5,1])for(const y of [-1,-.5,.5,1])expectedPoses.push({[P.AngleX]:x,[P.AngleY]:y});
+ let max=0,rest=0,worstPose={};
+ for(const [i,pose] of expectedPoses.entries()){
+  const points=landParts(mixed,pose,[source.id,target.id]);
+  for(const link of links){
+   const gap=seamLandingGap(points.get(source.id),points.get(target.id),link);
+   if(i===0)rest=Math.max(rest,gap);
+   if(gap>max){max=gap;worstPose=pose;}
+  }
+ }
+ assert.deepEqual(both,{links:2,poses:expectedPoses.length,rest,worst:max,worstPose});
+ // Count source geometry preparation on the real seam path, not a mock.
+ const observed=structuredClone(mixed);let reads=0;
+ const vertices=observed.parts[0].mesh.vertices;
+ Object.defineProperty(observed.parts[0].mesh,"vertices",{get:()=>{reads++;return vertices;},enumerable:true});
+ assert.deepEqual(reviewSeamMotion(observed,source.id,target.id,[P.AngleX,P.AngleY],links),both);
+ const preparedReads=reads;
+ reads=0;
+ for(const pose of expectedPoses)landParts(observed,pose,[source.id,target.id]);
+ assert.ok(preparedReads>0&&preparedReads<reads,"Seam preparation must not reread base mesh per pose");
  const mixedBefore=JSON.stringify(mixed);
  const corrected=await repairGeneratedSeams(mixed,[contact],()=>{});
  assert.equal(corrected.repaired.length,1);

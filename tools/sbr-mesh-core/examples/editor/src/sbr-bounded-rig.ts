@@ -1,6 +1,6 @@
 import {reviewFoldPolicy} from "./sbr-fold-policy";
 import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION } from "@ikijs/editor";
-import { checkFolds, prepareFoldReview, foldPoses, landParts, motionTransferFrames, type FoldPose, type FoldTarget } from "@ikijs/engine";
+import { checkFolds, prepareFoldReview, foldPoses, landParts, prepareLandParts, motionTransferFrames, type FoldPose, type FoldTarget } from "@ikijs/engine";
 import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { LIMITS,RIG_AUTHOR_LIMITS,requireChainBudget,validateGeometryEnvelope,splitTextureBudget } from "./sbr-limits.mjs";
@@ -575,7 +575,7 @@ function planPartMotion(m:IkiModel,job:MotionTransferJob){
   const next=transferPartMotion(source,p,driver.id,driver.default,job.mode,job.links,job.strength,job.replace,framesSpace);
   if(JSON.stringify(next)===JSON.stringify(p.warps))throw Error("Motion is unchanged");
   const candidate={...m,parts:m.parts.map(q=>q===p?{...p,warps:next}:q)};
-  const ids=[p.id,source.id],a=landParts(m,{},ids),b=landParts(candidate,{},ids);
+  const ids=[p.id,source.id],landCandidate=prepareLandParts(candidate,ids),a=landParts(m,{},ids),b=landCandidate({});
   for(const id of ids){const old=a.get(id),now=b.get(id);if(!old||!now||old.length!==now.length||old.some((v,i)=>!Number.isFinite(now[i])||Math.abs(v-now[i])>.002))throw Error("Transfer changes neutral landing");}
   const poses=new Map<string,Record<string,number>>();
   const add=(values:Record<string,number>)=>{const key=JSON.stringify(Object.entries(values).sort());if(!poses.has(key)){if(poses.size>=512)throw Error("Transfer pose budget");poses.set(key,values);}};
@@ -585,7 +585,7 @@ function planPartMotion(m:IkiModel,job:MotionTransferJob){
   for(const v of values){
    const pose={[driver.id]:v};add(pose);
    if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
-    const landed=landParts(candidate,pose,ids),sv=landed.get(source.id),tv=landed.get(p.id);
+    const landed=landCandidate(pose),sv=landed.get(source.id),tv=landed.get(p.id);
     if(!sv||!tv)throw Error("Seam landing unavailable");
     for(const l of job.links)if(l.weight===1&&seamLandingGap(sv,tv,l)>.06)throw Error("Seam landing differs");
    }
@@ -596,7 +596,7 @@ function planPartMotion(m:IkiModel,job:MotionTransferJob){
   for(const values of motionInteractionPoses(candidate,edited,[driver.id]))add(values);
   for(const values of motionInteractionPoses(candidate,source,[driver.id]))add(values);
   if(framesSpace&&job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1))for(const pose of poses.values()){
-   const landed=landParts(candidate,pose,ids),sv=landed.get(source.id),tv=landed.get(p.id);
+   const landed=landCandidate(pose),sv=landed.get(source.id),tv=landed.get(p.id);
    if(!sv||!tv||job.links.some(l=>l.weight===1&&seamLandingGap(sv,tv,l)>.06))throw Error("Cross-deformer seam landing differs");
   }
   const report=checkFolds(candidate,{poses:[...poses.values()].map((values,i)=>({name:"transfer:"+i,values})),...reviewFoldPolicy(candidate)});
@@ -641,8 +641,9 @@ export function reviewSeamMotion(m:IkiModel,sourceId:string,targetId:string,para
  }
  const poses=[...unique.values()];
  let worst=0,rest=0,worstPose:Record<string,number>={};
+ const landPair=prepareLandParts(m,[sourceId,targetId]);
  for(const [i,pose] of poses.entries()){
-  const land=landParts(m,pose,[sourceId,targetId]),s=land.get(sourceId),t=land.get(targetId);
+  const land=landPair(pose),s=land.get(sourceId),t=land.get(targetId);
   if(!s||!t)throw Error("Seam landing unavailable");
   for(const l of links){const gap=seamLandingGap(s,t,l);if(!Number.isFinite(gap))throw Error("Nonfinite seam gap");if(i===0)rest=Math.max(rest,gap);if(gap>worst){worst=gap;worstPose=pose;}}
  }
@@ -674,8 +675,9 @@ export function planTransferBatch(m:IkiModel,jobs:MotionTransferJob[]){
   if(report.offenders.length)throw Error("Combined transfer fold gate");
   // Ensure full-weight seams also hold at sampled combined driver extrema.
   for(const job of jobs)if(job.mode==="seam"&&job.strength===1&&job.links.some(l=>l.weight===1)){
+   const landPair=prepareLandParts(candidate,[job.source,job.target]);
    for(const {values} of poses){
-    const landed=landParts(candidate,values,[job.source,job.target]),a=landed.get(job.source),b=landed.get(job.target);
+    const landed=landPair(values),a=landed.get(job.source),b=landed.get(job.target);
     if(!a||!b||job.links.some(l=>l.weight===1&&seamLandingGap(a,b,l)>.06))throw Error("Combined seam landing differs");
    }
   }
@@ -824,8 +826,8 @@ export function planGeneratedDrawOrder(model:IkiModel,generated:ReadonlySet<stri
   // Opposite measured sides, no rest overlap. L/R labels alone are not
   // trusted to determine the projected side.
   if(ax*bx>=0||Math.abs(ax)<.01||Math.abs(bx)<.01||boundsOverlap(ab,bb))continue;
-  const end=bx>0?driver.max:driver.min,ids=[a.id,b.id];
-  const landed=landParts(model,{[driver.id]:end},ids);
+  const end=bx>0?driver.max:driver.min,landPair=prepareLandParts(model,[a.id,b.id]);
+  const landed=landPair({[driver.id]:end});
   const x=landed.get(a.id)!,y=landed.get(b.id)!;
   if(!boundsOverlap(landedBounds(x),landedBounds(y)))continue;
   // Confirm positive triangle intersection, rather than a bbox touch.
@@ -843,7 +845,7 @@ export function planGeneratedDrawOrder(model:IkiModel,generated:ReadonlySet<stri
   // yaw values. Avoid changing the order over an already overlapping pair.
   const switchEnd=end/8;
   if([0,1,2,3,4].some(i=>{
-   const pose=landParts(model,{[driver.id]:switchEnd*i/4},ids);
+   const pose=landPair({[driver.id]:switchEnd*i/4});
    return boundsOverlap(landedBounds(pose.get(a.id)!),landedBounds(pose.get(b.id)!));
   }))continue;
   const gap=b.order-a.order;
@@ -1329,14 +1331,14 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   const candidate=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
   if(limbNodes.size){
     status("Checking articulated limb movement…");
-    const ids=[...limbNodes.keys(),"face"],rest=landParts(candidate,{},ids);
+    const ids=[...limbNodes.keys(),"face"],landLimbs=prepareLandParts(candidate,ids),rest=landLimbs({});
     const delta=(a:Float32Array,b:Float32Array)=>{let max=0;for(let i=0;i<a.length;i+=2)max=Math.max(max,Math.hypot(a[i]-b[i],a[i+1]-b[i+1]));return max;};
     for(const [id,node] of limbNodes){
       const part=candidate.parts.find(p=>p.id===id)!,landed=rest.get(id)!;
       const expected=Float32Array.from(part.mesh!.vertices.map((v,i)=>i%2?part.transform.y+v*part.height:part.transform.x+v*part.width));
       if(delta(landed,expected)>.05)throw Error("Limb rest pose moved: "+id);
       const p=candidate.parameters.find(p=>p.id===node.parameter)!;
-      const moved=landParts(candidate,{[p.id]:p.max},ids);
+      const moved=landLimbs({[p.id]:p.max});
       if(delta(landed,moved.get(id)!)<.1||delta(rest.get("face")!,moved.get("face")!)>.01)throw Error("Limb motion check: "+id);
       // At authored nonzero stops the proximal edge stays in the parent
       // frame; distal art must still move. A shared texture is not painted.
@@ -1350,8 +1352,9 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
         // Prove actual Engine landing, including between-stop interpolation.
         // Check the same vertices under the same ancestor pose; comparing
         // to global rest during body motion would be a false seam failure.
+        const landRoot=prepareLandParts(candidate,[id]);
         const checkRoot=(context:Record<string,number>,value:number,reference:Float32Array,tolerance:number)=>{
-          const pose=landParts(candidate,{...context,[p.id]:value},[id]).get(id)!;
+          const pose=landRoot({...context,[p.id]:value}).get(id)!;
           for(const i of rootIndices)if(Math.hypot(pose[i]-reference[i],pose[i+1]-reference[i+1])>tolerance)throw Error("Limb seam anchor moved: "+id+" @ "+value);
         };
         for(const value of samples)if(value!==0)checkRoot({},value,landed,.05);
@@ -1382,7 +1385,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
           if(Object.keys(context).length)contexts.push(context);
         }
         for(const context of contexts){
-          const reference=landParts(candidate,context,[id]).get(id)!;
+          const reference=landRoot(context).get(id)!;
           for(const value of [(stops[0]+stops[1])/2,(stops[stops.length-2]+stops[stops.length-1])/2])if(value!==0)checkRoot(context,value,reference,.1);
         }
       }
@@ -1396,10 +1399,10 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   }
   if(stanceShift){
     status("Checking bilateral stance…");
-    const ids=["body","extra_body_foot_L","extra_body_foot_R"],rest=landParts(candidate,{},ids);
+    const ids=["body","extra_body_foot_L","extra_body_foot_R"],landStance=prepareLandParts(candidate,ids),rest=landStance({});
     const centerX=(v:Float32Array)=>{let sum=0;for(let i=0;i<v.length;i+=2)sum+=v[i];return sum/(v.length/2);};
     for(const value of [-1,1]){
-      const moved=landParts(candidate,{SbrBodyBalance:value},ids);
+      const moved=landStance({SbrBodyBalance:value});
       const shift=centerX(moved.get("body")!)-centerX(rest.get("body")!);
       if(Math.abs(shift-value*stanceShift)>.05)throw Error("Balance torso shift mismatch");
       // Approximate distal horizontal compensation at neutral joint angles,
