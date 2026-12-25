@@ -1940,6 +1940,22 @@ try{
  await page.waitForTimeout(150);assert.equal(await page.evaluate(()=>window.sbrFrames),pausedCount);
  await page.evaluate(()=>{window.sbrRenderCap=60;window.sbrSetPaused(false);});
  await page.waitForFunction(n=>window.sbrFrames>n,pausedCount,{timeout:10000});
+ // Exercise the exact acknowledged native packet path and its lifecycle,
+ // without substituting a mock runtime or changing pose smoothing.
+ assert.equal(await page.evaluate(()=>window.sbrApplyTrackingPose(false,18,0,0,0,0,.7)),true);
+ await page.waitForFunction(()=>window.sbrIkiMotionState().current[0]>17&&window.sbrIkiMotionState().current[5]>.69);
+ assert.equal(await page.evaluate(()=>window.sbrApplyTrackingPose("invalid",0)),false);
+ const ackHeld=await page.evaluate(()=>{if(window.sbrApplyTrackingPose(true,-18,0,0)!==true)throw Error("hold not acknowledged");return window.sbrIkiMotionState().current;});
+ await page.waitForTimeout(100);assert.deepEqual(await page.evaluate(()=>window.sbrIkiMotionState().current),ackHeld);
+ assert.equal(await page.evaluate(()=>window.sbrApplyTrackingPose(false,-18,0,0,0,0,.2)),true);
+ await page.waitForFunction(()=>window.sbrIkiMotionState().current[0]<-17);
+ // Inject a synchronous failure outside draw() through the normal
+ // frame's cap access. The runtime must report error and stop scheduling.
+ await page.evaluate(()=>Object.defineProperty(window,"sbrRenderCap",{configurable:true,get(){throw Error("injected frame failure");}}));
+ await page.waitForFunction(()=>window.sbrState==="error");
+ const failedCount=await page.evaluate(()=>window.sbrFrames);
+ assert.equal(await page.evaluate(()=>window.sbrApplyTrackingPose(false,0)),false);
+ await page.waitForTimeout(100);assert.equal(await page.evaluate(()=>window.sbrFrames),failedCount);
  // Proof of the split runtime descriptor using exact original PNG bytes.
  const split=JSON.parse(saved.toString("utf8"));
  const entries=split.textures.map(t=>{

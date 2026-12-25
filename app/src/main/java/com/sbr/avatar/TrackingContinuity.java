@@ -18,6 +18,12 @@ final class TrackingContinuity {
    length=pose.length;held=hold;return changed;
   }
   int value(int index){if(index<0||index>=length)throw new IllegalArgumentException("Pose packet index");return last[index];}
+  String script(){
+   if(length<0)throw new IllegalStateException("No pose packet");
+   StringBuilder js=new StringBuilder("window.sbrApplyTrackingPose?window.sbrApplyTrackingPose(").append(held);
+   for(int i=0;i<length;i++)js.append(',').append(last[i]/1000f);
+   return js.append("):false").toString();
+  }
   void clear(){length=-1;}
  }
  // Caller holds its existing delivery lock. Reuse only a pending array

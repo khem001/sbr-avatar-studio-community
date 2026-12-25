@@ -54,6 +54,13 @@ w.setPose=(...values:number[])=>{
  pose.set(nativePoseValues(values));
 };
 w.sbrSetTrackingHold=(value:boolean)=>pose.hold(value);
+// Native dispatch acknowledgment covers accepting the packet, not a
+// displayed frame. Retain the separate legacy host APIs for other callers.
+w.sbrApplyTrackingPose=(held:boolean,...values:number[])=>{
+ if(w.sbrState==="contextlost")return -3;
+ if(dead||!player||!draw||w.sbrState!=="loaded"||typeof held!=="boolean"||values.length>52)return false;
+ pose.hold(held);pose.set(nativePoseValues(values));return true;
+};
 const ids=[P.AngleX,P.AngleY,P.AngleZ,P.EyeOpenLeft,P.EyeOpenRight,P.MouthOpen,P.MouthForm,P.EyeballX,P.EyeballY,P.BrowLeftY,P.BrowRightY];
 // One mapping for the base writer and expression composition. Model
 // ranges are resolved once on load; all other tracked signals keep their
@@ -68,6 +75,7 @@ function tick(now:number){
  // The same display-clock admission governs motion and rendering. A
  // duplicate/backward callback must not advance or reseed any driver.
  if(!renderClock.accepts(now)){raf=requestAnimationFrame(tick);return;}
+ try{
  const v=pose.step(now);
  if(!pose.held){
   for(let i=0;i<ids.length;i++)player.setParameter(ids[i],trackedBase(i,v));
@@ -99,9 +107,14 @@ function tick(now:number){
   physics?.update(pose.time);chains?.update(pose.time);
  }
  if(draw&&renderClock.due(now,w.sbrRenderCap)){
-  try{draw();w.sbrFrames++;if(w.sbrState==="loading")w.sbrState="loaded";}catch(e){console.error("Iki draw",e);shutdown();w.sbrState="error";return;}
+  draw();w.sbrFrames++;if(w.sbrState==="loading")w.sbrState="loaded";
  }
  raf=requestAnimationFrame(tick);
+ }catch(e){
+  console.error("Iki frame",e);
+  if(w.sbrState!=="contextlost")w.sbrState="error";
+  shutdown();
+ }
 }
 w.sbrSetPaused=(value:boolean)=>{
  if(dead||paused===value)return;paused=value;cancelAnimationFrame(raf);pose.resetClock();renderClock.reset();

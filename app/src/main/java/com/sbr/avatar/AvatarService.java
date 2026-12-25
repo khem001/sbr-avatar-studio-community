@@ -42,7 +42,7 @@ public class AvatarService extends LifecycleService {
     static boolean linkedVoiceReady(String token){return StudioVoiceLink.matches(token,overlayVoiceToken,running,faceSession)&&actualFps>0;}
     private String notificationBody(){if(streamMode&&streamFinalizing)return streamStatus;if(streamMode)return "บันทึกภาพและตัวละครในเครื่อง"+(streamMic?" · เปิดไมโครโฟน":" · ปิดไมโครโฟน");return demoMode?"โหมดจำลอง · ไม่เปิดกล้อง":"จับใบหน้าในเครื่อง"+(hidden?" · ซ่อนตัวละคร (กล้องยังเปิด)":"");}
     private void updateNotification(){getSystemService(NotificationManager.class).notify(11,notification(notificationBody()));}
-    private void toggleVisibility(){if(web==null||!ready){Toast.makeText(this,"รอโมเดลพร้อมก่อน",Toast.LENGTH_SHORT).show();return;}hidden=!hidden;overlayHidden=hidden;gestureEpoch++;geometryEpoch++;lastRenderCount=-1;lastRenderSample=0;renderFps=hidden?0:-1;actualFps=0;sentPose.clear();
+    private void toggleVisibility(){if(web==null||!ready){Toast.makeText(this,"รอโมเดลพร้อมก่อน",Toast.LENGTH_SHORT).show();return;}hidden=!hidden;overlayHidden=hidden;gestureEpoch++;geometryEpoch++;lastRenderCount=-1;lastRenderSample=0;renderFps=hidden?0:-1;actualFps=0;poseVisibilityEpoch++;sentPose.clear();
         web.evaluateJavascript("if(window.sbrSetPaused)window.sbrSetPaused("+hidden+");else window.sbrPaused="+hidden+";",null);
         if(hidden){params.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;updateWindow();web.setVisibility(View.GONE);web.onPause();}else{if(!locked)params.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;updateWindow();web.onResume();web.setVisibility(View.VISIBLE);if(latestPose!=null)pose(latestPose);refreshBounds(true);}
         updateNotification();
@@ -57,7 +57,7 @@ public class AvatarService extends LifecycleService {
         try{wm.updateViewLayout(web,params);getSharedPreferences("avatar",MODE_PRIVATE).edit().putBoolean("locked",locked).apply();updateNotification();}catch(Exception e){fail(generation,"เปลี่ยนการล็อกไม่ได้");}
     }
 
-    private boolean jsBusy=false;private final TrackingContinuity.WirePose sentPose=new TrackingContinuity.WirePose();
+    private boolean jsBusy=false;private int poseVisibilityEpoch=0;private final TrackingContinuity.WirePose sentPose=new TrackingContinuity.WirePose();
     private float[] pendingPose=null;private boolean trackingHeld=false;private volatile boolean stayAtPose=true;
     static volatile float actualFps=0f, inferenceMs=0f;
     static volatile boolean heatLimited=false;
@@ -374,10 +374,17 @@ public class AvatarService extends LifecycleService {
         if(dead||hidden||!ready||web==null||jsBusy||pendingPose==null)return;
         float[] p=pendingPose;pendingPose=null;WebView target=web;
         if(!sentPose.changed(p,trackingHeld))return;
-        StringBuilder js=new StringBuilder("if(window.sbrSetTrackingHold)window.sbrSetTrackingHold(").append(trackingHeld).append(");window.setPose(");
-        for(int i=0;i<p.length;i++){if(i>0)js.append(',');js.append(sentPose.value(i)/1000f);}
+        final int visibility=poseVisibilityEpoch;
         jsBusy=true;
-        try{target.evaluateJavascript(js.append(')').toString(),result->{if(target!=web)return;jsBusy=false;flushPose();});}catch(Exception e){jsBusy=false;sentPose.clear();fail(generation,"แสดงตัวละครไม่สำเร็จ");}
+        try{target.evaluateJavascript(sentPose.script(),result->{
+            if(target!=web||dead||!running)return;
+            jsBusy=false;
+            // An old completion must not certify a packet for a new
+            // visibility epoch. Resume already queued the latest pose.
+            if(visibility!=poseVisibilityEpoch||hidden){sentPose.clear();flushPose();return;}
+            if(!"true".equals(result)){sentPose.clear();rendererFailure("-3".equals(result)?-3:-2);return;}
+            flushPose();
+        });}catch(Exception e){jsBusy=false;sentPose.clear();fail(generation,"แสดงตัวละครไม่สำเร็จ");}
     }
     private void startCamera(){
         final int token=++generation;

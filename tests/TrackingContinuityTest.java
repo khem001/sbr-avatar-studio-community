@@ -39,7 +39,11 @@ public class TrackingContinuityTest {
   check(wire.changed(packet,true));check(!wire.changed(packet,true));
   packet[51]=Float.NaN;check(!wire.changed(packet,true));packet[51]=.001f;check(wire.changed(packet,true));
   check(wire.value(0)==124&&wire.value(51)==1);packet[0]=999;check(wire.value(0)==124);
-  wire.clear();try{wire.value(0);throw new AssertionError("cleared wire");}catch(IllegalArgumentException expected){}
+  check(wire.changed(new float[]{-.123f,.5f,Float.NaN},true));
+  check(wire.script().equals("window.sbrApplyTrackingPose?window.sbrApplyTrackingPose(true,-0.123,0.5,0.0):false"));
+  check(wire.changed(new float[]{0},false));check(wire.script().equals("window.sbrApplyTrackingPose?window.sbrApplyTrackingPose(false,0.0):false"));
+  wire.clear();try{wire.script();throw new AssertionError("cleared script");}catch(IllegalStateException expected){}
+  try{wire.value(0);throw new AssertionError("cleared wire");}catch(IllegalArgumentException expected){}
   check(wire.changed(packet,true));check(wire.changed(new float[20],true));
   for(float x:new float[]{-30,-.1235f,0,.1235f,1,Float.NaN,Float.POSITIVE_INFINITY})check(TrackingContinuity.wireValue(x)==Math.round((Float.isFinite(x)?x:0f)*1000f));
   TrackingContinuity.CameraFrames frames=new TrackingContinuity.CameraFrames();
