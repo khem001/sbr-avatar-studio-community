@@ -71,6 +71,7 @@ export class HairChainMotion {
   private readonly resetCounts: number[];
   private readonly chainData: ChainData[];
   private readonly anchorAnglesRad: number[];
+  private readonly anchorIds: readonly string[];
   private readonly params: Map<string, IkiParameter>;
   private readonly deformers: IkiDeformer[];
   private readonly store: ParameterStore;
@@ -113,6 +114,7 @@ export class HairChainMotion {
       }),
     }));
     this.anchorAnglesRad = chains.map(() => 0);
+    this.anchorIds = [...new Set(chains.map(c => c.anchorDeformer))];
     this.drivenParameterIds = chains.flatMap((c) =>
       c.segments.map((s) => s.output.parameter),
     );
@@ -162,8 +164,8 @@ export class HairChainMotion {
     const steps = this.clock.advance(nowMs);
 
     // Take the per-frame world snapshot ONCE per update() — NOT per chain.
-    // Fill the private store from read, then resolve every deformer (warp grids
-    // too, though only the matrix worlds are read here).
+    // Fill the private store from read, then resolve the matrix anchors and
+    // their actual ancestors, including any warp-parent grids.
     for (const param of this.params.values()) {
       this.store.set(param.id, this.read(param.id));
     }
@@ -171,7 +173,7 @@ export class HairChainMotion {
     // but no integration reads a world angle until a step is due.
     const anchorAnglesRad = this.anchorAnglesRad;
     if (steps > 0) {
-      const worldMap = resolveDeformers(this.deformers, this.store).worlds;
+      const worldMap = resolveDeformers(this.deformers, this.store, this.anchorIds).worlds;
       for (let i=0;i<this.chainData.length;i++)
         anchorAnglesRad[i]=this.anchorWorldAngleRad(worldMap,this.chainData[i].chain.anchorDeformer);
     }

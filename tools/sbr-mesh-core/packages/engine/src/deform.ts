@@ -139,6 +139,7 @@ interface LocalWarp {
 export function resolveDeformers(
   deformers: IkiDeformer[],
   params: ParameterStore,
+  matrixIds?: readonly string[],
 ): ResolvedDeformers {
   const byId = new Map<string, IkiDeformer>(deformers.map((d) => [d.id, d]));
   const worlds = new Map<string, Affine>();
@@ -213,7 +214,16 @@ export function resolveDeformers(
     return resolved;
   }
 
-  for (const d of deformers) {
+  if (matrixIds !== undefined) {
+    // Hair-chain anchors only need their ancestor closure. Use the same
+    // memoized recursive resolver, including warp-parent rigid frames.
+    // The ordinary renderer still resolves every node in original order.
+    for (const id of matrixIds) {
+      const d = byId.get(id);
+      if (!d || d.kind === "warp") throw new Error(`unresolved matrix deformer "${id}" — model not validated?`);
+      resolveWorld(d);
+    }
+  } else for (const d of deformers) {
     if (d.kind === "warp") resolveWarp(d);
     else resolveWorld(d);
   }

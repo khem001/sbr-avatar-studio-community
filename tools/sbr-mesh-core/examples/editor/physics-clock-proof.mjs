@@ -309,6 +309,35 @@ try{
    else {assert.ok(w<0);assert.equal(Math.sign(tip),Math.sign(yaw*pitch));}
   }
  }
+ {
+  const {resolveDeformers}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/deform.ts"));
+  const {ParameterStore}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/parameter-store.ts"));
+  const params=[{id:"head",min:-1,max:1,default:0},{id:"sway",min:-30,max:30,default:0},{id:"sway2",min:-30,max:30,default:0}];
+  const matrix=(id,parent)=>({kind:"matrix",id,parent,pivot:{x:2,y:3},transform:{x:1,y:2,rotation:12,scaleX:1.1,scaleY:.9},bindings:[{parameter:"head",channel:"rotate",from:-20,to:20}]});
+  const root=matrix("root"),anchor=matrix("anchor","warp"),child=matrix("child","anchor");
+  const warp={kind:"warp",id:"warp",parent:"root",grid:{cols:1,rows:1,points:[-50,50,50,50,-50,-50,50,-50]},warps:[{parameter:"head",keyforms:[{value:-1,offsets:[0,0,-3,0,0,0,2,1]},{value:1,offsets:[0,0,3,0,0,0,-2,-1]}]}]};
+  let unrelatedReads=0;
+  const unrelated={kind:"warp",id:"unrelated",get grid(){unrelatedReads++;return {cols:1,rows:1,points:[-20,20,20,20,-20,-20,20,-20]};}};
+  const defs=[child,unrelated,anchor,warp,root],store=new ParameterStore(params);
+  for(let n=0;n<121;n++){
+   store.set("head",Math.sin(n*.27));
+   const full=resolveDeformers(defs,store),before=unrelatedReads;
+   const selected=resolveDeformers(defs,store,["child","anchor","child"]);
+   for(const id of ["root","anchor","child"])assert.deepEqual(selected.worlds.get(id),full.worlds.get(id));
+   assert.deepEqual(selected.grids.get("warp"),full.grids.get("warp"));
+   assert.equal(selected.grids.has("unrelated"),false);assert.equal(unrelatedReads,before);
+  }
+  assert.throws(()=>resolveDeformers(defs,store,["absent"]));
+  assert.throws(()=>resolveDeformers(defs,store,["warp"]));
+  const chain=(id,anchorDeformer,output)=>({id,anchorDeformer,gravity:{angle:-90,strength:4},segments:[{output:{parameter:output,scale:1},mass:1,stiffness:25,damping:5,restAngle:20,limitToParameterRange:true}]});
+  const chains=[chain("a","anchor","sway"),chain("b","child","sway2")];
+  const out=new Map(),reference=new Map();
+  const driver=new HairChainMotion(chains,params,defs,id=>store.get(id),(id,v)=>out.set(id,v));
+  const clean=new HairChainMotion(chains,params,[child,anchor,warp,root],id=>store.get(id),(id,v)=>reference.set(id,v));
+  const before=unrelatedReads;
+  for(let n=0;n<240;n++){store.set("head",Math.sin(n*.13));driver.update(n*17);clean.update(n*17);assert.deepEqual([...out],[...reference]);}
+  assert.equal(unrelatedReads,before);assert.deepEqual(driver.resets,clean.resets);
+ }
  const a=new FixedStepClock(),b=new FixedStepClock();
  assert.equal(a.advance(NaN),0);assert.equal(a.isSeedFrame,true);
  a.advance(100);b.advance(100);a.advance(120);b.advance(120);
