@@ -3,7 +3,7 @@ import {resolve} from "node:path";
 import {createServer} from "vite";
 const vite=await createServer({server:{middlewareMode:true,watch:null},appType:"custom"});
 try{
- const {PhysicsMotion,HairChainMotion,checkFolds}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
+ const {PhysicsMotion,HairChainMotion,checkFolds,prepareFoldReview}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
  const {FixedStepClock}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/frame-clock.ts"));
  {
   // Compare reusable sampling with the allocating API at boundaries and
@@ -226,6 +226,43 @@ try{
  assert.equal(fold(0).targets[0].kind,"flip");
  assert.equal(fold(-.1).targets[0].kind,"flip");
  assert.equal(fold(1).targets[0].kind,"ok");
+ // One preparation serves independent batches, with no old minima or
+ // pose values carried forward. Exercise a real warp parent as well.
+ const preparedModel=structuredClone(foldModel);
+ preparedModel.parts[0].deformer="test_grid";
+ preparedModel.deformers=[{kind:"warp",id:"test_grid",grid:{cols:1,rows:1,points:[-384,384,384,384,-384,-384,384,-384]},
+  warps:[{parameter:"open",keyforms:[{value:-1,offsets:[0,0,0,0,0,0,-40,0]},{value:1,offsets:Array(8).fill(0)}]}]}];
+ const preparedBefore=JSON.stringify(preparedModel),reviewBatch=prepareFoldReview(preparedModel);
+ const batches=[
+  {poses:[{name:"flip",values:{open:-.5}},{name:"narrow",values:{open:.05}}]},
+  {poses:[{name:"default",values:{}}]},
+  {poses:[{name:"expected",values:{open:-1}}],expected:target=>target.kind==="part"},
+  {poses:[{name:"scaled",values:{open:.025}}],collapseScale:target=>target.kind==="part" ? .025 : 1},
+  {poses:[]},
+  {poses:[{name:"clamped",values:{open:999}},{name:"reset",values:{}}]}
+ ];
+ const held=reviewBatch(batches[0]),heldCopy=structuredClone(held);
+ for(let pass=0;pass<3;pass++)for(const opts of batches)assert.deepEqual(reviewBatch(opts),checkFolds(preparedModel,opts));
+ assert.deepEqual(held,heldCopy);
+ assert.equal(reviewBatch(batches[1]).offenders.length,0);
+ assert.ok(reviewBatch(batches[2]).targets.find(t=>t.target.kind==="part").expected);
+ assert.equal(reviewBatch(batches[4]).poses,0);
+ assert.throws(()=>reviewBatch({poses:batches[0].poses,expected:()=>{throw Error("interrupted review");}}),/interrupted review/);
+ assert.deepEqual(reviewBatch(batches[1]),checkFolds(preparedModel,batches[1]));
+ assert.equal(JSON.stringify(preparedModel),preparedBefore);
+ // Verify reuse actually avoids constructing a fresh baseline from the
+ // mesh each batch. The read count is a structural work proxy, not FPS.
+ let vertexReads=0;
+ const observed=structuredClone(preparedModel);
+ const vertices=observed.parts[0].mesh.vertices;
+ Object.defineProperty(observed.parts[0].mesh,"vertices",{get:()=>{vertexReads++;return vertices;},enumerable:true});
+ const reused=prepareFoldReview(observed),initialReads=vertexReads;
+ assert.ok(initialReads>0);
+ for(const opts of batches)reused(opts);
+ assert.equal(vertexReads,initialReads);
+ for(const opts of batches)checkFolds(observed,opts);
+ assert.ok(vertexReads>initialReads);
+
  const {reviewFoldPolicy}=await vite.ssrLoadModule("/src/sbr-fold-policy.ts");
  const {reviewView}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
  const eye=structuredClone(foldModel);eye.parameters[0]={id:"ParamEyeLOpen",name:"Eye",min:0,max:1,default:1};

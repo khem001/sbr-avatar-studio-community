@@ -15,6 +15,7 @@ export { HairChainMotion } from "./hair-chain-motion";
 export { IkiMotion } from "./iki-motion";
 export {
   checkFolds,
+  prepareFoldReview,
   foldPoses,
   type FoldHit,
   type FoldOptions,

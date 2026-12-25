@@ -1,6 +1,6 @@
 import {reviewFoldPolicy} from "./sbr-fold-policy";
 import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION } from "@ikijs/editor";
-import { checkFolds, foldPoses, landParts, motionTransferFrames, type FoldPose, type FoldTarget } from "@ikijs/engine";
+import { checkFolds, prepareFoldReview, foldPoses, landParts, motionTransferFrames, type FoldPose, type FoldTarget } from "@ikijs/engine";
 import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { LIMITS,RIG_AUTHOR_LIMITS,requireChainBudget,validateGeometryEnvelope,splitTextureBudget } from "./sbr-limits.mjs";
@@ -278,9 +278,13 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
   const poses=[...all.values()];
   const failures=new Map<string,FoldTarget>();
   const policy=reviewFoldPolicy(model);
+  // The draft stays immutable during this review. Retain its rest areas
+  // and landing buffers across UI yields, but keep the same independent
+  // eight-pose reports and existing failure ordering.
+  const reviewBatch=prepareFoldReview(model);
   for(let i=0;i<poses.length;i+=8){
     status("Quality review "+Math.min(i+8,poses.length)+"/"+poses.length+" poses");
-    const report=checkFolds(model,{poses:poses.slice(i,i+8),...policy});
+    const report=reviewBatch({poses:poses.slice(i,i+8),...policy});
     for(const issue of report.offenders){
       const key=issue.target.kind+":"+issue.target.id;
       const prior=failures.get(key);

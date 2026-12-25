@@ -344,7 +344,16 @@ export function checkFolds(
   model: IkiModel,
   options: FoldOptions = {},
 ): FoldReport {
-  const poses = options.poses ?? foldPoses(model);
+  return prepareFoldReview(model)(options);
+}
+
+/** Prepare the existing fold sweep once for several independent batches
+ * of poses on one immutable model. The caller must discard it when any
+ * model field changes. Do not share between concurrent/reentrant sweeps.
+ * Each batch resets both minima and the parameter store; returned reports
+ * hold no references to the reusable per-pose geometry buffers.
+ */
+export function prepareFoldReview(model: IkiModel): (options?: FoldOptions) => FoldReport {
   const deformers = model.deformers ?? [];
   const restStore = new ParameterStore(model.parameters);
   const { worlds } = resolveDeformers(staticDeformers(model), restStore);
@@ -371,55 +380,66 @@ export function checkFolds(
   // Review poses are independent. Reuse the parameter maps and reset to
   // the same clamped defaults before each pose instead of reallocating them.
   const store = new ParameterStore(model.parameters);
-  for (const pose of poses) {
-    store.reset();
-    for (const [id, v] of Object.entries(pose.values)) store.set(id, v);
-    const value = (id: string) => store.get(id);
-    const expected = (target: FoldTarget["target"]) =>
-      options.expected?.(target, pose, value) === true;
-    const compression = (target: FoldTarget["target"]) => {
-      const s=options.collapseScale?.(target,pose,value)??1;
-      return Number.isFinite(s)&&s>0&&s<=1?s:1;
-    };
+  return function review(options: FoldOptions = {}): FoldReport {
+    const poses = options.poses ?? foldPoses(model);
     for (const sweep of gridSweeps) {
-      const { cols, rows } = sweep.deformer.grid;
-      const areas = cornerAreas(
-        deformWarpGrid(sweep.deformer, store),
-        cols,
-        rows,
-      );
-      keepLeast(sweep, areas, pose, expected, compression);
+      sweep.worst = undefined;
+      sweep.expected = undefined;
     }
-    const resolved = resolveDeformers(deformers, store);
     for (const sweep of partSweeps) {
-      const areas = triangleAreas(
-        landPart(sweep, store, resolved),
-        sweep.indices,
-      );
-      keepLeast(sweep, areas, pose, expected, compression);
+      sweep.worst = undefined;
+      sweep.expected = undefined;
     }
-  }
+    for (const pose of poses) {
+      store.reset();
+      for (const [id, v] of Object.entries(pose.values)) store.set(id, v);
+      const value = (id: string) => store.get(id);
+      const expected = (target: FoldTarget["target"]) =>
+        options.expected?.(target, pose, value) === true;
+      const compression = (target: FoldTarget["target"]) => {
+        const s=options.collapseScale?.(target,pose,value)??1;
+        return Number.isFinite(s)&&s>0&&s<=1?s:1;
+      };
+      for (const sweep of gridSweeps) {
+        const { cols, rows } = sweep.deformer.grid;
+        const areas = cornerAreas(
+          deformWarpGrid(sweep.deformer, store),
+          cols,
+          rows,
+        );
+        keepLeast(sweep, areas, pose, expected, compression);
+      }
+      const resolved = resolveDeformers(deformers, store);
+      for (const sweep of partSweeps) {
+        const areas = triangleAreas(
+          landPart(sweep, store, resolved),
+          sweep.indices,
+        );
+        keepLeast(sweep, areas, pose, expected, compression);
+      }
+    }
 
-  const targets = [
-    ...gridSweeps.map((sweep) => {
-      const { parent } = sweep.deformer;
-      const world = parent === undefined ? undefined : worlds.get(parent);
-      return foldTarget(sweep, (least) =>
-        cellHit(sweep.deformer, least, world),
-      );
-    }),
-    ...partSweeps.map((sweep) =>
-      foldTarget(sweep, (least) => triangleHit(sweep, least)),
-    ),
-  ];
-  const offenders = targets
-    .filter((t) => t.kind !== "ok")
-    .sort((a, b) => a.worst!.ratio - b.worst!.ratio);
-  return {
-    poses: poses.length,
-    thresholds: { flip: FLIP, collapse: COLLAPSE },
-    targets,
-    offenders,
+    const targets = [
+      ...gridSweeps.map((sweep) => {
+        const { parent } = sweep.deformer;
+        const world = parent === undefined ? undefined : worlds.get(parent);
+        return foldTarget(sweep, (least) =>
+          cellHit(sweep.deformer, least, world),
+        );
+      }),
+      ...partSweeps.map((sweep) =>
+        foldTarget(sweep, (least) => triangleHit(sweep, least)),
+      ),
+    ];
+    const offenders = targets
+      .filter((t) => t.kind !== "ok")
+      .sort((a, b) => a.worst!.ratio - b.worst!.ratio);
+    return {
+      poses: poses.length,
+      thresholds: { flip: FLIP, collapse: COLLAPSE },
+      targets,
+      offenders,
+    };
   };
 }
 
