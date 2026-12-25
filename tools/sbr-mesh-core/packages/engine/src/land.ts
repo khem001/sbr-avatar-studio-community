@@ -162,6 +162,36 @@ export function landParts(
   return out;
 }
 
+/** Prepare the existing landing path for repeated poses of one unchanged
+ * model and fixed part selection. The caller owns this synchronous review
+ * scope; discard it before any model edit. Each result owns its points.
+ * No renderer state is touched. */
+export function prepareLandParts(model: IkiModel, partIds: readonly string[]) {
+  const deformers = model.deformers ?? [];
+  const restStore = new ParameterStore(model.parameters);
+  const store = new ParameterStore(model.parameters);
+  const { worlds } = resolveDeformers(staticDeformers(model), restStore);
+  const parts = new Map<string, IkiPart>();
+  for (const part of model.parts) if (!parts.has(part.id)) parts.set(part.id, part);
+  const prepared = new Map<string, LandedPart>();
+  for (const id of partIds) {
+    const part = parts.get(id);
+    if (part && !prepared.has(id)) prepared.set(id, landedPart(
+      part, part.mesh?.vertices ?? UNIT_QUAD, deformers, worlds, restStore,
+    ));
+  }
+  return (values: Record<string, number>): Map<string, Float32Array> => {
+    store.reset();
+    for (const [id, value] of Object.entries(values)) store.set(id, value);
+    const resolved = resolveDeformers(deformers, store);
+    const out = new Map<string, Float32Array>();
+    for (const [id, landing] of prepared) {
+      out.set(id, Float32Array.from(landPart(landing, store, resolved)));
+    }
+    return out;
+  };
+}
+
 /** Resolve the two part-local frames relative to their closest shared matrix
  * ancestor. Only fixed divergent matrix branches are eligible: their relative
  * affine remains constant even if the shared ancestor moves during tracking.

@@ -29,7 +29,7 @@ export {
   type PhysicsResponse,
   type PhysicsTarget,
 } from "./physics-check";
-export { landParts, motionTransferFrames } from "./land";
+export { landParts, prepareLandParts, motionTransferFrames } from "./land";
 export { occlusionAmount } from "./occlusion";
 
 export { mixExpressionFrame, type ExpressionWeight } from "./expression-player";

@@ -1,5 +1,5 @@
 import { useEditorStore } from "./store";
-import {reviewView,summarizePreviewPixels,previewRegionBounds,summarizePreviewRegion,expressionRegionComparison,summarizeLayerEvidence,layerEvidenceTargets,previewPixelDifference,planVisualOrderFallback,planVisualMaskFallback,measureMaskFallback,planVisualMotionFallback,type GazeBindingUpdate,type PreviewQuality,type TransitionReview} from "./sbr-review-framing";
+import {reviewView,summarizePreviewPixels,preparePreviewRegionBounds,summarizePreviewRegion,expressionRegionComparison,summarizeLayerEvidence,layerEvidenceTargets,previewPixelDifference,planVisualOrderFallback,planVisualMaskFallback,measureMaskFallback,planVisualMotionFallback,type GazeBindingUpdate,type PreviewQuality,type TransitionReview} from "./sbr-review-framing";
 import {agentModelReviewPlan} from "./rig-quality.mjs";
 import type {IkiModel} from "@ikijs/format";
 import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions, sampleGeneratedTransition } from "./local-editor-commands";
@@ -129,14 +129,15 @@ export function reviewGeneratedPreview(active:IkiPlayer,model:IkiModel,revision:
   // Existing pose plan; small bounded readback only after new generation.
   const size={width:384,height:384};
   let neutral=0,neutralPixels:Uint8ClampedArray|undefined;
-  const neutralBounds=new Map<string,ReturnType<typeof previewRegionBounds>[number]["bounds"]>();
+  const regionBounds=preparePreviewRegionBounds(model);
+  const neutralBounds=new Map<string,ReturnType<typeof regionBounds>[number]["bounds"]>();
   for(const item of plan.cases){
    const copy=captureImage(item.pose,view,size);
    try{
     const ctx=copy.getContext("2d");if(!ctx)throw Error("Preview readback unavailable");
     const rgba=ctx.getImageData(0,0,copy.width,copy.height).data;
     const metrics=summarizePreviewPixels(rgba,copy.width,copy.height);
-    const bounds=previewRegionBounds(model,item.pose,view,copy.width,copy.height);
+    const bounds=regionBounds(item.pose,view,copy.width,copy.height);
     if(item.name==="neutral"){
      neutral=metrics.visible;neutralPixels=rgba;
      for(const region of bounds)neutralBounds.set(region.name,region.bounds);

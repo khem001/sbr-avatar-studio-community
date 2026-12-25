@@ -1,4 +1,4 @@
-import {landParts,projectView,type IkiView} from "@ikijs/engine";
+import {landParts,prepareLandParts,projectView,type IkiView} from "@ikijs/engine";
 import {StandardParameter as P,type IkiModel,type IkiPart,type IkiMotionClip} from "@ikijs/format";
 /** Stable review framing over neutral, declared head corners, body and physics endpoints.
  * The full original model remains unchanged. A partial sweep includes the
@@ -40,7 +40,8 @@ export function reviewView(model:IkiModel){
  let x0=partial?-model.canvas.width/2:Infinity,x1=partial?model.canvas.width/2:-Infinity;
  let y0=partial?-model.canvas.height/2:Infinity,y1=partial?model.canvas.height/2:-Infinity;
  try{
-  for(const pose of poses.slice(0,budget))for(const [,points] of landParts(model,pose,ids))for(let i=0;i<points.length;i+=2){
+  const land=prepareLandParts(model,ids);
+  for(const pose of poses.slice(0,budget))for(const [,points] of land(pose))for(let i=0;i<points.length;i+=2){
    const x=points[i],y=points[i+1];if(!Number.isFinite(x)||!Number.isFinite(y))return fallback;
    x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
   }
@@ -73,7 +74,7 @@ export function summarizePreviewPixels(rgba:ArrayLike<number>,width:number,heigh
 // Map actual landed geometry through the renderer's own camera projection.
 // Regions describe the composited pixels in a projected bounding rectangle,
 // NOT per-layer visibility: other parts can legitimately cover this area.
-export function previewRegionBounds(model:IkiModel,pose:Record<string,number>,view:IkiView,width:number,height:number){
+function regionSelection(model:IkiModel){
  const groups=[
   {name:"face",ids:["face"]},
   ...["L","R"].map(side=>({name:"eye_"+side,ids:["eye","iris","pupil","highlight","lash","lash_lower","lash_closed","lash_smile"].map(s=>s+"_"+side)})),
@@ -82,7 +83,10 @@ export function previewRegionBounds(model:IkiModel,pose:Record<string,number>,vi
   ...["L","R"].map(side=>({name:"hair_side_"+side,ids:["hair_side_"+side]}))
  ];
  const present=new Set(model.parts.map(p=>p.id)),ids=[...new Set(groups.flatMap(g=>g.ids).filter(id=>present.has(id)))];
- const landed=landParts(model,pose,ids),m=projectView(width,height,view);
+ return {groups,ids};
+}
+function projectRegions(groups:ReturnType<typeof regionSelection>["groups"],landed:Map<string,Float32Array>,view:IkiView,width:number,height:number){
+ const m=projectView(width,height,view);
  const out:{name:string;bounds:PixelRect}[]=[];
  for(const group of groups){
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
@@ -98,6 +102,15 @@ export function previewRegionBounds(model:IkiModel,pose:Record<string,number>,vi
   if(x1>x0&&y1>y0)out.push({name:group.name,bounds:{x0:Math.floor(x0),y0:Math.floor(y0),x1:Math.ceil(x1),y1:Math.ceil(y1)}});
  }
  return out;
+}
+export function previewRegionBounds(model:IkiModel,pose:Record<string,number>,view:IkiView,width:number,height:number){
+ const {groups,ids}=regionSelection(model);
+ return projectRegions(groups,landParts(model,pose,ids),view,width,height);
+}
+/** Same region projection, prepared only for a single immutable review. */
+export function preparePreviewRegionBounds(model:IkiModel){
+ const {groups,ids}=regionSelection(model),land=prepareLandParts(model,ids);
+ return (pose:Record<string,number>,view:IkiView,width:number,height:number)=>projectRegions(groups,land(pose),view,width,height);
 }
 export function summarizePreviewRegion(rgba:ArrayLike<number>,width:number,height:number,name:string,bounds:PixelRect,baseline?:ArrayLike<number>,baselineBounds?:PixelRect):PreviewRegion{
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>1024||height>1024||rgba.length!==width*height*4||baseline&&baseline.length!==rgba.length)throw Error("Invalid region pixels");

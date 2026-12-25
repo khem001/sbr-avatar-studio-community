@@ -283,6 +283,32 @@ try{
  for(const opts of batches)checkFolds(observed,opts);
  assert.ok(vertexReads>initialReads);
 
+ // Prepared preview landing must match the independent one-shot path
+ // exactly, including reset/clamp, warp parent, free and matrix parts.
+ {
+ const {landParts,prepareLandParts}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
+ const model=structuredClone(preparedModel);
+ model.deformers.push({kind:"matrix",id:"matrix",transform:{x:5,y:-2},bindings:[{parameter:"open",channel:"translateX",from:-3,to:3}]});
+ model.parts.push({...structuredClone(model.parts[0]),id:"matrix_part",deformer:"matrix"});
+ model.parts.push({id:"quad",width:12,height:8,transform:{x:10,y:-10},order:1});
+ const ids=["test_eye","missing","matrix_part","quad","test_eye"];
+ const before=JSON.stringify(model),land=prepareLandParts(model,ids);
+ const poses=[{open:-.5},{},{open:999},{open:NaN},{unknown:1},{open:-1},{open:1}];
+ const held=land(poses[0]),snapshot=structuredClone(held);
+ for(let pass=0;pass<3;pass++)for(const pose of poses)assert.deepEqual(land(pose),landParts(model,pose,ids));
+ assert.deepEqual(held,snapshot);
+ held.get("test_eye")[0]=12345;
+ assert.deepEqual(land(poses[0]),snapshot);
+ assert.equal(JSON.stringify(model),before);
+ let reads=0;const mesh=model.parts[0].mesh,verts=mesh.vertices;
+ Object.defineProperty(mesh,"vertices",{get:()=>{reads++;return verts;},enumerable:true});
+ const prepared=prepareLandParts(model,ids),initial=reads;
+ assert.ok(initial>0);
+ for(const pose of poses)prepared(pose);
+ assert.equal(reads,initial);
+ for(const pose of poses)landParts(model,pose,ids);
+ assert.ok(reads>initial);
+ }
  const {reviewFoldPolicy}=await vite.ssrLoadModule("/src/sbr-fold-policy.ts");
  const {reviewView}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
  const eye=structuredClone(foldModel);eye.parameters[0]={id:"ParamEyeLOpen",name:"Eye",min:0,max:1,default:1};
@@ -872,13 +898,19 @@ try{
  assert.throws(()=>summarizePreviewPixels(pixels,4,3));
  }
  {
- const {previewRegionBounds,summarizePreviewRegion,expressionRegionComparison}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
+ const {previewRegionBounds,preparePreviewRegionBounds,summarizePreviewRegion,expressionRegionComparison}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
  const part=(id,x,y)=>({id,width:2,height:2,order:0,color:[1,1,1,1],transform:{x,y}});
  const model={version:1,name:"region proof",canvas:{width:10,height:10},parameters:[],parts:[part("face",0,0),part("eye_L",2,2),part("mouth",0,-2),part("hair_front",0,3)]};
  const regions=previewRegionBounds(model,{}, {x:0,y:0,width:8,height:8},8,8);
  assert.deepEqual(regions.find(r=>r.name==="eye_L").bounds,{x0:5,y0:1,x1:7,y1:3});
  assert.deepEqual(regions.find(r=>r.name==="mouth").bounds,{x0:3,y0:5,x1:5,y1:7});
  assert.equal(regions.some(r=>r.name==="eye_R"),false);
+ model.parameters.push({id:"move",min:-1,max:1,default:0});
+ model.parts[1].bindings=[{parameter:"move",channel:"translateX",from:-2,to:2}];
+ const region=preparePreviewRegionBounds(model),view={x:0,y:0,width:8,height:8};
+ for(const pose of [{move:1},{move:-1},{},{move:NaN},{move:10}])
+  assert.deepEqual(region(pose,view,8,8),previewRegionBounds(model,pose,view,8,8));
+ assert.deepEqual(region({},view,8,8),regions);
  const before=new Uint8Array(400),after=new Uint8Array(400),box={x0:2,y0:2,x1:4,y1:4};
  const i=(2*10+2)*4;before[i+3]=255;after.set(before);after[i]=200;
  const row=summarizePreviewRegion(after,10,10,"eye_L",box,before,box);
