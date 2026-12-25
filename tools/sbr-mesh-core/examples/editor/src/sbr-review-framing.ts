@@ -203,8 +203,13 @@ export function planVisualOrderFallback(model:IkiModel,compare:(ids:[string,stri
   let switchPose:Record<string,number>|undefined,switchDifference=0;
   for(const pose of poses){const d=compare(ids,pose);if(d.changed>=8){switchPose=pose;switchDifference=d.changed;break;}}
   if(!switchPose)return undefined;
-  const anchors:Record<string,number>[]=[{}, {[yaw.id]:end},{[yaw.id]:end===yaw.max?yaw.min:yaw.max}];
-  if(pitch&&pitch.min<pitch.max)for(const v of [pitch.min,pitch.max])if(v!==pitch.default)anchors.push({[yaw.id]:end,[pitch.id]:v});
+  // The early discontinuity is not enough evidence to remove a useful
+  // depth switch later in the turn. Protect intermediate yaw and mixed
+  // pitch anchors after the generated switch has completed.
+  const anchors:Record<string,number>[]=[{}, {[yaw.id]:end},{[yaw.id]:end===yaw.max?yaw.min:yaw.max},{[yaw.id]:end/4},{[yaw.id]:end/2}];
+  if(pitch&&pitch.min<pitch.max)for(const v of [pitch.min,pitch.max])if(v!==pitch.default){
+   anchors.push({[yaw.id]:end,[pitch.id]:v},{[yaw.id]:end/2,[pitch.id]:v});
+  }
   for(const pose of anchors)if(compare(ids,pose).exact!==0)return undefined;
   return {ids,switchPose,switchDifference,matchedPoses:anchors.length};
  }
@@ -303,13 +308,30 @@ export function planVisualMotionFallback(model:IkiModel,report:Pick<PreviewQuali
     const candidate=read(pose,undefined,updates),d=gazeCompositeEvidence(full,candidate,whitePixels);
     if(d.changed<8||d.outside||d.alphaChanged||previewPixelDifference(candidate,read(pose,{id:target.id,mode:"omit"},updates)).changed<8)continue;
     let matchedPoses=0,ok=true;
-    for(const anchor of [...poses.map(p=>p.pose),{[driver.id]:-end}]){
+    const anchors=new Map<string,{pose:Record<string,number>;closed:boolean}>();
+    const add=(pose:Record<string,number>,closed=false)=>{
+     const key=JSON.stringify(Object.entries(pose).sort(([a],[b])=>a.localeCompare(b)));
+     const old=anchors.get(key);
+     anchors.set(key,{pose,closed:closed||!!old?.closed});
+    };
+    for(const p of poses)add(p.pose);
+    add({[driver.id]:-end});
+    // Protect both intermediate gaze directions, and the existing blink
+    // and yaw poses with active gaze. This runs only after a measured
+    // failing endpoint and a candidate recovery, not on ordinary frames.
+    for(const value of [-.5,.5])add({[driver.id]:value});
+    for(const item of poses.filter(p=>["blink","yaw_left","yaw_right"].includes(p.name))){
+     for(const value of [-1,1])add({...item.pose,[driver.id]:value},item.name==="blink");
+    }
+    for(const {pose:anchor,closed} of anchors.values()){
      if(!anchor[driver.id]){
       if(previewPixelDifference(read(anchor),read(anchor,undefined,updates)).exact){ok=false;break;}
      }else{
       const old=gazeAlphaCount(read(anchor,layer)),next=gazeAlphaCount(read(anchor,layer,updates));
       const diff=gazeCompositeEvidence(read(anchor),read(anchor,undefined,updates),read(anchor,{id:white.id,mode:"isolated"}));
-      if(diff.outside||diff.alphaChanged||next<old){ok=false;break;}
+      // A closed lid must not start revealing art that was previously
+      // completely masked. Other gaze poses must not lose coverage.
+      if(diff.outside||diff.alphaChanged||next<old||(closed&&old===0&&next>0)){ok=false;break;}
      }
      matchedPoses++;
     }

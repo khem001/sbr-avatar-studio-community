@@ -828,11 +828,21 @@ try{
  const original=JSON.stringify(model),poses=[];
  const proposal=planVisualOrderFallback(model,(ids,pose)=>{poses.push(pose);const changed=pose[P.AngleX]>0&&pose[P.AngleX]<3&&pose[P.AngleY]===-30?20:0;return {changed,exact:changed};});
  assert.deepEqual(proposal.ids,["hair_side_R","hair_side_L"]);
- assert.equal(proposal.switchDifference,20);assert.equal(proposal.matchedPoses,5);
+ assert.equal(proposal.switchDifference,20);assert.equal(proposal.matchedPoses,9);
  assert.equal(proposal.switchPose[P.AngleY],-30);
  assert.equal(JSON.stringify(model),original);
  assert.equal(planVisualOrderFallback(model,()=>({changed:0,exact:0})),undefined);
  assert.equal(planVisualOrderFallback(model,()=>({changed:20,exact:20})),undefined);
+ // Existing switch is useful at intermediate yaw despite equal full
+ // turn pixels. Even a one-pixel difference prevents removal.
+ for(const [yaw,pitch] of [[7.5,undefined],[15,undefined],[15,-30],[15,30]]){
+  assert.equal(planVisualOrderFallback(model,(_ids,pose)=>{
+   const early=pose[P.AngleX]>0&&pose[P.AngleX]<3&&pose[P.AngleY]===-30;
+   const preserve=pose[P.AngleX]===yaw&&pose[P.AngleY]===pitch;
+   return {changed:early?20:0,exact:early?20:preserve?1:0};
+  }),undefined);
+ }
+ assert.ok(poses.some(p=>p[P.AngleX]===15&&p[P.AngleY]===30));
  const modified=structuredClone(model);modified.parts[0].orderTrack.stops[2].value=5;
  assert.equal(planVisualOrderFallback(modified,()=>({changed:20,exact:20})),undefined);
  const protectedModel=structuredClone(model);protectedModel.parts[0].clip={masks:["hair_side_L"]};
@@ -882,9 +892,30 @@ try{
   return pose[P.EyeballX]===-1&&updates?changed:full;
  };
  const proposal=planVisualMotionFallback(model,report,poses,read);
- assert.ok(proposal);assert.equal(proposal.strength,.75);assert.equal(proposal.gained,20);assert.equal(proposal.matchedPoses,3);
- assert.deepEqual(proposal.updates.map(u=>u.bindings[0].to),[3,3,1.5]);
- assert.equal(proposal.updates[0].bindings[1],model.parts[1].bindings[1]);assert.equal(JSON.stringify(model),initial);
+ // Baseline synthetic evidence preserves the blink silhouette when
+ // gaze is active. A faulty candidate that reveals a closed eye must
+ // not be accepted, even when the isolated endpoint improves.
+ assert.equal(proposal,undefined);
+ const safeRead=(pose,layer,updates)=>{
+  if(pose.blink&&layer?.mode==="isolated"&&layer.id!=="eye_L")return rgba(0);
+  if(pose.blink&&!layer)return full;
+  return read(pose,layer,updates);
+ };
+ const accepted=planVisualMotionFallback(model,report,poses,safeRead);
+ assert.ok(accepted);assert.equal(accepted.strength,.75);assert.equal(accepted.gained,20);assert.equal(accepted.matchedPoses,7);
+ assert.equal(planVisualMotionFallback(model,report,poses,(pose,layer,updates)=>{
+  if(pose[P.EyeballX]===.5&&layer?.mode==="isolated"&&layer.id==="pupil_L"&&updates)return rgba(19);
+  return safeRead(pose,layer,updates);
+ }),undefined);
+ const turned=[...poses,{name:"yaw_left",pose:{[P.AngleX]:-30}},{name:"yaw_right",pose:{[P.AngleX]:30}}];
+ const turnedResult=planVisualMotionFallback(model,report,turned,safeRead);
+ assert.ok(turnedResult);assert.equal(turnedResult.matchedPoses,13);
+ assert.equal(planVisualMotionFallback(model,report,turned,(pose,layer,updates)=>{
+  if(pose[P.AngleX]===30&&pose[P.EyeballX]===1&&layer?.mode==="isolated"&&layer.id==="pupil_L"&&updates)return rgba(19);
+  return safeRead(pose,layer,updates);
+ }),undefined);
+ assert.deepEqual(accepted.updates.map(u=>u.bindings[0].to),[3,3,1.5]);
+ assert.equal(accepted.updates[0].bindings[1],model.parts[1].bindings[1]);assert.equal(JSON.stringify(model),initial);
  assert.equal(planVisualMotionFallback(model,report,poses,()=>rgba(20)),undefined);
  assert.equal(planVisualMotionFallback(model,report,poses,(p,l,u)=>l?.id==="eye_L"?rgba(19):read(p,l,u)),undefined);
  assert.equal(planVisualMotionFallback(model,report,poses.filter(p=>p.name!=="blink"),read),undefined);
