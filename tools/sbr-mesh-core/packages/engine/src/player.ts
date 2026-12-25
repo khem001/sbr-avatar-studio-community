@@ -141,6 +141,8 @@ export class IkiPlayer {
    * load bail.
    */
   private loadGeneration = 0;
+  /** Release only the current load's unadopted textures, even during decode. */
+  private discardPendingTextures?:()=>void;
   /** True from the moment `load()` is entered until it resolves or throws. */
   private loadPending = false;
   /** Latches the un-awaited-load report, so a repeat caller says it once. */
@@ -266,11 +268,15 @@ export class IkiPlayer {
     // throw must not latch this on and make every later getParameters() a
     // false alarm.
     const generation=++this.loadGeneration;
+    this.releasePendingTextures();
     this.loadPending = true;
     try {
       return await this.adoptModel(model, resolveLocalTexture,generation);
     } finally {
-      if(generation===this.loadGeneration)this.loadPending = false;
+      if(generation===this.loadGeneration){
+        this.loadPending = false;
+        this.discardPendingTextures=undefined;
+      }
     }
   }
 
@@ -283,7 +289,14 @@ export class IkiPlayer {
    */
   cancelLoad(): void {
     ++this.loadGeneration;
+    this.releasePendingTextures();
     this.loadPending=false;
+  }
+
+  private releasePendingTextures():void{
+    const discard=this.discardPendingTextures;
+    this.discardPendingTextures=undefined;
+    discard?.();
   }
 
   private async adoptModel(model: IkiModel, resolveLocalTexture: ((source: string,index:number)=>Promise<Blob>)|undefined,generation:number): Promise<IkiLoadResult> {
@@ -299,7 +312,14 @@ export class IkiPlayer {
     const previousKeys=this.textureKeys;
     // A stale load can only release textures it created, not borrowed
     // installed handles (which a newer load may already have retired).
-    const discard=()=>deleteUploadedTextures(gl,uploaded,installed);
+    const discard=()=>{
+      deleteUploadedTextures(gl,uploaded,installed);
+      // The stale coroutine may finish later. Empty its own staging tables
+      // now so neither its final cleanup nor a new load retires them twice.
+      uploaded.length=0;
+      nextKeys.clear();
+    };
+    this.discardPendingTextures=discard;
     const superseded = () => generation !== this.loadGeneration || this.destroyed;
 
     // Queried once per load, not per texture: a GL parameter read is a driver
@@ -624,6 +644,11 @@ export class IkiPlayer {
     this.partOcclusions = nextOcclusions;
     this.textures = uploaded;
     this.textureKeys=nextKeys;
+    // Ownership has moved to the installed model. Cancellation must no
+    // longer treat these handles as staged (even before load finally runs).
+    this.discardPendingTextures=undefined;
+    this.frameTexture=undefined;this.frameVao=undefined;
+    this.frameTransforms.length=0;this.frameMatrices.length=0;
 
     return {
       failedTextures: uploaded.flatMap((t, i) => (t === null ? [i] : [])),
@@ -725,11 +750,12 @@ export class IkiPlayer {
     // Invalidate any in-flight load so it bails before touching GL state.
     this.destroyed = true;
     ++this.loadGeneration;
+    this.releasePendingTextures();
     const { gl } = this;
     deleteUploadedTextures(gl,this.textures);
     this.textures = [];
     this.textureKeys.clear();this.loadPending=false;
-    this.frameTexture = undefined;
+    this.frameTexture = undefined;this.frameVao=undefined;
     this.frameTransforms.length=0;this.frameMatrices.length=0;
     this.frameFlatCoverage.length=0;this.frameClipCoverage=undefined;
     deletePartMeshBuffers(gl, this.partMeshes);

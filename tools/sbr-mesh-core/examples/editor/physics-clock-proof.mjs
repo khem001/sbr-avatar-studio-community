@@ -6,6 +6,62 @@ try{
  const {PhysicsMotion,HairChainMotion,checkFolds,prepareFoldReview}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
  const {FixedStepClock}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/frame-clock.ts"));
  {
+  // Exercise actual player load/cancel/destroy ownership with controlled
+  // decode promises and GL handles. This is not a physical GPU benchmark.
+  const {IkiPlayer}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
+  let next=0;const created=[],deleted=[];
+  const handle=()=>({id:++next});
+  const gl=new Proxy({
+   NO_ERROR:0,getError:()=>0,getContextAttributes:()=>({stencil:true}),getParameter:()=>4096,
+   getProgramParameter:()=>true,getShaderParameter:()=>true,getAttribLocation:()=>0,getUniformLocation:handle,
+   createProgram:handle,createShader:handle,createBuffer:handle,createVertexArray:handle,
+   createTexture:()=>{const h=handle();created.push(h);return h;},
+   deleteTexture:h=>deleted.push(h),isContextLost:()=>false,
+  },{get:(target,key)=>key in target?target[key]:typeof key==="string"&&/^[A-Z_0-9]+$/.test(key)?1:()=>{}});
+  const player=new IkiPlayer({getContext:()=>gl});
+  const oldDecode=globalThis.createImageBitmap;
+  let closes=0;const bitmap=()=>({width:2,height:2,close:()=>{closes++;}});
+  const blobs=[0,1,2,3].map(x=>new Blob([String(x)]));
+  const model=ids=>({version:1,name:"lifecycle",canvas:{width:2,height:2},parameters:[],parts:[],textures:ids.map(i=>({source:"sbr-texture:"+String(i).repeat(64)}))});
+  const resolver=source=>Promise.resolve(blobs[Number(source.at(-1))]);
+  let release,entered;
+  const gate=()=>new Promise(resolve=>{entered=resolve;});
+  try{
+   globalThis.createImageBitmap=async()=>bitmap();
+   assert.deepEqual(await player.load(model([0]),resolver),{failedTextures:[],superseded:false});
+   const installed=created[0];
+   for(const mode of ["cancel","supersede","destroy"]){
+    const reached=gate();
+    globalThis.createImageBitmap=async blob=>{
+     if(blob===blobs[2])return new Promise(resolve=>{release=()=>resolve(bitmap());entered();});
+     return bitmap();
+    };
+    const pending=player.load(model([0,1,2]),resolver);
+    await reached;
+    const staged=created.at(-1);
+    assert.notEqual(staged,installed);
+    assert.ok(!deleted.includes(staged));
+    let replacement;
+    if(mode==="cancel")player.cancelLoad();
+    if(mode==="supersede")replacement=player.load(model([0,3]),resolver);
+    if(mode==="destroy")player.destroy();
+    assert.equal(deleted.filter(h=>h===staged).length,1,"Retire staged page before late decode finishes");
+    assert.equal(deleted.includes(installed),mode==="destroy");
+    if(replacement)assert.deepEqual(await replacement,{failedTextures:[],superseded:false});
+    const beforeClose=closes;
+    release();
+    assert.deepEqual(await pending,{failedTextures:[],superseded:true});
+    assert.equal(closes,beforeClose+1,"Close late bitmap without uploading");
+    assert.equal(deleted.filter(h=>h===staged).length,1);
+   }
+   assert.equal(new Set(deleted).size,deleted.length);
+   assert.equal(deleted.length,created.length);
+  }finally{
+   player.destroy();
+   if(oldDecode===undefined)delete globalThis.createImageBitmap;else globalThis.createImageBitmap=oldDecode;
+  }
+ }
+ {
   const {alignFramedRgba}=await vite.ssrLoadModule("/src/layer-pipeline.ts");
   const w=64,h=48,buffer=new Uint8ClampedArray(w*h*4);
   const frames=[[0,0,5,7],[3,4,8,6],[60,44,4,4],[0,0,w,h],[20,12,1,1],[20,12,1,1],[0,0,3,3]];
