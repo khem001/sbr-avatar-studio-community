@@ -10,14 +10,23 @@ import java.io.File;
 public final class BackgroundVoiceService extends Service{
  static volatile boolean busy=false;
  private static final StudioVoiceLink.Owner OWNER=new StudioVoiceLink.Owner();
- private static volatile String linkedToken="";
- private static volatile float mouth=0;
- private static volatile long mouthAt=0;
- static boolean linked(){return busy&&!linkedToken.isEmpty();}
- static boolean linkedTo(String token){return linked()&&linkedToken.equals(token);}
- static float playedMouth(){return SystemClock.elapsedRealtime()-mouthAt<=200?mouth:0;}
- private static void clearLink(){linkedToken="";mouth=0;mouthAt=0;}
- private static void meter(float value){mouth=value;mouthAt=SystemClock.elapsedRealtime();}
+ private static final StudioVoiceLink.Playback PLAYBACK=new StudioVoiceLink.Playback();
+ // Registration, delivery and release are main-thread only. Audio publishes
+ // the meter atomically and coalesces notifications using the existing Handler.
+ private static Runnable poseListener;
+ static void registerPoseListener(Runnable listener){poseListener=listener;}
+ static void unregisterPoseListener(Runnable listener){if(poseListener==listener)poseListener=null;}
+ private static void notifyPose(){if(poseListener!=null)poseListener.run();}
+ static boolean linked(){return busy&&!PLAYBACK.token().isEmpty();}
+ static boolean linkedTo(String token){return busy&&token!=null&&!token.isEmpty()&&token.equals(PLAYBACK.token());}
+ static float playedMouth(){float value=PLAYBACK.read(PLAYBACK.token(),SystemClock.elapsedRealtime());return Float.isFinite(value)?value:0;}
+ static float playedMouthFor(String token){return busy?PLAYBACK.read(token,SystemClock.elapsedRealtime()):Float.NaN;}
+ private static void clearLink(){if(PLAYBACK.clear())notifyPose();}
+ private final java.util.concurrent.atomic.AtomicBoolean meterPosted=new java.util.concurrent.atomic.AtomicBoolean();
+ private void meter(String token,float value){
+  if(!PLAYBACK.update(token,value,SystemClock.elapsedRealtime()))return;
+  if(meterPosted.compareAndSet(false,true))main.post(()->{meterPosted.set(false);if(OWNER.owns(this)&&!destroyed)notifyPose();});
+ }
  static volatile String status="ยังไม่ได้เริ่มเสียงเบื้องหลัง";
  private static final String CHANNEL="sbr_background_voice";
  private static final int NOTIFICATION=23;
@@ -59,10 +68,10 @@ public final class BackgroundVoiceService extends Service{
    File pack=StreamVoice.resolve(getFilesDir(),intent.getStringExtra("pack"));
    String token=intent.getStringExtra("avatar_token");final String link=token==null?"":token;
    if(!link.isEmpty()&&!link.matches("[0-9a-f-]{36}"))throw new IllegalArgumentException("เซสชันตัวละครไม่ถูกต้อง");
-   clearLink();linkedToken=link;
+   clearLink();PLAYBACK.begin(link);if(!link.isEmpty())notifyPose();
    boolean share=intent.getBooleanExtra("share_capture",false);
    if(share)LiveVoiceEngine.requireShareCapture(this);
-   LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(link.isEmpty()||StudioVoiceLink.matches(link,AvatarService.overlayVoiceToken,AvatarService.running,AvatarService.faceSession)),this::report,()->main.post(this::complete),link.isEmpty()?null:value->{if(OWNER.owns(this)&&!destroyed)meter(value);});
+   LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(link.isEmpty()||StudioVoiceLink.matches(link,AvatarService.overlayVoiceToken,AvatarService.running,AvatarService.faceSession)),this::report,()->main.post(this::complete),link.isEmpty()?null:value->{if(OWNER.owns(this)&&!destroyed)meter(link,value);});
    session=engine.new LiveSession(pack,Math.max(-12,Math.min(12,intent.getIntExtra("pitch",0))),VoiceMath.profile(intent.getIntExtra("profile",0)),share);
    LiveVoiceEngine.LiveSession local=session;
    worker=new Thread(()->{

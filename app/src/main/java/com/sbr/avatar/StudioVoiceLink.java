@@ -9,6 +9,31 @@ final class StudioVoiceLink {
   synchronized boolean release(Object candidate){if(!owns(candidate))return false;active=null;return true;}
  }
 
+ /** Atomic token + played level + timestamp; NaN means camera owns mouth. */
+ static final class Playback {
+  private String token="";
+  private float level;
+  private long at=-1;
+  synchronized void begin(String next){token=next;level=0;at=-1;}
+  synchronized boolean clear(){boolean linked=!token.isEmpty();begin("");return linked;}
+  synchronized String token(){return token;}
+  synchronized boolean update(String expected,float value,long now){
+   if(token.isEmpty()||!token.equals(expected)||now<0||now<at)return false;
+   level=Float.isFinite(value)?Math.max(0,Math.min(1,value)):0;at=now;return true;
+  }
+  synchronized float read(String expected,long now){
+   if(token.isEmpty()||!token.equals(expected))return Float.NaN;
+   return at>=0&&now>=at&&now-at<=200?level:0;
+  }
+ }
+ // Preserve the unmodified camera sample for later replay or voice release.
+ static float[] composeMouth(float[] camera,float played){
+  if(!Float.isFinite(played)||camera.length<=5)return camera;
+  float[] result=camera.clone();result[5]=played;
+  if(result.length>12){result[11]=0;result[12]=0;}
+  return result;
+ }
+
  static boolean matches(String expected,String active,boolean running,boolean face){
   return expected!=null&&!expected.isEmpty()&&expected.equals(active)&&running&&face;
  }
