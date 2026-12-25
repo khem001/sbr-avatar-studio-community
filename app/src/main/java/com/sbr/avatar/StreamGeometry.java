@@ -27,5 +27,16 @@ final class StreamGeometry{
   int y=ny<0?(corner>=2?1000:0):clamp(ny,0,1000);
   return new int[]{left+side+Math.round(mx*x/1000f),bottom+Math.round(my*y/1000f),aw,aH};
  }
+ // One immutable publication for the capture size and both GL viewports.
+ // Preserve the original second fit of the capture buffer into output.
+ static final class SceneLayout{
+  final int captureW,captureH,gameX,gameY,gameW,gameH,avatarX,avatarY,avatarW,avatarH;
+  SceneLayout(int sw,int sh,int w,int h,int pct,int corner,int nx,int ny,int bw,int bh){
+   int[] capture=fit(sw,sh,w,h);captureW=capture[0];captureH=capture[1];
+   int[] content=fit(captureW,captureH,w,h);gameW=content[0];gameH=content[1];gameX=(w-gameW)/2;gameY=(h-gameH)/2;
+   int[] av=scene(w,h,gameW,gameH,pct,corner,nx,ny,bw,bh);avatarX=av[0];avatarY=av[1];avatarW=av[2];avatarH=av[3];
+  }
+  boolean sameCapture(SceneLayout other){return captureW==other.captureW&&captureH==other.captureH;}
+ }
  static int[] avatar(int w,int h,int pct,int corner){return scene(w,h,w,h,pct,corner,-1,-1,360,456);}
 }

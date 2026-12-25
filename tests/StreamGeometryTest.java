@@ -9,6 +9,14 @@ public class StreamGeometryTest {
    int[] content=StreamGeometry.fit(s[0],s[1],out[0],out[1]);
    for(int f=0;f<4;f++)for(int n:new int[]{-1,0,500,1000})for(int corner=0;corner<4;corner++){
     int[] b=StreamGeometry.buffer(p,f),r=StreamGeometry.scene(out[0],out[1],content[0],content[1],35,corner,n,n,b[0],b[1]);
+    // Compare cached layout to the old two-stage fit and scene calculation.
+    StreamGeometry.SceneLayout layout=new StreamGeometry.SceneLayout(s[0],s[1],out[0],out[1],35,corner,n,n,b[0],b[1]);
+    int[] fitted=StreamGeometry.fit(content[0],content[1],out[0],out[1]);
+    int[] previous=StreamGeometry.scene(out[0],out[1],fitted[0],fitted[1],35,corner,n,n,b[0],b[1]);
+    check(layout.captureW==content[0]&&layout.captureH==content[1]);
+    check(layout.gameW==fitted[0]&&layout.gameH==fitted[1]&&layout.gameX==(out[0]-fitted[0])/2&&layout.gameY==(out[1]-fitted[1])/2);
+    check(java.util.Arrays.equals(previous,new int[]{layout.avatarX,layout.avatarY,layout.avatarW,layout.avatarH}));
+    check(layout.sameCapture(new StreamGeometry.SceneLayout(s[0],s[1],out[0],out[1],20,corner,n,n,b[0],b[1])));
     int x=(out[0]-content[0])/2,y=(out[1]-content[1])/2;
     check(r[0]>=x&&r[1]>=y&&r[0]+r[2]<=x+content[0]&&r[1]+r[3]<=y+content[1]);
    }

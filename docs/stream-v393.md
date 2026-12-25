@@ -6,3 +6,8 @@ Keep existing local recording and offline RVC pipeline; no new voice model, reco
 
 ## Sample-position overflow regression fix
 The previous CI exposed 32-bit multiplication before conversion to double in synthesized-window validation. Widen before multiplying in the shared sample-position helper, reused by offline mixing and live crossfade playback. RVC output-length cropping uses checked 64-bit frame-count arithmetic. Preserve the original strict coverage guard and add regression cases across 16/32/40/48 kHz and multi-second windows, including truncated output and integer range boundaries. No change to recording modes or sync thresholds.
+
+
+## Recording viewport reuse and exact 30 FPS scheduling
+
+The live voice test-only fix 7a6d95e passed Android CI. Recording previously recalculated the two-stage capture/output fit and avatar scene on every tick and published capture width/height as separate volatile fields. Cache an immutable layout at construction and after successful capture resize; one GL tick reads a coherent layout for both layers. Preserve the existing two fit operations, geometry, chroma key, blend, buffer and encoding settings. Replace cumulative 33 ms deadlines with the same Handler's absolute 30 FPS slots rounded upward, skipping missed slots after stalls. The actual video presentation timestamps still use the monotonic clock and actual output FPS remains measured separately. This corrects the approximately 30.3 FPS nominal scheduler to its declared 30 FPS; it is not dynamic FPS reduction. JVM tests compare the old geometry over all existing combinations and one hour of exact cadence plus a hitch. Android surface resize/encoder timing, output pixels, audio sync and physical device performance remain unverified. No APK or deployment.

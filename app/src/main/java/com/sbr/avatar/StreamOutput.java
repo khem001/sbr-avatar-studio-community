@@ -35,13 +35,17 @@ final class StreamOutput {
  private MediaCodec codec;private MediaMuxer mux;private Surface encoder,gameSurface,avatarSurface;
  private SurfaceTexture game,avatar;private int gameTex,avatarTex,program,track=-1;private int attrPosition,attrUv,uniformTransform,uniformKey,uniformImage;private boolean muxStarted=false,codecStarted=false;
  private volatile boolean closing=false,enabled=false;private final StreamCompletion completion=new StreamCompletion();private long startedMs;private boolean gameNew=false,avatarNew=false,gameSeen=false,avatarSeen=false;
- private volatile int gameW,gameH;private long startNs=0,nextMs=0,frames=0,lastStorageCheck=0;private volatile float outputFps=0;private long metricStart=0,metricFrames=0;private final float[] gameMatrix=new float[16],avatarMatrix=new float[16];
+ private volatile StreamGeometry.SceneLayout sceneLayout;private final StreamCompletion.FrameSchedule frameSchedule=new StreamCompletion.FrameSchedule(FPS);private long startNs=0,frames=0,lastStorageCheck=0;private volatile float outputFps=0;private long metricStart=0,metricFrames=0;private final float[] gameMatrix=new float[16],avatarMatrix=new float[16];
  private final FloatBuffer quad=ByteBuffer.allocateDirect(16*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
  {quad.put(new float[]{-1,-1,0,0,1,-1,1,0,-1,1,0,1,1,1,1,1});quad.position(0);}
  private final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo(); private volatile boolean validOutput=false;
  private final MediaProjection.Callback callback=new MediaProjection.Callback(){
   @Override public void onStop(){if(!closing)listener.failed("Android หยุดการแชร์ภาพ");}
-  @Override public void onCapturedContentResize(int w,int h){if(!closing&&w>0&&h>0&&gameDisplay!=null){int[] d=StreamGeometry.fit(w,h,width,height);if(gameW==d[0]&&gameH==d[1])return;gameW=d[0];gameH=d[1];try{game.setDefaultBufferSize(gameW,gameH);gameDisplay.resize(gameW,gameH,dpi);}catch(Exception e){listener.failed("ปรับขนาดภาพเกมไม่ได้");}}}
+  @Override public void onCapturedContentResize(int w,int h){if(!closing&&w>0&&h>0&&gameDisplay!=null){
+   StreamGeometry.SceneLayout next=layout(w,h);
+   if(sceneLayout.sameCapture(next))return;
+   try{game.setDefaultBufferSize(next.captureW,next.captureH);gameDisplay.resize(next.captureW,next.captureH,dpi);sceneLayout=next;}catch(Exception e){listener.failed("ปรับขนาดภาพเกมไม่ได้");}
+  }}
  };
  static final class Config{
   final int w,h,profile;final String codec;
@@ -63,8 +67,9 @@ final class StreamOutput {
  float measuredFps(){return outputFps;}
  StreamOutput(Context c,Config config,int sw,int sh,int density,int corner,int avatarPercent,int frame,int key,int nx,int ny,boolean micEnabled,int micGain,boolean micSuppress,File voicePack,int voicePitch,File out,Listener l){
   context=c;listener=l;width=config.w;height=config.h;encoderName=config.codec;bitrate=StreamGeometry.BITRATE[config.profile];dpi=density;this.corner=corner;this.avatarPercent=avatarPercent;this.key=StreamGeometry.clamp(key,0,2);this.nx=nx;this.ny=ny;file=out;videoTemp=new File(out.getParentFile(),out.getName()+".video.tmp");this.micEnabled=micEnabled;this.micGain=micGain;this.micSuppress=micSuppress;this.voicePack=voicePack;this.voicePitch=voicePitch;voiceProfile=VoiceMath.profile(c.getSharedPreferences("avatar",Context.MODE_PRIVATE).getInt("voiceComputeProfile",1));aiPcm=new File(out.getParentFile(),out.getName()+".ai.tmp");raw=new File(out.getParentFile(),out.getName()+".pcm.tmp");aac=new File(out.getParentFile(),out.getName()+".aac.tmp");combined=new File(out.getParentFile(),out.getName()+".mix.tmp");
-  int[] b=StreamGeometry.buffer(config.profile,frame);avW=b[0];avH=b[1];int[] d=StreamGeometry.fit(sw,sh,width,height);gameW=d[0];gameH=d[1];
+  int[] b=StreamGeometry.buffer(config.profile,frame);avW=b[0];avH=b[1];sceneLayout=layout(sw,sh);
  }
+ private StreamGeometry.SceneLayout layout(int sw,int sh){return new StreamGeometry.SceneLayout(sw,sh,width,height,avatarPercent,corner,nx,ny,avW,avH);}
  void start(int result,Intent data){
   if(file.exists()||videoTemp.exists())throw new IllegalStateException("ชื่อไฟล์บันทึกซ้ำ");startedMs=SystemClock.uptimeMillis();
   if(file.getParentFile().getUsableSpace()<StreamVoiceMath.remainingBytes(bitrate,0,0,micEnabled,voicePack!=null))throw new IllegalStateException("พื้นที่ว่างไม่พอสำหรับบันทึก");
@@ -78,7 +83,8 @@ final class StreamOutput {
   try{
    if(closing)return;
    DisplayManager dm=context.getSystemService(DisplayManager.class);
-   gameDisplay=projection.createVirtualDisplay("SBR Game Capture",gameW,gameH,dpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,gameSurface,null,main);
+   StreamGeometry.SceneLayout scene=sceneLayout;
+   gameDisplay=projection.createVirtualDisplay("SBR Game Capture",scene.captureW,scene.captureH,dpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,gameSurface,null,main);
    // Private, own-content display: not a window on the physical game screen.
    avatarDisplay=dm.createVirtualDisplay("SBR Private Avatar",avW,avH,160,avatarSurface,DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY|DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION);
    if(gameDisplay==null||avatarDisplay==null||avatarDisplay.getDisplay()==null)throw new IllegalStateException("สร้างจอเสมือนไม่ได้");
@@ -104,7 +110,8 @@ final class StreamOutput {
   program=link();attrPosition=GLES20.glGetAttribLocation(program,"p");attrUv=GLES20.glGetAttribLocation(program,"uv");uniformTransform=GLES20.glGetUniformLocation(program,"tx");uniformKey=GLES20.glGetUniformLocation(program,"keyOn");uniformImage=GLES20.glGetUniformLocation(program,"image");
   if(attrPosition<0||attrUv<0||uniformTransform<0||uniformKey<0||uniformImage<0)throw new IllegalStateException("shader bindings");
   gameTex=texture();avatarTex=texture();game=new SurfaceTexture(gameTex);avatar=new SurfaceTexture(avatarTex);
-  game.setDefaultBufferSize(gameW,gameH);avatar.setDefaultBufferSize(avW,avH);
+  StreamGeometry.SceneLayout scene=sceneLayout;
+  game.setDefaultBufferSize(scene.captureW,scene.captureH);avatar.setDefaultBufferSize(avW,avH);
   gameSurface=new Surface(game);avatarSurface=new Surface(avatar);
   game.setOnFrameAvailableListener(t->gameNew=true,gl);avatar.setOnFrameAvailableListener(t->avatarNew=true,gl);
  }
@@ -141,17 +148,15 @@ final class StreamOutput {
      }
     }
     GLES20.glViewport(0,0,width,height);GLES20.glClearColor(0,0,0,1);GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);GLES20.glDisable(GLES20.GL_BLEND);
-    int[] d=StreamGeometry.fit(gameW,gameH,width,height);
-    layer(gameTex,gameMatrix,(width-d[0])/2,(height-d[1])/2,d[0],d[1],false);
-    int[] av=StreamGeometry.scene(width,height,d[0],d[1],avatarPercent,corner,nx,ny,avW,avH);
+    StreamGeometry.SceneLayout scene=sceneLayout;
+    layer(gameTex,gameMatrix,scene.gameX,scene.gameY,scene.gameW,scene.gameH,false);
     GLES20.glEnable(GLES20.GL_BLEND);GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE_MINUS_SRC_ALPHA);
-    layer(avatarTex,avatarMatrix,av[0],av[1],av[2],av[3],true);
+    layer(avatarTex,avatarMatrix,scene.avatarX,scene.avatarY,scene.avatarW,scene.avatarH,true);
     if(!EGLExt.eglPresentationTimeANDROID(display,target,now-startNs))throw new IllegalStateException("presentation timestamp failed");if(!EGL14.eglSwapBuffers(display,target))throw new IllegalStateException("swap failed");
     frames++;if(metricStart==0){metricStart=now;metricFrames=frames;}else if(now-metricStart>=2_000_000_000L){outputFps=(frames-metricFrames)*1_000_000_000f/(now-metricStart);metricStart=now;metricFrames=frames;}drain(false);
    }
-   long ms=SystemClock.uptimeMillis();if(nextMs==0)nextMs=ms;
-   // Skip missed slots instead of issuing a burst of catch-up frames after GPU stalls.
-   nextMs+=33;if(nextMs<=ms)nextMs+=((ms-nextMs)/33+1)*33;gl.postAtTime(this,nextMs);
+   // Skip missed slots without drifting from the configured output rate.
+   gl.postAtTime(this,frameSchedule.next(SystemClock.uptimeMillis()));
   }catch(Exception e){error("รวมภาพไม่สำเร็จ: "+e.getMessage());}
  }};
  private void drain(boolean eos)throws Exception{
