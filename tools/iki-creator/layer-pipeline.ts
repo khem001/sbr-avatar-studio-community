@@ -1,6 +1,6 @@
 import {detectAlphaBbox,createLayerSetMeasurer,parseLayerRoles,partIdsOfRole,packAtlas,uvRectFor,ATLAS_PADDING,EditorDocument,type LocalTextureAsset,type LayerSetMeasurement} from "@ikijs/editor";
 import {bitmapRgba} from "./auto-rig-image";
-import {layerFrame} from "./sbr-import-policy";
+import {layerFrame,type LayerFrame} from "./sbr-import-policy";
 import {accessoryMesh,isFlexibleAccessory,namedChainRole,articulatedLimbRole,sourceAlphaFootprint,sourceAlphaOverlap,sourceSeamProfile,accessoryRootSamples,accessoryContact,accessoryContactAnchor,bodyContactRole} from "./rig-quality.mjs";
 import type {IkiMesh} from "@ikijs/format";
 import {atlasPlan,planPages} from "./atlas-plan.mjs";
@@ -8,6 +8,22 @@ import {LIMITS,pngSize,splitTextureBudget} from "./limits.mjs";
 const options:ImageBitmapOptions={premultiplyAlpha:"none",imageOrientation:"none"};
 type ExtraLayer={role:string;fileName:string;bbox:{x:number;y:number;w:number;h:number};cropW:number;cropH:number;mesh?:IkiMesh;contact?:{role:string;root:number;anchor?:{x:number;y:number;minX:number;maxX:number}}};
 export type SbrLayerMeasurement=LayerSetMeasurement&{extras:ExtraLayer[];alphaAlignmentError?:string;seams:Map<string,ReturnType<typeof sourceSeamProfile>>};
+/** Reuse the existing full-canvas measurement buffer. Frames have
+ * already passed the source bundle dimension checks. Only the preceding
+ * crop can contain old pixels; every other byte is still zero.
+ * Consumers must finish reading the returned buffer before the next call.
+ */
+export function alignFramedRgba(buffer:Uint8ClampedArray,previous:LayerFrame|undefined,frame:LayerFrame,rgba:Uint8ClampedArray){
+ const stride=frame.canvasWidth*4;
+ if(previous)for(let y=0;y<previous.height;y++){
+  const start=(previous.y+y)*stride+previous.x*4;
+  buffer.fill(0,start,start+previous.width*4);
+ }
+ const width=frame.width*4;
+ for(let y=0;y<frame.height;y++)
+  buffer.set(rgba.subarray(y*width,(y+1)*width),(frame.y+y)*stride+frame.x*4);
+ return buffer;
+}
 export async function measureFiles(files:File[],w:number,h:number,status:(s:string)=>void,stage:(phase:"IKI_LAYER_ROLES"|"IKI_LAYER_MEASURE")=>void=()=>{}):Promise<SbrLayerMeasurement>{
  stage("IKI_LAYER_ROLES");
  const roles=parseLayerRoles(files.map(f=>f.name)),byName=new Map(roles.map(r=>[r.fileName,r.role]));
@@ -29,25 +45,26 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
  const samples=new Map<string,number[][]>();
  // The measurer and seam/alpha helpers retain derived values, not RGBA.
  // Reuse one aligned work buffer rather than allocating one per cropped layer.
- let aligned:Uint8ClampedArray|undefined;
+ let aligned:Uint8ClampedArray|undefined,previousFrame:LayerFrame|undefined;
  for(const file of files){
   status("วัด Layer: "+file.name);
+  const frame=layerFrame(file);
   const bitmap=await createImageBitmap(file,options);
+  let rgba:Uint8ClampedArray;
   try{
-   const frame=layerFrame(file);
    if(bitmap.width!==(frame?.width??w)||bitmap.height!==(frame?.height??h)||
       (frame&&(frame.canvasWidth!==w||frame.canvasHeight!==h)))
      throw Error("Decoded canvas dimensions changed: "+file.name);
-   const role=byName.get(file.name)!;
-   let rgba=bitmapRgba(bitmap);
-   if(frame){
-    // Preserve the original coordinate system for existing rig, alpha and seam checks.
-    // The expanded buffer is transient; no full-canvas PNG or GPU texture is produced.
-    aligned??=new Uint8ClampedArray(w*h*4);aligned.fill(0);const stride=frame.width*4;
-    for(let y=0;y<frame.height;y++)
-      aligned.set(rgba.subarray(y*stride,(y+1)*stride),((frame.y+y)*w+frame.x)*4);
-    rgba=aligned;
-   }
+   rgba=bitmapRgba(bitmap);
+  }finally{bitmap.close();}
+  // The pixel reader has copied RGBA. No decoded bitmap remains live
+  // during subsequent CPU measurement of masks, seams or accessory meshes.
+  const role=byName.get(file.name)!;
+  if(frame){
+   aligned??=new Uint8ClampedArray(w*h*4);
+   rgba=alignFramedRgba(aligned,previousFrame,frame,rgba);
+   previousFrame=frame;
+  }
    if(needed.has(role))alpha.set(role,sourceAlphaFootprint(rgba,w,h));
    if((needHeadContacts&&contactRoles.includes(role))||(needBodyContacts&&role==="body"))contactAlpha.set(role,sourceAlphaFootprint(rgba,w,h,128));
    if(articulatedLimbRole(role)||/^arm_[LR]$/.test(role)){
@@ -59,8 +76,9 @@ export async function measureFiles(files:File[],w:number,h:number,status:(s:stri
     if((needHeadContacts&&isFlexibleAccessory(role)&&!role.startsWith("extra_body_"))||(needBodyContacts&&bodyContactRole(role)))samples.set(role,accessoryRootSamples(rgba,w,h,bbox,role));
     extras.push({role,fileName:file.name,bbox,cropW:bbox.w,cropH:bbox.h,...((isFlexibleAccessory(role)||namedChainRole(role)||articulatedLimbRole(role))?{mesh:accessoryMesh(rgba,w,h,bbox,isFlexibleAccessory(role)&&!namedChainRole(role)&&!articulatedLimbRole(role))}:{})});
    }else if(!measurer.add({fileName:file.name,role,rgba}))throw Error("Empty layer: "+file.name);
-  }finally{bitmap.close();}
  }
+ // The aligned scratch is no longer needed after the last layer.
+ aligned=undefined;previousFrame=undefined;
  const measured=measurer.finish();
  // Measure alpha now while the source pixels are available, but let the
  // existing semantic/placement checks report their more specific errors first.
@@ -125,6 +143,9 @@ export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasure
    if(blobBacked){
     // Encode exactly once per page; never expand the complete atlas to Base64.
     const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error("Atlas PNG encode failed")),"image/png"));
+    // Encoding is complete. Release the uncompressed backing store
+    // before reading/hash-checking the compressed page; the Blob is immutable.
+    canvas.width=canvas.height=0;
     if(blob.type!=="image/png"||blob.size<45||blob.size>68*1024*1024||(compressed+=blob.size)>256*1024*1024)throw Error("Atlas PNG exceeds archive budget");
     const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
     if(width!==layout.pageWidth||height!==layout.pageHeight)throw Error("Atlas PNG dimensions changed");
@@ -136,7 +157,7 @@ export async function createSharedAtlas(files:File[],measurement:SbrLayerMeasure
     if(!source.startsWith("data:image/png;base64,")||(encoded+=source.length)>LIMITS.model)throw Error("Atlas PNG exceeds model budget");
    }
    output.push({textures:[{source}],partTextureAssignments:[...owners].filter(([,role])=>uvByRole.has(role)).map(([partId,role])=>({partId,uv:uvByRole.get(role)!}))});
-  }finally{canvas.width=canvas.height=0;}
+  }finally{if(canvas.width||canvas.height)canvas.width=canvas.height=0;}
  }
  return {pages:output,assets,stats:{sources:sources.length,parts:owners.size,pixels,width:Math.max(...pages.map(p=>p.pageWidth)),height:Math.max(...pages.map(p=>p.pageHeight)),pages:pages.length}};
 }

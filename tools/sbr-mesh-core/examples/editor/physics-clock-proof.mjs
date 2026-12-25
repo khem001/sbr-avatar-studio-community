@@ -6,6 +6,26 @@ try{
  const {PhysicsMotion,HairChainMotion,checkFolds,prepareFoldReview}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
  const {FixedStepClock}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/frame-clock.ts"));
  {
+  const {alignFramedRgba}=await vite.ssrLoadModule("/src/layer-pipeline.ts");
+  const w=64,h=48,buffer=new Uint8ClampedArray(w*h*4);
+  const frames=[[0,0,5,7],[3,4,8,6],[60,44,4,4],[0,0,w,h],[20,12,1,1],[20,12,1,1],[0,0,3,3]];
+  let previous,cleared=0,expectedCleared=0;
+  const fill=buffer.fill.bind(buffer);
+  buffer.fill=(value,start,end)=>{assert.equal(value,0);cleared+=end-start;return fill(value,start,end);};
+  for(const [i,[x,y,width,height]] of frames.entries()){
+   const frame={x,y,width,height,canvasWidth:w,canvasHeight:h};
+   const pixels=Uint8ClampedArray.from({length:width*height*4},(_,k)=>(k*17+i*23)%256);
+   const expected=new Uint8ClampedArray(w*h*4);
+   for(let r=0;r<height;r++)expected.set(pixels.subarray(r*width*4,(r+1)*width*4),((y+r)*w+x)*4);
+   assert.equal(alignFramedRgba(buffer,previous,frame,pixels),buffer);
+   assert.deepEqual(Array.from(buffer),Array.from(expected));
+   if(previous)expectedCleared+=previous.width*previous.height*4;
+   assert.equal(cleared,expectedCleared);
+   previous=frame;
+  }
+  assert.ok(cleared<frames.length*w*h*4);
+ }
+ {
   // Compare reusable sampling with the allocating API at boundaries and
   // outside the grid, with changing transforms.
   const {bindPointToRestGrid,sampleWarpGrid,applyWarpToChild}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/warp-grid.ts"));

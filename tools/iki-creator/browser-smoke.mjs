@@ -232,6 +232,24 @@ try{
   const cropModel=decode(await readExport());
   assert.deepEqual(cropModel.canvas,model.canvas);
   assert.deepEqual(cropModel.parts,model.parts);
+  // Compare actual decoded atlas pixels after reusing the alignment
+  // buffer across overlapping and disjoint source crops.
+  assert.equal(await page.evaluate(async ([a,b])=>{
+   if(a.length!==b.length)return false;
+   const read=async source=>{
+    const bitmap=await createImageBitmap(await (await fetch(source)).blob(),{premultiplyAlpha:"none"});
+    const c=document.createElement("canvas");c.width=bitmap.width;c.height=bitmap.height;
+    try{
+     const ctx=c.getContext("2d",{willReadFrequently:true});ctx.drawImage(bitmap,0,0);
+     return {width:c.width,height:c.height,rgba:ctx.getImageData(0,0,c.width,c.height).data};
+    }finally{bitmap.close();c.width=c.height=0;}
+   };
+   for(let i=0;i<a.length;i++){
+    const x=await read(a[i].source),y=await read(b[i].source);
+    if(x.width!==y.width||x.height!==y.height||x.rgba.length!==y.rgba.length||!x.rgba.every((v,k)=>v===y.rgba[k]))return false;
+   }
+   return true;
+  },[model.textures,cropModel.textures]),true,"Framed import preserves decoded atlas pixels");
   // Restore the original fixture for the remaining legacy regression.
   assert.equal((await useBundle(bundle)).state,"committed");
   assert.deepEqual(decode(await readExport()),model);
