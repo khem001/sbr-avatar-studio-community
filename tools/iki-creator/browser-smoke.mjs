@@ -552,13 +552,20 @@ try{
   assert.equal(p.deformer,"headDeformer");
   assert.deepEqual(model.parameters.find(p=>p.id===parameter),{id:parameter,name:"Sway "+id,min:-1,max:1,default:0});
   const spring=model.physics.find(r=>r.output.parameter===parameter);
-  const expectedInputs=[["ParamAngleZ","ParamBodyAngleZ",.65],["ParamAngleX","ParamBodyAngleX",.35]].flatMap(([head,body,weight])=>{
+  // Independent expected authoring defaults: ribbon retains its original
+  // response; earring prioritizes roll. Do not derive the oracle from
+  // accessoryMotionProfile, since that would mask a generator regression.
+  const earring=id==="extra_ear_earring_R";
+  const roll=earring ? .8:.65,yaw=earring ? .2:.35;
+  const stiffness=earring?72:60,damping=earring?8:7;
+  const expectedInputs=[["ParamAngleZ","ParamBodyAngleZ",roll],["ParamAngleX","ParamBodyAngleX",yaw]].flatMap(([head,body,weight])=>{
    const torso=model.parameters.find(p=>p.id===body&&p.min<p.max);
    return torso?[{parameter:head,weight:weight*.8,mode:"lag"},{parameter:body,weight:weight*.2,mode:"lag"}]:[{parameter:head,weight,mode:"lag"}];
   });
   assert.deepEqual(spring.inputs,expectedInputs);
-  assert.ok(spring.stiffness>=48&&spring.stiffness<=75);
-  assert.ok(Math.abs(spring.damping/Math.sqrt(spring.stiffness)-7/Math.sqrt(60))<1e-10);
+  assert.ok(spring.stiffness>=stiffness*.8&&spring.stiffness<=stiffness*1.25);
+  assert.ok(Math.abs(spring.damping/Math.sqrt(spring.stiffness)-damping/Math.sqrt(stiffness))<1e-10);
+  assert.ok(Math.abs(spring.inputs.reduce((sum,input)=>sum+input.weight,0)-1)<1e-12);
   assert.equal(p.warps[0].parameter,parameter);
    const follow=p.warps.filter(w=>w.parameter==="ParamAngleX"||w.parameter==="ParamAngleY");
    if(id==="extra_head_ribbon"){
