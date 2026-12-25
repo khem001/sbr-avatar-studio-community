@@ -56,7 +56,10 @@ public final class IkiSplitArchiveTest {
     ok(Arrays.equals(b,zip.getInputStream(zip.getEntry(pb.path())).readAllBytes()));
    }
    try(InputStream stream=IkiSplitArchive.chunkStream(5,2,(offset,n)->Arrays.copyOfRange(new byte[]{1,2,3,4,5},(int)offset,(int)offset+n),()->false)){
-    ok(stream.read()==1);byte[] rest=new byte[4];new DataInputStream(stream).readFully(rest);
+    byte[] rest=new byte[4];
+    try{stream.read(rest,1,Integer.MAX_VALUE);throw new AssertionError("expected bounds rejection");}catch(IndexOutOfBoundsException expected){}
+    ok(stream.read(rest,4,0)==0);
+    ok(stream.read()==1);new DataInputStream(stream).readFully(rest);
     ok(Arrays.equals(rest,new byte[]{2,3,4,5}));ok(stream.read()==-1);
    }
    reject(()->IkiSplitArchive.chunkStream(1,24577,(offset,n)->new byte[n],()->false));

@@ -49,7 +49,7 @@ final class IkiSplitArchive {
    }
    @Override public int read()throws IOException{return availableChunk()?bytes[cursor++]&255:-1;}
    @Override public int read(byte[] out,int off,int len)throws IOException{
-    Objects.checkFromIndexSize(off,len,out.length);
+    if(off<0||len<0||off>out.length-len)throw new IndexOutOfBoundsException("Split chunk buffer bounds");
     if(len==0)return 0;
     if(!availableChunk())return -1;
     int n=Math.min(len,bytes.length-cursor);
