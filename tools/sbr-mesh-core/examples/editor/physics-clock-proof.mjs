@@ -947,6 +947,40 @@ try{
  assert.equal(JSON.stringify({arm,body}),original);
  }
  {
+ // Verify actual generated torso keyforms: lateral breathing is confined
+ // to the transition band; full-weight shoulder/head and planted hips
+ // retain precisely the old vertical-only field.
+ const {buildBodyWarp,hipLine}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/body.ts"));
+ const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const body={role:"body",fileName:"body.png",canvasW:600,canvasH:600,bbox:{x:180,y:160,w:240,h:440},cropW:240,cropH:440};
+ const chin={x:0,y:140},pivots=[{x:-90,y:100},{x:90,y:100}],anchor=hipLine(body);
+ const before=JSON.stringify(body),{deformer}=buildBodyWarp({body,chin,hh:100,pivots}),{grid,warps}=deformer;
+ const breath=warps.find(w=>w.parameter===P.Breath),off=breath.keyforms[1].offsets;
+ assert.ok(breath.keyforms[0].offsets.every(v=>v===0));
+ let expanded=0;
+ for(let k=0;k<grid.points.length;k+=2){
+  const x=grid.points[k],y=grid.points[k+1],dx=off[k],dy=off[k+1];
+  if(y>=Math.min(...pivots.map(p=>p.y)))assert.equal(dx,0);
+  if(y<=anchor){assert.equal(dx,0);assert.equal(dy,0);}
+  assert.ok(Math.abs(dx)<=Math.abs(x)*.01+.011);
+  if(dx!==0){assert.ok(dx*x>0);expanded++;}
+ }
+ assert.ok(expanded>0);
+ assert.equal(JSON.stringify(body),before);
+ const {bodyBreathPoses}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const ids=[P.Breath,P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ,P.AngleX,P.AngleZ,P.ArmLeft,P.ArmRight,P.ElbowLeft,P.ElbowRight,"SbrKnee_L","SbrKnee_R"];
+ const model={parameters:ids.map(id=>({id,min:id===P.Breath?0:-1,max:1,default:0}))};
+ const saved=JSON.stringify(model),poses=bodyBreathPoses(model);
+ assert.equal(poses.length,8);
+ for(const fraction of [.5,1])for(const phase of [-1,1])for(const opposed of [false,true]){
+  assert.ok(poses.some(p=>p[P.Breath]===fraction&&p[P.BodyAngleX]===phase*fraction&&p[P.BodyAngleY]===-phase*fraction&&p[P.ArmLeft]===phase*fraction&&p[P.ArmRight]===(opposed?-phase:phase)*fraction&&p.SbrKnee_R===(opposed?-phase:phase)*fraction));
+ }
+ assert.equal(JSON.stringify(model),saved);
+ assert.deepEqual(bodyBreathPoses({parameters:model.parameters.filter(p=>p.id!==P.Breath)}),[]);
+ const limited=bodyBreathPoses({parameters:[{id:P.Breath,min:0,max:1,default:0},{id:P.BodyAngleX,min:-1,max:1,default:0},{id:P.ArmLeft,min:0,max:0,default:0}]});
+ assert.ok(limited.length>0&&limited.every(p=>Object.keys(p).length===2&&!(P.ArmLeft in p)));
+ }
+ {
  // The high-resolution browser fixture exposed a pixel-dependent short
  // waist ramp. Keep the same source anchor, pivot and motion envelope.
  const {bodyLattice,buildBodyWarp,hipLine}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/body.ts"));

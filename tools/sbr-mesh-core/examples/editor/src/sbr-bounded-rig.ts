@@ -141,6 +141,30 @@ export function facialTransitionPoses(model:Pick<IkiModel,"parameters">):Record<
   return poses;
 }
 
+// Bounded torso/limb interaction independent of optional cloth physics.
+// Use declared active controls only, omit locked/missing axes. Both
+// sides can bend in the same or opposite direction at intermediate and
+// extreme values while the chest is raised. No all-joint Cartesian product.
+export function bodyBreathPoses(model:Pick<IkiModel,"parameters">):Record<string,number>[]{
+  const byId=new Map(model.parameters.map(p=>[p.id,p]));
+  const active=(id:string)=>{const p=byId.get(id);return p&&p.min<p.max?p:undefined;};
+  const breath=active(P.Breath);
+  const torso=[P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ];
+  if(!breath||!torso.some(id=>active(id)))return [];
+  const joints=(side:"L"|"R")=>[side==="L"?P.ArmLeft:P.ArmRight,side==="L"?P.ElbowLeft:P.ElbowRight,"SbrWrist_"+side,"ParamWrist"+side,...["Hip","Knee","Ankle"].map(j=>"Sbr"+j+"_"+side)];
+  const out=new Map<string,Record<string,number>>();
+  for(const phase of ["min","max"] as const)for(const fraction of [.5,1])for(const opposed of [false,true]){
+    const reverse=phase==="min"?"max":"min",values:Record<string,number>={[P.Breath]:breath.default+(breath.max-breath.default)*fraction};
+    const set=(id:string,end:"min"|"max")=>{const p=active(id);if(p)values[id]=p.default+(p[end]-p.default)*fraction;};
+    set(P.BodyAngleX,phase);set(P.BodyAngleY,reverse);set(P.BodyAngleZ,opposed?reverse:phase);
+    set(P.AngleX,reverse);set(P.AngleZ,phase);set("SbrBodyBalance",reverse);
+    for(const id of joints("L"))set(id,phase);
+    for(const id of joints("R"))set(id,opposed?reverse:phase);
+    out.set(JSON.stringify(values),values);
+  }
+  return [...out.values()];
+}
+
 // Use the upstream pose sweep (including angle combinations) and add all
 // authored one- and two-dimensional stops, including warp deformers.
 // Yield between small batches rather than reducing review quality.
@@ -246,6 +270,7 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
       }
     }
   }
+  for(const values of bodyBreathPoses(model))add(values);
   for(const values of handGripReviewPoses(model))add(values);
   for(const values of headIntermediatePoses(model,[P.AngleX,P.AngleY]))add(values);
   for(const values of facialInteractionPoses(model,{x:P.AngleX,y:P.AngleY,gazeX:P.EyeballX,gazeY:P.EyeballY,leftOpen:P.EyeOpenLeft,rightOpen:P.EyeOpenRight,leftSmile:P.EyeSmileLeft,rightSmile:P.EyeSmileRight,mouthOpen:P.MouthOpen,mouthForm:P.MouthForm}))add(values);

@@ -231,7 +231,9 @@ export function bodyMesh(b: Box, rows: number[]): IkiMesh {
  * - BodyAngleZ ±10: the rotation about H = (cx(body), a) by −bodyRoll;
  * - AngleX ±30 (the follow): BodyAngleX's field at bodyFollowX of it;
  * - AngleZ ±30 (the follow): the rotation about H by −β, β = `followRoll`;
- * - Breath 1: y by breath·hh (the shoulders' breath).
+ * - Breath 1: y by breath·hh (the shoulders' breath), plus a small
+ *   transverse expansion only within the transition band. The full-weight
+ *   attachment cells and planted hips keep their previous motion.
  * BodyAngleZ and AngleZ are clockwise-positive (Live2D's) and a rotation is
  * CCW-positive, hence the minus. Rest keyforms are zero, and offsets are
  * rounded to 0.01 px, which keeps the roll the engine reads back off a cell
@@ -268,7 +270,7 @@ export function buildBodyWarp({
   }catch(error){if(!(error instanceof LayerGeometryError))throw error;}
   return buildBodyWarpAt(body,chin,hh,pivots,fallback,false);
 }
-function buildBodyWarpAt(body:LayerInput,chin:Point,hh:number,pivots:Point[],anchor:number,adaptiveWeights:boolean,widerRamp=false):{deformer:IkiWarpDeformer;mesh:IkiMesh}{
+function buildBodyWarpAt(body:LayerInput,chin:Point,hh:number,pivots:Point[],anchor:number,adaptiveWeights:boolean,widerRamp=false,lateralBreath=true):{deformer:IkiWarpDeformer;mesh:IkiMesh}{
   const b = boxOfLayer(body);
   const { xs, ys, weights,yFull } = bodyLattice(body, chin, hh, pivots, anchor,adaptiveWeights,widerRamp);
   const hx = cx(b);
@@ -284,7 +286,7 @@ function buildBodyWarpAt(body:LayerInput,chin:Point,hh:number,pivots:Point[],anc
   const warp = (
     parameter: string,
     values: number[],
-    field: (x: number, y: number, t: number) => [number, number],
+    field: (x: number, y: number, t: number, weight:number) => [number, number],
   ): IkiGridWarp => {
     const extreme = Math.max(...values.map(Math.abs));
     return {
@@ -293,7 +295,7 @@ function buildBodyWarpAt(body:LayerInput,chin:Point,hh:number,pivots:Point[],anc
         value,
         offsets: ys.flatMap((y, r) =>
           xs.flatMap((x) => {
-            const [dx, dy] = field(x, y, value / extreme);
+            const [dx, dy] = field(x, y, value / extreme,weights[r]);
             return [
               roundTo(weights[r] * dx, 0.01),
               roundTo(weights[r] * dy, 0.01),
@@ -319,18 +321,27 @@ function buildBodyWarpAt(body:LayerInput,chin:Point,hh:number,pivots:Point[],anc
       ),
       warp(P.AngleX, X_STOPS, (x, _y, t) => [BODY.followX * turn(x, t), 0]),
       warp(P.AngleZ, Z_STOPS, (x, y, t) => roll(x, y, -t * BODY.followRoll)),
-      warp(P.Breath, [0, 1], (_x, _y, t) => [0, t * AMPLITUDE.breathBody * hh]),
+      // The outer weight multiplication below the field gives 4*w*(1-w)
+      // as the expansion envelope. Zero in both the attachment band
+      // and the planted band; at most 1% of distance from the torso axis.
+      warp(P.Breath, [0, 1], (x, _y, t, w) => [
+        lateralBreath?t*.04*(1-w)*(x-hx):0,t*AMPLITUDE.breathBody*hh,
+      ]),
     ],
   };
   try{refuseFold(body, deformer, anchor, [chin, ...pivots]);}
   catch(error){
-    if(!(error instanceof LayerGeometryError)||widerRamp)throw error;
-    // Retry the same field with a wider waist ramp, never weaken the
-    // analytic fold margin or reduce tracking angles. The retry must
-    // independently pass the very same proof before it can be returned.
+    if(!(error instanceof LayerGeometryError))throw error;
+    // Optional lateral expansion must never exclude an otherwise valid
+    // source or alter the original torso/shoulder tracking envelope.
+    // Try the original breath field on this same lattice first, then
+    // its existing wider-ramp recovery. Every returned lattice passes
+    // the unchanged analytic fold proof.
+    if(lateralBreath)return buildBodyWarpAt(body,chin,hh,pivots,anchor,adaptiveWeights,widerRamp,false);
+    if(widerRamp)throw error;
     const retry=bodyLattice(body,chin,hh,pivots,anchor,adaptiveWeights,true);
     if(retry.yFull<=yFull)throw error;
-    return buildBodyWarpAt(body,chin,hh,pivots,anchor,adaptiveWeights,true);
+    return buildBodyWarpAt(body,chin,hh,pivots,anchor,adaptiveWeights,true,false);
   }
   return { deformer, mesh: bodyMesh(b, ys) };
 }
