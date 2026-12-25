@@ -449,7 +449,7 @@ public class MainActivity extends Activity {
     private void streamPage(){
         heading(content,"Recording","");
         LinearLayout presentation=card(content);add(presentation,text("Presentation Live · ทดลอง",18,INK,true),8);
-        action(presentation,"เปิด Canva Presentation",true,()->{if(fileBusy||AvatarService.streamActive||AvatarService.streamFinalizing){toast("หยุดบันทึกหรือจัดการไฟล์ก่อน");return;}startActivity(new Intent(this,PresentationLiveActivity.class));});
+        action(presentation,"เปิด Canva Presentation",true,()->{if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันตัวละคร เสียง หรือการจัดการไฟล์ก่อน");return;}startActivity(new Intent(this,PresentationLiveActivity.class).putExtra("model",selectedModel()));});
         LinearLayout session=card(content);add(session,text("การบันทึก",18,INK,true),8);
         streamInfo=text(AvatarService.streamStatus,14,INK,true);add(session,streamInfo,10);
         streamToggle=button("เริ่มบันทึก",true,()->{if(AvatarService.streamActive)sendControl("STOP");else requestStream();});add(session,streamToggle,10);

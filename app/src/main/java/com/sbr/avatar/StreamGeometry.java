@@ -38,5 +38,11 @@ final class StreamGeometry{
   }
   boolean sameCapture(SceneLayout other){return captureW==other.captureW&&captureH==other.captureH;}
  }
+ // Presentation uses separate, non-overlapping panels. Zero means full slide.
+ static int presentationPercent(int pct){return pct==0?0:clamp(pct,15,40);}
+ static int[] presentationPanels(int width,int pct,boolean left){
+  int w=Math.max(0,width),part=(int)((long)w*presentationPercent(pct)/100);
+  return new int[]{left?part:0,w-part,left?0:w-part,part};
+ }
  static int[] avatar(int w,int h,int pct,int corner){return scene(w,h,w,h,pct,corner,-1,-1,360,456);}
 }

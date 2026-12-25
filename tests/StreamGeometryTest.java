@@ -22,6 +22,16 @@ public class StreamGeometryTest {
    }
   }
   int[] nativeSize=StreamGeometry.output(3200,2136,0,0,2,2);check(nativeSize[0]==1078&&nativeSize[1]==720);
-  System.out.println("Stream geometry tests passed");
+  for(int width:new int[]{0,1,17,320,1080,1920,3200,Integer.MAX_VALUE})
+   for(int pct:new int[]{0,1,15,20,30,40,90})for(boolean left:new boolean[]{false,true}){
+    int[] panels=StreamGeometry.presentationPanels(width,pct,left);
+    check(panels[1]>=0&&panels[3]>=0&&panels[1]+panels[3]==width);
+    check(panels[0]+panels[1]<=width&&panels[2]+panels[3]<=width);
+    check(left?panels[2]+panels[3]==panels[0]:panels[0]+panels[1]==panels[2]);
+    if(pct==0)check(panels[1]==width&&panels[3]==0);
+   }
+  check(java.util.Arrays.equals(StreamGeometry.presentationPanels(1920,20,false),new int[]{0,1536,1536,384}));
+  check(java.util.Arrays.equals(StreamGeometry.presentationPanels(1920,20,true),new int[]{384,1536,0,384}));
+  System.out.println("Stream and non-overlapping presentation geometry tests passed");
  }
 }

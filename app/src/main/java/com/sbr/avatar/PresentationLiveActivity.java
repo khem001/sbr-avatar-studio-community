@@ -9,7 +9,17 @@ import android.widget.*;
 
 /** First on-device presentation probe. Never captures a screen or attaches a native bridge. */
 public final class PresentationLiveActivity extends Activity {
- private FrameLayout root,stage;
+ private FrameLayout root,stage,panels;
+ private FrameLayout avatarPanel;
+ private WebView avatar;
+ private TextView avatarNotice;
+ private Spinner avatarSide;
+ private SeekBar avatarWidth;
+ private CheckBox showAvatar;
+ private android.content.SharedPreferences prefs;
+ private String model;
+ private int panelPercent;
+ private boolean panelLeft;
  private LinearLayout setup;
  private EditText link,title;
  private Spinner aspect;
@@ -22,6 +32,8 @@ public final class PresentationLiveActivity extends Activity {
  private TextView label(String text){TextView v=new TextView(this);v.setText(text);v.setTextColor(StudioLayout.INK);v.setTextSize(14);return v;}
  @Override public void onCreate(Bundle state){
   super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;
+  prefs=getSharedPreferences("avatar",MODE_PRIVATE);model=getIntent().getStringExtra("model");
+  if(!ModelLibrary.iki(model)||!ModelLibrary.ids(this).contains(model))model="";
   root=new FrameLayout(this);root.setBackgroundColor(StudioLayout.DARK_BG);
   ScrollView scroll=new ScrollView(this);setup=new LinearLayout(this);setup.setOrientation(LinearLayout.VERTICAL);setup.setPadding(dp(20),dp(20),dp(20),dp(20));setup.setBackgroundColor(StudioLayout.BG);
   scroll.addView(setup);root.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
@@ -29,16 +41,24 @@ public final class PresentationLiveActivity extends Activity {
   setup.addView(label("ทดลองเปิดลิงก์ View หรือ Embed ที่คุณมีสิทธิ์ดู · ไม่เปลี่ยนสิทธิ์แชร์งาน Canva"));
   link=new EditText(this);link.setSingleLine(true);link.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);link.setHint("https://www.canva.com/design/…/view");link.setSaveEnabled(false);setup.addView(link);
   title=new EditText(this);title.setSingleLine(true);title.setHint("ชื่อหัวข้อ (ไม่บังคับ)");title.setSaveEnabled(false);setup.addView(title);
-  aspect=new Spinner(this);aspect.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"16:9","3:2","เต็มพื้นที่หน้าจอ"}));setup.addView(aspect);
-  frame=new CheckBox(this);frame.setText("แสดงกรอบสีม่วง");frame.setChecked(true);setup.addView(frame);
+  aspect=new Spinner(this);aspect.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"16:9","3:2","เต็มพื้นที่หน้าจอ"}));setup.addView(aspect);aspect.setSelection(StreamGeometry.clamp(prefs.getInt("presentationAspect",0),0,2));
+  frame=new CheckBox(this);frame.setText("แสดงกรอบสีม่วง");frame.setChecked(prefs.getBoolean("presentationFrame",true));setup.addView(frame);
+  showAvatar=new CheckBox(this);showAvatar.setText("แสดงตัวละครตัวอย่าง · "+ModelLibrary.label(model));showAvatar.setEnabled(!model.isEmpty());showAvatar.setChecked(!model.isEmpty()&&prefs.getBoolean("presentationAvatar",true));setup.addView(showAvatar);
+  avatarSide=new Spinner(this);avatarSide.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"ขวา","ซ้าย"}));avatarSide.setSelection(prefs.getBoolean("presentationLeft",false)?1:0);setup.addView(avatarSide);
+  TextView widthLabel=label("พื้นที่ตัวละคร");setup.addView(widthLabel);avatarWidth=new SeekBar(this);avatarWidth.setMax(25);avatarWidth.setProgress(StreamGeometry.clamp(prefs.getInt("presentationPercent",20),15,40)-15);setup.addView(avatarWidth);
+  widthLabel.setText("พื้นที่ตัวละคร "+(avatarWidth.getProgress()+15)+"%");avatarWidth.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int n,boolean user){widthLabel.setText("พื้นที่ตัวละคร "+(n+15)+"%");}});
   Button start=new Button(this);start.setText("เปิดหน้าจอนำเสนอ");StudioStyle.button(start,true);setup.addView(start);start.setOnClickListener(v->open());
-  setup.addView(label("ต้นแบบ Browser Source · ยังไม่รวม Avatar ในฉาก · แชร์หน้าจอผ่าน Discord ด้วยตนเองหลังตรวจภาพ · กด Back เพื่อกลับ"));
+  setup.addView(label("ทดลองตัวละครจาก Iki Engine · ยังไม่เปิดกล้องหรือเสียง AI · แชร์หน้าจอผ่าน Discord ด้วยตนเองหลังตรวจภาพ · กด Back เพื่อกลับ"));
   StudioStyle.content(this,root,false);
  }
  @android.annotation.SuppressLint("SetJavaScriptEnabled")
  private void open(){
   if(closed||presenting||root==null)return;
   String url=PresentationSource.open(link.getText().toString());if(url==null){link.setError("ใช้ลิงก์ Canva แบบ /view เท่านั้น");return;}
+  if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){Toast.makeText(this,"หยุดเซสชันตัวละครหรือเสียงก่อน",Toast.LENGTH_SHORT).show();return;}
+  boolean withAvatar=showAvatar.isChecked()&&!model.isEmpty()&&ModelLibrary.ids(this).contains(model);
+  panelPercent=withAvatar?avatarWidth.getProgress()+15:0;panelLeft=avatarSide.getSelectedItemPosition()==1;
+  prefs.edit().putInt("presentationAspect",aspect.getSelectedItemPosition()).putBoolean("presentationFrame",frame.isChecked()).putBoolean("presentationAvatar",showAvatar.isChecked()).putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
   source=url;presenting=true;
   android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);if(ime!=null)ime.hideSoftInputFromWindow(link.getWindowToken(),0);link.clearFocus();title.clearFocus();
   // Shared host lifecycle, separate network-enabled presentation profile.
@@ -64,15 +84,63 @@ public final class PresentationLiveActivity extends Activity {
   });
   stage=new FrameLayout(this);stage.setBackgroundColor(frame.isChecked()?StudioLayout.PURPLE:StudioLayout.DARK_BG);
   LinearLayout composition=new LinearLayout(this);composition.setOrientation(LinearLayout.VERTICAL);if(frame.isChecked())composition.setPadding(dp(6),dp(6),dp(6),dp(6));stage.addView(composition,new FrameLayout.LayoutParams(-1,-1));
-  composition.addView(browser,new LinearLayout.LayoutParams(-1,0,1));
+  panels=new FrameLayout(this);panels.setBackgroundColor(StudioLayout.DARK_BG);composition.addView(panels,new LinearLayout.LayoutParams(-1,0,1));
+  panels.addView(browser,new FrameLayout.LayoutParams(1,-1));
+  if(withAvatar){
+   avatarPanel=new FrameLayout(this);avatarPanel.setBackgroundColor(StudioLayout.DARK_PANEL);panels.addView(avatarPanel,new FrameLayout.LayoutParams(1,-1));
+   avatarNotice=new TextView(this);avatarNotice.setTextColor(Color.WHITE);avatarNotice.setGravity(Gravity.CENTER);avatarNotice.setText("กำลังโหลดตัวละคร");avatarPanel.addView(avatarNotice,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
+  }
+  panels.addOnLayoutChangeListener(panelListener);
   String caption=title.getText().toString().trim();if(!caption.isEmpty()){
    TextView bar=new TextView(this);bar.setText(caption);bar.setTextColor(Color.WHITE);bar.setTextSize(16);bar.setGravity(Gravity.CENTER);bar.setPadding(dp(8),dp(4),dp(8),dp(4));bar.setMaxLines(1);bar.setEllipsize(android.text.TextUtils.TruncateAt.END);bar.setBackgroundColor(StudioLayout.DARK_PANEL);composition.addView(bar);
   }
   notice=new TextView(this);notice.setTextColor(Color.WHITE);notice.setBackgroundColor(StudioLayout.DARK_PANEL);notice.setPadding(dp(12),dp(8),dp(12),dp(8));notice.setVisibility(View.GONE);stage.addView(notice,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
   FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER);root.addView(stage,lp);
   root.getChildAt(0).setVisibility(View.GONE);
-  root.addOnLayoutChangeListener(layoutListener);fit();fullscreen(true);browser.loadUrl(source);
+  root.addOnLayoutChangeListener(layoutListener);fit();fullscreen(true);browser.loadUrl(source);if(withAvatar)openAvatar();
  }
+ private final View.OnLayoutChangeListener panelListener=(v,l,t,r,b,ol,ot,or,ob)->placePanels();
+ private void placePanels(){
+  if(panels==null||panels.getWidth()<1)return;
+  int[] bounds=StreamGeometry.presentationPanels(panels.getWidth(),panelPercent,panelLeft);
+  place(browser,bounds[0],bounds[1]);place(avatarPanel,bounds[2],bounds[3]);
+ }
+ private void place(View v,int x,int w){
+  if(v==null)return;FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)v.getLayoutParams();
+  if(lp.width!=w||lp.leftMargin!=x){lp.width=w;lp.leftMargin=x;v.setLayoutParams(lp);}
+ }
+ private void openAvatar(){
+  if(avatarPanel==null||!presenting)return;
+  WebView local=RendererHost.create(this);avatar=local;
+  local.setWebViewClient(new RendererResourceGuard.Client(){
+   @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest q){return true;}
+   @Override public void onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==avatar){avatar=null;RendererHost.release(v);avatarError("Renderer ตัวละครหยุดทำงาน");}return true;}
+  });
+  avatarPanel.addView(local,0,new FrameLayout.LayoutParams(-1,-1));
+  // Wait for real measured dimensions before creating model textures.
+  avatarPanel.addOnLayoutChangeListener(avatarLoadListener);loadAvatarWhenSized();
+ }
+ private final View.OnLayoutChangeListener avatarLoadListener=(v,l,t,r,b,ol,ot,or,ob)->loadAvatarWhenSized();
+ private void loadAvatarWhenSized(){
+  if(avatar==null||avatarPanel==null||avatarPanel.getWidth()<2||avatarPanel.getHeight()<2||avatar.getWidth()<2||avatar.getHeight()<2)return;
+  avatarPanel.removeOnLayoutChangeListener(avatarLoadListener);
+  WebView local=avatar;
+  try{
+   ModelLibrary.load(this,local,model,prefs.getBoolean("physics",true),true);
+   verifyAvatar(local,android.os.SystemClock.uptimeMillis());
+  }catch(Exception|LinkageError|OutOfMemoryError e){avatar=null;RendererHost.release(local);avatarError("เปิดโมเดลไม่ได้");}
+ }
+ private void verifyAvatar(WebView local,long start){
+  if(!presenting||local!=avatar||closed)return;
+  local.evaluateJavascript(RendererGate.READY_PROBE,value->{
+   if(!presenting||local!=avatar||closed)return;
+   int state=RendererGate.parse(value);
+   if(RendererGate.ready(state)){if(avatarNotice!=null)avatarNotice.setVisibility(View.GONE);return;}
+   if(state==-2||state==-3||RendererGate.expired(start,android.os.SystemClock.uptimeMillis())){avatar=null;RendererHost.release(local);avatarError("ตัวละครไม่พร้อม · กลับไปเปิดใหม่");return;}
+   local.postDelayed(()->verifyAvatar(local,start),250);
+  });
+ }
+ private void avatarError(String text){if(avatarNotice!=null){avatarNotice.setText(text);avatarNotice.setVisibility(View.VISIBLE);}}
  private final View.OnLayoutChangeListener layoutListener=(v,l,t,r,b,ol,ot,or,ob)->fit();
  private void fit(){
   if(stage==null||root.getWidth()<4||root.getHeight()<4)return;
@@ -89,12 +157,14 @@ public final class PresentationLiveActivity extends Activity {
  }
   private void leave(){
   presenting=false;source=null;root.removeOnLayoutChangeListener(layoutListener);
+  if(panels!=null)panels.removeOnLayoutChangeListener(panelListener);if(avatarPanel!=null)avatarPanel.removeOnLayoutChangeListener(avatarLoadListener);
+  WebView local=avatar;avatar=null;RendererHost.release(local);avatarPanel=null;avatarNotice=null;panels=null;
   WebView old=browser;browser=null;RendererHost.release(old);
   if(stage!=null){root.removeView(stage);stage=null;}notice=null;
   root.getChildAt(0).setVisibility(View.VISIBLE);fullscreen(false);StudioStyle.systemBars(this,false);
  }
  @Override public void onBackPressed(){if(presenting){leave();return;}super.onBackPressed();}
- @Override protected void onPause(){if(browser!=null)browser.onPause();super.onPause();}
- @Override protected void onResume(){super.onResume();if(browser!=null)browser.onResume();}
+ @Override protected void onPause(){if(browser!=null)browser.onPause();if(avatar!=null)avatar.onPause();super.onPause();}
+ @Override protected void onResume(){super.onResume();if(browser!=null)browser.onResume();if(avatar!=null)avatar.onResume();}
  @Override protected void onDestroy(){closed=true;if(presenting)leave();super.onDestroy();}
 }
