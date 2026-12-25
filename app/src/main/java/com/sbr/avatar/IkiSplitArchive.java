@@ -24,6 +24,40 @@ final class IkiSplitArchive {
   String path(){return "textures/"+hash+".png";}
  }
  interface Source {InputStream open(Page page)throws IOException;}
+ interface ChunkReader {byte[] read(long offset,int length)throws IOException;}
+ /** Adapt the existing bounded snapshot chunk protocol to the existing
+  * archive writer. Keep at most one chunk and never seek or retry stale
+  * offsets. EOF is known from the validated descriptor, not a remote hint.
+  */
+ static InputStream chunkStream(long size,int chunk,ChunkReader reader,BooleanSupplier stop)throws IOException{
+  if(size<1||size>MAX_PAGE||chunk<1||chunk>24576||reader==null||stop==null)throw new IOException("Split chunk stream bounds");
+  return new InputStream(){
+   private long offset;
+   private byte[] bytes;
+   private int cursor;
+   private boolean closed;
+   private boolean availableChunk()throws IOException{
+    check(stop);
+    if(closed)throw new IOException("Split chunk stream closed");
+    if(bytes!=null&&cursor<bytes.length)return true;
+    bytes=null;cursor=0;
+    if(offset==size)return false;
+    int n=(int)Math.min(chunk,size-offset);
+    byte[] next=reader.read(offset,n);check(stop);
+    if(next==null||next.length!=n)throw new IOException("Split chunk length");
+    bytes=next;offset+=n;return true;
+   }
+   @Override public int read()throws IOException{return availableChunk()?bytes[cursor++]&255:-1;}
+   @Override public int read(byte[] out,int off,int len)throws IOException{
+    Objects.checkFromIndexSize(off,len,out.length);
+    if(len==0)return 0;
+    if(!availableChunk())return -1;
+    int n=Math.min(len,bytes.length-cursor);
+    System.arraycopy(bytes,cursor,out,off,n);cursor+=n;return n;
+   }
+   @Override public void close(){closed=true;bytes=null;}
+  };
+ }
  static void requireDeviceBudget(int count,long pixels,boolean high)throws IOException{
   if(count<1||count>(high?MAX_PAGES:8)||pixels<1||pixels>(high?MAX_PIXELS:32_000_000L))throw new IOException("Texture budget exceeds current device profile");
  }

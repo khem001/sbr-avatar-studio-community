@@ -35,6 +35,46 @@ public final class IkiSplitArchiveTest {
    IkiSplitArchive.verify(file,descriptor,pages,()->false);
    try(ZipFile zip=new ZipFile(file)){ok(Arrays.equals(a,zip.getInputStream(zip.getEntry(pa.path())).readAllBytes()));ok(Arrays.equals(b,zip.getInputStream(zip.getEntry(pb.path())).readAllBytes()));}
    reject(()->IkiSplitArchive.write(file,descriptor,pages,source,()->false));
+   // The actual archive writer consumes the same adapter used by the
+   // Android bridge: exact sequential chunks, no staging PNG files.
+   File streamed=new File(root,"streamed.zip");
+   Map<String,Long> received=new HashMap<>();
+   IkiSplitArchive.Source chunks=p->{
+    byte[] data=p==pa?a:b;
+    received.put(p.hash,0L);
+    return IkiSplitArchive.chunkStream(p.bytes,7,(offset,length)->{
+     ok(offset==received.get(p.hash));ok(length<=7&&length>0);
+     received.put(p.hash,offset+length);
+     return Arrays.copyOfRange(data,(int)offset,(int)offset+length);
+    },()->false);
+   };
+   IkiSplitArchive.write(streamed,descriptor,pages,chunks,()->false);
+   IkiSplitArchive.verify(streamed,descriptor,pages,()->false);
+   ok(received.get(pa.hash)==pa.bytes&&received.get(pb.hash)==pb.bytes);
+   try(ZipFile zip=new ZipFile(streamed)){
+    ok(Arrays.equals(a,zip.getInputStream(zip.getEntry(pa.path())).readAllBytes()));
+    ok(Arrays.equals(b,zip.getInputStream(zip.getEntry(pb.path())).readAllBytes()));
+   }
+   try(InputStream stream=IkiSplitArchive.chunkStream(5,2,(offset,n)->Arrays.copyOfRange(new byte[]{1,2,3,4,5},(int)offset,(int)offset+n),()->false)){
+    ok(stream.read()==1);byte[] rest=new byte[4];new DataInputStream(stream).readFully(rest);
+    ok(Arrays.equals(rest,new byte[]{2,3,4,5}));ok(stream.read()==-1);
+   }
+   reject(()->IkiSplitArchive.chunkStream(1,24577,(offset,n)->new byte[n],()->false));
+   try(InputStream stream=IkiSplitArchive.chunkStream(5,2,(offset,n)->new byte[n-1],()->false)){reject(()->stream.read());}
+   File interrupted=new File(root,"interrupted.zip");
+   reject(()->IkiSplitArchive.write(interrupted,descriptor,pages,p->IkiSplitArchive.chunkStream(p.bytes,7,(offset,n)->{
+    if(offset>=7)throw new InterruptedIOException("simulated bridge cancellation");
+    return Arrays.copyOfRange(p==pa?a:b,(int)offset,(int)offset+n);
+   },()->false),()->false));
+   ok(!interrupted.exists());
+   File shortChunk=new File(root,"short-chunk.zip");
+   reject(()->IkiSplitArchive.write(shortChunk,descriptor,pages,p->IkiSplitArchive.chunkStream(p.bytes,7,(offset,n)->new byte[n-1],()->false),()->false));
+   ok(!shortChunk.exists());
+   File corruptStream=new File(root,"corrupt-stream.zip");byte[] damaged=a.clone();damaged[damaged.length-1]^=1;
+   reject(()->IkiSplitArchive.write(corruptStream,descriptor,pages,p->IkiSplitArchive.chunkStream(p.bytes,7,(offset,n)->Arrays.copyOfRange(p==pa?damaged:b,(int)offset,(int)offset+n),()->false),()->false));
+   ok(!corruptStream.exists());
+   IkiSplitArchive.write(interrupted,descriptor,pages,chunks,()->false);
+   IkiSplitArchive.verify(interrupted,descriptor,pages,()->false);
    // The destination may be occupied after initial admission, while pages
    // are being verified. Exclusive reservation must preserve that file.
    File race=new File(root,"race.zip");byte[] sentinel={11,22,33};

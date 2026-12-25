@@ -42,26 +42,27 @@ final class IkiSplitExport {
    Thread.sleep(20);
   }
  }
- private void pull(File file,String token,int index,long size)throws Exception{
-  try(FileOutputStream raw=new FileOutputStream(file);BufferedOutputStream out=new BufferedOutputStream(raw,65536)){
-   for(long offset=0;offset<size;){
-    check();int length=(int)Math.min(CHUNK,size-offset);
+ private InputStream stream(String token,int index,long size)throws IOException{
+  return IkiSplitArchive.chunkStream(size,CHUNK,(offset,length)->{
+   try{
+    check();
     String command="window.sbrIkiSplitChunk("+JSONObject.quote(token)+","+index+","+offset+","+length+")";
     if(!Boolean.TRUE.equals(eval(command)))throw new IOException("Split chunk refused");
     JSONObject result=status("window.sbrIkiSplitChunkResult()");
     if(!token.equals(result.optString("token"))||result.optInt("index",Integer.MIN_VALUE)!=index||result.optLong("offset",-1)!=offset)throw new IOException("Split chunk identity");
     byte[] bytes=Base64.getDecoder().decode(result.getString("data"));
     if(bytes.length!=length)throw new IOException("Split chunk length");
-    out.write(bytes);offset+=length;
-   }
-   out.flush();raw.getFD().sync();
-  }
-  if(file.length()!=size)throw new IOException("Split staged length");
+    return bytes;
+   }catch(InterruptedException interrupted){
+    Thread.currentThread().interrupt();throw new InterruptedIOException("Split export interrupted");
+   }catch(IOException failure){throw failure;}
+   catch(Exception failure){throw new IOException("Split chunk receive failed",failure);}
+  },()->!allowed());
  }
  static final class Result{final String token,source;final boolean parent;Result(String t,String s,boolean p){token=t;source=s;parent=p;}}
  private Result run(File dest)throws Exception{
   check();if(!Files.notExists(dest.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IOException("Split destination exists");
-  File parent=dest.getAbsoluteFile().getParentFile(),stage=null;
+  File parent=dest.getAbsoluteFile().getParentFile();
   boolean started=false,success=false,archiveWritten=false;
   try{
    if(!Boolean.TRUE.equals(eval("window.sbrIkiSplitBegin?window.sbrIkiSplitBegin():false")))throw new IOException("Creator not ready");
@@ -80,31 +81,35 @@ final class IkiSplitExport {
     pages.add(p);
    }
    IkiSplitArchive.requireDeviceBudget(pages.size(),pixels,high);
-   LibraryStorage.require(parent,2*total+1024*1024);
-   stage=Files.createTempDirectory(parent.toPath(),"iki-split-stage-").toFile();
-   File descriptor=new File(stage,"model.json");pull(descriptor,token,-1,descriptorBytes);
-   byte[] bytes=Files.readAllBytes(descriptor.toPath());
+   // One staged archive only; descriptor is already bounded to 32 MiB.
+   // Keep the existing archive overhead allowance and disk reserve.
+   LibraryStorage.require(parent,total+1024*1024);
+   byte[] bytes=new byte[(int)descriptorBytes];
+   try(DataInputStream in=new DataInputStream(stream(token,-1,descriptorBytes))){
+    in.readFully(bytes);if(in.read()!=-1)throw new IOException("Split descriptor length");
+   }
    List<IkiSplitArchive.Page> declared=IkiSplitModel.parse(bytes);
    if(declared.size()!=pages.size())throw new IOException("Split descriptor count");
    for(int i=0;i<pages.size();i++){
     IkiSplitArchive.Page a=pages.get(i),b=declared.get(i);
     if(!a.hash.equals(b.hash)||a.bytes!=b.bytes||a.width!=b.width||a.height!=b.height)throw new IOException("Split descriptor mismatch");
-    pull(new File(stage,a.hash+".png"),token,i,a.bytes);
    }
-   JSONObject last=status("window.sbrIkiSplitStatus()");
-   if(!token.equals(last.optString("token")))throw new IOException("Split snapshot changed");
-   File work=stage;
+   // Stream the validated ordered pages into the same atomic writer.
+   // The PNG validator still checks CRC, SHA-256 and length while writing.
+   Map<String,Integer> indices=new HashMap<>();
+   for(int i=0;i<declared.size();i++)indices.put(declared.get(i).hash,i);
    try{
-    IkiSplitArchive.write(dest,bytes,declared,p->new FileInputStream(new File(work,p.hash+".png")),()->!allowed());
+    IkiSplitArchive.write(dest,bytes,declared,p->stream(token,indices.get(p.hash),p.bytes),()->!allowed());
     archiveWritten=true;
    }catch(IOException failure){throw new IOException("Split archive write failed",failure);}
+   JSONObject last=status("window.sbrIkiSplitStatus()");
+   if(!token.equals(last.optString("token")))throw new IOException("Split snapshot changed");
    // Writer validates every byte; re-open with the actual native descriptor reader.
    try(IkiSplitModel verified=IkiSplitModel.open(dest,()->!allowed())){check();}
    catch(IOException failure){throw new IOException("Split archive readback failed",failure);}
    success=true;return new Result(token,info.isNull("source")?null:info.getString("source"),info.getBoolean("parent"));
   }finally{
    if(started&&!success){MAIN.post(()->{try{if(permitted.getAsBoolean())web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);}catch(RuntimeException ignored){}});}
-   if(stage!=null){File[] files=stage.listFiles();if(files!=null)for(File f:files)f.delete();stage.delete();}
    if(!success&&archiveWritten)dest.delete();
   }
  }
