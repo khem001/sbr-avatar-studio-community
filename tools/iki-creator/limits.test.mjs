@@ -87,3 +87,43 @@ test("cancelled split texture session stops before fetch",async()=>{
  await assert.rejects(readSplitTexture({},()=>false,controller.signal),/session unavailable/);
  await assert.rejects(readSplitTexture({},()=>true),/session unavailable/);
 });
+
+test("split texture stream hashes exact bytes before retaining an immutable PNG",async()=>{
+ const {createHash}=await import("node:crypto");
+ const png=Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK2sAAAAASUVORK5CYII=","base64"));
+ const e={sha256:createHash("sha256").update(png).digest("hex"),bytes:png.length,width:1,height:1};
+ const originalFetch=globalThis.fetch;
+ let calls=0;
+ const response=(data,type="image/png",step=7)=>new Response(new ReadableStream({
+  start(c){for(let i=0;i<data.length;i+=step)c.enqueue(data.slice(i,i+step));c.close();}
+ }),{headers:{"Content-Type":type}});
+ const serve=(data,type,step)=>{globalThis.fetch=async(url,opts)=>{
+  calls++;assert.equal(url,"./local-texture/"+e.sha256+".png");assert.equal(opts.cache,"no-store");assert.equal(opts.redirect,"error");
+  return response(data,type,step);
+ };};
+ try{
+  for(const step of [1,7,32,33,34,png.length]){
+   serve(png,"image/png",step);
+   const blob=await readSplitTexture(e);
+   assert.equal(blob.type,"image/png");assert.equal(blob.size,png.length);
+   assert.deepEqual(new Uint8Array(await blob.arrayBuffer()),png);
+  }
+  const changed=png.slice();changed[40]^=1;
+  serve(changed);await assert.rejects(readSplitTexture(e),/hash\/session/);
+  serve(png.slice(0,-1));await assert.rejects(readSplitTexture(e),/length mismatch/);
+  serve(Uint8Array.from([...png,0]));await assert.rejects(readSplitTexture(e),/size\/session/);
+  serve(png);await assert.rejects(readSplitTexture({...e,width:2}),/dimensions mismatch/);
+  serve(png,"text/plain");await assert.rejects(readSplitTexture(e),/unavailable/);
+  const broken=png.slice();broken[0]=0;serve(broken);await assert.rejects(readSplitTexture(e),/Invalid PNG header/);
+  serve(png);const before=calls;
+  await assert.rejects(readSplitTexture({...e,bytes:68*1024*1024+1}),/budget or identity/);
+  assert.equal(calls,before);
+  let checks=0;
+  serve(png,"image/png",1);
+  await assert.rejects(readSplitTexture(e,()=>++checks>6),/session/);
+  const controller=new AbortController();
+  globalThis.fetch=async()=>new Response(new ReadableStream({pull(c){c.enqueue(png.slice(0,10));controller.abort();}}),{headers:{"Content-Type":"image/png"}});
+  await assert.rejects(readSplitTexture(e,()=>false,controller.signal),/session/);
+  serve(png);assert.equal((await readSplitTexture(e)).size,png.length);
+ }finally{globalThis.fetch=originalFetch;}
+});

@@ -122,21 +122,36 @@ export function parseSplitDescriptor(parsed,parseModel,high=false){
 }
 export async function readSplitTexture(e,stopped=()=>false,signal){
  if(stopped()||signal?.aborted)throw Error("Texture session unavailable");
+ // The descriptor normally supplies these validated values. Bound the
+ // allocation here as well, including standalone calls.
+ if(!e||typeof e.sha256!=="string"||!(/^[a-f0-9]{64}$/).test(e.sha256)||
+    !Number.isSafeInteger(e.bytes)||e.bytes<45||e.bytes>68*1024*1024||
+    !Number.isSafeInteger(e.width)||!Number.isSafeInteger(e.height)||
+    e.width<1||e.height<1||e.width>LIMITS.atlas||e.height>LIMITS.atlas)throw Error("Split texture budget or identity");
  const r=await fetch("./local-texture/"+e.sha256+".png",{cache:"no-store",redirect:"error",signal});
  if(!r.ok||!r.body||r.headers.get("Content-Type")?.split(";")[0]!=="image/png")throw Error("Local texture unavailable");
- const reader=r.body.getReader();let count=0;const chunks=[];
+ const reader=r.body.getReader();let count=0,bytes;
  try{
-  while(true){const {done,value}=await reader.read();if(done)break;
-   if(stopped()||signal?.aborted||(count+=value.byteLength)>e.bytes)throw Error("Texture size/session");
-   chunks.push(value);
+  while(true){
+   if(stopped()||signal?.aborted)throw Error("Texture size/session");
+   const {done,value}=await reader.read();if(done)break;
+   if(stopped()||signal?.aborted||value.byteLength>e.bytes-count)throw Error("Texture size/session");
+   if(!value.byteLength)continue;
+   // One bounded contiguous buffer, not a list of retained stream
+   // chunks followed by a Blob-to-ArrayBuffer copy for hashing.
+   bytes??=new Uint8Array(e.bytes);
+   bytes.set(value,count);count+=value.byteLength;
+   if(count>=33&&count-value.byteLength<33){
+    const [width,height]=pngSize(bytes.subarray(0,33));
+    if(width!==e.width||height!==e.height)throw Error("Texture dimensions mismatch");
+   }
   }
  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
- if(count!==e.bytes)throw Error("Texture length mismatch");
- const blob=new Blob(chunks,{type:"image/png"});chunks.length=0;
- const [width,height]=pngSize(await blob.slice(0,33).arrayBuffer());
- if(width!==e.width||height!==e.height)throw Error("Texture dimensions mismatch");
- const digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+ if(count!==e.bytes||!bytes)throw Error("Texture length mismatch");
+ if(stopped()||signal?.aborted)throw Error("Texture hash/session");
+ const digest=await crypto.subtle.digest("SHA-256",bytes);
  const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
  if(hex!==e.sha256||stopped()||signal?.aborted)throw Error("Texture hash/session");
- return blob;
+ // Only validated bytes become the immutable document-owned PNG.
+ return new Blob([bytes],{type:"image/png"});
 }

@@ -1,6 +1,6 @@
 import { EditorDocument, type LocalTextureAsset } from "@ikijs/editor";
 import { LIMITS, utf8Length, validateModelEnvelope, validateGeometryEnvelope, splitTextureBudget } from "./sbr-limits.mjs";
-import { loadIkiModel } from "@ikijs/format";
+import { loadIkiModel, parseIkiModel } from "@ikijs/format";
 import { useEditorStore } from "./store";
 
 const MAX = LIMITS.model;
@@ -18,6 +18,15 @@ export function validateSbrModel(raw: string, native = false) {
   if (utf8Length(raw) > MAX) throw Error("Model exceeds 32 MiB");
   const model = loadIkiModel(raw);
   validateModelEnvelope(model,native);
+  return model;
+}
+
+// The native reader already enforces the UTF-8 byte cap before JSON.parse.
+ // Validate that same parsed object, rather than parse a potentially
+ // large legacy Base64 model a second time. Embedded-only parser unchanged.
+export function validateParsedNativeModel(parsed:unknown){
+  const model=parseIkiModel(parsed);
+  validateModelEnvelope(model,true);
   return model;
 }
 

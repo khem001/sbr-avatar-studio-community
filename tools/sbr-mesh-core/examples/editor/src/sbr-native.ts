@@ -3,7 +3,7 @@ import {reviewView,summarizePreviewPixels,previewRegionBounds,summarizePreviewRe
 import {agentModelReviewPlan} from "./rig-quality.mjs";
 import type {IkiModel} from "@ikijs/format";
 import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions, sampleGeneratedTransition } from "./local-editor-commands";
-import { validateSbrModel, adoptSbrModel, validateSbrDocument } from "./sbr-model-import";
+import { validateSbrModel, validateParsedNativeModel, adoptSbrModel, validateSbrDocument } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
 import type { RigImportStage } from "./sbr-bounded-rig";
 import { LIMITS, pngSize, readBoundedUtf8, parseSplitDescriptor, readSplitTexture } from "./sbr-limits.mjs";
@@ -458,7 +458,7 @@ if (androidHost) {
               assets.push({sha256:entry.sha256,width:entry.width,height:entry.height,blob});
             }
             model=split.model;
-          }else model=validateSbrModel(raw,true);
+          }else model=validateParsedNativeModel(parsed);
           adoptSbrModel(model,before,assets);
           parentDoc=useEditorStore.getState().doc;
           layerImportResult={state:"committed"};
