@@ -41,14 +41,9 @@ public final class PresentationLiveActivity extends Activity {
   String url=PresentationSource.open(link.getText().toString());if(url==null){link.setError("ใช้ลิงก์ Canva แบบ /view เท่านั้น");return;}
   source=url;presenting=true;
   android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);if(ime!=null)ime.hideSoftInputFromWindow(link.getWindowToken(),0);link.clearFocus();title.clearFocus();
-  // The network-enabled browser is intentionally not created by RendererHost.
+  // Shared host lifecycle, separate network-enabled presentation profile.
   // No JavaScript interface, local file access, mixed content or permission grants.
-  browser=new WebView(this);WebSettings settings=browser.getSettings();
-  settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
-  settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
-  settings.setMediaPlaybackRequiresUserGesture(true);settings.setSafeBrowsingEnabled(true);
-  CookieManager.getInstance().setAcceptThirdPartyCookies(browser,false);
-  browser.setBackgroundColor(Color.WHITE);
+  browser=RendererHost.createPresentation(this);
   browser.setWebChromeClient(new WebChromeClient(){
    @Override public void onPermissionRequest(PermissionRequest request){request.deny();}
    @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback cb){cb.invoke(origin,false,false);}
@@ -65,7 +60,7 @@ public final class PresentationLiveActivity extends Activity {
    }
    @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())message("เปิด Canva ไม่สำเร็จ · ตรวจลิงก์และอินเทอร์เน็ต");}
    @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(r.isForMainFrame())message("Canva ตอบกลับข้อผิดพลาด · ตรวจสิทธิ์และลิงก์");}
-   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==browser){browser=null;dispose(v);message("Browser หยุดทำงาน · กด Back เพื่อเปิดใหม่");}return true;}
+   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==browser){browser=null;RendererHost.release(v);message("Browser หยุดทำงาน · กด Back เพื่อเปิดใหม่");}return true;}
   });
   stage=new FrameLayout(this);stage.setBackgroundColor(frame.isChecked()?StudioLayout.PURPLE:StudioLayout.DARK_BG);
   LinearLayout composition=new LinearLayout(this);composition.setOrientation(LinearLayout.VERTICAL);if(frame.isChecked())composition.setPadding(dp(6),dp(6),dp(6),dp(6));stage.addView(composition,new FrameLayout.LayoutParams(-1,-1));
@@ -92,15 +87,9 @@ public final class PresentationLiveActivity extends Activity {
    WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(on){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else c.show(WindowInsets.Type.systemBars());}
   }else getWindow().getDecorView().setSystemUiVisibility(on?View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION:0);
  }
- private void dispose(WebView v){
-  if(v==null)return;
-  if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);
-  try{v.stopLoading();}catch(RuntimeException ignored){}
-  try{v.destroy();}catch(RuntimeException ignored){}
- }
- private void leave(){
+  private void leave(){
   presenting=false;source=null;root.removeOnLayoutChangeListener(layoutListener);
-  WebView old=browser;browser=null;dispose(old);
+  WebView old=browser;browser=null;RendererHost.release(old);
   if(stage!=null){root.removeView(stage);stage=null;}notice=null;
   root.getChildAt(0).setVisibility(View.VISIBLE);fullscreen(false);StudioStyle.systemBars(this,false);
  }
