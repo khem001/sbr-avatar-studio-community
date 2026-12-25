@@ -921,7 +921,7 @@ try{
  assert.equal(planVisualMotionFallback(model,report,poses.filter(p=>p.name!=="blink"),read),undefined);
  }
  {
- const {generatedTransitionClip,generatedTransitionFrames}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
+ const {generatedTransitionClip,generatedTransitionFrames,transitionReviewFrames}=await vite.ssrLoadModule("/src/sbr-review-framing.ts");
  const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
  const parameter=(id,min,max,def)=>({id,min,max,default:def});
  const model={parameters:[parameter(P.AngleX,-30,30,0),parameter("ParamEyeLOpen",0,1,1),parameter(P.MouthOpen,0,1,0),parameter(P.BodyAngleX,-10,10,0),parameter(P.EyeballX,-1,1,0)],parts:[],physics:[{output:{parameter:P.BodyAngleX}}],physicsChains:[{segments:[{output:{parameter:P.EyeballX}}]}]};
@@ -930,7 +930,34 @@ try{
  assert.deepEqual(clip.curves[0].keys,[[0,0],[.4,24],[.8,12],[1.2,-24],[2,0]]);
  assert.equal(clip.curves[1].keys[2][1],0);assert.equal(clip.curves[2].keys[3][1],.85);
  assert.equal(generatedTransitionClip({parameters:[],parts:[]}),undefined);
- assert.deepEqual([...generatedTransitionFrames],[0,24,48,72,96,120,168]);assert.equal(JSON.stringify(model),before);
+ assert.deepEqual([...generatedTransitionFrames],[0,24,48,72,96,120,144,168]);
+ assert.deepEqual(transitionReviewFrames(clip),[0,24,36,39,42,45,48,51,54,60,72,96,120,144,168]);
+ assert.deepEqual(transitionReviewFrames({...clip,curves:clip.curves.filter(c=>c.parameter!=="ParamEyeLOpen")}),[...generatedTransitionFrames]);
+ assert.deepEqual(clip.curves[1].keys,[[0,1],[.6,1],[.7,0],[.85,1],[2,1]]);
+ assert.equal(clip.fadeOut,.2);
+ assert.equal(JSON.stringify(model),before);
+ // Actual Iki motion, not a second curve simulator: observe the two
+ // eyelids at the event-focused samples while the mouth remains active.
+ const {IkiMotion,ParameterStore}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
+ const runtimeModel={version:1,name:"blink transition",canvas:{width:100,height:100},
+  parameters:[parameter(P.AngleX,-30,30,0),parameter("ParamEyeLOpen",0,1,1),parameter("ParamEyeROpen",0,1,1),parameter(P.MouthOpen,0,1,0)],parts:[]};
+ const runtimeClip=generatedTransitionClip(runtimeModel);
+ assert.deepEqual(runtimeClip.curves.find(c=>c.parameter==="ParamEyeROpen").keys,[[0,1],[.7,1],[.8,0],[.9,1],[2,1]]);
+ const store=new ParameterStore(runtimeModel.parameters);
+ const motion=new IkiMotion({...runtimeModel,motions:{sbr_test:[runtimeClip]}},id=>store.get(id),(id,v)=>store.set(id,v));
+ assert.ok(motion.setLoop("Idle"));assert.ok(motion.playMotion("sbr_test",0));
+ const observed=new Map(),frames=new Set(transitionReviewFrames(runtimeClip));
+ for(let i=0;i<=60;i++){
+  motion.update(1+i*1000/60);
+  if(frames.has(i))observed.set(i,[store.get("ParamEyeLOpen"),store.get("ParamEyeROpen"),store.get(P.MouthOpen)]);
+ }
+ const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,JSON.stringify({a,b}));
+ near(observed.get(39)[0],.5);near(observed.get(39)[1],1);
+ near(observed.get(42)[0],0);near(observed.get(42)[1],1);
+ near(observed.get(45)[0],1/3);near(observed.get(45)[1],.5);
+ near(observed.get(48)[0],2/3);near(observed.get(48)[1],0);
+ near(observed.get(54)[0],1);near(observed.get(54)[1],1);
+ for(const i of [39,42,45,48,51,54])assert.ok(observed.get(i)[2]>0);
  }
  {
  const {ParameterStore,ParameterSnapshot}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/parameter-store.ts"));

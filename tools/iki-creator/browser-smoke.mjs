@@ -172,9 +172,11 @@ try{
  assert.equal(await pixelReview.locator("[data-visual-motion-fallback]").count(),0,"Ordinary generation must retain gaze travel");
  const transition=pixelReview.locator('[data-transition-review="sampled"]');
  assert.equal(await transition.count(),1,"Generated motion must use actual runtime samples");
- assert.equal(Number(await transition.getAttribute("data-transition-samples")),7);
+ assert.equal(Number(await transition.getAttribute("data-transition-samples")),15);
  assert.ok(Number(await transition.getAttribute("data-transition-frames"))>=169);
  assert.ok(Number(await transition.getAttribute("data-physics-active"))>0,"Generated head movement must drive existing physics");
+ const transitionText=await transition.textContent();
+ for(const frame of [39,42,45,48,51,54,144,168])assert.ok(transitionText.includes("Frame "+frame+" ("),"Missing event-focused rendered sample "+frame);
  assert.deepEqual(decode(await readExport()),model,"Diagnostic draws must preserve serialized model");
  {const {state,source,trace}=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.deepEqual({state,source},{state:"committed",source:sourceToken});assert.equal(trace.length,12);assert.ok(trace.every(row=>row.state==="ok"));}
  assert.ok(model.parts.some(p=>p.id==="face")&&model.textures.length===1);

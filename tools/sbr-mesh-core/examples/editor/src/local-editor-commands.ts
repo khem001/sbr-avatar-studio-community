@@ -1,5 +1,5 @@
 import {reviewFoldPolicy} from "./sbr-fold-policy";
-import {reviewView,generatedTransitionClip,generatedTransitionFrames,type TransitionSample} from "./sbr-review-framing";
+import {reviewView,generatedTransitionClip,transitionReviewFrames,type TransitionSample} from "./sbr-review-framing";
 // Local editor proof only. Never advertise as a remotely callable Hub operation.
 import {EditorDocument,SetPartTransform,SetPartWidth,SetPartHeight,SetPartOrder,SetDeformerTransform,SetDeformerPivot,SetPartDeformer,SetDeformerParent,type EditCommand,type EditTransformChannel,type DeformerTransformChannel} from "@ikijs/editor";
 import type {IkiModel,IkiPart,IkiExpression,IkiMotionClip,IkiMotionCurve} from "@ikijs/format";
@@ -724,13 +724,13 @@ export class MotionRuntimeSession{
  }
  pose():Record<string,number>{return Object.fromEntries(this.model.parameters.map(p=>[p.id,this.store.get(p.id)]));}
 }
-/** Reuse the actual runtime and sample only seven frames, not a new
- * simulated physics solver or a persistent motion asset. */
+/** Reuse the actual runtime and at most fifteen event-focused frames,
+ * not a new simulated physics solver or a persistent motion asset. */
 export function sampleGeneratedTransition(model:IkiModel){
  const clip=generatedTransitionClip(model);
  if(!clip)return undefined;
  const run=new MotionRuntimeSession(model,clip,{repeat:1,loop:"Idle",expression:"",next:""});
- const selected=new Set<number>(generatedTransitionFrames),samples:TransitionSample[]=[];
+ const selected=new Set<number>(transitionReviewFrames(clip)),samples:TransitionSample[]=[];
  for(let i=0;i<240&&!run.done;i++){
   run.step(1000/60);
   if(selected.has(i))samples.push({frame:i,seconds:run.elapsed,pose:run.pose()});

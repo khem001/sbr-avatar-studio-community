@@ -353,7 +353,7 @@ export function generatedTransitionClip(model:IkiModel):IkiMotionClip|undefined{
  const owned=new Set([...(model.physics??[]).map(p=>p.output.parameter),...(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>s.output.parameter))]);
  const patterns:[string,number[]][]=[
   [P.AngleX,[0,.8,.4,-.8,0]],[P.AngleY,[0,.45,-.4,.3,0]],[P.AngleZ,[0,-.3,.3,-.3,0]],
-  ["ParamEyeLOpen",[0,0,-1,0,0]],["ParamEyeROpen",[0,0,-.7,0,0]],
+  ["ParamEyeLOpen",[0,0,-1,0,0]],["ParamEyeROpen",[0,0,-1,0,0]],
   [P.EyeballX,[0,-.6,.6,-.5,0]],[P.EyeballY,[0,.35,-.35,.25,0]],
   [P.MouthOpen,[0,.7,.25,.85,0]],[P.MouthForm,[0,.45,-.35,.5,0]],
   [P.BodyAngleX,[0,-.5,.25,.5,0]],[P.BodyAngleY,[0,.3,-.3,.3,0]],[P.BodyAngleZ,[0,.3,-.3,.3,0]]
@@ -364,10 +364,23 @@ export function generatedTransitionClip(model:IkiModel):IkiMotionClip|undefined{
   const p=byId.get(id);
   if(!p||owned.has(id)||!(p.min<p.max))continue;
   const rest=Math.max(p.min,Math.min(p.max,p.default));
-  const keys=times.map((t,i):[number,number]=>[t,rest+pattern[i]*(pattern[i]<0?rest-p.min:p.max-rest)]);
+  // The old clip closed both eyes at .8 s and took .4 s to close
+  // each lid. Exercise distinct, short closures during the mouth and
+  // head motion, not merely different depths at the same instant.
+  const trackTimes=id==="ParamEyeLOpen"?[0,.6,.7,.85,2]:
+   id==="ParamEyeROpen"?[0,.7,.8,.9,2]:times;
+  const keys=trackTimes.map((t,i):[number,number]=>[t,rest+pattern[i]*(pattern[i]<0?rest-p.min:p.max-rest)]);
   if(keys.every(k=>k[1]===rest))continue;
   curves.push({parameter:id,interpolation:"linear",keys});
  }
- return curves.length?{description:"Generated mixed motion review",duration:2,fadeIn:0,fadeOut:0,curves}:undefined;
+ return curves.length?{description:"Generated mixed motion review",duration:2,fadeIn:0,fadeOut:.2,curves}:undefined;
 }
-export const generatedTransitionFrames=[0,24,48,72,96,120,168] as const;
+export const generatedTransitionFrames=[0,24,48,72,96,120,144,168] as const;
+const blinkFrames=[36,39,42,45,51,54,60] as const;
+/** A bounded event-focused review. Do not pay for blink captures on a
+ * model without a movable eyelid track. Same 60 Hz runtime and 256px
+ * renderer; all samples are shared by visual and geometry review. */
+export function transitionReviewFrames(clip:IkiMotionClip):number[]{
+ const eyes=clip.curves.some(c=>c.parameter==="ParamEyeLOpen"||c.parameter==="ParamEyeROpen");
+ return eyes?[...generatedTransitionFrames,...blinkFrames].sort((a,b)=>a-b):[...generatedTransitionFrames];
+}
