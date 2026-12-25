@@ -663,7 +663,7 @@ try{
  assert.equal(await repairGeneratedFace(coupled,combinedReview,new Set(),()=>{}),undefined);
  }
  {
- const {repairGeneratedSeams}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {repairGeneratedSeams,reviewSeamMotion}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
  const mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
  const part=(id,y)=>({id,width:20,height:20,order:0,color:[1,1,1,1],transform:{x:0,y},mesh:structuredClone(mesh)});
@@ -683,6 +683,33 @@ try{
  assert.equal(JSON.stringify(model),old);
  const stable=await repairGeneratedSeams(fixed.candidate,[contact],()=>{});
  assert.equal(stable.repaired.length,0);
+ // Both isolated discrepancies remain inside the existing .06 px
+ // tolerance. Their sum fails only at intermediate mixed head poses.
+ const mixed=structuredClone(model);
+ mixed.parameters.push({id:P.AngleY,min:-1,max:1,default:0});
+ mixed.parts[0].warps=[P.AngleX,P.AngleY].map(parameter=>({parameter,keyforms:[-1,-.5,0,.5,1].map(value=>({value,offsets:Array.from({length:8},(_,i)=>i%2?0:Math.abs(value)===.5 ? .002 : 0)}))}));
+ const links=[{source:0,target:2,weight:1},{source:1,target:3,weight:1}];
+ for(const id of [P.AngleX,P.AngleY]){
+  const single=reviewSeamMotion(mixed,source.id,target.id,[id],links);
+  assert.ok(single.worst>.038&&single.worst<.042);
+ }
+ const both=reviewSeamMotion(mixed,source.id,target.id,[P.AngleX,P.AngleY],links);
+ assert.ok(both.worst>.078&&both.worst<.082);
+ assert.equal(Math.abs(both.worstPose[P.AngleX]),.5);assert.equal(Math.abs(both.worstPose[P.AngleY]),.5);
+ const mixedBefore=JSON.stringify(mixed);
+ const corrected=await repairGeneratedSeams(mixed,[contact],()=>{});
+ assert.equal(corrected.repaired.length,1);
+ assert.equal(corrected.repaired[0].channels.length,1);
+ assert.ok(corrected.repaired[0].after>.038&&corrected.repaired[0].after<.042);
+ assert.equal(corrected.candidate.parts[0],mixed.parts[0]);
+ assert.equal(corrected.candidate.parts[1].mesh,mixed.parts[1].mesh);
+ assert.equal(corrected.candidate.parts[1].warps.length,1);
+ assert.ok(corrected.candidate.parts[1].warps[0].keyforms.find(f=>f.value===0).offsets.every(v=>v===0));
+ assert.equal(JSON.stringify(mixed),mixedBefore);
+ assert.equal((await repairGeneratedSeams(corrected.candidate,[contact],()=>{})).repaired.length,0);
+ const uncertain=structuredClone(mixed);uncertain.parts[1].clip={masks:[source.id]};
+ const uncertainBefore=JSON.stringify(uncertain),refused=await repairGeneratedSeams(uncertain,[contact],()=>{});
+ assert.equal(refused.repaired.length,0);assert.equal(refused.candidate,uncertain);assert.equal(JSON.stringify(uncertain),uncertainBefore);
  for(const c of [{...contact,y:-20},{...contact,minX:-1,maxX:1},{...contact,root:0}]){
   const rejected=await repairGeneratedSeams(model,[c],()=>{});
   assert.equal(rejected.repaired.length,0);assert.equal(rejected.candidate,model);

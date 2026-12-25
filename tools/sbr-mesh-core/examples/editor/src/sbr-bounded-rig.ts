@@ -598,7 +598,12 @@ export function reviewSeamMotion(m:IkiModel,sourceId:string,targetId:string,para
  // Coupled extrema catch gaps which isolated channel tests can miss.
  for(let i=0;i<drivers.length;i++)for(let j=i+1;j<drivers.length;j++){
   const x=drivers[i],y=drivers[j];
-  for(const u of [x.min,x.max])for(const v of [y.min,y.max])add({[x.id]:u,[y.id]:v});
+  // For the common yaw/pitch pair also examine intermediate mixed
+  // motion. Isolated midpoints cannot reveal the sum of two small gaps.
+  const samples=(p:typeof x)=>drivers.length===2
+   ?[...new Set([p.min,(p.min+p.default)/2,(p.max+p.default)/2,p.max])]
+   :[p.min,p.max];
+  for(const u of samples(x))for(const v of samples(y))add({[x.id]:u,[y.id]:v});
  }
  const poses=[...unique.values()];
  let worst=0,rest=0,worstPose:Record<string,number>={};
@@ -652,17 +657,34 @@ function planMatchingSeamRepair(m:IkiModel,sourceId:string,targetId:string,param
  const before=reviewSeamMotion(m,sourceId,targetId,parameters,links);
  if(before.rest>.06)throw Error("Seam must already meet at rest");
  if(before.worst<=.06)throw Error("Matching seam already within tolerance");
- const jobs:MotionTransferJob[]=[];
- for(const parameter of new Set(parameters)){
-  // Do not overwrite channels whose matching vertices already agree.
-  if(reviewSeamMotion(m,sourceId,targetId,[parameter],links).worst<=.06)continue;
-  jobs.push({source:sourceId,target:targetId,parameter,mode:"seam",links,strength:1,replace:true});
+ const channels=[...new Set(parameters)];
+ const makeJob=(parameter:string):MotionTransferJob=>({source:sourceId,target:targetId,parameter,mode:"seam",links,strength:1,replace:true});
+ const jobs=channels.filter(parameter=>reviewSeamMotion(m,sourceId,targetId,[parameter],links).worst>.06).map(makeJob);
+ const trials:MotionTransferJob[][]=jobs.length?[jobs]:[];
+ // Two small discrepancies can sum to a real seam defect. Try the
+ // least changed channels first, only when the measured worst pose
+ // actually involves both drivers. Retain the existing transfer gates.
+ const mixed=channels.length===2&&channels.every(id=>{
+  const p=m.parameters.find(p=>p.id===id);
+  return p&&before.worstPose[id]!==undefined&&before.worstPose[id]!==p.default;
+ });
+ if(mixed&&jobs.length<2){
+  if(!jobs.length)for(const id of channels)trials.push([makeJob(id)]);
+  trials.push(channels.map(makeJob));
  }
- if(!jobs.length)throw Error("Combined-only seam gap needs manual review");
- const {candidate}=planTransferBatch(m,jobs);
- const after=reviewSeamMotion(candidate,sourceId,targetId,parameters,links);
- if(after.rest>before.rest+.002||after.worst>.06||before.worst-after.worst<=.01)throw Error("No safe measurable seam repair");
- return {candidate,before,after,jobs,interpolated:links.filter(l=>l.sourceEnd!==undefined).length};
+ if(!trials.length)throw Error("Combined-only seam gap needs manual review");
+ for(const trial of trials){
+  try{
+   const {candidate}=planTransferBatch(m,trial);
+   const after=reviewSeamMotion(candidate,sourceId,targetId,parameters,links);
+   if(after.rest>before.rest+.002||after.worst>.06||before.worst-after.worst<=.01)continue;
+   return {candidate,before,after,jobs:trial,interpolated:links.filter(l=>l.sourceEnd!==undefined).length};
+  }catch{
+   // Never install an incomplete transfer. A bounded alternative is
+   // evaluated from the original model, not a partly edited draft.
+  }
+ }
+ throw Error("No safe measurable seam repair");
 }
 export function previewSeamRepair(m:IkiModel,sourceId:string,targetId:string,parameters:string[]){
  const {candidate:_,...proposal}=planMatchingSeamRepair(m,sourceId,targetId,parameters);
