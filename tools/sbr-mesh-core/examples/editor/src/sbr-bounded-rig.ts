@@ -321,6 +321,36 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
  * Preserve user motion, source meshes, springs, neutral and pinned offsets. */
 type RigReview=Awaited<ReturnType<typeof reviewRigQuality>>;
 type RigStatus=(s:string)=>void;
+
+// Parsed model values are JSON data. Compare the entire validated model,
+// not just the repaired channel or a count/hash of mesh vertices. Avoid
+// serializing another copy of a large atlas or geometry array. Different
+// object key order is immaterial; array order and numeric values are not.
+function sameReviewedValue(a:unknown,b:unknown):boolean{
+ if(Object.is(a,b))return true;
+ if(a===null||b===null||typeof a!=="object"||typeof b!=="object")return false;
+ if(Array.isArray(a)||Array.isArray(b)){
+  if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++)if(!sameReviewedValue(a[i],b[i]))return false;
+  return true;
+ }
+ const x=a as Record<string,unknown>,y=b as Record<string,unknown>;
+ const keys=Object.keys(x);
+ if(keys.length!==Object.keys(y).length)return false;
+ for(const key of keys)if(!Object.prototype.hasOwnProperty.call(y,key)||!sameReviewedValue(x[key],y[key]))return false;
+ return true;
+}
+/** Only for the immediate, unpublished installation of an already reviewed
+ * repair. The caller still validates the actual document envelope first.
+ * No persistent cache, revision inference, or reuse of a failed proof.
+ */
+export async function reviewInstalledGeneratedRig(installed:IkiModel,proven:IkiModel,proof:RigReview|undefined,status:RigStatus):Promise<RigReview>{
+ if(proof&&!proof.issues.length&&!proof.details.length&&proof.poses>0&&sameReviewedValue(installed,proven)){
+  status("Verified installed repair matches reviewed model · "+proof.poses+" poses reused");
+  return proof;
+ }
+ return reviewRigQuality(installed,status);
+}
 export async function repairGeneratedSway(model:IkiModel,review:RigReview,generated:ReadonlySet<string>,status:RigStatus){
   return repairGeneratedSwayCandidate(model,review,generated,status,[]);
 }
@@ -729,7 +759,7 @@ export async function repairGeneratedSeams(model:IkiModel,contacts:readonly Gene
  // Review all original parts and poses, not just the repaired boundary.
  const checked=await reviewRigQuality(candidate,status);
  if(checked.issues.length)return {candidate:model,repaired:[],examined,skipped:skipped+repaired.length,complete:examined===contacts.length};
- return {candidate,repaired,examined,skipped,complete:examined===contacts.length};
+ return {candidate,repaired,examined,skipped,complete:examined===contacts.length,review:checked};
 }
 
 type MeshBounds={minX:number;minY:number;maxX:number;maxY:number};
@@ -1392,7 +1422,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       if(before.warp2d!==source.warp2d&&source.warp2d)target.warp2d=structuredClone(source.warp2d);
     }
     const final=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
-    const checked=await reviewRigQuality(final,status);
+    const checked=await reviewInstalledGeneratedRig(final,repaired.candidate,repaired.review,status);
     if(checked.issues.length)throw Error("Targeted repair failed final document review");
     reviewedModel=final;
     const {sway,face}=repaired;
@@ -1410,7 +1440,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
         target.warps=next.warps!.map(w=>row.channels.includes(w.parameter)?structuredClone(w):previous.find(v=>v.parameter===w.parameter)!);
       }
       reviewedModel=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
-      const verified=await reviewRigQuality(reviewedModel,status);
+      const verified=await reviewInstalledGeneratedRig(reviewedModel,seams.candidate,seams.review,status);
       if(verified.issues.length)throw Error("Generated seam repair failed final document review");
       status("Matching attachment seams repaired: "+seams.repaired.map(r=>r.target+" "+r.before.toFixed(3)+" → "+r.after.toFixed(3)+" px").join("; ")+" · visual confirmation required");
     }

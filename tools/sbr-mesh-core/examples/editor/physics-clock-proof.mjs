@@ -663,7 +663,7 @@ try{
  assert.equal(await repairGeneratedFace(coupled,combinedReview,new Set(),()=>{}),undefined);
  }
  {
- const {repairGeneratedSeams,reviewSeamMotion}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {repairGeneratedSeams,reviewSeamMotion,reviewInstalledGeneratedRig}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
  const mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
  const part=(id,y)=>({id,width:20,height:20,order:0,color:[1,1,1,1],transform:{x:0,y},mesh:structuredClone(mesh)});
@@ -674,6 +674,10 @@ try{
  const old=JSON.stringify(model);
  const fixed=await repairGeneratedSeams(model,[contact],()=>{});
  assert.equal(fixed.repaired.length,1);assert.equal(fixed.repaired[0].links,2);
+ assert.ok(fixed.review&&fixed.review.issues.length===0);
+ assert.equal(await reviewInstalledGeneratedRig(structuredClone(fixed.candidate),fixed.candidate,fixed.review,()=>{}),fixed.review);
+ const altered=structuredClone(fixed.candidate);altered.parts[1].warps=[];
+ assert.notEqual(await reviewInstalledGeneratedRig(altered,fixed.candidate,fixed.review,()=>{}),fixed.review);
  assert.ok(fixed.repaired[0].before>.3&&fixed.repaired[0].after<.002);
  const result=fixed.candidate.parts[1];
  assert.equal(result.mesh,target.mesh);
@@ -748,7 +752,7 @@ try{
  assert.deepEqual(planGeneratedDrawOrder(masked,owned),[]);
  }
  {
- const {reviewRigQuality,repairGeneratedRig}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {reviewRigQuality,repairGeneratedRig,reviewInstalledGeneratedRig}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const {StandardParameter:P}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
  const mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
  const part=(id,x,clip)=>({id,width:20,height:20,order:0,color:[1,1,1,1],transform:{x,y:0},mesh:structuredClone(mesh),...(clip?{clip}:{})});
@@ -767,6 +771,31 @@ try{
  assert.equal(repaired.candidate.parts[0],white);assert.equal(repaired.candidate.parts[1],iris);assert.equal(repaired.candidate.parts[4],nose);
  assert.equal(repaired.candidate.parts[2].clip,pupil.clip);assert.equal(repaired.candidate.parts[2].warps[1],pupil.warps[1]);
  assert.equal(repaired.candidate.parts[3].mesh,ribbon.mesh);assert.equal(repaired.candidate.physics,model.physics);
+ // Mimic the final document installation using the existing editor,
+ // roundtrip and independently validate before reusing the successful proof.
+ const {EditorDocument}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/index.ts"));
+ const {parseIkiModel}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const canonical=parseIkiModel(repaired.candidate);
+ const proof=await reviewRigQuality(canonical,()=>{});
+ assert.equal(proof.issues.length,0);
+ const doc=new EditorDocument(parseIkiModel(model));
+ for(const id of repaired.ids){
+  const next=canonical.parts.find(p=>p.id===id);
+  doc.findPart(id).warps=structuredClone(next.warps);
+ }
+ const installed=parseIkiModel(JSON.parse(doc.serialize()));
+ assert.deepEqual(installed,canonical);
+ const log=[];
+ assert.equal(await reviewInstalledGeneratedRig(installed,canonical,proof,v=>log.push(v)),proof);
+ assert.ok(log.some(v=>v.includes("poses reused")));
+ const changed=structuredClone(installed);
+ changed.parts.find(p=>p.id===pupil.id).warps[0]=structuredClone(pupil.warps[0]);
+ const rechecked=await reviewInstalledGeneratedRig(changed,canonical,proof,()=>{});
+ assert.notEqual(rechecked,proof);assert.ok(rechecked.issues.length>0);
+ const renamed=structuredClone(installed);renamed.name+=" changed";
+ const independent=await reviewInstalledGeneratedRig(renamed,canonical,proof,()=>{});
+ assert.notEqual(independent,proof);assert.equal(independent.issues.length,0);
+ assert.notEqual(await reviewInstalledGeneratedRig(installed,canonical,undefined,()=>{}),proof);
  assert.equal(JSON.stringify(model),before);
  assert.equal(await repairGeneratedRig(model,review,new Set(),faces,()=>{}),undefined);
  assert.equal(await repairGeneratedRig(model,{...review,details:[]},sw,faces,()=>{}),undefined);
