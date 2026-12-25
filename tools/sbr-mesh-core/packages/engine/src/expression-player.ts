@@ -300,11 +300,46 @@ export function mixExpressionFrame(
   for(const term of e.parameters){
    const p=params.get(term.parameter);
    if(!p||!allow(term))continue;
-   const raw=output.get(p.id)??base(p.id);
-   const current=clamp(Number.isFinite(raw)?raw:p.default,p.min,p.max);
-   const target=clamp(at(lineOf(term),current),p.min,p.max);
-   output.set(p.id,mix(current,target,w.weight));
+   applyWeightedTerm(output,p,lineOf(term),w.weight,base);
   }
  }
  return output;
+}
+
+/** The ordered per-term arithmetic is identical for one-shot and prepared
+ * evaluation. Clamp each term before the next term reads its result. */
+function applyWeightedTerm(output:Map<string,number>,p:IkiParameter,line:Line,weight:number,base:(id:string)=>number):void{
+ const raw=output.get(p.id)??base(p.id);
+ const current=clamp(Number.isFinite(raw)?raw:p.default,p.min,p.max);
+ const target=clamp(at(line,current),p.min,p.max);
+ output.set(p.id,mix(current,target,weight));
+}
+
+/** Prepare a mix for repeated evaluation of an immutable model and fixed
+ * selection/policy. Rebuild when any of those changes. No live base values
+ * are captured: each call evaluates the supplied current base and returns
+ * an independent result. Keep the one-shot API for dynamic callers. */
+export function prepareExpressionMix(
+ expressions:readonly IkiExpression[]|undefined,
+ parameters:readonly IkiParameter[],
+ weights:readonly ExpressionWeight[],
+ allow:(term:IkiExpressionParameter)=>boolean=()=>true,
+):(base:(id:string)=>number)=>Map<string,number>{
+ if(weights.length>4||new Set(weights.map(w=>w.id)).size!==weights.length)throw Error("Choose up to four unique expressions");
+ const byId=new Map((expressions??[]).map(e=>[e.id,e])),params=new Map(parameters.map(p=>[p.id,p]));
+ const terms:{parameter:IkiParameter;line:Line;weight:number}[]=[];
+ for(const w of weights){
+  const e=byId.get(w.id);
+  if(!e||!Number.isFinite(w.weight)||w.weight<0||w.weight>1)throw Error("Invalid expression mix");
+  if(w.weight===0)continue;
+  for(const term of e.parameters){
+   const p=params.get(term.parameter);
+   if(p&&allow(term))terms.push({parameter:p,line:lineOf(term),weight:w.weight});
+  }
+ }
+ return base=>{
+  const output=new Map<string,number>();
+  for(const term of terms)applyWeightedTerm(output,term.parameter,term.line,term.weight,base);
+  return output;
+ };
 }

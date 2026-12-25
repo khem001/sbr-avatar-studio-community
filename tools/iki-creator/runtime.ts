@@ -1,4 +1,4 @@
-import {IkiPlayer,PhysicsMotion,HairChainMotion,IdleMotion,mixExpressionFrame,type ExpressionWeight} from "@ikijs/engine";
+import {IkiPlayer,PhysicsMotion,HairChainMotion,IdleMotion,prepareExpressionMix,type ExpressionWeight} from "@ikijs/engine";
 import {loadIkiModel,parseIkiModelWithLocalTextures,StandardParameter as P,DEFAULT_FADE_SECONDS,type IkiModel} from "@ikijs/format";
 import {PoseMotion,nativePoseValues,fingerBindingPlan,fingerParameterValue,upperBodyBindingPlan,upperBodyParameterValue,trackedAperture,eyeExpressionEffect,applyEyeExpression,expressionMixDuration} from "./avatar-motion.mjs";
 import {frameView,overlayBounds} from "./avatar-framing.mjs";
@@ -16,6 +16,7 @@ const pose=new PoseMotion();
 let fingerBindings:ReturnType<typeof fingerBindingPlan>=[],upperBindings:ReturnType<typeof upperBodyBindingPlan>=[];
 let idle:IdleMotion|undefined;
 let expressionMix:ExpressionWeight[]=[],expressionApplied=new Set<string>();
+let evaluateExpressionMix:ReturnType<typeof prepareExpressionMix>|undefined;
 // Snapshot bounded facial contributions, not a growing stack of poses.
 let expressionEffects=new Map<string,number>(),expressionFrom=new Map<string,number>();
 let expressionStarted=0,expressionDuration=0,expressionProgress=1;
@@ -32,7 +33,9 @@ w.sbrSetExpressionMix=(input:unknown)=>{
   seen.add(x.id);next.push({id:x.id,weight:x.weight});
  }
  if(JSON.stringify(next)===JSON.stringify(expressionMix))return true;
+ const prepared=prepareExpressionMix(model.expressions,model.parameters,next,term=>expressionAllowed.has(term.parameter)&&!expressionPhysics.has(term.parameter)&&(!eyeChannel(term.parameter)||term.blend==="multiply"));
  expressionFrom=new Map(expressionEffects);
+ evaluateExpressionMix=prepared;
  expressionStarted=pose.time;expressionDuration=expressionMixDuration(expressionMix,next,model.expressions,DEFAULT_FADE_SECONDS);
  expressionProgress=expressionDuration?0:1;expressionMix=next;return true;
 };
@@ -71,7 +74,7 @@ function tick(now:number){
    const base=(id:string)=>{const i=ids.indexOf(id as typeof ids[number]);return i<0?expressionDefaults.get(id)??0:trackedBase(i,v);};
    const byId=expressionParameters;
    const reference=(id:string)=>eyeChannel(id)?byId.get(id)?.max??1:base(id);
-   const mixed=mixExpressionFrame(model.expressions,model.parameters,expressionMix,reference,term=>expressionAllowed.has(term.parameter)&&!expressionPhysics.has(term.parameter)&&(!eyeChannel(term.parameter)||term.blend==="multiply"));
+   const mixed=evaluateExpressionMix!(reference);
    const bounded=(id:string,n:number)=>{const p=byId.get(id)!;return Math.max(p.min,Math.min(p.max,n));};
    const t=expressionDuration?Math.min(1,Math.max(0,(pose.time-expressionStarted)/expressionDuration)):1;
    expressionProgress=t;const eased=t*t*(3-2*t),effects=new Map<string,number>();
@@ -108,7 +111,7 @@ function shutdown(){
  const old=player;player=undefined;
  try{old?.destroy();}finally{
   model=undefined;physics=undefined;chains=undefined;idle=undefined;framing=undefined;currentView=undefined;
-  fingerBindings=[];upperBindings=[];expressionMix=[];expressionApplied.clear();expressionEffects.clear();expressionFrom.clear();
+  fingerBindings=[];upperBindings=[];expressionMix=[];evaluateExpressionMix=undefined;expressionApplied.clear();expressionEffects.clear();expressionFrom.clear();
   expressionPhysics.clear();expressionDefaults.clear();expressionParameters.clear();
  }
 }

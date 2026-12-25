@@ -32,7 +32,7 @@ export {
 export { landParts, prepareLandParts, motionTransferFrames } from "./land";
 export { occlusionAmount } from "./occlusion";
 
-export { mixExpressionFrame, type ExpressionWeight } from "./expression-player";
+export { mixExpressionFrame, prepareExpressionMix, type ExpressionWeight } from "./expression-player";
 
 export { pulseRun, stepRun, reversalRun, anchorInputs, farEnd } from "./physics-runs";
 

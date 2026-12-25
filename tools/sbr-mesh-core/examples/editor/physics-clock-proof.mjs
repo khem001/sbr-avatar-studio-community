@@ -6,6 +6,29 @@ try{
  const {PhysicsMotion,HairChainMotion,checkFolds,prepareFoldReview}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
  const {FixedStepClock}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/frame-clock.ts"));
  {
+  const {mixExpressionFrame,prepareExpressionMix}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
+  const parameters=[{id:"eye",min:.2,max:1.5,default:1.1},{id:"mouth",min:-1,max:1,default:0},{id:"brow",min:-2,max:2,default:.3}];
+  const expressions=[
+   {id:"a",parameters:[{parameter:"eye",value:.5,blend:"multiply"},{parameter:"mouth",value:2},{parameter:"brow",value:-1,blend:"overwrite"},{parameter:"missing",value:1}]},
+   {id:"b",parameters:[{parameter:"mouth",value:-.7,blend:"add"},{parameter:"eye",value:.8,blend:"multiply"},{parameter:"brow",value:2,blend:"multiply"},{parameter:"eye",value:1,blend:"add"}]},
+   {id:"c",parameters:[{parameter:"mouth",value:.3,blend:"overwrite"}]}
+  ];
+  const allowed=term=>term.parameter!=="brow"&&(term.parameter!=="eye"||term.blend==="multiply");
+  for(const allow of [()=>true,allowed])for(const weights of [[],[{id:"a",weight:0}],[{id:"a",weight:1}],[{id:"a",weight:.3},{id:"b",weight:.7},{id:"c",weight:.4}],[{id:"b",weight:.7},{id:"a",weight:.3}]]){
+   let admissions=0;
+   const evaluate=prepareExpressionMix(expressions,parameters,weights,term=>{admissions++;return allow(term);});
+   const preparedCount=admissions;
+   for(let n=0;n<128;n++){
+    const base=id=>n%17===0?NaN:Math.sin(n*.17+id.length)*3;
+    const expected=mixExpressionFrame(expressions,parameters,weights,base,allow),actual=evaluate(base);
+    assert.deepEqual([...actual],[...expected]);actual.clear();
+    assert.deepEqual([...evaluate(base)],[...expected]);
+   }
+   assert.equal(admissions,preparedCount,"No per-frame term admission or model lookup rebuild");
+  }
+  for(const invalid of [[{id:"unknown",weight:1}],[{id:"a",weight:-1}],[{id:"a",weight:NaN}],[{id:"a",weight:1},{id:"a",weight:0}]])assert.throws(()=>prepareExpressionMix(expressions,parameters,invalid));
+ }
+ {
   // Header-only fixtures: full PNG decode remains a separate browser gate.
   const {File:NodeFile}=await import("node:buffer");
   const {readLayerBundle,preflightNativePng}=await vite.ssrLoadModule("/src/sbr-import-policy.ts");
