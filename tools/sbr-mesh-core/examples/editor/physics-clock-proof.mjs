@@ -6,6 +6,45 @@ try{
  const {PhysicsMotion,HairChainMotion,checkFolds,prepareFoldReview}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
  const {FixedStepClock}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/frame-clock.ts"));
  {
+  // Header-only fixtures: full PNG decode remains a separate browser gate.
+  const {File:NodeFile}=await import("node:buffer");
+  const {readLayerBundle,preflightNativePng}=await vite.ssrLoadModule("/src/sbr-import-policy.ts");
+  const oldFile=Object.getOwnPropertyDescriptor(globalThis,"File"),oldLocation=Object.getOwnPropertyDescriptor(globalThis,"location");
+  let reads=0;
+  class ProbeFile extends NodeFile {
+   slice(...args){reads++;return super.slice(...args);}
+  }
+  const header=(w,h)=>{
+   const bytes=new Uint8Array(33),view=new DataView(bytes.buffer);
+   bytes.set([137,80,78,71,13,10,26,10]);view.setUint32(8,13);bytes.set([73,72,68,82],12);view.setUint32(16,w);view.setUint32(20,h);return bytes;
+  };
+  const layer=(name,w,h)=>({name,png:Buffer.from(header(w,h)).toString("base64")});
+  const bundle=(layers)=>new Response(JSON.stringify({format:"sbrlayers/1",layers,warnings:[]}));
+  try{
+   Object.defineProperty(globalThis,"File",{value:ProbeFile,configurable:true,writable:true});
+   Object.defineProperty(globalThis,"location",{value:{search:"?ramTier=high"},configurable:true,writable:true});
+   const {files}=await readLayerBundle(bundle([layer("face.png",2304,2304),layer("body.png",2304,2304)]));
+   assert.equal(reads,0,"Native bundle header parsed from already decoded bytes");
+   assert.deepEqual(await preflightNativePng(files),{width:2304,height:2304});
+   assert.equal(reads,0,"Same immutable native File needs no duplicate header read");
+   globalThis.location.search="";
+   await assert.rejects(preflightNativePng(files),/pixel budget/);
+   globalThis.location.search="?ramTier=high";
+   await assert.rejects(preflightNativePng([...files,new ProbeFile([header(64,64)],"other.png")]),/dimensions differ/);
+   assert.equal(reads,1,"Different File must still be read");
+   const clone=new ProbeFile([header(64,64)],"face.png");
+   assert.deepEqual(await preflightNativePng([clone]),{width:64,height:64});
+   assert.equal(reads,2,"Name equality never grants native header reuse");
+   await assert.rejects(readLayerBundle(bundle([{name:"bad.png",png:"AAAA"}])),/Invalid PNG header/);
+   const framed=new Response(JSON.stringify({format:"sbrlayers/2",canvas:{width:256,height:256},layers:[{...layer("face.png",64,64),x:0,y:0,width:63,height:64}],warnings:[]}));
+   await assert.rejects(readLayerBundle(framed),/Layer frame dimensions differ/);
+   await assert.rejects(preflightNativePng(Array(60).fill(files[0])),/pixel budget/);
+  }finally{
+   if(oldFile)Object.defineProperty(globalThis,"File",oldFile);else delete globalThis.File;
+   if(oldLocation)Object.defineProperty(globalThis,"location",oldLocation);else delete globalThis.location;
+  }
+ }
+ {
   // Exercise actual player load/cancel/destroy ownership with controlled
   // decode promises and GL handles. This is not a physical GPU benchmark.
   const {IkiPlayer}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));

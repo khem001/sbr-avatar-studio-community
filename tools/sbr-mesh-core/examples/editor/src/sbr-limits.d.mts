@@ -2,7 +2,7 @@ export const LIMITS: Readonly<{layers:number;parts:number;parameters:number;text
 export const RIG_AUTHOR_LIMITS:Readonly<{deformers:number;chains:number;chainOutputs:number;segments:number}>;
 export function requireChainBudget(model:import("@ikijs/format").IkiModel,segments:readonly number[]):void;
 export function checkSelection(files: File[]): void;
-export function pngSize(bytes: ArrayBuffer): [number,number];
+export function pngSize(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): [number,number];
 export function inputBudget(high?:boolean):Readonly<{side:number;pixels:number}>;
 export function checkPixels(total:number,w:number,h:number,budget?:Readonly<{side:number;pixels:number}>):number;
 export function decodeLayerBase64(encoded:string,maxBytes?:number):Uint8Array<ArrayBuffer>;

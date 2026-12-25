@@ -2,6 +2,9 @@ import { LIMITS, checkSelection, pngSize, checkPixels, inputBudget, decodeLayerB
 /** Frames belong to the exact File instance produced by a validated /2 bundle. */
 export type LayerFrame=Readonly<{x:number;y:number;width:number;height:number;canvasWidth:number;canvasHeight:number}>;
 const frames=new WeakMap<File,LayerFrame>();
+// Native bundle File bytes are immutable. Retain only verified IHDR dimensions,
+// never a decoded bitmap or a previous selection/device admission result.
+const nativeHeaders=new WeakMap<File,readonly [number,number]>();
 export function layerFrame(file:File):LayerFrame|undefined {return frames.get(file);}
 export async function preflightNativePng(files: File[]) {
   checkSelection(files);
@@ -10,7 +13,7 @@ export async function preflightNativePng(files: File[]) {
   let pixels=0, virtualPixels=0, canvasWidth=0, canvasHeight=0;
   const cropped=frames.has(files[0]);
   for (const f of files) {
-    const [w,h]=pngSize(await f.slice(0,33).arrayBuffer());
+    const [w,h]=nativeHeaders.get(f)??pngSize(await f.slice(0,33).arrayBuffer());
     pixels=checkPixels(pixels,w,h,budget);
     const frame=frames.get(f);
     if(!!frame!==cropped)throw Error("Mixed framed and aligned input");
@@ -63,7 +66,10 @@ export async function readLayerBundle(response: Response): Promise<{files:File[]
     if (typeof l?.name!=="string" || !/^[A-Za-z0-9_]+[.]png$/.test(l.name) ||
         names.has(cropped?l.name.toLowerCase():l.name) || typeof l.png!=="string" || l.png.length>LIMITS.file*1.4 ||
         (encoded+=l.png.length)>cap) throw Error("Invalid layer payload");
-    const file=new File([decodeLayerBase64(l.png)],l.name,{type:"image/png"});
+    const bytes=decodeLayerBase64(l.png);
+    const [width,height]=pngSize(bytes.subarray(0,33));
+    const file=new File([bytes],l.name,{type:"image/png"});
+    nativeHeaders.set(file,[width,height]);
     if(cropped){
       if(!exactKeys(l,"height,name,png,width,x,y")||l.name.length>84||
         !Number.isSafeInteger(l.x)||l.x<0||!Number.isSafeInteger(l.y)||l.y<0||
