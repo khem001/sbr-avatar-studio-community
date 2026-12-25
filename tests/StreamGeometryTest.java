@@ -32,6 +32,14 @@ public class StreamGeometryTest {
    }
   check(java.util.Arrays.equals(StreamGeometry.presentationPanels(1920,20,false),new int[]{0,1536,1536,384}));
   check(java.util.Arrays.equals(StreamGeometry.presentationPanels(1920,20,true),new int[]{384,1536,0,384}));
+  for(int[] canvas:new int[][]{{1920,1080},{3200,2136},{1080,1920},{1,1},{Integer.MAX_VALUE,Integer.MAX_VALUE}})
+   for(int[] image:new int[][]{{400,200},{200,400},{1,4096},{4096,1}})for(int pct:new int[]{5,15,35})for(int x:new int[]{0,50,100})for(int y:new int[]{0,50,100}){
+    int[] b=StreamGeometry.presentationLogo(canvas[0],canvas[1],image[0],image[1],pct,x,y);
+    check(b[0]>=0&&b[1]>=0&&b[2]>0&&b[3]>0&&b[0]+b[2]<=canvas[0]&&b[1]+b[3]<=canvas[1]);
+    if(x==100)check(b[0]+b[2]==canvas[0]);if(y==100)check(b[1]+b[3]==canvas[1]);
+   }
+  check(java.util.Arrays.equals(StreamGeometry.presentationLogo(1920,1080,400,200,10,100,0),new int[]{1728,0,192,96}));
+  check(java.util.Arrays.equals(StreamGeometry.presentationLogo(0,1080,400,200,10,100,0),new int[]{0,0,0,0}));
   System.out.println("Stream and non-overlapping presentation geometry tests passed");
  }
 }

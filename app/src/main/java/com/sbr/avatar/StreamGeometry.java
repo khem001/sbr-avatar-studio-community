@@ -44,5 +44,14 @@ final class StreamGeometry{
   int w=Math.max(0,width),part=(int)((long)w*presentationPercent(pct)/100);
   return new int[]{left?part:0,w-part,left?0:w-part,part};
  }
+ // Fit the image inside a width-relative box, then position by normalized
+ // available travel. No crop, including very tall logos or portrait output.
+ static int[] presentationLogo(int w,int h,int iw,int ih,int pct,int nx,int ny){
+  if(w<=0||h<=0||iw<=0||ih<=0)return new int[]{0,0,0,0};
+  int box=Math.max(1,(int)((long)w*clamp(pct,5,35)/100));
+  double scale=Math.min(box/(double)iw,h/(double)ih);
+  int dw=Math.min(box,Math.max(1,(int)Math.round(iw*scale))),dh=Math.min(h,Math.max(1,(int)Math.round(ih*scale)));
+  return new int[]{(int)((long)(w-dw)*clamp(nx,0,100)/100),(int)((long)(h-dh)*clamp(ny,0,100)/100),dw,dh};
+ }
  static int[] avatar(int w,int h,int pct,int corner){return scene(w,h,w,h,pct,corner,-1,-1,360,456);}
 }
