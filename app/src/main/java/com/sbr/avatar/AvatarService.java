@@ -62,14 +62,14 @@ public class AvatarService extends LifecycleService {
     static volatile float actualFps=0f, inferenceMs=0f;
     static volatile boolean heatLimited=false;
     private final Object deliveryLock=new Object();
-    private float[] deliveryPose; private String deliveryStatus; private int deliveryGeneration; private boolean deliveryPosted=false,deliveryHeld=false;
+    private final TrackingContinuity.PendingPose deliveryPose=new TrackingContinuity.PendingPose(); private String deliveryStatus; private int deliveryGeneration; private boolean deliveryPosted=false,deliveryHeld=false;
     private final Runnable deliver=new Runnable(){public void run(){
         float[] p;String msg;int token;boolean held;
-        synchronized(deliveryLock){p=deliveryPose;msg=deliveryStatus;token=deliveryGeneration;held=deliveryHeld;deliveryPose=null;deliveryPosted=false;}
+        synchronized(deliveryLock){p=deliveryPose.take();msg=deliveryStatus;token=deliveryGeneration;held=deliveryHeld;deliveryPosted=false;}
         if(!dead&&token==generation&&p!=null){status=msg;trackingHeld=held;poseOwned(p);}
     }};
     private void publish(int token,float[] p,String msg,boolean held){
-        synchronized(deliveryLock){if(dead||token!=generation)return;deliveryPose=p;deliveryHeld=held;deliveryStatus=msg;deliveryGeneration=token;if(!deliveryPosted){deliveryPosted=true;main.post(deliver);}}
+        synchronized(deliveryLock){if(dead||token!=generation)return;deliveryPose.replace(p);deliveryHeld=held;deliveryStatus=msg;deliveryGeneration=token;if(!deliveryPosted){deliveryPosted=true;main.post(deliver);}}
     }
     @Override public void onCreate(){super.onCreate();power=getSystemService(PowerManager.class);if(power!=null){thermalListener=t->thermal=t;try{thermal=power.getCurrentThermalStatus();power.addThermalStatusListener(thermalListener);}catch(Exception ignored){}}}
 
@@ -447,7 +447,7 @@ public class AvatarService extends LifecycleService {
         long done=SystemClock.uptimeMillis();float cost=Math.max(1,done-now);st.cost=st.cost==0?cost:st.cost*.85f+cost*.15f;
         if(st.lastResult>0){float rate=1000f/Math.max(1,done-st.lastResult);st.fps=st.fps==0?rate:st.fps*.8f+rate*.2f;}st.lastResult=done;
         if(token==generation&&!dead){actualFps=st.fps;inferenceMs=st.cost;mouthOutput=st.smooth[5];}
-        publish(token,st.smooth.clone(),(found?"กำลังจับใบหน้า":hold?"ไม่พบใบหน้า · ค้างท่าล่าสุด":"ไม่พบใบหน้า · มองกล้องหน้า")+warning+(adaptiveTracking&&voice?" · ลดภาระขณะใช้เสียง AI":adaptiveTracking&&hot?" · ลดภาระเมื่อเครื่องร้อน":""),hold);}catch(Exception e){main.post(()->fail(token,"การจับใบหน้าขัดข้อง"));}finally{try{if(input!=null)input.close();}finally{try{if(rot!=null&&rot!=raw)rot.recycle();if(raw!=null)raw.recycle();}finally{if(!frameReleased)img.close();}}}}
+        publish(token,st.smooth,(found?"กำลังจับใบหน้า":hold?"ไม่พบใบหน้า · ค้างท่าล่าสุด":"ไม่พบใบหน้า · มองกล้องหน้า")+warning+(adaptiveTracking&&voice?" · ลดภาระขณะใช้เสียง AI":adaptiveTracking&&hot?" · ลดภาระเมื่อเครื่องร้อน":""),hold);}catch(Exception e){main.post(()->fail(token,"การจับใบหน้าขัดข้อง"));}finally{try{if(input!=null)input.close();}finally{try{if(rot!=null&&rot!=raw)rot.recycle();if(raw!=null)raw.recycle();}finally{if(!frameReleased)img.close();}}}}
     private void finishStream(){
         if(streamFinalizing)return;
         streamFinalizing=true;streamActive=false;running=false;faceSession=false;if(!streamStatus.startsWith("ผิดพลาด"))streamStatus="กำลังปิดกล้อง ไมค์ และบันทึกไฟล์";
@@ -456,7 +456,7 @@ public class AvatarService extends LifecycleService {
     }
     private void fail(int token,String message){if(dead||token!=generation)return;overlayVoiceToken="";DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_ERROR,DiagnosticLog.Outcome.ERROR);if(streamMode)streamStatus="ผิดพลาด: "+message;Toast.makeText(this,message,Toast.LENGTH_LONG).show();status=message;if(streamMode&&stream!=null){finishStream();return;}main.removeCallbacks(watchdog);main.removeCallbacks(demoLoop);main.removeCallbacks(monitor);stopCamera();removeOverlay();stopSelf();}
     private void stopCamera(){
-        generation++;cameraBound=false;trackingHeld=false;main.removeCallbacks(deliver);synchronized(deliveryLock){deliveryPose=null;deliveryPosted=false;}
+        generation++;cameraBound=false;trackingHeld=false;main.removeCallbacks(deliver);synchronized(deliveryLock){deliveryPose.clear();deliveryPosted=false;}
         if(analysis!=null){analysis.clearAnalyzer();analysis=null;}if(provider!=null){provider.unbindAll();provider=null;}
         FaceLandmarker old=tracker;tracker=null;UpperTracking oldUpper=upper;upper=null;
         if(old!=null||oldUpper!=null)executor.execute(()->{try{if(old!=null)old.close();}finally{if(oldUpper!=null)oldUpper.close();}});
