@@ -24,7 +24,7 @@ public final class StudioVoiceLinkTest {
   float[] camera=new float[52];camera[0]=12;camera[5]=.3f;camera[11]=.4f;camera[12]=.5f;
   float[] voice=StudioVoiceLink.composeMouth(camera,.8f);check(voice!=camera&&voice[0]==12&&voice[5]==.8f&&voice[11]==0&&voice[12]==0);
   check(camera[5]==.3f&&camera[11]==.4f&&camera[12]==.5f);
-  float[] next=StudioVoiceLink.composeMouth(camera,.2f);check(next[5]==.2f&&voice[5]==.8f);
+  float[] nextMouthPose=StudioVoiceLink.composeMouth(camera,.2f);check(nextMouthPose[5]==.2f&&voice[5]==.8f);
   check(StudioVoiceLink.composeMouth(camera,Float.NaN)==camera);
   check(StudioVoiceLink.composeMouth(new float[6],.5f)[5]==.5f);
   LiveVoiceMeter m=new LiveVoiceMeter();short[] a=new short[1920];java.util.Arrays.fill(a,960,1920,(short)12000);
