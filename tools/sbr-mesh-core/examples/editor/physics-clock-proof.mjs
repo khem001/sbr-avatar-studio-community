@@ -635,6 +635,32 @@ try{
  assert.equal(await repairGeneratedFace(foreign,review,new Set(["pupil_L"]),()=>{}),undefined);
  const neutralBad=structuredClone(model);neutralBad.parts[2].warps[0].keyforms[1].offsets[2]=-1.4;
  assert.equal(await repairGeneratedFace(neutralBad,review,new Set(["pupil_L"]),()=>{}),undefined);
+ // Two simultaneous gaze fields fold the same triangle. Even the
+ // strongest existing single-channel attenuation leaves the other
+ // channel capable of folding it. Prove each single trial is inadequate.
+ const coupled=structuredClone(model);
+ coupled.parameters.push(...[P.EyeballY,P.AngleX,P.AngleY].map(id=>({id,min:-1,max:1,default:0})));
+ coupled.parts[2].warps=[warp(P.EyeballX,-1.4),warp(P.EyeballY,-1.4),warp("unrelated",0)];
+ const coupledBefore=JSON.stringify(coupled),combinedReview=await reviewRigQuality(coupled,()=>{});
+ assert.equal(combinedReview.issues.length,1);
+ assert.equal(combinedReview.details[0].pose[P.EyeballX],1);
+ assert.equal(combinedReview.details[0].pose[P.EyeballY],1);
+ for(const axis of [P.EyeballX,P.EyeballY]){
+  const single=structuredClone(coupled);
+  single.parts[2].warps.find(w=>w.parameter===axis).keyforms[2].offsets[2]*=.25;
+  assert.ok((await reviewRigQuality(single,()=>{})).issues.length>0);
+ }
+ const paired=await repairGeneratedFace(coupled,combinedReview,new Set(["pupil_L"]),()=>{});
+ assert.ok(paired&&paired.review.issues.length===0);
+ assert.equal(paired.changes.length,2);
+ assert.deepEqual(new Set(paired.changes.map(c=>c.parameter)),new Set([P.EyeballX,P.EyeballY]));
+ assert.equal(paired.candidate.parts[0],coupled.parts[0]);assert.equal(paired.candidate.parts[1],coupled.parts[1]);
+ const repaired=paired.candidate.parts[2];
+ assert.equal(repaired.mesh,coupled.parts[2].mesh);assert.equal(repaired.clip,coupled.parts[2].clip);
+ assert.equal(repaired.warps[2],coupled.parts[2].warps[2]);
+ assert.ok(repaired.warps.slice(0,2).every(w=>w.keyforms[1].offsets.every(v=>v===0)&&w.keyforms[2].offsets[2]!==0&&w.keyforms[2].offsets[6]===0));
+ assert.equal(JSON.stringify(coupled),coupledBefore);
+ assert.equal(await repairGeneratedFace(coupled,combinedReview,new Set(),()=>{}),undefined);
  }
  {
  const {repairGeneratedSeams}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");

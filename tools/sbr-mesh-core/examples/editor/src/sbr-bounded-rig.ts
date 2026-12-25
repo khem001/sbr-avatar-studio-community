@@ -423,27 +423,45 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
     const grid=part.warp2d;
     if(grid&&allowed.has(grid.parameter)&&allowed.has(grid.parameterY)&&(active(grid.parameter)||active(grid.parameterY)))channels.push({parameter:grid.parameter,parameterY:grid.parameterY});
     channels.sort((a,b)=>Number(![P.EyeballX as string,P.EyeballY as string].includes(a.parameter))-Number(![P.EyeballX as string,P.EyeballY as string].includes(b.parameter)));
-    if(!channels.length)return undefined;
+    // Only the four allowed independent axes (or their coupled grid)
+    // can enter this bounded search. Refuse ambiguous duplicate drivers.
+    if(!channels.length||channels.length>4||new Set(channels.map(c=>c.parameter)).size!==channels.length)return undefined;
     targets.push({id,triangle:finding.where.triangle,pose:finding.pose,side,channels});
   }
   const rest=landParts(model,{},[...neutralIds]);
   for(const adjacent of [false,true])for(const strength of [.75,.5,.25]){
     let candidate=model;
     const changes:{id:string;parameter:string;parameterY?:string;vertices:number[]}[]=[];
+    let resolved=0;
     for(const target of targets){
-      // Do not guess causation from an active parameter alone: the candidate
-      // must remove the measured target failure at its exact original pose.
-      for(const channel of target.channels){
-        let trial:ReturnType<typeof localFoldRepairCandidate>;
-        try{trial=localFoldRepairCandidate(candidate,target.id,channel.parameter,target.triangle,strength,channel.parameterY,adjacent,target.side);}
-        catch{continue;}
-        const hit=checkFolds(trial.candidate,{poses:[{name:"repair evidence",values:target.pose}],...reviewFoldPolicy(trial.candidate)});
-        if(hit.offenders.some(v=>v.target.kind==="part"&&v.target.id===target.id))continue;
-        candidate=trial.candidate;changes.push({id:target.id,...channel,vertices:trial.vertices});break;
+      // A single channel is preferred. Two distinct channels may jointly
+      // fold the same triangle; test a pair only after every single
+      // candidate at this strength/region fails its measured pose.
+      const groups=target.channels.map(channel=>[channel]);
+      for(let i=0;i<target.channels.length;i++)for(let j=i+1;j<target.channels.length;j++){
+        const a=target.channels[i],b=target.channels[j];
+        const axes=new Set([a.parameter,a.parameterY].filter(Boolean));
+        if(axes.has(b.parameter)||b.parameterY&&axes.has(b.parameterY))continue;
+        groups.push([a,b]);
       }
-      if(changes.length===0||changes[changes.length-1].id!==target.id)break;
+      for(const group of groups){
+        let draft=candidate;
+        const edits:typeof changes=[];
+        try{
+          for(const channel of group){
+            const trial=localFoldRepairCandidate(draft,target.id,channel.parameter,target.triangle,strength,channel.parameterY,adjacent,target.side);
+            draft=trial.candidate;edits.push({id:target.id,...channel,vertices:trial.vertices});
+          }
+        }catch{continue;}
+        const hit=checkFolds(draft,{poses:[{name:"repair evidence",values:target.pose}],...reviewFoldPolicy(draft)});
+        if(hit.offenders.some(v=>v.target.kind==="part"&&v.target.id===target.id))continue;
+        // Neither a partially applied pair nor an intermediate draft is
+        // installed. Neutral and the entire rig must still pass below.
+        candidate=draft;changes.push(...edits);resolved++;break;
+      }
+      if(resolved===0||changes[changes.length-1]?.id!==target.id)break;
     }
-    if(changes.length!==targets.length)continue;
+    if(resolved!==targets.length)continue;
     const now=landParts(candidate,{},[...neutralIds]);
     if([...neutralIds].some(id=>{
       const a=rest.get(id),b=now.get(id);
