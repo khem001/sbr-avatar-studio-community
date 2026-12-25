@@ -444,6 +444,36 @@ export function limbJointPivots(boxes){
  return pivots;
 }
 
+// Preserve the existing box-based admission and neutral root. For an
+// admitted adjacent pair, use the same measured solid edge insets as
+// fingers, but only when unique horizontal contact and the painted
+// vertical edges support a modest correction. A transparent guard is
+// not part of the joint anatomy; an ambiguous contact is not a new bone.
+export function sourceJointPivots(boxes,profiles,canvasWidth){
+ if(!Array.isArray(profiles)||profiles.length!==boxes.length||!Number.isSafeInteger(canvasWidth)||canvasWidth<1||canvasWidth>4096)throw Error("Invalid source joint evidence");
+ const pivots=limbJointPivots(boxes);
+ for(let i=1;i<boxes.length;i++){
+  const parent=profiles[i-1],child=profiles[i];
+  const center=sourceSeamCenter(parent,child);
+  if(center===null)continue;
+  const p=pivots[i],a=boxes[i-1],b=boxes[i];
+  if(Math.abs(center-canvasWidth/2-p.x)>=.5)p.x=center-canvasWidth/2;
+  // Profiles describe these same source rectangles. Do not use the
+  // vertical measurements when they do not match the geometry.
+  const matches=(profile,box)=>Math.abs(profile.w-box.width)<1e-6&&Math.abs(profile.x-(box.x+canvasWidth/2-box.width/2))<1e-6;
+  if(!matches(parent,a)||!matches(child,b))continue;
+  const bottom=parent.bottomInset,top=child.topInset;
+  if(!Number.isSafeInteger(bottom)||!Number.isSafeInteger(top)||bottom<0||top<0||bottom>=parent.band||top>=child.band)continue;
+  const paintedBottom=a.y-a.height/2+bottom,paintedTop=b.y+b.height/2-top;
+  const span=Math.min(a.height,b.height),proposed=(paintedTop+paintedBottom)/2;
+  // Retain the prior vertical pivot when the real edges no longer
+  // meet the existing adjacency envelope or the offset is excessive.
+  if(Math.abs(paintedTop-paintedBottom)>span*.35||Math.abs(proposed-p.y)>span*.125)continue;
+  if(Math.abs(proposed-p.y)>=.5)p.y=proposed;
+ }
+ return pivots;
+}
+
 // Source alpha bands are compact evidence for explicitly named joints.
 export function sourceSeamProfile(rgba,width,height,bbox){
  const {x,y,w,h}=bbox;

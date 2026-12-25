@@ -5,7 +5,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { LIMITS,RIG_AUTHOR_LIMITS,requireChainBudget,validateGeometryEnvelope,splitTextureBudget } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,limbJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,sourceSeamCenter,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses,eyeRepairGroup,localFoldRepairCandidate,motionInteractionPoses,transferPartMotion,suggestInterpolatedSeamLinks,type SeamMotionLink } from "./rig-quality.mjs";
+import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,sourceJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses,eyeRepairGroup,localFoldRepairCandidate,motionInteractionPoses,transferPartMotion,suggestInterpolatedSeamLinks,type SeamMotionLink } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 import { keyTargets,keyInfo } from "./keyform-edit";
@@ -1048,16 +1048,8 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   const limbNodes=new Map<string,{deformer:string;anchor:string;parameter:string}>();
   const extraByRole=new Map(measured.extras.map(l=>[l.role,l.bbox]));
   const box=(b:{x:number;y:number;w:number;h:number})=>({x:b.x+b.w/2-w/2,y:h/2-b.y-b.h/2,width:b.w,height:b.h});
-  const sourcePivots=(roles:string[],boxes:ReturnType<typeof box>[])=>{
-    const pivots=limbJointPivots(boxes);
-    for(let i=1;i<roles.length;i++){
-      const center=sourceSeamCenter(measured.seams.get(roles[i-1]),measured.seams.get(roles[i]));
-      // Ignore subpixel jitter in otherwise symmetric art. Preserve original
-      // vertical seam, parent chain and full existing landing/fold checks.
-      if(center!==null&&Math.abs(center-w/2-pivots[i].x)>=.5)pivots[i].x=center-w/2;
-    }
-    return pivots;
-  };
+  const sourcePivots=(roles:string[],boxes:ReturnType<typeof box>[])=>
+    sourceJointPivots(boxes,roles.map(role=>measured.seams.get(role)),w);
   function joint(role:string,parent:string,pivot:{x:number;y:number},parameter:string,name:string,range:[number,number],anchor:string,sign=1){
     if(model.parameters.length>=LIMITS.parameters||(model.deformers?.length??0)>=RIG_AUTHOR_LIMITS.deformers)throw Error("Limb rig budget");
     const deformer="sbrLimb_"+role;

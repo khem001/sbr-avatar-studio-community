@@ -322,6 +322,44 @@ test("explicit limb seam uses painted support, bounds shift and falls back for a
  assert.throws(()=>sourceSeamProfile(new Uint8Array(4),w,h,box));
 });
 
+test("source joint pivots correct transparent vertical guards only with adjacent painted evidence",async()=>{
+ const {sourceSeamProfile,sourceJointPivots,limbSeamStops}=await import("./rig-quality.mjs");
+ const w=64,h=96;
+ const parent={x:20,y:8,w:24,h:40},child={x:20,y:46,w:24,h:40};
+ const modelBox=b=>({x:b.x+b.w/2-w/2,y:h/2-b.y-b.h/2,width:b.w,height:b.h});
+ const profile=(b,top,bottom)=>sourceSeamProfile(image(w,h,(x,y)=>x>=b.x&&x<b.x+b.w&&y>=b.y+top&&y<b.y+b.h-bottom?255:0),w,h,b);
+ const boxes=[modelBox(parent),modelBox(child)],neutral=limbJointPivots(boxes);
+ const a=profile(parent,0,4),c=profile(child,1,0);
+ const before=JSON.stringify({boxes,a,c});
+ assert.equal(neutral[1].y,1);
+ const corrected=sourceJointPivots(boxes,[a,c],w);
+ assert.deepEqual(corrected,[neutral[0],{x:0,y:2.5}]);
+ assert.deepEqual(sourceJointPivots(boxes,[profile(parent,0,0),profile(child,0,0)],w),neutral);
+ assert.deepEqual(sourceJointPivots(boxes,[undefined,c],w),neutral);
+ // Ambiguous contact and an excessive real vertical gap retain the old pivot.
+ const two=sourceSeamProfile(image(w,h,(x,y)=>((x>=20&&x<26)||(x>=38&&x<44))&&y>=8&&y<44?255:0),w,h,parent);
+ assert.deepEqual(sourceJointPivots(boxes,[two,c],w),neutral);
+ assert.deepEqual(sourceJointPivots(boxes,[profile(parent,0,9),profile(child,9,0)],w),neutral);
+ // Vertical correction is signed; the entire source remains immutable.
+ assert.equal(sourceJointPivots(boxes,[profile(parent,0,1),profile(child,4,0)],w)[1].y,-.5);
+ assert.equal(JSON.stringify({boxes,a,c}),before);
+ const part={id:"shin",width:24,height:40,transform:{x:boxes[1].x,y:boxes[1].y},mesh:{vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],uvs:[0,0,1,0,0,1,1,1],indices:[2,3,0,0,3,1]}};
+ const param={id:"k",min:0,max:30,default:0};
+ const warp=limbSeamWarp(part,corrected[1],param,1);
+ assert.deepEqual(warp.keyforms.map(f=>f.value),limbSeamStops(part,corrected[1],param));
+ assert.ok(warp.keyforms[0].offsets.every(v=>v===0));
+ for(const frame of warp.keyforms){
+  const theta=frame.value*Math.PI/180,cos=Math.cos(theta),sin=Math.sin(theta),pivot=corrected[1];
+  for(let i=0;i<4;i+=2){
+   const x=part.transform.x+(part.mesh.vertices[i]+frame.offsets[i])*part.width-pivot.x;
+   const y=part.transform.y+(part.mesh.vertices[i+1]+frame.offsets[i+1])*part.height-pivot.y;
+   const rx=pivot.x+cos*x-sin*y,ry=pivot.y+sin*x+cos*y;
+   assert.ok(Math.abs(rx-(part.transform.x+part.mesh.vertices[i]*part.width))<1e-8);
+   assert.ok(Math.abs(ry-(part.transform.y+part.height/2))<1e-8);
+  }
+ }
+});
+
 test("large limb seam samples bound interpolated proximal-edge drift while preserving original stops",async()=>{
  const {limbSeamStops}=await import("./rig-quality.mjs");
  const part={id:"wide_shin",width:1000,height:600,transform:{x:0,y:-300},mesh:{vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],uvs:[0,0,1,0,0,1,1,1],indices:[2,3,0,0,3,1]}};
