@@ -669,10 +669,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         if(current.importSeq!==seq||current.doc!==before.doc||current.revision!==before.revision||current.capture)
           throw Error("Document changed during import");
         stage?.("IKI_RIG_COMMIT");
-        const old=current.partTextures;
-        set({doc,partTextures:{},params:{},selectedPartId:null,selectedDeformerId:null,gridEditMode:false,capture:null,
-          atlasError:null,generatorError:null,editError:null,exportError:null,revision:current.revision+1,generatedReviewRevision:current.revision+1,previewQuality:null});
-        for(const t of Object.values(old))t.bitmap.close();
+        installEditorDocument(doc, true, seq);
       } catch(error) {
         if(get().importSeq===seq)set({generatorError:String(error)});
       } finally {
@@ -962,3 +959,18 @@ export const useEditorStore = create<EditorState>((set, get) => {
     },
   };
 });
+
+/** Shared commit for a validated replacement document. Callers own their
+ * existing async admission/generation guards and capture abandonment.
+ * Keep the import sequence supplied by the caller: generation has already
+ * advanced it at start; opening a saved model advances it at commit. */
+export function installEditorDocument(doc:EditorDocument,generated:boolean,importSeq:number):void{
+  const old=useEditorStore.getState(),revision=old.revision+1;
+  useEditorStore.setState({
+    doc,partTextures:{},params:{},selectedPartId:null,selectedDeformerId:null,
+    gridEditMode:false,capture:null,atlasError:null,generatorError:null,
+    editError:null,exportError:null,revision,importSeq,
+    generatedReviewRevision:generated?revision:null,previewQuality:null,
+  });
+  for(const texture of Object.values(old.partTextures))texture.bitmap.close();
+}

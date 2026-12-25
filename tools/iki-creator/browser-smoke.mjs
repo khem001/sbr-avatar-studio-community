@@ -1046,10 +1046,18 @@ try{
  assert.deepEqual(decode(await readExport()),savedModel);
  for(const [i,entry] of splitInfo.pages.entries())separateTextures.set(entry.sha256,Buffer.from(savedModel.textures[i].source.split(",")[1],"base64"));
  saved=Buffer.from(JSON.stringify(actualDescriptor));
- await page.goto(origin+"/index.html?host=android");
- await page.waitForFunction(()=>typeof window.sbrIkiOpenNativeModel==="function");
+ // Replace the generated document in the SAME editor instance. Old preview
+ // bytes, generated review and source provenance must not survive adoption.
+ const oldRevision=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).revision);
+ assert.ok(await page.evaluate(()=>window.sbrIkiPreviewBegin({}))>0);
+ assert.ok(await page.evaluate(()=>window.sbrIkiPreviewChunk(0,8)));
  assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
- await page.waitForFunction(()=>{const x=window.sbrIkiLocalCommand({op:"inspect",offset:0});return x.ok&&x.ready&&x.parts.length>0;});
+ await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state!=="pending");
+ assert.equal(await page.evaluate(()=>window.sbrIkiNativeImportStatus().state),"committed");
+ await page.waitForFunction(rev=>{const x=window.sbrIkiLocalCommand({op:"inspect",offset:0});return x.ok&&x.ready&&x.revision>rev&&x.parts.length>0;},oldRevision);
+ assert.equal(await page.evaluate(()=>window.sbrIkiPreviewChunk(0,8)),null,"Old document preview must be released");
+ assert.equal(await page.evaluate(()=>window.sbrIkiNativeImportStatus().source),null,"Opened model cannot inherit prior generation source");
+ assert.equal(await page.getByTestId("generated-pixel-review").count(),0);
  assert.equal(await page.evaluate(()=>window.sbrIkiExportBegin()),0,"Blob-backed models must not leak external references into legacy JSON");
  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");

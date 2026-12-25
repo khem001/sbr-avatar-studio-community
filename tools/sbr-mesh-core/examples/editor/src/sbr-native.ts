@@ -19,6 +19,7 @@ let snapshotHasParent=false;
 let sourceDoc:typeof snapshotDoc;
 let sourceToken:string|null=null;
 let snapshotSourceToken:string|null=null;
+function clearLegacySnapshot(){snapshot=undefined;snapshotDoc=undefined;snapshotHasParent=false;snapshotSourceToken=null;}
 let player: IkiPlayer | null = null;
 let previewCanvas: HTMLCanvasElement | null = null;
 let previewBytes: Uint8Array | undefined;
@@ -267,9 +268,10 @@ if (androidHost) {
   useEditorStore.subscribe((next,previous)=>{
     if(comparison&&(next.doc!==comparison.doc||next.revision>comparison.revision+1))comparison=undefined;
     if(next.doc===previous.doc)return;
+    previewBytes=undefined;
     if(parentDoc!==next.doc)parentDoc=undefined;
     if(sourceDoc!==next.doc){sourceDoc=undefined;sourceToken=null;}
-    if(snapshotDoc&&snapshotDoc!==next.doc){snapshot=undefined;snapshotDoc=undefined;snapshotHasParent=false;snapshotSourceToken=null;}
+    if(snapshotDoc&&snapshotDoc!==next.doc)clearLegacySnapshot();
     if(splitBusy())clearSplit();
   });
   installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot&&!splitBusy(),rev=>rev===readyRevision);
@@ -420,7 +422,7 @@ if (androidHost) {
     sbrIkiSplitEnd:()=>{clearSplit();},
     sbrIkiExportBegin: () => {
       if(splitBusy())return 0;
-      snapshot = undefined; snapshotDoc=undefined; snapshotHasParent=false;snapshotSourceToken=null;
+      clearLegacySnapshot();
       const state = useEditorStore.getState();
       if (paused || nativeImportBusy || state.importing || state.revision !== readyRevision || state.capture) return 0;
       try {
@@ -441,7 +443,7 @@ if (androidHost) {
     sbrIkiExportHasParent:()=>!!snapshot&&snapshotHasParent,
     sbrIkiExportSourceToken:()=>snapshot?snapshotSourceToken:null,
     sbrIkiMarkSaved:()=>{if(snapshot&&snapshotDoc)parentDoc=snapshotDoc;},
-    sbrIkiExportEnd: () => { snapshot = undefined;snapshotDoc=undefined;snapshotHasParent=false;snapshotSourceToken=null; },
+    sbrIkiExportEnd:clearLegacySnapshot,
     sbrIkiOpenNativeModel:()=>{
       if(nativeImportBusy||snapshot||splitBusy()||useEditorStore.getState().importing)return false;
       importTrace=[];
@@ -510,5 +512,5 @@ if (androidHost) {
       if (value) player?.stop(); else player?.start();
     },
   });
-  window.addEventListener("pagehide", () => { comparison=undefined;previewBytes=undefined;snapshot = undefined; clearSplit();paused = true; player?.stop(); });
+  window.addEventListener("pagehide", () => { comparison=undefined;previewBytes=undefined;clearLegacySnapshot();clearSplit();paused = true; player?.stop(); });
 }

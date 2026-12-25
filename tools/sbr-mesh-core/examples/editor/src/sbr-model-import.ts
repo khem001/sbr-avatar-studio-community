@@ -1,7 +1,7 @@
 import { EditorDocument, type LocalTextureAsset } from "@ikijs/editor";
 import { LIMITS, utf8Length, validateModelEnvelope, validateGeometryEnvelope, splitTextureBudget } from "./sbr-limits.mjs";
 import { loadIkiModel, parseIkiModel } from "@ikijs/format";
-import { useEditorStore } from "./store";
+import { useEditorStore, installEditorDocument } from "./store";
 
 const MAX = LIMITS.model;
 // The native SBR library uses embedded PNG textures. Do not fetch remote files
@@ -62,12 +62,5 @@ export function adoptSbrModel(model: ReturnType<typeof loadIkiModel>, before: Re
       current.importSeq !== before.importSeq || current.importing)
     throw Error("Document changed during import; open again");
   current.prepareForExport();
-  const old = useEditorStore.getState();
-  useEditorStore.setState({
-    doc, partTextures: {}, params: {}, selectedPartId: null,
-    selectedDeformerId: null, gridEditMode: false, capture: null,
-    atlasError: null, generatorError: null, editError: null, exportError: null,
-    revision: old.revision + 1, importSeq: old.importSeq + 1,
-  });
-  for (const texture of Object.values(old.partTextures)) texture.bitmap.close();
+  installEditorDocument(doc,false,useEditorStore.getState().importSeq+1);
 }
