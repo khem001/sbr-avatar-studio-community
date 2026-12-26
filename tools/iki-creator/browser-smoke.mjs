@@ -1050,12 +1050,12 @@ try{
  // bytes, generated review and source provenance must not survive adoption.
  const oldRevision=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).revision);
  // Verify full PNG parity across sequential requests on one real renderer.
- const sequence=await page.evaluate(()=>{
+ const batchPreviewSequence=await page.evaluate(()=>{
   function shot(pose){const n=window.sbrIkiPreviewBegin(pose);try{if(!n)return {status:window.sbrIkiPreviewStatus()};let png="";for(let off=0;off<n;off+=24576)png+=window.sbrIkiPreviewChunk(off,Math.min(24576,n-off));return {status:"ok",png};}finally{window.sbrIkiPreviewEnd();}}
   const first=shot({}),smile=shot({ParamMouthForm:1}),bad=shot({SBR_Unknown_Test_Parameter:1}),blink=shot({ParamEyeLOpen:0,ParamEyeROpen:0}),last=shot({});
   return {first:first.status,smile:smile.status,bad:bad.status,blink:blink.status,last:last.status,neutralSame:first.png===last.png,valid:[first,smile,blink,last].every(x=>x.png?.startsWith("iVBORw0KGgo")),revision:window.sbrIkiLocalCommand({op:"inspect",offset:0}).revision};
  });
- assert.deepEqual(sequence,{first:"ok",smile:"ok",bad:"unknown_parameter",blink:"ok",last:"ok",neutralSame:true,valid:true,revision:oldRevision});
+ assert.deepEqual(batchPreviewSequence,{first:"ok",smile:"ok",bad:"unknown_parameter",blink:"ok",last:"ok",neutralSame:true,valid:true,revision:oldRevision});
  // Isolate smile from other poses and verify native bridge failure categories.
  assert.equal(await page.evaluate(()=>window.sbrIkiPreviewBegin({SBR_Unknown_Test_Parameter:1})),0);
  assert.equal(await page.evaluate(()=>window.sbrIkiPreviewStatus()),"unknown_parameter");

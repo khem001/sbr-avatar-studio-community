@@ -228,7 +228,7 @@ public class HubLocalCommandsTest {
    check(HubLocalCommands.parse(req("iki.preview",preview,1100),1000).op.equals("iki.preview"));
    JSONObject batch=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","a".repeat(64)).put("poses",new JSONArray().put(new JSONObject().put("name","neutral").put("pose",new JSONObject())).put(new JSONObject().put("name","smile").put("pose",new JSONObject().put("ParamMouthForm",1))));
    check(HubLocalCommands.parse(req("iki.preview_batch",batch,1100),1000).op.equals("iki.preview_batch"));
-   JSONObject duplicate=new JSONObject(batch.toString());duplicate.getJSONArray("poses").getJSONObject(1).put("name","neutral");reject(req("iki.preview_batch",duplicate,1100));
+   JSONObject duplicateBatch=new JSONObject(batch.toString());duplicateBatch.getJSONArray("poses").getJSONObject(1).put("name","neutral");reject(req("iki.preview_batch",duplicateBatch,1100));
    JSONObject invalidBatch=new JSONObject(batch.toString());invalidBatch.getJSONArray("poses").getJSONObject(1).getJSONObject("pose").put("ParamMouthForm","1");reject(req("iki.preview_batch",invalidBatch,1100));
    reject(req("iki.preview_batch",new JSONObject(batch.toString()).put("poses",new JSONArray()),1100));
    JSONArray tooMany=new JSONArray();for(int i=0;i<13;i++)tooMany.put(new JSONObject().put("name","pose_"+i).put("pose",new JSONObject()));
