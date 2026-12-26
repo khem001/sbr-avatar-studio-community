@@ -69,3 +69,13 @@ assert(!retiredScreens.test(fs.readFileSync(path.join(root,'AndroidManifest.xml'
 const catalog=fs.readFileSync(path.join(samDir,'ModelLibraryView.java'),'utf8');
 assert(!/\b(?:HubPosePreview|editableMesh|libraryPng|benchmarkHtml)\b/.test(catalog),'legacy catalog thumbnail path');
 assert(catalog.includes('IkiRemoteEditor.preview(')&&catalog.includes('ThumbnailKey.ofIki('),'Iki thumbnail route missing');
+
+// Retire unused legacy import/export entry points, not shared backup validators.
+for(const p of java){
+ const source=fs.readFileSync(p,'utf8');
+ assert(!/\b(?:importPngTuber|importModel|expressionPngs|libraryPng|exportTemplate|svgFrom)\s*\(/.test(source),'retired model I/O entry: '+path.relative(root,p));
+}
+const exportPath=model.slice(model.indexOf('static void exportModel('),model.indexOf('private static String meshPage('));
+assert(exportPath.includes('ikiFile(c,id)')&&exportPath.includes('IkiRuntimeRenderer.verify('),'Iki export verification missing');
+assert(!/\b(?:largeMesh|mesh|pngt|exportTemplate|PngTuberPack|LargeRigTexturePack)\b/.test(exportPath),'legacy model export returned');
+assert(!/\b(?:requestMeshImport|project\.rig)\b/.test(catalog),'retired catalog action');

@@ -160,22 +160,6 @@ final class ModelLibrary {
         try(Cursor q=c.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(q!=null&&q.moveToFirst()&&q.getString(0)!=null)name=q.getString(0);}catch(Exception ignored){}
         name=name.replaceFirst("(?i)\\.(svg|zip|pngt|sbrmesh)$","").replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(name.isEmpty())name="Avatar";return name.substring(0,Math.min(65,name.length()));
     }
-    static synchronized String importModel(Context c,Uri uri,String declaration)throws Exception{
-        LibraryStorage.require(dir(c),MAX);
-        String safe=validate(read(c.getContentResolver().openInputStream(uri),MAX));String base=fileName(c,uri),id=base+".svg";int n=2;
-        while(modelFile(c,id).exists())id=base+" ("+(n++)+").svg";
-        File dest=modelFile(c,id),tmp=File.createTempFile("import-",".tmp",dir(c));
-        try{try(OutputStream out=new FileOutputStream(tmp)){out.write(safe.getBytes(StandardCharsets.UTF_8));}if(!tmp.renameTo(dest))throw new IOException("บันทึกโมเดลไม่ได้");}finally{tmp.delete();}
-        recordRights(c,id,declaration,dest);return id;
-    }
-    static synchronized String importPngTuber(Context c,Uri uri,String declaration)throws Exception{
-        LibraryStorage.require(dir(c),PngTuberPack.MAX_ARCHIVE);
-        byte[][] images=PngTuberPack.read(c.getContentResolver().openInputStream(uri));String base=fileName(c,uri),id=base+".pngt";int n=2;
-        while(modelFile(c,id).exists())id=base+" ("+(n++)+").pngt";
-        File dest=modelFile(c,id),tmp=File.createTempFile("import-",".tmp",dir(c));
-        try{PngTuberPack.write(images,new FileOutputStream(tmp));if(!tmp.renameTo(dest))throw new IOException("บันทึกโมเดลไม่ได้");}finally{tmp.delete();}
-        recordRights(c,id,declaration,dest);return id;
-    }
     static MeshImportReview reviewMesh(Context c,Uri uri)throws Exception{return MeshImportReview.prepare(fileName(c,uri),read(c.getContentResolver().openInputStream(uri),MeshPack.MAX));}
     static String editableMesh(Context c,String id)throws Exception{if(!custom(id)||!mesh(id)||!ids(c).contains(id))throw new IOException("เลือกโมเดล Mesh ที่นำเข้าแล้ว");return MeshPack.validate(read(new FileInputStream(modelFile(c,id)),MeshPack.MAX));}
     static List<String> localMeshIds(Context c){List<String> list=new ArrayList<>();for(String id:ids(c))if(custom(id)&&mesh(id))list.add(id);return list;}
@@ -183,16 +167,7 @@ final class ModelLibrary {
         for(String id:localMeshIds(c)){File file=modelFile(c,id);long len=file.length();if(len==review.fileBytes&&MeshRevision.identical(len,MeshRevision.hash(new FileInputStream(file)),review.fileBytes,review.sha256))return id;}
         return null;
     }
-    static byte[][] expressionPngs(Context c,String id)throws Exception{if(!custom(id)||!pngt(id)||!ids(c).contains(id))throw new IOException("PNGTuber unavailable");return PngTuberPack.read(new FileInputStream(modelFile(c,id)));}
     static long modified(Context c,String id)throws IOException{return custom(id)?modelFile(c,id).lastModified():0;}
-    static byte[] libraryPng(Context c,String id,org.json.JSONArray layers)throws Exception{
-        if(!custom(id)||!ids(c).contains(id))return null;
-        if(pngt(id))return PngTuberPack.read(new FileInputStream(modelFile(c,id)))[0];
-        if(mesh(id)&&layers!=null){org.json.JSONObject selected=null;
-            for(int i=0;i<layers.length();i++){org.json.JSONObject layer=layers.getJSONObject(i);if(selected==null)selected=layer;if("face".equals(layer.optString("kind"))){selected=layer;break;}}
-            if(selected!=null){String uri=selected.getString("png");if(uri.startsWith(PngLayer.PREFIX))return Base64.getDecoder().decode(uri.substring(PngLayer.PREFIX.length()));}
-        }return null;
-    }
     static String revisionInfo(Context c,String id){return c.getSharedPreferences("meshRevisions",0).getString(id,"");}
     static synchronized String storeReviewedMesh(Context c,MeshImportReview review,String declaration,String parent)throws Exception{return storeReviewedMesh(c,review,declaration,parent,()->true);}
     static synchronized String storeReviewedMesh(Context c,MeshImportReview review,String declaration,String parent,java.util.function.BooleanSupplier permitted)throws Exception{
@@ -254,26 +229,13 @@ final class ModelLibrary {
         ser.flush();if(!root||depth!=0||!groups.containsAll(REQUIRED))throw new IOException("โมเดลขาดกลุ่ม head, body, eyeL/R, browL/R หรือ mouth");
         String result=out.toString();if(result.getBytes(StandardCharsets.UTF_8).length>MAX)throw new IOException("โมเดลใหญ่เกินขนาด");return result;
     }
-    private static String svgFrom(String html){return html.substring(html.indexOf("<svg"),html.indexOf("</svg>")+6);}
-    static String template(Context c)throws IOException{
-        String svg=svgFrom(asset(c,"avatar.html"));
-        return svg.replace("M120 148 Q130 147 140 148 Q130 149 120 148Z","M120 148 Q130 140 140 148 Q130 166 120 148Z").replace("id=\"smile\"","id=\"smile\" opacity=\"0\"");
-    }
-    static void exportTemplate(Context c,Uri uri)throws IOException{
-        try(OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("สร้างไฟล์ไม่ได้");out.write(template(c).getBytes(StandardCharsets.UTF_8));}
-    }
     static void exportModel(Context c,String id,Uri uri)throws Exception{
-        if(!custom(id)){exportTemplate(c,uri);return;}
-        if(iki(id)){File f=ikiFile(c,id);IkiRuntimeRenderer.verify(c,id,f);try(InputStream in=new FileInputStream(f);OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Output");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}return;}
-        if(largeMesh(id)){
-            File file=modelFile(c,id);if(!runtimeRightsHash(c,id).equals(LargeRigTexturePack.runtimeHash(file)))throw new IOException("V2 rights hash");
-            try(InputStream in=new FileInputStream(file);OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Output");byte[] b=new byte[65536];long left=file.length();int n;while((n=in.read(b))!=-1){if(n<=0||n>left)throw new IOException("Archive changed");out.write(b,0,n);left-=n;}if(left!=0)throw new IOException("Archive changed");}
-            try(InputStream in=c.getContentResolver().openInputStream(uri)){LargeWorkspace.verifyCopy(file,in,()->false);}return;
+        // The catalog and explicit export action now share the Iki-only boundary.
+        File f=ikiFile(c,id);IkiRuntimeRenderer.verify(c,id,f);
+        try(InputStream in=new FileInputStream(f);OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){
+            if(out==null)throw new IOException("Output");
+            byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)out.write(b,0,n);
         }
-        if(mesh(id)){String data=MeshPack.validate(read(new FileInputStream(modelFile(c,id)),MeshPack.MAX));try(OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("สร้างไฟล์ไม่ได้");out.write(data.getBytes(StandardCharsets.UTF_8));}return;}
-        if(pngt(id)){byte[][] images=PngTuberPack.read(new FileInputStream(modelFile(c,id)));PngTuberPack.write(images,c.getContentResolver().openOutputStream(uri,"wt"));return;}
-        String svg=validate(read(new FileInputStream(modelFile(c,id)),MAX));
-        try(OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("สร้างไฟล์ไม่ได้");out.write(svg.getBytes(StandardCharsets.UTF_8));}
     }
     private static String meshPage(Context c,String validatedModel)throws IOException{return RendererHtml.mesh(asset(c,"mesh.html"),asset(c,"mesh.js"),validatedModel);}
     static String draftMonitorHtml(Context c,String model)throws Exception{return meshPage(c,MeshPack.validateDraft(model));}

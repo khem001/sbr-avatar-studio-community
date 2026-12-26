@@ -14,14 +14,14 @@ import org.json.*;
 
 /** Real local model catalog; no network or background renderers. */
 final class ModelLibraryView extends LinearLayout {
- interface Actions{void select(String id);void studio();void creator();void requestMeshImport();void replay();void openProject(String id,boolean rig);}
+ interface Actions{void select(String id);void studio();void creator();void requestIkiImport();void replay();void openProject(String id);}
  private final Activity activity;private final Actions actions;private final SharedPreferences prefs;private final ThumbnailCache thumbnails;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final ArrayList<Item> items=new ArrayList<>();private final ArrayList<Project> projects=new ArrayList<>();
  private final LinearLayout grid,projectList;private final TextView stats;private final EditText search;private final Spinner sort;private final Button mode;private final Button[] tabs=new Button[3];
  private final Map<String,LinearLayout> visibleCards=new HashMap<>();
  private final String selected;private int width,tab;private volatile boolean closed,foreground;private boolean ready,capturing,thumbnailsSuspended;private int page=0;private volatile long thumbEpoch;private List<String> thumbPage=Collections.emptyList();private volatile long captureEpoch;private AlertDialog captureDialog;private boolean list;private final Set<String> favorites;
- private static final class Project{final String id,name;final boolean rig;final long revision,modified;Project(String id,String name,boolean rig,long revision,long modified){this.id=id;this.name=name;this.rig=rig;this.revision=revision;this.modified=modified;}}
+ private static final class Project{final String id,name;final long revision,modified;Project(String id,String name,long revision,long modified){this.id=id;this.name=name;this.revision=revision;this.modified=modified;}}
  private static final class Item{String id,label,format;long modified;Bitmap thumb;String key;}
  ModelLibraryView(Activity a,String selected,int width,Actions actions){
   super(a);activity=a;this.actions=actions;this.selected=selected;this.width=width;prefs=a.getSharedPreferences("avatar_library",0);thumbnails=new ThumbnailCache(a.getCacheDir());favorites=new HashSet<>(prefs.getStringSet("favorites",Collections.emptySet()));list=prefs.getBoolean("list",false);tab=Math.max(0,Math.min(2,prefs.getInt("tab",0)));
@@ -29,7 +29,7 @@ final class ModelLibraryView extends LinearLayout {
   LinearLayout header=column();header.setBackground(StudioStyle.shape(a,StudioLayout.WHITE,16,StudioLayout.LINE));header.setPadding(dp(14),dp(12),dp(14),dp(12));addView(header);
   stats=label("กำลังอ่านคลังในเครื่อง",13,false);header.addView(stats);
   LinearLayout tabBar=new LinearLayout(a);String[] names={"โมเดลทั้งหมด","โปรเจกต์","รายการโปรด"};for(int i=0;i<3;i++){final int n=i;tabs[i]=button(names[i],i==tab,()->{tab=n;page=0;prefs.edit().putInt("tab",n).apply();refreshTabs();redraw();});tabBar.addView(tabs[i],new LayoutParams(0,-2,1));}header.addView(tabBar);
-  LinearLayout shortcuts=new LinearLayout(a);shortcuts.addView(button("สร้างโปรเจกต์",true,actions::creator),new LayoutParams(0,-2,1));shortcuts.addView(button("นำเข้าโมเดล V3",false,actions::requestMeshImport),new LayoutParams(0,-2,1));shortcuts.addView(button("Replay",false,actions::replay),new LayoutParams(0,-2,1));LayoutParams shortcutSize=new LayoutParams(-1,-2);shortcutSize.topMargin=dp(12);header.addView(shortcuts,shortcutSize);
+  LinearLayout shortcuts=new LinearLayout(a);shortcuts.addView(button("สร้างโปรเจกต์",true,actions::creator),new LayoutParams(0,-2,1));shortcuts.addView(button("นำเข้าโมเดล V3",false,actions::requestIkiImport),new LayoutParams(0,-2,1));shortcuts.addView(button("Replay",false,actions::replay),new LayoutParams(0,-2,1));LayoutParams shortcutSize=new LayoutParams(-1,-2);shortcutSize.topMargin=dp(12);header.addView(shortcuts,shortcutSize);
   search=new EditText(a);search.setSingleLine(true);search.setTextSize(14);search.setHint("ค้นหาชื่อโมเดลหรือชนิดไฟล์");header.addView(search);
   LinearLayout controls=new LinearLayout(a);
   sort=new Spinner(a);sort.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"ชื่อ A–Z","แก้ไขล่าสุด"}));controls.addView(sort,new LayoutParams(0,-2,1));mode=button(list?"แบบตาราง":"แบบรายการ",false,()->{});mode.setOnClickListener(v->{list=!list;prefs.edit().putBoolean("list",list).apply();mode.setText(list?"แบบตาราง":"แบบรายการ");redraw();});controls.addView(mode);header.addView(controls);
@@ -52,7 +52,7 @@ final class ModelLibraryView extends LinearLayout {
     loaded.add(item);
    }
    CreatorProjectStore images=new CreatorProjectStore(new File(activity.getFilesDir(),"creator-projects-v1"));
-   for(CreatorProjectStore.Revision row:images.projects()){if(Thread.currentThread().isInterrupted()){release(loaded);return;}try{drafts.add(new Project(row.id,ImageProjectArchive.title(row.file),false,row.number,row.file.lastModified()));}catch(Exception ignored){}}
+   for(CreatorProjectStore.Revision row:images.projects()){if(Thread.currentThread().isInterrupted()){release(loaded);return;}try{drafts.add(new Project(row.id,ImageProjectArchive.title(row.file),row.number,row.file.lastModified()));}catch(Exception ignored){}}
   }catch(Exception|OutOfMemoryError ignored){}
   activity.runOnUiThread(()->{if(closed){release(loaded);return;}items.addAll(loaded);projects.addAll(drafts);projects.sort(Comparator.comparingLong((Project x)->x.modified).reversed());ready=true;redraw();});
  }
@@ -62,8 +62,8 @@ final class ModelLibraryView extends LinearLayout {
   int pages=LibraryQuery.pageCount(visible.size());page=LibraryQuery.page(page,visible.size());
   for(Project project:visible.subList(page*LibraryQuery.PAGE,Math.min(visible.size(),(page+1)*LibraryQuery.PAGE))){
    LinearLayout cell=new LinearLayout(activity);cell.setGravity(Gravity.CENTER_VERTICAL);cell.setPadding(dp(10),dp(8),dp(10),dp(8));cell.setBackground(StudioStyle.shape(activity,StudioLayout.WHITE,12,StudioLayout.LINE));
-   LinearLayout info=column();info.addView(label(project.name,15,true));info.addView(label((project.rig?"Rig Draft":"Image Project")+" · R"+project.revision+" · "+java.text.DateFormat.getDateTimeInstance().format(new Date(project.modified)),12,false));cell.addView(info,new LayoutParams(0,-2,1));
-   cell.addView(button("เปิด",false,()->actions.openProject(project.id,project.rig)));LayoutParams lp=new LayoutParams(-1,-2);lp.bottomMargin=dp(6);projectList.addView(cell,lp);
+   LinearLayout info=column();info.addView(label(project.name,15,true));info.addView(label("Image Project · R"+project.revision+" · "+java.text.DateFormat.getDateTimeInstance().format(new Date(project.modified)),12,false));cell.addView(info,new LayoutParams(0,-2,1));
+   cell.addView(button("เปิด",false,()->actions.openProject(project.id)));LayoutParams lp=new LayoutParams(-1,-2);lp.bottomMargin=dp(6);projectList.addView(cell,lp);
   }
   addPageNavigation(projectList,pages);
  }

@@ -362,13 +362,13 @@ public class MainActivity extends Activity {
         heading(content,"คลังโมเดลและโปรเจกต์","ค้นหา · จัดรายการโปรด · เลือกตัวละคร");
         catalog=new ModelLibraryView(this,selectedModel(),workspaceWidth(),new ModelLibraryView.Actions(){
             public void select(String id){if(ModelLibrary.ids(MainActivity.this).contains(id)){prefs.edit().putString("model",id).apply();showTab(1);}}
-            public void studio(){switchStudio(false);}public void creator(){showTab(3);}public void requestMeshImport(){pickOwned(47);}public void replay(){openReplay();}public void openProject(String id,boolean rig){openLibraryProject(id,rig);}
+            public void studio(){switchStudio(false);}public void creator(){showTab(3);}public void requestIkiImport(){pickOwned(47);}public void replay(){openReplay();}public void openProject(String id){openLibraryProject(id);}
         });catalog.restoreQuery(libraryQuery,libraryFilter,librarySort);if(resumed)catalog.resume();add(content,catalog,12);
         String selected=selectedModel();LinearLayout library=advanced(content,"จัดการโมเดลที่เลือก · "+ModelLibrary.label(selected));
 
         if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.iki(selected))action(library,"แก้ไขโมเดล SBR Mesh V3",true,()->openIkiCreator(selected));
 
-        if(ModelLibrary.custom(selected)&&(ModelLibrary.mesh(selected)||ModelLibrary.iki(selected)))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
+        if(ModelLibrary.iki(selected))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
         if(ModelLibrary.custom(selected))action(library,"ลบโมเดลที่เลือก",false,()->confirmDelete(selected));
         LinearLayout manage=advanced(content,"เครื่องมือนำเข้า / ส่งออกและข้อมูลไฟล์");
         add(manage,text("SBR Mesh V3 / Iki · นำเข้าจากไฟล์โมเดลหรือสร้างจาก PSD / PNG Layers",13,MUTED,false),8);
@@ -406,8 +406,7 @@ public class MainActivity extends Activity {
         LinearLayout more=advanced(live,"ข้อมูลไฟล์และเครื่องมือเพิ่มเติม");
         add(more,text("PSD: Raster RGB 8-bit / RAW-RLE / Normal · ZIP: PNG โปร่งใสบนผืนภาพเดียวกัน · ไม่ดาวน์โหลด AI เพิ่ม",12,MUTED,false),8);
     }
-    private void openLibraryProject(String id,boolean rig){
-        if(rig){toast("โปรเจกต์ Rig รุ่นทดลองเลิกใช้งานแล้ว · สร้างผ่าน SBR Creator");return;}
+    private void openLibraryProject(String id){
         if(!ProjectSelection.valid(id)){toast("รหัสโปรเจกต์ไม่ถูกต้อง");return;}
         if(fileBusy||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy||HubQueueService.running){toast("หยุด Studio และ Connect ก่อนเปิด Image Editor");return;}
         startActivityForResult(new Intent(this,ImageCutoutActivity.class).putExtra("project_id",id),66);
