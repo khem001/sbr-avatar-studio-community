@@ -26,6 +26,13 @@ public final class HubRemoteDiagnosticsTest{
    ok(!HubRemoteDiagnostics.sanitize(detail.put("error_kind","private raw error"),now-1,now,"connect","").has("error_kind"));
    ok(HubRemoteDiagnostics.sanitize(detail.put("phase","IKI_RIG_QUALITY"),now-1,now,"connect","").getString("phase").equals("IKI_RIG_QUALITY"));
    ok(!HubRemoteDiagnostics.sanitize(detail.put("phase","private name"),now-1,now,"connect","").has("phase"));
+   for(String event:new String[]{"HUB_WAKE_ENQUEUE","HUB_WAKE_JOB","HUB_WAKE_DRAIN","HUB_WAKE_STOP","HUB_HEALTH_REUSE"}){
+    JSONObject wake=new JSONObject(detail.toString()).put("event",event).put("duration_ms",42).put("job_stop_reason",3).put("generation","private").put("token","private");
+    JSONObject safe=HubRemoteDiagnostics.sanitize(wake,now-1,now,"connect","");
+    ok(safe.getString("event").equals(event)&&safe.getLong("duration_ms")==42&&safe.getInt("job_stop_reason")==3&&!safe.has("generation")&&!safe.has("token"));
+    ok(!HubRemoteDiagnostics.sanitize(wake.put("job_stop_reason",256),now-1,now,"connect","").has("job_stop_reason"));
+    ok(!HubRemoteDiagnostics.sanitize(wake.put("job_stop_reason",1.5),now-1,now,"connect","").has("job_stop_reason"));
+   }
    System.out.println("Remote diagnostics consent, redaction, bounded pages, cursor and capability tests passed");
   }finally{store.clear();root.delete();}
  }

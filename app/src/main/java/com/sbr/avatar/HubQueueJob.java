@@ -8,13 +8,16 @@ public final class HubQueueJob extends JobService {
  private Task current;
  @Override public boolean onStartJob(JobParameters p){
   Task task=new Task(p);current=task;
-  if(HubQueueService.execute(task))return true;current=null;return false;
+  if(HubQueueService.execute(task)){DiagnosticLog.get(this).event(DiagnosticLog.Event.HUB_WAKE_JOB,DiagnosticLog.Outcome.START);return true;}
+  current=null;DiagnosticLog.get(this).event(DiagnosticLog.Event.HUB_WAKE_JOB,DiagnosticLog.Outcome.CANCELLED);return false;
  }
  @Override public boolean onStopJob(JobParameters p){
   Task task=current;if(task!=null&&task.params.getJobId()==p.getJobId()){current=null;task.cancel();}
   // System interruption can requeue uncompleted hints, never cached commands.
   // Existing mutation and direct-transfer ledgers reject uncertain re-execution.
-  return HubQueueService.enabled()&&!(Build.VERSION.SDK_INT>=31&&p.getStopReason()==JobParameters.STOP_REASON_USER);
+  int reason=Build.VERSION.SDK_INT>=31?p.getStopReason():-1;
+  DiagnosticLog.get(this).wakeStop(reason);
+  return HubQueueService.enabled()&&!(Build.VERSION.SDK_INT>=31&&reason==JobParameters.STOP_REASON_USER);
  }
  @Override public void onDestroy(){Task task=current;current=null;if(task!=null)task.cancel();super.onDestroy();}
  static final class Task {
@@ -49,7 +52,11 @@ public final class HubQueueJob extends JobService {
      for(JobWorkItem duplicate:duplicates){if(!allowed())return;params.completeWork(duplicate);}
     }
    }catch(InterruptedException e){Thread.currentThread().interrupt();}
-   catch(RuntimeException e){/* OS may invalidate JobParameters on cancellation. No duplicate execution. */}
+   catch(RuntimeException e){
+    // OS may invalidate JobParameters on cancellation. Log the bounded
+    // classification only; do not replay a native command or enqueue another hint.
+    if(allowed())DiagnosticLog.get(engine).hubError(DiagnosticLog.Event.HUB_WAKE_JOB,e);
+   }
    finally{finish();}
   }
  }

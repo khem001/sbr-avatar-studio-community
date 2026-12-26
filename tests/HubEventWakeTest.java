@@ -12,6 +12,11 @@ public final class HubEventWakeTest {
   ok(!HubEventWake.refresh(HubEventWake.VIEW)&&!HubEventWake.refreshRegistration(HubEventWake.VIEW));
   ok(!HubEventWake.cacheEligible(HubEventWake.MANUAL)&&!HubEventWake.cacheEligible(HubEventWake.RECOVER));
   ok(!HubEventWake.coalesce("session",HubEventWake.PUSH,"session",HubEventWake.VIEW));
+  ok(HubEventWake.queueDelay(1000,1042)==42);
+  ok(HubEventWake.queueDelay(1000,1000)==0);
+  ok(HubEventWake.queueDelay(-1,1042)==-1);
+  ok(HubEventWake.queueDelay(1042,1000)==-1);
+  ok(HubEventWake.queueDelay(0,Long.MAX_VALUE)==Long.MAX_VALUE);
   ok(!HubEventWake.refreshRegistration(HubEventWake.PUSH)&&!HubEventWake.refreshRegistration(HubEventWake.MANUAL)&&HubEventWake.refreshRegistration(HubEventWake.REFRESH));
   ok(HubEventWake.coalesce("session",HubEventWake.PUSH,"session",HubEventWake.PUSH));
   ok(!HubEventWake.coalesce("session",HubEventWake.PUSH,"old",HubEventWake.PUSH));

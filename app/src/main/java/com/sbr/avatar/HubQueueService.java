@@ -62,9 +62,12 @@ public final class HubQueueService extends ContextWrapper {
   try{
    JobScheduler js=application.getSystemService(JobScheduler.class);
    JobInfo info=new JobInfo.Builder(JOB_ID,new ComponentName(application,HubQueueJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setBackoffCriteria(10000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build();
-   Intent hint=new Intent().putExtra("generation",s.generation).putExtra("kind",kind);
-   if(js!=null&&js.enqueue(info,new JobWorkItem(hint))==JobScheduler.RESULT_SUCCESS)return true;
-  }catch(RuntimeException ignored){}
+   Intent hint=new Intent().putExtra("generation",s.generation).putExtra("kind",kind).putExtra(HubEventWake.ENQUEUED_MS,SystemClock.elapsedRealtime());
+   if(js!=null&&js.enqueue(info,new JobWorkItem(hint))==JobScheduler.RESULT_SUCCESS){
+    s.diag(DiagnosticLog.Event.HUB_WAKE_ENQUEUE,DiagnosticLog.Outcome.OK);return true;
+   }
+   s.diag(DiagnosticLog.Event.HUB_WAKE_ENQUEUE,DiagnosticLog.Outcome.ERROR);
+  }catch(RuntimeException error){DiagnosticLog.get(s).hubError(DiagnosticLog.Event.HUB_WAKE_ENQUEUE,error);}
   status="Connect · Android ยังไม่รับงาน · กดรับคำสั่งใหม่";delivery=HubWakePolicy.Delivery.ERROR;return false;
  }
  static void signal(){enqueue(HubEventWake.MANUAL);}
@@ -84,6 +87,7 @@ public final class HubQueueService extends ContextWrapper {
   String kind=hint.getStringExtra("kind");jobAllowed=allowed;
   try{
    if(!permitted())return;
+   DiagnosticLog.get(this).wakeDelay(HubEventWake.queueDelay(hint.getLongExtra(HubEventWake.ENQUEUED_MS,-1),SystemClock.elapsedRealtime()));
    // Reclaim only expired previews on an actual event, not an idle timer.
    long previewNow=System.currentTimeMillis()/1000;ikiPreviewCache.expire(previewNow);
    // Finite retry budget belongs to this actual wake, not an earlier failed drain.
@@ -156,7 +160,8 @@ public final class HubQueueService extends ContextWrapper {
  }
  private void update(String message){if(!stopped&&active==this)status=message;}
  private boolean refreshCapabilities(JSONObject credential,String id,String scope)throws Exception{
-    delivery=HubWakePolicy.Delivery.CHECKING;
+    // A fresh Health check does not undo an already acknowledged FCM registration.
+    if(!pushSupported||HubWakePolicy.needsRegistration(registeredToken,registeredScope,scope))delivery=HubWakePolicy.Delivery.CHECKING;
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.START);
     JSONObject health=HubTransport.health(credential,this::permitted);
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
@@ -183,6 +188,7 @@ public final class HubQueueService extends ContextWrapper {
    boolean cachedWake=firstCachedWake&&negotiated&&!refreshRequested&&emptyWakeCache.reusable(true,id,preferredScope,SystemClock.elapsedRealtime())&&
       !HubWakePolicy.needsRegistration(registeredToken,registeredScope,preferredScope);
    emptyWakeCache.clear();
+   if(cachedWake)diag(DiagnosticLog.Event.HUB_HEALTH_REUSE,DiagnosticLog.Outcome.OK);
    if(refreshRequested||!negotiated||!id.equals(installation)||!preferredScope.equals(healthScope)||firstCachedWake&&!cachedWake){
     if(!refreshCapabilities(credential,id,preferredScope))return HubWakePolicy.WAIT;
    }
@@ -192,15 +198,17 @@ public final class HubQueueService extends ContextWrapper {
    java.util.function.BooleanSupplier scopePermit=()->permitted()&&credentials.readGranted()&&credentials.creatorGranted()==wantsCreator&&scope.equals(HubWakePolicy.availableScope(wantsCreator,creatorSupported));
    if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
    boolean pushReady=false;
-   delivery=pushSupported?HubWakePolicy.Delivery.REGISTERING:HubWakePolicy.Delivery.HUB_NOT_READY;
+   delivery=pushSupported?HubWakePolicy.Delivery.CHECKING:HubWakePolicy.Delivery.HUB_NOT_READY;
+   if(pushSupported&&BuildConfig.FIREBASE_ENABLED&&!HubWakePolicy.needsRegistration(registeredToken,registeredScope,scope))delivery=HubWakePolicy.Delivery.REGISTERED;
    if(pushSupported&&BuildConfig.FIREBASE_ENABLED){
     try{
      // Registration remains valid across queue events. Token rotation invokes
      // onNewToken -> refreshConnection; manual refresh also invalidates it.
      if(HubWakePolicy.needsRegistration(registeredToken,registeredScope,scope)&&registrationAttempt.take(scope)){
+      delivery=HubWakePolicy.Delivery.REGISTERING;
+      diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.START);
       String token=Tasks.await(FirebaseMessaging.getInstance().getToken(),20,TimeUnit.SECONDS);
       if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
-      diag(DiagnosticLog.Event.HUB_FCM_REGISTER,DiagnosticLog.Outcome.START);
       JSONObject ack=HubTransport.registerPush(credential,token,scope,scopePermit);
       if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
       if(!HubWakePolicy.registered(ack,id))throw new IOException("Invalid push receipt");
@@ -226,9 +234,9 @@ public final class HubQueueService extends ContextWrapper {
    String grant=credentials.diagnosticsGrant();
    boolean remote=HubRemoteDiagnostics.supported(directHealth),pollSharing=remote&&diagnostic.enabled()&&!grant.isEmpty();
    if(!pollSharing)remoteDiagnostics.clear();
-   // An actual wake may fetch one offer for consented diagnostics even while Studio/Voice is busy.
-   // There is still one serial queue and no idle polling or selective server-side lease claim.
-   if(!idle()&&(!pollSharing||reconcile))return waitResources();
+   // The current Hub poll may grant a renderer/mutation lease, not just diagnostics.
+   // Until a selective read-only offer contract exists, do not claim work while occupied.
+   if(!idle())return waitResources();
    JSONObject reply;
    try{reply=remote?HubTransport.diagnosticsPoll(credential,scope,direct,reconcile,pollSharing,scopePermit):direct?HubTransport.directPoll(credential,scope,reconcile,scopePermit):HubTransport.poll(credential,scope,scopePermit);}
    catch(Exception e){if(!permitted())return HubWakePolicy.WAIT;if(!scopePermit.getAsBoolean())return 2;if(!idle())return waitResources();throw e;}
