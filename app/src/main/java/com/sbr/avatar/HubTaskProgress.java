@@ -44,7 +44,7 @@ final class HubTaskProgress {
   int percent(){return total>0?(int)(done*100/total):0;}
  }
  private Remote remote;
- // A local terminal preview result may contradict the last remote waiting snapshot.
+ // A local terminal review/preview round may contradict the last remote waiting snapshot.
  // Bind that observation to the exact snapshot, never mutate the remote ledger.
  private Remote localRemote,settledRemote;
  private long serial,ticket,done,total,updated;private String operation="",phase="",unit="";private boolean active;
@@ -58,7 +58,11 @@ final class HubTaskProgress {
  synchronized boolean finish(long t,String value,long now){if(!phase(t,value,now))return false;active=false;return true;}
  synchronized boolean finishFailed(long t,String value,long now){
   if(!finish(t,value,now))return false;
-  if(localRemote!=null&&localRemote==remote&&"preview".equals(remote.stage)&&"waiting_native".equals(remote.state)&&("iki.preview".equals(operation)||"iki.preview_batch".equals(operation)||"iki.preview_read".equals(operation)||"iki.preview_upload".equals(operation)))settledRemote=remote;
+  if(localRemote!=null&&localRemote==remote&&"waiting_native".equals(remote.state)){
+   boolean preview="preview".equals(remote.stage)&&("iki.preview".equals(operation)||"iki.preview_batch".equals(operation)||"iki.preview_read".equals(operation)||"iki.preview_upload".equals(operation));
+   boolean motion="motion".equals(remote.stage)&&"iki.motion_review".equals(operation);
+   if(preview||motion)settledRemote=remote;
+  }
   return true;
  }
  synchronized boolean interrupt(long now){return active&&finishFailed(ticket,"รอบคำสั่งหยุด · ยังไม่ยืนยันผล",now);}
@@ -73,7 +77,11 @@ final class HubTaskProgress {
   Remote r=remote;boolean rv=r!=null&&r.fresh(now),settled=rv&&r==settledRemote;
   if(!localVisible&&!rv)return new View("","",false,false,0,0,0);
   String title=rv?"งานจาก Hub · "+stageLabel(r.stage):operationLabel(operation);
-  String detail=rv?stateLabel(r.state)+(r.total>0?" · "+r.done+"/"+r.total+" Layer ที่ยืนยันแล้ว":"")+(r.byteTotal>0?" · "+r.bytes+"/"+r.byteTotal+" ไบต์ที่ยืนยันแล้ว":""):"";
+  String detail=rv?stateLabel(r.state):"";
+  if(rv&&"transfer".equals(r.stage)){
+   if(r.total>0)detail+=" · "+r.done+"/"+r.total+" Layer ที่ยืนยันแล้ว";
+   if(r.byteTotal>0)detail+=" · "+r.bytes+"/"+r.byteTotal+" ไบต์ที่ยืนยันแล้ว";
+  }else if(rv&&r.total>0)detail+="\nภาพที่ Hub ยืนยันแล้ว "+r.done+"/"+r.total+" Layer";
   if(settled)detail="สถานะ Hub ล่าสุด: "+detail+" · รอบคำสั่งบนเครื่องสิ้นสุดแล้ว";
   if(rv&&!r.fileName.isEmpty())detail+="\nไฟล์: "+r.fileName;
   if(rv&&!r.reason.isEmpty()&&("blocked".equals(r.state)||"waiting_user".equals(r.state)))detail+=" · "+reasonLabel(r.reason);
@@ -84,7 +92,7 @@ final class HubTaskProgress {
  }
  static String reasonLabel(String s){switch(s){case "network":return "รอเครือข่าย";case "capacity":return "พื้นที่ไม่พอ";case "permission":return "ตรวจสิทธิ์";case "receipt":return "ตรวจหลักฐานผลเดิม";case "offline":return "รออุปกรณ์";case "waiting_user":return "ต้องการการยืนยัน";default:return "ตรวจรายละเอียดบน Hub";}}
  static String operationLabel(String op){switch(op){
-  case "iki.agent_list":return "ตรวจพื้นที่และคลังโมเดล";case "iki.prepare_layers":return "Prepare Layers";case "iki.source_verify":return "ตรวจภาพต้นฉบับ";case "iki.create":return "สร้างโมเดล";case "iki.edit":return "ปรับ Rig";case "iki.agent_plan":return "วางแผน Rig";case "iki.agent_review":return "ตรวจ Rig";case "iki.integrated_review":return "ตรวจ Rig และ Motion";case "iki.preview":return "สร้าง Preview";case "iki.preview_batch":return "สร้าง Preview เป็นชุด";case "iki.preview_read":return "อ่าน Preview";case "iki.preview_upload":return "ส่ง Preview";case "asset.direct_get":return "รับภาพ";case "asset.fetch_batch":return "รับ Layer เป็นชุด";case "asset.append":return "รับภาพ";case "asset.status":return "ตรวจ Inbox";case "iki.inbox_status":return "ตรวจ Layer ใน Inbox เป็นชุด";default:return op;}}
+  case "iki.agent_list":return "ตรวจพื้นที่และคลังโมเดล";case "iki.prepare_layers":return "Prepare Layers";case "iki.source_verify":return "ตรวจภาพต้นฉบับ";case "iki.create":return "สร้างโมเดล";case "iki.edit":return "ปรับ Rig";case "iki.agent_plan":return "วางแผน Rig";case "iki.agent_review":return "ตรวจ Rig";case "iki.integrated_review":return "ตรวจ Rig และ Motion";case "iki.motion_review":return "ตรวจการเคลื่อนไหว";case "iki.motion_preview":return "ตัวอย่างการเคลื่อนไหว";case "iki.preview":return "สร้าง Preview";case "iki.preview_batch":return "สร้าง Preview เป็นชุด";case "iki.preview_read":return "อ่าน Preview";case "iki.preview_upload":return "ส่ง Preview";case "asset.direct_get":return "รับภาพ";case "asset.fetch_batch":return "รับ Layer เป็นชุด";case "asset.append":return "รับภาพ";case "asset.status":return "ตรวจ Inbox";case "iki.inbox_status":return "ตรวจ Layer ใน Inbox เป็นชุด";default:return op;}}
  static String stageLabel(String s){switch(s){case "initial_capacity":return "ตรวจพื้นที่";case "preflight":return "ตรวจความพร้อม";case "transfer":return "รับส่งภาพ";case "prepare_layers":return "Prepare Layers";case "source_verify":return "ตรวจภาพต้นฉบับ";case "create":return "สร้างโมเดล";case "rig":return "Auto Rig";case "motion":return "Motion";case "preview":return "Preview";case "complete":return "เสร็จสิ้น";case "cancelled":return "ยกเลิก";default:return "รอดำเนินการ";}}
  static String stateLabel(String s){switch(s){case "queued":return "รอคิว";case "processing":return "กำลังประมวลผล";case "transferring":return "กำลังรับส่ง";case "waiting_native":return "รอ Native ACK";case "waiting_user":return "รอผู้ใช้";case "blocked":return "งานติดขัด";case "completed":return "งานเสร็จแล้ว";case "cancelled":return "ยกเลิกแล้ว";case "failed":return "งานล้มเหลว";default:return "รอสถานะ";}}
 }

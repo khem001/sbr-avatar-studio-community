@@ -32,6 +32,23 @@ public final class HubTaskProgressTest {
   check(p.finishFailed(old,"failed",308)&&p.view(308).active);
   long interrupted=p.begin("iki.preview",309);check(p.interrupt(310)&&!p.view(310).active);
   check(!p.finishFailed(interrupted,"late",311));
+  x.put("job_id","job3").put("revision",1).put("updated_at",400).put("stage","motion").put("state","waiting_native");
+  check(p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",400)));
+  long motion=p.begin("iki.motion_review",401);
+  check(p.view(401).active&&!p.view(401).determinate());
+  check(p.view(401).detail.contains("ตรวจการเคลื่อนไหว")&&p.view(401).detail.contains("ภาพที่ Hub ยืนยันแล้ว 6/6 Layer")&&!p.view(401).detail.contains("ไบต์"));
+  check(p.finishFailed(motion,"ตรวจการเคลื่อนไหวแล้ว · Hub ปฏิเสธผล (400)",402));
+  check(!p.view(402).active&&p.view(402).detail.contains("สถานะ Hub ล่าสุด")&&p.view(402).detail.contains("400"));
+  check(!p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",402)));
+  x.put("revision",2).put("updated_at",403);
+  check(p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",403))&&p.view(403).active);
+  long unrelated=p.begin("iki.agent_list",404);
+  check(p.finishFailed(unrelated,"failed",405)&&p.view(405).active);
+  long oldMotion=p.begin("iki.motion_review",406);x.put("revision",3).put("updated_at",407);
+  check(p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",407)));
+  check(p.finishFailed(oldMotion,"failed",408)&&p.view(408).active);
+  x.put("revision",4).put("updated_at",409).put("stage","cancelled").put("state","cancelled");
+  check(p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",409))&&!p.view(409).active);
   System.out.println("HubTaskProgressTest passed");
  }
 }
