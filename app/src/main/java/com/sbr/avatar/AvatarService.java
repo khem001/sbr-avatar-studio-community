@@ -190,7 +190,6 @@ public class AvatarService extends LifecycleService {
     }
     private final Runnable monitor=new Runnable(){public void run(){
         if(dead||!running)return;long now=SystemClock.uptimeMillis();
-        if(web!=null&&LargeRuntimeRenderer.failed(web)){fail(generation,"Texture V2 · ทรัพยากรหรือ Renderer ไม่พร้อม");return;}
         if(!ready&&RendererGate.expired(rendererStarted,now)){fail(generation,"หมดเวลาโหลดโมเดล · ยังไม่เปิดกล้อง");return;}
         if(!streamMode&&web!=null&&params!=null)reconcileOverlayViewport();
         refreshAdaptiveSettings();

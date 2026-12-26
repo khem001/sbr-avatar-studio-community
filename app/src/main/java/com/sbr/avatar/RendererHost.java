@@ -26,9 +26,7 @@ final class RendererHost {
  static void load(WebView view,String url,String html){view.loadDataWithBaseURL(url,html,"text/html","UTF-8",null);}
  static void release(WebView view){
   if(view==null)return;
-  // One failing runtime owner must not prevent disposal of the other owner
-  // or the WebView itself.
-  try{LargeRuntimeRenderer.release(view);}catch(RuntimeException ignored){}
+  // A failing Iki session must not prevent disposal of the WebView itself.
   try{IkiRuntimeRenderer.release(view);}catch(RuntimeException ignored){}
   // WindowManager overlays must be removed by their owner before release.
   ViewParent parent=view.getParent();if(parent instanceof ViewGroup)try{((ViewGroup)parent).removeView(view);}catch(RuntimeException ignored){}

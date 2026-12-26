@@ -37,7 +37,7 @@ for(const p of samAllowed)assert(!/\b(?:HttpsURLConnection|HttpURLConnection|Dow
 for(const p of java){
  const source=fs.readFileSync(p,'utf8'),name=path.basename(p);
  assert(!/\bframeSprite\s*\(/.test(source),'retired PNGTuber framing helper: '+name);
- assert(!/\bLargeRuntimeRenderer\s*\.\s*load\s*\(/.test(source),'retired V2 runtime entry: '+name);
+ assert(!/\bLargeRuntimeRenderer\b/.test(source),'retired V2 runtime reference: '+name);
  if(name!=='RendererHost.java'){
   assert(!/\bnew\s+(?:android\.webkit\.)?WebView\s*\(/.test(source),'use RendererHost.create: '+name);
   assert(!/\.loadDataWithBaseURL\s*\(/.test(source),'use RendererHost.load: '+name);
@@ -46,6 +46,7 @@ for(const p of java){
 for(const p of java){const s=fs.readFileSync(p,'utf8');assert(!/\b(?:fallbackPolling|fallbackSwitch|FALLBACK_SECONDS|inspectLargeTexturePack|inspectLargeTextureUri)\b/.test(s),'retired polling or duplicate inspector in '+path.relative(root,p));}
 const model=fs.readFileSync(path.join(root,'java/com/sbr/avatar/ModelLibrary.java'),'utf8');
 for(const n of ['reviewMesh','storeReviewedMesh','storeMesh'])assert(new RegExp('\\b'+n+'\\s*\\(').test(model),'required import path: '+n);
+assert(!fs.existsSync(path.join(samDir,'LargeRuntimeRenderer.java')),'retired V2 live renderer file');
 console.log('Retired-code regression guard passed across '+java.length+' Java files');
 
 for(const name of ['starter-sora.svg','starter-ren.svg'])assert(!fs.existsSync(path.join(root,'assets',name)),'retired demo asset '+name);

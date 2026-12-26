@@ -9,8 +9,8 @@ import java.util.Collections;
 final class RendererResourceGuard {
  /** For existing guarded callers; keep callback overrides in their original owners. */
  static class Client extends WebViewClient {
-  @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){WebResourceResponse iki=IkiRuntimeRenderer.intercept(view,request);if(iki!=null)return iki;WebResourceResponse local=LargeRuntimeRenderer.intercept(view,request);return local==null?intercept(request):local;}
-  @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return LargeRuntimeRenderer.attached(view)||IkiRuntimeRenderer.attached(view);}
+  @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){WebResourceResponse iki=IkiRuntimeRenderer.intercept(view,request);return iki==null?intercept(request):iki;}
+  @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return IkiRuntimeRenderer.attached(view);}
  }
  static WebResourceResponse blockedIki(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
  static WebResourceResponse intercept(WebResourceRequest request){
