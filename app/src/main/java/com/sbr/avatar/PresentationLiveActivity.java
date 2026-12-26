@@ -60,7 +60,6 @@ public final class PresentationLiveActivity extends Activity {
  private LinearLayout setup;
  private EditText link,title;
  private Spinner aspect;
- private CheckBox frame;
  private TextView notice;
  private WebView browser;
  private String source;
@@ -93,9 +92,8 @@ public final class PresentationLiveActivity extends Activity {
   setup.addView(label("PDF ใช้ไฟล์ในเครื่องที่เชื่อถือได้ · แตะซ้าย/ขวา หรือปัดเพื่อเปลี่ยนหน้า · ใช้ลูกศร / Page Up / Page Down ได้"));
   title=new EditText(this);title.setSingleLine(true);title.setHint("ชื่อหัวข้อ (ไม่บังคับ)");title.setSaveEnabled(false);setup.addView(title);
   aspect=new Spinner(this);aspect.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"16:9","3:2","เต็มพื้นที่หน้าจอ"}));setup.addView(aspect);aspect.setSelection(StreamGeometry.clamp(prefs.getInt("presentationAspect",0),0,2));
-  frame=new CheckBox(this);frame.setText("แสดงกรอบสีม่วง");frame.setChecked(prefs.getBoolean("presentationFrame",true));setup.addView(frame);
-  showAvatar=new CheckBox(this);showAvatar.setText("แสดงตัวละครตัวอย่าง · "+ModelLibrary.label(model));showAvatar.setEnabled(!model.isEmpty());showAvatar.setChecked(!model.isEmpty()&&prefs.getBoolean("presentationAvatar",true));setup.addView(showAvatar);
-  cameraTracking=new CheckBox(this);cameraTracking.setText("จับใบหน้าด้วยกล้องหน้าเมื่อเริ่มนำเสนอ");setup.addView(cameraTracking);
+  showAvatar=new CheckBox(this);showAvatar.setText("แสดงตัวละคร · "+ModelLibrary.label(model));showAvatar.setEnabled(!model.isEmpty());showAvatar.setChecked(!model.isEmpty()&&prefs.getBoolean("presentationAvatar",true));setup.addView(showAvatar);
+  cameraTracking=new CheckBox(this);cameraTracking.setText("Live Tracking · ใช้กล้องหน้า (ปิด = Preview)");setup.addView(cameraTracking);
   voiceMode=choice("เสียงระหว่างนำเสนอ",new String[]{"ไม่เปิดเสียง AI","เสียง AI · ฟังส่วนตัว","เสียง AI · อนุญาตจับเสียงสำหรับ Screen Share"});
   setup.addView(label("เลือกเสียงจากโมเดลที่ตั้งไว้ใน Studio · ไม่ใช่ไมค์เสมือนของ Discord · หยุดไมค์ Discord หากทดสอบเสียง AI เพื่อหลีกเลี่ยงการแย่งไมค์"));
   avatarSide=new Spinner(this);avatarSide.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"ขวา","ซ้าย"}));avatarSide.setSelection(prefs.getBoolean("presentationLeft",false)?1:0);setup.addView(avatarSide);
@@ -141,7 +139,7 @@ public final class PresentationLiveActivity extends Activity {
   String name=templateName.getText().toString().trim();if(name.isEmpty()){templateName.setError("ตั้งชื่อ Template");return;}
   Runnable save=()->{
    try{
-    JSONObject j=new JSONObject();j.put("aspect",aspect.getSelectedItemPosition());j.put("frame",frame.isChecked());j.put("avatar",showAvatar.isChecked());j.put("side",avatarSide.getSelectedItemPosition());j.put("width",avatarWidth.getProgress());
+    JSONObject j=new JSONObject();j.put("aspect",aspect.getSelectedItemPosition());j.put("frame",false);j.put("avatar",showAvatar.isChecked());j.put("side",avatarSide.getSelectedItemPosition());j.put("width",avatarWidth.getProgress());
     j.put("frameX",frameX.getProgress());j.put("frameY",frameY.getProgress());j.put("frameSize",frameSize.getProgress());j.put("frameUri",frameUri==null?"":frameUri.toString());j.put("logoUri",logoUri==null?"":logoUri.toString());j.put("x",logoX.getProgress());j.put("y",logoY.getProgress());j.put("size",logoSize.getProgress());j.put("above",logoAbove.isChecked());j.put("caption",title.getText().toString());j.put("captionSize",captionSize.getProgress());j.put("captionPosition",captionPosition.getSelectedItemPosition());j.put("captionColor",captionColor.getSelectedItemPosition());
     prefs.edit().putString(templateKey(name),j.toString()).apply();toast("บันทึก Template แล้ว");
    }catch(org.json.JSONException e){toast("บันทึก Template ไม่สำเร็จ");}
@@ -160,7 +158,7 @@ public final class PresentationLiveActivity extends Activity {
  private Uri assetUri(String value){Uri u=value.isEmpty()?null:Uri.parse(value);return u!=null&&"content".equals(u.getScheme())?u:null;}
  private void loadTemplate(String name){
   try{
-   JSONObject j=new JSONObject(prefs.getString(templateKey(name),"{}"));aspect.setSelection(StreamGeometry.clamp(j.optInt("aspect"),0,2));frame.setChecked(j.optBoolean("frame",true));showAvatar.setChecked(!model.isEmpty()&&j.optBoolean("avatar",true));avatarSide.setSelection(StreamGeometry.clamp(j.optInt("side"),0,1));avatarWidth.setProgress(j.optInt("width",5));
+   JSONObject j=new JSONObject(prefs.getString(templateKey(name),"{}"));aspect.setSelection(StreamGeometry.clamp(j.optInt("aspect"),0,2));showAvatar.setChecked(!model.isEmpty()&&j.optBoolean("avatar",true));avatarSide.setSelection(StreamGeometry.clamp(j.optInt("side"),0,1));avatarWidth.setProgress(j.optInt("width",5));
    frameX.setProgress(j.optInt("frameX",50));frameY.setProgress(j.optInt("frameY",50));frameSize.setProgress(j.optInt("frameSize",50));frameUri=assetUri(j.optString("frameUri"));logoUri=assetUri(j.optString("logoUri"));logoX.setProgress(j.optInt("x",100));logoY.setProgress(j.optInt("y",0));logoSize.setProgress(j.optInt("size",7));logoAbove.setChecked(j.optBoolean("above",true));title.setText(j.optString("caption"));captionSize.setProgress(j.optInt("captionSize",4));captionPosition.setSelection(StreamGeometry.clamp(j.optInt("captionPosition"),0,1));captionColor.setSelection(StreamGeometry.clamp(j.optInt("captionColor"),0,2));templateName.setText(name);assetLabels();
   }catch(org.json.JSONException e){toast("อ่าน Template ไม่สำเร็จ");}
  }
@@ -213,7 +211,7 @@ public final class PresentationLiveActivity extends Activity {
   if(closed||!resumed||presenting||AvatarService.studioOccupied()||BackgroundVoiceService.busy){if(frameBitmap!=null)frameBitmap.recycle();if(logoBitmap!=null)logoBitmap.recycle();toast("หยุดเซสชันเดิมก่อน");return;}
   boolean withAvatar=showAvatar.isChecked()&&!model.isEmpty()&&ModelLibrary.ids(this).contains(model);
   panelPercent=withAvatar?avatarWidth.getProgress()+15:0;panelLeft=avatarSide.getSelectedItemPosition()==1;
-  prefs.edit().putInt("presentationAspect",aspect.getSelectedItemPosition()).putBoolean("presentationFrame",frame.isChecked()).putBoolean("presentationAvatar",showAvatar.isChecked()).putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
+  prefs.edit().putInt("presentationAspect",aspect.getSelectedItemPosition()).putBoolean("presentationAvatar",showAvatar.isChecked()).putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
   source=url;presenting=true;editing=preview;sourceFailed=false;previewLoaded=false;previewReady=false;
   android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);if(ime!=null)ime.hideSoftInputFromWindow(link.getWindowToken(),0);link.clearFocus();title.clearFocus();
   // Shared host lifecycle, separate network-enabled presentation profile.
@@ -245,8 +243,8 @@ public final class PresentationLiveActivity extends Activity {
     super.onMeasure(ws,hs);
    }
    @Override protected void onLayout(boolean changed,int l,int t,int r,int b){super.onLayout(changed,l,t,r,b);if(editor!=null)editor.invalidate();}
-  };stage.setBackgroundColor(frame.isChecked()?StudioLayout.PURPLE:StudioLayout.DARK_BG);
-  composition=new LinearLayout(this);composition.setOrientation(LinearLayout.VERTICAL);if(frame.isChecked())composition.setPadding(dp(6),dp(6),dp(6),dp(6));stage.addView(composition,new FrameLayout.LayoutParams(-1,-1));
+  };stage.setBackgroundColor(StudioLayout.DARK_BG);
+  composition=new LinearLayout(this);composition.setOrientation(LinearLayout.VERTICAL);stage.addView(composition,new FrameLayout.LayoutParams(-1,-1));
   panels=new FrameLayout(this){
    @Override protected void onMeasure(int ws,int hs){
     if(MeasureSpec.getMode(ws)==MeasureSpec.EXACTLY){
