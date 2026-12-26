@@ -37,7 +37,21 @@ public class AvatarService extends LifecycleService {
     // Hub worker must not treat the unclaimed host as an idle Studio.
     private static final StudioVoiceLink.Owner CAMERA_OWNER=new StudioVoiceLink.Owner();
     static boolean cameraRetiring(){return !running&&CAMERA_OWNER.occupied();}
-    static boolean studioOccupied(){return StudioVoiceLink.studioOccupied(presentationInUse(),running,streamFinalizing)||CAMERA_OWNER.occupied();}
+    private static final StudioVoiceLink.EditorOwners EDITORS=new StudioVoiceLink.EditorOwners();
+    static boolean liveOccupied(){return StudioVoiceLink.studioOccupied(presentationInUse(),running,streamFinalizing)||CAMERA_OWNER.occupied();}
+    static boolean localEditorOccupied(){return EDITORS.occupied();}
+    static boolean studioOccupied(){return liveOccupied()||localEditorOccupied();}
+    // Called on the main thread. Preserve the existing offline editor entry
+    // rule; an existing editor may hand off to its child while Hub waits.
+    static boolean enterEditor(Object editor){
+        if(liveOccupied()||BackgroundVoiceService.busy||(!EDITORS.occupied()&&HubQueueService.running))return false;
+        boolean first=!EDITORS.occupied();
+        if(!EDITORS.enter(editor))return false;
+        if(first&&(HubQueueService.running||liveOccupied()||BackgroundVoiceService.busy)){leaveEditor(editor);return false;}
+        return true;
+    }
+    static boolean editorActive(Object editor){return EDITORS.owns(editor);}
+    static void leaveEditor(Object editor){if(EDITORS.release(editor)&&!EDITORS.occupied())HubQueueService.resourceChanged();}
     static boolean presentationVoiceLinkValid(String token){return presentationReservation!=null&&presentationReservation.claimed&&!presentationReservation.cancelled&&StudioVoiceLink.matches(token,overlayVoiceToken,running,faceSession)&&presentationReservation.token.equals(token);}
     static boolean requestPresentation(Context context,PresentationTarget target){
         if(target==null||studioOccupied()||BackgroundVoiceService.busy)return false;
@@ -240,6 +254,7 @@ public class AvatarService extends LifecycleService {
     private final Runnable watchdog=new Runnable(){public void run(){if(dead)return;if(lastFrame>0 && SystemClock.uptimeMillis()-lastFrame>(cameraBound?10000:30000)){fail(generation,cameraBound?"กล้องไม่ส่งภาพ · เปิดใหม่จาก Studio":"เปิดกล้องไม่สำเร็จ · ลองใหม่");return;}main.postDelayed(this,2000);}};
     private final Runnable demoLoop=new Runnable(){public void run(){if(dead)return;if(hidden){main.postDelayed(this,250);return;}double t=SystemClock.uptimeMillis()/1000.0,b=t%4<.15?1:0;pose(new float[]{(float)Math.sin(t)*18,0,(float)Math.sin(t*.7)*5,(float)b,(float)b,(float)((Math.sin(t*8)+1)*.3),.35f,(float)Math.sin(t*.8)*.6f,(float)Math.sin(t*.4)*.35f,.2f,.2f,(float)((Math.sin(t*3)+1)*.2),.1f,0,(float)Math.sin(t)*35,45,-(float)Math.sin(t)*35,-45,.3f,.3f});main.postDelayed(this,50);}};
     @Override public int onStartCommand(Intent intent,int flags,int id){super.onStartCommand(intent,flags,id);if(SbrApplication.recoveryBlocked()){if(intent!=null)rejectPendingPresentation(intent.getStringExtra("presentation_token"),"ระบบอยู่ในโหมดกู้คืน");if(presentation!=null)stopPresentationNow();else stopSelf();return START_NOT_STICKY;}if(intent==null||"STOP".equals(intent.getAction())){if(presentation!=null){stopPresentationNow();}else if(streamMode&&stream!=null)finishStream();else if(!streamFinalizing){PresentationTarget pending=presentationReservation;if(pending!=null&&!pending.claimed)rejectPendingPresentation(pending.token,"หยุดก่อนเริ่มตัวละคร");BackgroundVoiceService.stopLinked(overlayVoiceToken);overlayVoiceToken="";stopSelf();}return START_NOT_STICKY;}String action=intent.getAction();
+        if(localEditorOccupied()&&!running&&!streamFinalizing){rejectPendingPresentation(intent.getStringExtra("presentation_token"),"ปิด Creator ก่อนเริ่มไลฟ์");stopSelf();return START_NOT_STICKY;}
         if(CAMERA_OWNER.occupied()&&(!CAMERA_OWNER.owns(this)||!running)){rejectPendingPresentation(intent.getStringExtra("presentation_token"),"รอคืนกล้องเดิม");if(!streamFinalizing)stopSelf();return START_NOT_STICKY;}
         if("STOP_PRESENTATION".equals(action)){
             PresentationTarget target=presentation;

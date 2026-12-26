@@ -43,6 +43,16 @@ public final class StudioVoiceLinkTest {
   check(!owner.release(next)&&owner.owns(old));
   check(owner.release(old)&&owner.acquire(next)&&!owner.release(old)&&owner.owns(next));
   check(owner.release(next)&&!owner.owns(next)&&!owner.occupied());
+  StudioVoiceLink.EditorOwners editors=new StudioVoiceLink.EditorOwners();Object image=new Object(),creator=new Object(),stale=new Object();
+  check(!editors.occupied()&&!editors.enter(null)&&!editors.release(stale));
+  check(editors.enter(image)&&editors.occupied()&&editors.owns(image));
+  check(!editors.enter(image)&&editors.enter(creator)&&editors.owns(creator));
+  check(!editors.release(stale)&&editors.occupied());
+  check(editors.release(image)&&!editors.owns(image)&&editors.occupied());
+  check(!editors.release(image)&&editors.owns(creator));
+  check(editors.release(creator)&&!editors.occupied());
+  check(editors.enter(image)&&!editors.release(creator)&&editors.owns(image));
+  check(editors.release(image)&&!editors.occupied());
   StudioVoiceLink.Playback playback=new StudioVoiceLink.Playback();
   check(Float.isNaN(playback.read("a",0)));playback.begin("a");
   check(playback.read("a",1)==0&&Float.isNaN(playback.read("b",1)));

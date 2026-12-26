@@ -38,7 +38,7 @@ public final class ImageCutoutActivity extends Activity {
  private LinearLayout page,controls,workspace,canvasPane;private ScrollView toolsScroll;private WorkspacePanels workspacePanels;private CutView canvas;private TextView status,layerStatus,featherLabel,imageUsage;private Button focusButton;
  private Spinner kind;private CheckBox invert;private SeekBar feather;private Button cancel;private boolean showResult;
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
- private boolean idle(){if(busy||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){status.setText("หยุด Studio หรืองานที่กำลังทำก่อน");return false;}return true;}
+ private boolean idle(){if(closed||busy||!AvatarService.editorActive(this)||AvatarService.liveOccupied()||BackgroundVoiceService.busy){status.setText("หยุด Studio หรืองานที่กำลังทำก่อน");return false;}return true;}
  private TextView label(LinearLayout l,String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(StudioLayout.INK);v.setPadding(0,dp(5),0,dp(5));l.addView(v);return v;}
  private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->{if(idle())r.run();});l.addView(b);StudioStyle.sectionButton(b,false);return b;}
  private void setEnabledTree(View v,boolean enabled){v.setEnabled(enabled);if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)setEnabledTree(g.getChildAt(i),enabled);}}
@@ -47,7 +47,7 @@ public final class ImageCutoutActivity extends Activity {
  private void showStage(int n){if(stages==null)return;for(int i=0;i<stages.length;i++)stages[i].setVisibility(i==n?View.VISIBLE:View.GONE);if(toolsScroll!=null)toolsScroll.scrollTo(0,0);}
  private void updateZoom(){if(zoomLabel!=null)zoomLabel.setText(String.format(Locale.US,"%.1f×",viewport.zoom));}
  private void resetZoom(){viewport.reset();updateZoom();if(canvas!=null)canvas.invalidate();}
- @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;if(HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){finish();return;}
+ @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;if(!AvatarService.enterEditor(this)){finish();return;}
   projectStore=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
   work=new File(getCacheDir(),"cutout-"+UUID.randomUUID());if(!work.mkdir()){finish();return;}
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(StudioLayout.BG);
@@ -241,7 +241,7 @@ public final class ImageCutoutActivity extends Activity {
  }
  private void check()throws IOException{ImageMaskEngine.check(()->cancelled||closed||Thread.currentThread().isInterrupted());}
  private interface Work {String run()throws Exception;}
- private void job(DiagnosticLog.Event event,String text,Work workItem){cancelled=false;busy(true,text);
+ private void job(DiagnosticLog.Event event,String text,Work workItem){if(!idle())return;cancelled=false;busy(true,text);
   final DiagnosticLog log=DiagnosticLog.get(this);final long ticket=log.ticket(),started=android.os.SystemClock.elapsedRealtime();final int w=source==null?0:source.getWidth(),h=source==null?0:source.getHeight();
   log.job(ticket,event,DiagnosticLog.Outcome.START,started,event==DiagnosticLog.Event.IMAGE_IMPORT?0:w,event==DiagnosticLog.Event.IMAGE_IMPORT?0:h);
   worker.execute(()->{String done;DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.OK;
@@ -1088,7 +1088,7 @@ public final class ImageCutoutActivity extends Activity {
    check();ready=true;runOnUiThread(()->{if(closed)return;readyZip=zip;});return "ผ่านการตรวจ Creator/MeshPack · กดส่งออก ZIP เพื่อบันทึก";
   }finally{if(!ready)zip.delete();}
  });}
- @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(SbrApplication.recoveryBlocked()||isFinishing())return;
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(SbrApplication.recoveryBlocked()||isFinishing()||closed||!AvatarService.editorActive(this))return;
   if(req==GUIDED_CREATOR){
    final String token=guidedToken,expected=guidedSource;guidedToken=null;guidedSource=null;
    if(token!=null)try{CreatorBatchHandoff.file(getCacheDir(),token).delete();}catch(IOException ignored){}
@@ -1129,7 +1129,7 @@ public final class ImageCutoutActivity extends Activity {
  @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW){samCache.clear();semanticCache.clear();}}
  @Override public void onLowMemory(){super.onLowMemory();samCache.clear();semanticCache.clear();}
  @Override public void onBackPressed(){if(isFinishing()||SbrApplication.recoveryBlocked()){super.onBackPressed();return;}if(busy){cancelled=true;status.setText("กำลังยกเลิกงาน");return;}new AlertDialog.Builder(this).setTitle("ออกจาก Image Editor?").setMessage("การแก้ไขหลังบันทึกล่าสุดจะหาย · โปรเจกต์ที่บันทึกและไฟล์ส่งออกแล้วไม่ถูกลบ").setNegativeButton("อยู่ต่อ",null).setPositiveButton("ออก",(d,w)->super.onBackPressed()).show();}
- @Override protected void onDestroy(){closed=true;cancelled=true;samCache.clear();semanticCache.clear();final File dir=work;final Bitmap a=source,b=result,c=originalSource;source=result=originalSource=null;mask=backgroundMask=null;worker.execute(()->{if(a!=null)a.recycle();if(b!=null&&b!=a)b.recycle();if(c!=null&&c!=a&&c!=b)c.recycle();if(dir!=null){File[] fs=dir.listFiles();if(fs!=null)for(File f:fs)f.delete();dir.delete();}});worker.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){closed=true;cancelled=true;samCache.clear();semanticCache.clear();final File dir=work;final Bitmap a=source,b=result,c=originalSource;source=result=originalSource=null;mask=backgroundMask=null;worker.execute(()->{try{if(a!=null)a.recycle();if(b!=null&&b!=a)b.recycle();if(c!=null&&c!=a&&c!=b)c.recycle();if(dir!=null){File[] fs=dir.listFiles();if(fs!=null)for(File f:fs)f.delete();dir.delete();}}finally{runOnUiThread(()->AvatarService.leaveEditor(this));}});worker.shutdown();super.onDestroy();}
  private final class CutView extends View{
   final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);final RectF area=new RectF();float downX,downY,lastX,lastY,lastFocusX,lastFocusY;boolean tap,multi,dragging;
   final ScaleGestureDetector pinch;

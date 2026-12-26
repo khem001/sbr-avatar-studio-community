@@ -14,7 +14,7 @@ public final class BackgroundVoiceService extends Service{
  private String requestId="";
  // All foreground starts and cancellation are serialized on Android's main thread.
  static boolean start(Context context,Intent intent){
-  if(busy||pending!=null||OWNER.occupied())return false;
+  if(busy||pending!=null||OWNER.occupied()||AvatarService.localEditorOccupied())return false;
   String id=java.util.UUID.randomUUID().toString();StudioVoiceLink.PendingStart request=new StudioVoiceLink.PendingStart(id,intent.getStringExtra("avatar_token"));
   pending=request;busy=true;status="กำลังเตรียมเสียง AI";
   try{context.startForegroundService(intent.putExtra("voice_request",id));return true;}
@@ -78,7 +78,7 @@ public final class BackgroundVoiceService extends Service{
   pending=null;requestId=request.id;activeService=this;busy=true;
   try{
    if(!"START".equals(intent.getAction()))throw new IllegalArgumentException("คำสั่งไม่ถูกต้อง");
-   if(AvatarService.streamActive||AvatarService.streamFinalizing)throw new IllegalStateException("หยุด Recording Studio ก่อน");
+   if(AvatarService.localEditorOccupied()||AvatarService.streamActive||AvatarService.streamFinalizing)throw new IllegalStateException("หยุด Creator หรือ Recording Studio ก่อน");
    if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)throw new SecurityException("ไม่ได้รับสิทธิ์ไมค์");
    manager=getSystemService(NotificationManager.class);
    if(manager==null||!manager.areNotificationsEnabled())throw new SecurityException("ต้องเปิดการแจ้งเตือน");

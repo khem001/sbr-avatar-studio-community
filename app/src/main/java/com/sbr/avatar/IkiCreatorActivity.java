@@ -16,6 +16,7 @@ public final class IkiCreatorActivity extends Activity {
  private String guidedToken,guidedSource,guidedArmHints;
  private static final String RESTORE_DRAFT="restore_iki_draft";private volatile boolean openDraft;private String recoveredSource;
  private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton,moreButton;
+ private final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
  private boolean saving,awaitingLayerImport,resumed;private final android.os.Handler importHandler=new android.os.Handler(android.os.Looper.getMainLooper());private volatile boolean closed;private volatile IkiSplitModel openArchive;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
  static boolean highResources(Context context){
   android.app.ActivityManager manager=context.getSystemService(android.app.ActivityManager.class);
@@ -52,7 +53,7 @@ public final class IkiCreatorActivity extends Activity {
  }
  @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;
   guidedToken=getIntent().getStringExtra(CreatorBatchHandoff.TOKEN);guidedSource=getIntent().getStringExtra(CreatorBatchHandoff.SOURCE);
-  if(!BuildConfig.IKI_CREATOR_ENABLED||HubQueueService.running||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){if(getIntent().getBooleanExtra("local_iki_handoff",false))new File(getCacheDir(),"iki-aligned-handoff.json").delete();finish();return;}
+  if(!BuildConfig.IKI_CREATOR_ENABLED||!AvatarService.enterEditor(this)){if(getIntent().getBooleanExtra("local_iki_handoff",false))new File(getCacheDir(),"iki-aligned-handoff.json").delete();finish();return;}
   if(guidedToken!=null||guidedSource!=null){
    if(!CreatorBatchHandoff.validToken(guidedToken)||!MeshRevision.validHash(guidedSource)||getIntent().getBooleanExtra("local_iki_handoff",false)||getIntent().hasExtra("iki_model_id")){finish();return;}
    String hints=getIntent().getStringExtra("guided_arm_hints");
@@ -107,6 +108,7 @@ public final class IkiCreatorActivity extends Activity {
   });
   web.setWebChromeClient(new WebChromeClient(){
    @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> callback,FileChooserParams params){
+    if(closed||saving||!AvatarService.editorActive(IkiCreatorActivity.this)){callback.onReceiveValue(null);return true;}
     if(chooser!=null)chooser.onReceiveValue(null);chooser=callback;
     Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);
     try{startActivityForResult(i,PICK);}catch(Exception e){chooser.onReceiveValue(null);chooser=null;}return true;
@@ -121,9 +123,9 @@ public final class IkiCreatorActivity extends Activity {
   new AlertDialog.Builder(this).setTitle("บันทึกโมเดล SBR Mesh V3 ใหม่").setMessage("ยืนยันว่าคุณมีสิทธิ์ใช้และดัดแปลงภาพต้นฉบับ · บันทึกเป็นไฟล์ใหม่ ไม่เขียนทับงานเดิม").setView(declaration).setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก",(d,n)->{String note=declaration.getText().toString().trim();if(note.length()<5||note.length()>2000){status.setText("ระบุสิทธิ์ 5–2000 ตัวอักษร");return;}beginSave(note);}).show();
  }
  private void beginSave(String note){
-  if(saving||closed)return;setSaving(true);status.setText("กำลังบันทึก Mesh และ Texture · ไม่ลดคุณภาพ");
+  if(saving||closed||!AvatarService.editorActive(this))return;setSaving(true);status.setText("กำลังบันทึก Mesh และ Texture · ไม่ลดคุณภาพ");
   final WebView source=web;final String parent=parentModel,hash=parentHash;
-  new Thread(()->{File dest=null;String failure=null,id=null,newHash=null;IkiSplitExport.Result snapshot=null;
+  worker.execute(()->{File dest=null;String failure=null,id=null,newHash=null;IkiSplitExport.Result snapshot=null;
    try{
     File dir=directory();dest=new File(dir,"iki-save-"+UUID.randomUUID()+".tmp");
     snapshot=IkiSplitExport.receive(source,dest,()->!closed&&!cancelled,home.contains("ramTier=high"));
@@ -148,7 +150,7 @@ public final class IkiCreatorActivity extends Activity {
     }else{status.setText(error==null?"บันทึกไม่สำเร็จ":error);web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);}
     setSaving(false);
    });
-  },"IkiSplitSave").start();
+  });
  }
  private void draftTools(){
   if(saving||closed)return;
@@ -163,9 +165,9 @@ public final class IkiCreatorActivity extends Activity {
    }).setNegativeButton("ปิด",null).show();
  }
  private void beginDraft(){
-  if(saving||closed)return;setSaving(true);status.setText("กำลังเก็บ Rig Draft · ไม่ลดคุณภาพ");
+  if(saving||closed||!AvatarService.editorActive(this))return;setSaving(true);status.setText("กำลังเก็บ Rig Draft · ไม่ลดคุณภาพ");
   final WebView view=web;final String parent=parentModel,hash=parentHash,restored=recoveredSource;
-  new Thread(()->{
+  worker.execute(()->{
    File dest=null;String failure=null;
    try{
     IkiDraftStore store=drafts();dest=store.stage();
@@ -179,7 +181,7 @@ public final class IkiCreatorActivity extends Activity {
    }catch(Exception|OutOfMemoryError e){failure=e.getMessage()==null?"บันทึกฉบับร่างไม่สำเร็จ":e.getMessage();}
    finally{if(dest!=null)dest.delete();}
    final String error=failure;runOnUiThread(()->{if(closed)return;web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);status.setText(error==null?"บันทึก Rig Draft แล้ว · เปิดทำต่อได้จากเมนู Rig Draft":error);setSaving(false);});
-  },"IkiDraftSave").start();
+  });
  }
  private void openSeparationGuide(){
   new AlertDialog.Builder(this).setTitle("แยกภาพและเติมส่วนที่ถูกบัง · See-through")
@@ -194,8 +196,9 @@ public final class IkiCreatorActivity extends Activity {
   try{startActivityForResult(i,PSD);}catch(Exception e){status.setText("เปิดตัวเลือก PSD / Layer ไม่ได้");}
  }
  private void convertPsd(Uri uri){
+  if(closed||saving||!AvatarService.editorActive(this))return;
   setSaving(true);status.setText("กำลังอ่าน PSD หรือชุด Layer · ไม่ใช้ GPU");
-  new Thread(()->{File tmp=null;String error=null;try{
+  worker.execute(()->{File tmp=null;String error=null;try{
    if(!psdMemoryReady())throw new IOException("หยุดนำเข้า: ยกเลิกหรือหน่วยความจำไม่พอ");
    if(!"content".equals(uri.getScheme()))throw new IOException("เลือกไฟล์จากตัวจัดการไฟล์");
    tmp=File.createTempFile("iki-import-",".tmp",getCacheDir());
@@ -221,7 +224,7 @@ public final class IkiCreatorActivity extends Activity {
   final File file=tmp;final String failure=error;runOnUiThread(()->{
    if(closed||failure!=null){if(file!=null)file.delete();if(!closed){status.setText(failure);setSaving(false);}return;}
    if(stagedBundle!=null)stagedBundle.delete();stagedBundle=file;startLayerImport();
-  });}).start();
+  });});
  }
  /** Keep native controls locked until the real editor transaction completes.
   * Status checks run only during an active import and only in the foreground. */
@@ -270,7 +273,7 @@ public final class IkiCreatorActivity extends Activity {
   }
   awaitingLayerImport=false;setSaving(false);
  }
- @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(SbrApplication.recoveryBlocked()||isFinishing())return;
+ @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(SbrApplication.recoveryBlocked()||isFinishing()||closed||!AvatarService.editorActive(this))return;
   if(req==PSD&&result==RESULT_OK&&data!=null&&data.getData()!=null){convertPsd(data.getData());return;}
   if(req==PICK&&chooser!=null){
    ValueCallback<Uri[]> cb=chooser;chooser=null;Uri[] uris=null;
@@ -285,5 +288,20 @@ public final class IkiCreatorActivity extends Activity {
  }
  @Override protected void onPause(){resumed=false;importHandler.removeCallbacks(importStatusCheck);super.onPause();if(web!=null){web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(true)",null);web.onPause();}}
  @Override protected void onResume(){super.onResume();resumed=true;if(web!=null){web.onResume();web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(false)",null);}scheduleImportStatus();}
- @Override protected void onDestroy(){closed=true;cancelled=true;importHandler.removeCallbacks(importStatusCheck);synchronized(this){if(openArchive!=null){try{openArchive.close();}catch(IOException ignored){}openArchive=null;}}synchronized(consumedBundles){for(File f:consumedBundles.values())f.delete();consumedBundles.clear();}if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}RendererHost.release(web);web=null;super.onDestroy();}
+ @Override protected void onDestroy(){
+  closed=true;cancelled=true;importHandler.removeCallbacks(importStatusCheck);
+  try{if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}RendererHost.release(web);web=null;}
+  finally{
+   // No source deletion or UI-thread archive lock while a save retains
+   // the bundle. Drain the existing authoring worker before releasing.
+   worker.execute(()->{
+    try{
+     synchronized(this){if(openArchive!=null){try{openArchive.close();}catch(IOException ignored){}openArchive=null;}}
+     synchronized(consumedBundles){for(File f:consumedBundles.values())f.delete();consumedBundles.clear();}
+     if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}
+    }finally{importHandler.post(()->AvatarService.leaveEditor(this));}
+   });
+   worker.shutdown();super.onDestroy();
+  }
+ }
 }

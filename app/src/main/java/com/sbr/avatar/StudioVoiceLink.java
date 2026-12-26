@@ -10,6 +10,15 @@ final class StudioVoiceLink {
   synchronized boolean release(Object candidate){if(!owns(candidate))return false;active=null;return true;}
  }
 
+ /** Local authoring Activities may overlap during their existing handoff.
+  * Identity ownership survives pause and drains before the last release. */
+ static final class EditorOwners {
+  private final java.util.Set<Object> active=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+  synchronized boolean enter(Object editor){return editor!=null&&active.add(editor);}
+  synchronized boolean owns(Object editor){return active.contains(editor);}
+  synchronized boolean occupied(){return !active.isEmpty();}
+  synchronized boolean release(Object editor){return active.remove(editor);}
+ }
  /** Main-thread pending foreground request. Cancel without dropping its identity
   * before Android delivers START, so that a late START cannot open the mic. */
  static final class PendingStart {
