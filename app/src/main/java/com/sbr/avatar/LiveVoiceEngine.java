@@ -60,6 +60,10 @@ final class LiveVoiceEngine {
  final class LiveSession{
   static final int IN=16000,OUT=48000,OVERLAP=640;
   final int coreMs,coreIn,coreOut;
+  final DiagnosticLog.Timeline timing;
+  void mark(DiagnosticStore.Milestone stage){if(timing!=null)timing.mark(stage,DiagnosticLog.Outcome.SAMPLE);}
+  void requestStop(){cancelled=true;mark(DiagnosticStore.Milestone.VOICE_STOP_REQUESTED);}
+  void finishTiming(){mark(DiagnosticStore.Milestone.VOICE_END);}
   final File pack;final int semitones,profile;final boolean shareCapture,stopOnPressure,stopOnHeat,echoCancel,noiseSuppress;
   volatile boolean pressureWarning,heatWarning;
   volatile String outputRoute="เสียงออกตามระบบ Android";
@@ -94,7 +98,7 @@ final class LiveVoiceEngine {
   long lastMeterAt=0;
   void sampleMouth(AudioTrack track){if(mouth==null)return;long now=SystemClock.elapsedRealtime();if(!VoiceMath.liveMeterDue(lastMeterAt,now))return;lastMeterAt=now;mouth.accept(meter.level(Integer.toUnsignedLong(track.getPlaybackHeadPosition()),now));}
   LiveSession(File p,int s,int profile,boolean share){
-   pack=p;semitones=s;this.profile=profile;shareCapture=share;
+   pack=p;semitones=s;this.profile=profile;shareCapture=share;timing=DiagnosticLog.get(context).timeline(true);
    android.content.SharedPreferences prefs=context.getSharedPreferences("avatar",Context.MODE_PRIVATE);
    coreMs=VoiceMath.liveChunkMillis(prefs.getInt("liveVoiceChunkMs",1000));
    queue=new VoiceMath.LiveQueue<>(VoiceMath.liveInputCapacity(coreMs));
@@ -138,6 +142,7 @@ final class LiveVoiceEngine {
     if(!active())return;
     AudioRecordingConfiguration initial=ar.getActiveRecordingConfiguration();
     if(initial!=null&&initial.isClientSilenced())throw new IOException("Android ระงับไมค์ · อาจมีแอปอื่นใช้ไมค์อยู่");
+    mark(DiagnosticStore.Milestone.VOICE_MIC_READY);
     msg((shareCapture?"Live Voice · เปิดให้จับเสียง · เริ่มพูดได้":"Live Voice · เริ่มพูดได้")+" · "+outputRoute);
     short[] pcm=new short[coreIn];float[] previous=new float[OVERLAP];long sequence=0;
     long lastRead=SystemClock.elapsedRealtime();
@@ -149,6 +154,7 @@ final class LiveVoiceEngine {
       if(k<0)throw new IOException("อ่านไมค์ไม่ได้: "+k);
       long now=SystemClock.elapsedRealtime();
       if(k==0){if(VoiceMath.liveMicStalled(lastRead,now))throw new IOException("ไมค์ไม่ส่งข้อมูลต่อเนื่อง");Thread.sleep(5);continue;}
+      if(sequence==0&&n==0)mark(DiagnosticStore.Milestone.VOICE_FIRST_INPUT);
       lastRead=now;n+=k;
      }
      if(n<coreIn||!active())break;
@@ -157,6 +163,7 @@ final class LiveVoiceEngine {
      float[] input=new float[coreIn+OVERLAP];System.arraycopy(previous,0,input,0,OVERLAP);
      for(int j=0;j<coreIn;j++)input[OVERLAP+j]=pcm[j]/32768f;
      System.arraycopy(input,coreIn,previous,0,OVERLAP);
+     if(sequence==0)mark(DiagnosticStore.Milestone.VOICE_FIRST_CHUNK);
      LiveChunk chunk=new LiveChunk(sequence++,SystemClock.elapsedRealtime(),input);
      if(queue.offerLatest(chunk))dropped.incrementAndGet();
     }
@@ -205,7 +212,7 @@ final class LiveVoiceEngine {
     long routeDeadline=SystemClock.elapsedRealtime()+1000;
     while(active()&&track.getRoutedDevice()==null&&SystemClock.elapsedRealtime()<routeDeadline)Thread.sleep(20);
     if(!active())return;
-    checkRoute(track);if(track.getRoutedDevice()==null)throw new IOException("Android ยังไม่พร้อมเล่นเสียง");routeReady=true;playbackReady.countDown();
+    checkRoute(track);if(track.getRoutedDevice()==null)throw new IOException("Android ยังไม่พร้อมเล่นเสียง");routeReady=true;mark(DiagnosticStore.Milestone.VOICE_ROUTE_READY);playbackReady.countDown();
     VoiceMath.LiveUnderruns continuity=new VoiceMath.LiveUnderruns();
     continuity.sample(track.getUnderrunCount(),false);
     while(active()){
@@ -225,6 +232,7 @@ final class LiveVoiceEngine {
      if(resume)underrunRecoveries++;
      int n=mixer.render(chunk.sequence,output.samples,output.rate,pcm,resume);
      if(!write(track,pcm,n,SystemClock.elapsedRealtime()+1600))break;
+     if(played==0)mark(DiagnosticStore.Milestone.VOICE_FIRST_WRITE);
      played++;underruns=continuity.sample(track.getUnderrunCount(),true);
      msg((shareCapture?"Live Voice · อนุญาตจับเสียง":"Live Voice · ฟังส่วนตัว")+" · "+outputRoute+warningText()+" · AI "+chunk.elapsed+" ms / "+coreMs+" ms · RTF "+String.format(Locale.US,"%.2f",chunk.elapsed/(double)coreMs)+micEffects+"\nContentVec "+output.contentMs+" · "+output.pitchName+" "+output.pitchMs+" · Synth "+output.synthMs+" ms · Align "+String.format(Locale.US,"%.2f",mixer.alignmentFrames()/48.0)+" ms\nหลังรับเสียงครบ "+age+" ms · คิว AudioTrack "+(pendingMs<0?"ไม่ทราบ":pendingMs+" ms")+" (ไม่ใช่ความหน่วงถึง Discord)\nส่งเสียง "+played+" ช่วง · ตัดเสียงเข้า "+dropped.get()+" · ตัดเสียงออก "+outputDropped.get()+" · AI ไม่ครบ "+invalidAudio.get()+"\nข้ามช่วง "+discontinuities+" · AudioTrack underrun "+underruns+" · ฟื้นเสียง "+underrunRecoveries+" · คิวสูงสุด "+maxPendingMs+" ms · รอคิว "+leadWaits+" · เก่าเกิน "+lateBeforePlayback);
     }
@@ -238,15 +246,18 @@ final class LiveVoiceEngine {
   void run(){
    Thread input=null,outputThread=null;String result="หยุด Live Voice";
    DiagnosticLog diagnostics=DiagnosticLog.get(context);long ticket=diagnostics.ticket(),sessionStart=SystemClock.elapsedRealtime();
-   long inferCount=0,inferSum=0,inferMax=0;boolean failed=false;
+   long inferCount=0,inferSum=0,inferMax=0;boolean failed=false,firstValid=true;
+   mark(DiagnosticStore.Milestone.VOICE_RUN_BEGIN);
    diagnostics.voice(ticket,DiagnosticLog.Outcome.START,0,coreMs,0,0,0,0,0,0,0,0,0);
    try(RvcPreview.Engine engine=new RvcPreview.Engine(context,new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,this::active,true,stopOnHeat)){
+    mark(DiagnosticStore.Milestone.VOICE_MODEL_READY);
     if(!active())return;
     // Warm the exact live tensor shape before starting the microphone or playback.
     // First-inference setup must not consume or discard the user's first words.
     msg("Live Voice · กำลังเตรียม AI ก่อนเปิดไมค์");
     RvcPreview.Audio warm=engine.run(new float[coreIn+OVERLAP],semitones,ignored->{});
     StreamVoiceMath.liveAvailable(warm.samples,warm.rate,coreOut);
+    mark(DiagnosticStore.Milestone.VOICE_WARM_READY);
     if(!active())return;
     outputThread=new Thread(this::playback,"SBR-LiveOutput");outputThread.start();
     if(!playbackReady.await(3,TimeUnit.SECONDS))throw new IOException("เปิดเสียงออกไม่ทันเวลา");
@@ -272,6 +283,7 @@ final class LiveVoiceEngine {
      RvcPreview.Audio output=engine.run(chunk.samples,semitones,ignored->{});
      long elapsed=SystemClock.elapsedRealtime()-started;
      inferCount++;inferSum+=elapsed;inferMax=Math.max(inferMax,elapsed);
+     if(inferCount==1)mark(DiagnosticStore.Milestone.VOICE_FIRST_INFERENCE);
      if(!active())break;
      try{StreamVoiceMath.liveAvailable(output.samples,output.rate,coreOut);}
      catch(IOException bad){
@@ -280,6 +292,7 @@ final class LiveVoiceEngine {
       continue;
      }
      invalidConsecutive=0;
+     if(firstValid){firstValid=false;mark(DiagnosticStore.Milestone.VOICE_FIRST_VALID);}
      // Include queue pressure as well as compute time. Never expand queues.
      long age=SystemClock.elapsedRealtime()-chunk.at;int drops=dropped.get()+outputDropped.get();
      boolean changed=pressure.observe(elapsed,age,drops!=lastDrops,coreMs);lastDrops=drops;
@@ -301,6 +314,7 @@ final class LiveVoiceEngine {
     for(Thread t:new Thread[]{input,outputThread})if(t!=null)while(t.isAlive())try{t.join();}catch(InterruptedException e){interrupted=true;}
     if(interrupted)Thread.currentThread().interrupt();
     queue.clear();rendered.clear();
+    finishTiming();
     if(!captureError.isEmpty()){failed=true;result=captureError;}
     else if(!playbackError.isEmpty()){failed=true;result=playbackError;}
     diagnostics.voice(ticket,failed?DiagnosticLog.Outcome.ERROR:DiagnosticLog.Outcome.OK,SystemClock.elapsedRealtime()-sessionStart,coreMs,played,dropped.get(),outputDropped.get(),invalidAudio.get(),underruns,maxPendingMs,inferCount,inferSum,inferMax);

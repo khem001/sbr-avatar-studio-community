@@ -5,6 +5,24 @@ import java.nio.charset.StandardCharsets;
 public final class DiagnosticStoreTest{
  static void ok(boolean b){if(!b)throw new AssertionError();}
  public static void main(String[] args)throws Exception{
+  DiagnosticStore.Milestones voice=new DiagnosticStore.Milestones(true,100);
+  ok(voice.mark(DiagnosticStore.Milestone.VOICE_RUN_BEGIN,120)==20);
+  ok(voice.mark(DiagnosticStore.Milestone.VOICE_RUN_BEGIN,130)==-1);
+  ok(voice.mark(DiagnosticStore.Milestone.CAMERA_BOUND,140)==-1);
+  ok(voice.mark(DiagnosticStore.Milestone.VOICE_FIRST_INPUT,99)==-1);
+  ok(voice.mark(DiagnosticStore.Milestone.VOICE_FIRST_INPUT,145)==45);
+  ok(voice.mark(DiagnosticStore.Milestone.VOICE_FIRST_WRITE,200)==100);
+  ok(voice.mark(DiagnosticStore.Milestone.VOICE_STOP_REQUESTED,210)==110);
+  ok(voice.mark(DiagnosticStore.Milestone.VOICE_END,260)==160);
+  ok(voice.mark(DiagnosticStore.Milestone.VOICE_END,280)==-1);
+  ok(voice.mark(DiagnosticStore.Milestone.VOICE_MODEL_READY,281)==-1);
+  DiagnosticStore.Milestones camera=new DiagnosticStore.Milestones(false,500);
+  ok(camera.mark(DiagnosticStore.Milestone.CAMERA_MODEL_READY,500)==0);
+  ok(camera.mark(DiagnosticStore.Milestone.CAMERA_FIRST_FACE,550)==50);
+  ok(camera.mark(DiagnosticStore.Milestone.CAMERA_FIRST_INFERENCE,549)==49);
+  ok(camera.mark(DiagnosticStore.Milestone.VOICE_END,560)==-1);
+  ok(camera.mark(DiagnosticStore.Milestone.CAMERA_END,561)==61);
+  ok(camera.mark(DiagnosticStore.Milestone.CAMERA_BOUND,562)==-1);
   File dir=Files.createTempDirectory("diagnostic-test").toFile();
   DiagnosticStore store=new DiagnosticStore(dir);long d=100*DiagnosticStore.DAY;
   store.configure(new DiagnosticStore.Policy(DiagnosticStore.MAX_DAY+DiagnosticStore.MAX_CRITICAL,7,120,31),d);

@@ -268,7 +268,7 @@ public final class VoiceStudioActivity extends Activity{
   if(BackgroundVoiceService.start(this,i))msg(shareCapture?"เริ่มเสียงเบื้องหลังสำหรับแชร์ · ให้ผู้รับยืนยันผล":"เริ่มเสียงเบื้องหลังส่วนตัว · ดูแถบแจ้งเตือน");
   else msg("เริ่มบริการเสียงเบื้องหลังไม่ได้");
  }
- private void stopLive(){LiveVoiceEngine.LiveSession s=live;if(s!=null){s.cancelled=true;msg("กำลังหยุด Live Voice · รอการประมวลผลช่วงปัจจุบัน");}}
+ private void stopLive(){LiveVoiceEngine.LiveSession s=live;if(s!=null){s.requestStop();msg("กำลังหยุด Live Voice · รอการประมวลผลช่วงปัจจุบัน");}}
  private void play(File f){play(f,false);}
  private void play(File f,boolean shareCapture){
   if(!visible||closed||!f.isFile()){msg("ยังไม่มีไฟล์เสียงหรือหน้าไม่พร้อม");return;}

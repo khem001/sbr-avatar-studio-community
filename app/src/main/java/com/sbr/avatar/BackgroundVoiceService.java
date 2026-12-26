@@ -61,7 +61,7 @@ public final class BackgroundVoiceService extends Service{
   main.post(()->{if(OWNER.owns(this)&&!destroyed&&manager!=null&&session!=null)try{manager.notify(NOTIFICATION,notification(text));}catch(SecurityException ignored){}});
  }
  private void stopSession(){
-  if(session!=null){session.cancelled=true;report("กำลังหยุด · รอ AI คืนทรัพยากร");}
+  if(session!=null){session.requestStop();report("กำลังหยุด · รอ AI คืนทรัพยากร");}
   else{if(pending!=null){pending.cancel();return;}releaseOwner();stopSelf();}
  }
  @Override public int onStartCommand(Intent intent,int flags,int startId){
@@ -116,7 +116,7 @@ public final class BackgroundVoiceService extends Service{
      if(local.active())local.run();
     }catch(InterruptedException e){Thread.currentThread().interrupt();report("หยุดการเตรียมเสียง AI");}
     catch(Exception|LinkageError|OutOfMemoryError e){report("หยุดเสียง AI · เตรียมระบบไม่สำเร็จ");}
-    finally{main.post(this::complete);}
+    finally{local.finishTiming();main.post(this::complete);}
    },"SBR-BackgroundVoice");
    worker.start();
   }catch(Exception|LinkageError|OutOfMemoryError e){status=e instanceof OutOfMemoryError?"เริ่มเสียงเบื้องหลังไม่ได้ · RAM ไม่พอ":"เริ่มเสียงเบื้องหลังไม่ได้: "+e.getMessage();session=null;worker=null;releaseOwner();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
@@ -130,5 +130,5 @@ public final class BackgroundVoiceService extends Service{
   if(!destroyed){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
  }
  @Override public void onTaskRemoved(Intent rootIntent){stopSession();super.onTaskRemoved(rootIntent);}
- @Override public void onDestroy(){destroyed=true;if(OWNER.owns(this)){clearLink();if(session!=null)session.cancelled=true;else releaseOwner();}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){destroyed=true;if(OWNER.owns(this)){clearLink();if(session!=null)session.requestStop();else releaseOwner();}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

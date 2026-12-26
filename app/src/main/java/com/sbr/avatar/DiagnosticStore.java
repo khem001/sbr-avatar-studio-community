@@ -26,6 +26,22 @@ final class DiagnosticStore {
   }
  }
  final File root;
+ /** One bounded timeline per admitted camera or voice session. All clocks
+  * are monotonic; duplicate and late callbacks cannot write another mark. */
+ enum Milestone {
+  VOICE_RUN_BEGIN,VOICE_MODEL_READY,VOICE_WARM_READY,VOICE_ROUTE_READY,VOICE_MIC_READY,VOICE_FIRST_INPUT,VOICE_FIRST_CHUNK,VOICE_FIRST_INFERENCE,VOICE_FIRST_VALID,VOICE_FIRST_WRITE,VOICE_STOP_REQUESTED,VOICE_END,
+  CAMERA_MODEL_READY,CAMERA_BOUND,CAMERA_FIRST_INFERENCE,CAMERA_FIRST_FACE,CAMERA_END
+ }
+ static final class Milestones {
+  final boolean voice;final long origin;private long seen;private boolean ended;
+  Milestones(boolean voice,long origin){this.voice=voice;this.origin=origin;}
+  synchronized long mark(Milestone stage,long now){
+   if(ended||stage==null||now<origin||voice!=stage.name().startsWith("VOICE_"))return -1;
+   long bit=1L<<stage.ordinal();if((seen&bit)!=0)return -1;seen|=bit;
+   if(stage==Milestone.VOICE_END||stage==Milestone.CAMERA_END)ended=true;
+   return now-origin;
+  }
+ }
  /** Existing active monitor only: no timer or I/O. */
  static final class RuntimeWindow {
   static final long CHECKPOINT=120000,UNSTABLE_CHECKPOINT=15000;
