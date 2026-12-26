@@ -68,7 +68,8 @@ public final class BackgroundVoiceService extends Service{
    File pack=StreamVoice.resolve(getFilesDir(),intent.getStringExtra("pack"));
    String token=intent.getStringExtra("avatar_token");final String link=token==null?"":token;
    if(!link.isEmpty()&&!link.matches("[0-9a-f-]{36}"))throw new IllegalArgumentException("เซสชันตัวละครไม่ถูกต้อง");
-   if(intent.getBooleanExtra("presentation_link",false)&&!AvatarService.presentationVoiceLinkValid(link))throw new IllegalStateException("ฉากนำเสนอหยุดแล้ว");
+   final boolean presentationLink=intent.getBooleanExtra("presentation_link",false);
+   if(presentationLink&&!AvatarService.presentationVoiceLinkValid(link))throw new IllegalStateException("ฉากนำเสนอหยุดแล้ว");
    clearLink();PLAYBACK.begin(link);if(!link.isEmpty())notifyPose();
    boolean share=intent.getBooleanExtra("share_capture",false);
    if(share)LiveVoiceEngine.requireShareCapture(this);
@@ -84,7 +85,7 @@ public final class BackgroundVoiceService extends Service{
       while(!destroyed&&!local.cancelled&&SystemClock.elapsedRealtime()<deadline){
        if(AvatarService.linkedVoiceReady(link))break;
        // A different overlay token means the requested avatar was retired.
-       String active=AvatarService.overlayVoiceToken;if(!active.isEmpty()&&!active.equals(link))break;
+       String active=AvatarService.overlayVoiceToken;if(!StudioVoiceLink.waitForLinkedAvatar(link,active,presentationLink))break;
        Thread.sleep(100);
       }
       if(destroyed||local.cancelled)return;

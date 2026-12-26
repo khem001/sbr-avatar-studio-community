@@ -27,6 +27,7 @@ public class AvatarService extends LifecycleService {
         final java.util.function.Consumer<String> status;
         final Runnable started;
         boolean cancelled,claimed,failed;
+        AvatarService owner;
         PresentationTarget(String model,android.widget.FrameLayout host,java.util.function.Consumer<String> status,Runnable started){this.model=model;this.host=host;this.status=status;this.started=started;}
     }
     private static PresentationTarget presentationReservation;
@@ -43,9 +44,23 @@ public class AvatarService extends LifecycleService {
         if(target==null||target!=presentationReservation)return;
         target.cancelled=true;
         if(target.token.equals(overlayVoiceToken)){overlayVoiceToken="";faceSession=false;}
-        if(BackgroundVoiceService.linkedTo(target.token))context.stopService(new Intent(context,BackgroundVoiceService.class));
-        if(!target.claimed)presentationReservation=null;
+        if(target.owner!=null){target.owner.stopPresentationNow();return;}
+        presentationReservation=null;
         context.stopService(new Intent(context,AvatarService.class));
+    }
+    private void stopPresentationNow(){
+        PresentationTarget target=presentation;
+        if(target==null)return;
+        overlayVoiceToken="";faceSession=false;
+        if(BackgroundVoiceService.linkedTo(target.token))stopService(new Intent(this,BackgroundVoiceService.class));
+        main.removeCallbacks(watchdog);main.removeCallbacks(demoLoop);main.removeCallbacks(monitor);
+        stopCamera();removeOverlay();stopSelf();
+    }
+    private static void rejectPendingPresentation(String token,String message){
+        PresentationTarget target=presentationReservation;
+        if(target!=null&&!target.claimed&&StudioVoiceLink.presentationStop(token,target.token)){
+            presentationReservation=null;target.cancelled=true;target.status.accept(message);
+        }
     }
     private void presentationStatus(String message){if(presentation!=null&&!presentation.cancelled) presentation.status.accept(message);}
     private StreamOutput stream;private boolean streamMode=false,streamMic=false;static volatile boolean streamActive=false,streamFinalizing=false;static volatile String streamStatus="ยังไม่ได้เริ่ม";
@@ -221,7 +236,13 @@ public class AvatarService extends LifecycleService {
     }};
     private final Runnable watchdog=new Runnable(){public void run(){if(dead)return;if(lastFrame>0 && SystemClock.uptimeMillis()-lastFrame>(cameraBound?10000:30000)){fail(generation,cameraBound?"กล้องไม่ส่งภาพ · เปิดใหม่จาก Studio":"เปิดกล้องไม่สำเร็จ · ลองใหม่");return;}main.postDelayed(this,2000);}};
     private final Runnable demoLoop=new Runnable(){public void run(){if(dead)return;if(hidden){main.postDelayed(this,250);return;}double t=SystemClock.uptimeMillis()/1000.0,b=t%4<.15?1:0;pose(new float[]{(float)Math.sin(t)*18,0,(float)Math.sin(t*.7)*5,(float)b,(float)b,(float)((Math.sin(t*8)+1)*.3),.35f,(float)Math.sin(t*.8)*.6f,(float)Math.sin(t*.4)*.35f,.2f,.2f,(float)((Math.sin(t*3)+1)*.2),.1f,0,(float)Math.sin(t)*35,45,-(float)Math.sin(t)*35,-45,.3f,.3f});main.postDelayed(this,50);}};
-    @Override public int onStartCommand(Intent intent,int flags,int id){super.onStartCommand(intent,flags,id);if(SbrApplication.recoveryBlocked()){stopSelf();return START_NOT_STICKY;}if(intent==null||"STOP".equals(intent.getAction())){if(streamMode&&stream!=null)finishStream();else if(!streamFinalizing){overlayVoiceToken="";stopSelf();}return START_NOT_STICKY;}String action=intent.getAction();
+    @Override public int onStartCommand(Intent intent,int flags,int id){super.onStartCommand(intent,flags,id);if(SbrApplication.recoveryBlocked()){if(intent!=null)rejectPendingPresentation(intent.getStringExtra("presentation_token"),"ระบบอยู่ในโหมดกู้คืน");if(presentation!=null)stopPresentationNow();else stopSelf();return START_NOT_STICKY;}if(intent==null||"STOP".equals(intent.getAction())){if(presentation!=null){stopPresentationNow();}else if(streamMode&&stream!=null)finishStream();else if(!streamFinalizing){PresentationTarget pending=presentationReservation;if(pending!=null&&!pending.claimed)rejectPendingPresentation(pending.token,"หยุดก่อนเริ่มตัวละคร");overlayVoiceToken="";stopSelf();}return START_NOT_STICKY;}String action=intent.getAction();
+        if("STOP_PRESENTATION".equals(action)){
+            PresentationTarget target=presentation;
+            if(target!=null&&StudioVoiceLink.presentationStop(intent.getStringExtra("presentation_token"),target.token))stopPresentationNow();
+            else if(!running&&!streamFinalizing&&presentationReservation==null)stopSelf();
+            return START_NOT_STICKY;
+        }
         if("START_PRESENTATION".equals(action)){
             PresentationTarget target=presentationReservation;
             if(target!=null&&StudioVoiceLink.presentationClaim(intent.getStringExtra("presentation_token"),target.token,target.cancelled,running,streamFinalizing))startPresentation(target);
@@ -268,7 +289,7 @@ public class AvatarService extends LifecycleService {
         main.post(monitor);return START_NOT_STICKY;
     }
     private void startPresentation(PresentationTarget target){
-        presentation=target;target.claimed=true;activeModel=target.model;demoMode=false;hidden=false;overlayHidden=false;locked=true;overlayLocked=true;faceSession=true;
+        presentation=target;target.claimed=true;target.owner=this;activeModel=target.model;demoMode=false;hidden=false;overlayHidden=false;locked=true;overlayLocked=true;faceSession=true;
         try{
             if(checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED)throw new SecurityException("Camera permission");
             if(!ModelLibrary.iki(activeModel)||!ModelLibrary.ids(this).contains(activeModel)||!target.host.isAttachedToWindow()||target.host.getWidth()<2||target.host.getHeight()<2)throw new IllegalStateException("Presentation host unavailable");
@@ -290,7 +311,11 @@ public class AvatarService extends LifecycleService {
             main.post(monitor);if(!target.cancelled)target.started.run();
         }catch(Exception|LinkageError|OutOfMemoryError e){fail(generation,"เปิดตัวละครนำเสนอหรือกล้องไม่ได้");}
     }
-    private Notification notification(String body){NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("avatar","Floating Avatar",NotificationManager.IMPORTANCE_LOW));PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,AvatarService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);PendingIntent lock=PendingIntent.getService(this,2,new Intent(this,AvatarService.class).setAction("TOGGLE_LOCK"),PendingIntent.FLAG_IMMUTABLE);PendingIntent hide=PendingIntent.getService(this,3,new Intent(this,AvatarService.class).setAction("TOGGLE_VISIBILITY"),PendingIntent.FLAG_IMMUTABLE);if(presentation!=null)return new Notification.Builder(this,"avatar").setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("SBR Presentation Live").setContentText(body).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุดตัวละคร / กล้อง",stop).build()).build();if(streamMode)return new Notification.Builder(this,"avatar").setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("SBR Stream Lab").setContentText(body).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุด / บันทึกไฟล์",stop).build()).build();return new Notification.Builder(this,"avatar").setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("SBR Avatar Studio").setContentText(body).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_lock_lock,locked?"ปลดล็อก":"ล็อก",lock).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_view,hidden?"แสดง":"ซ่อน",hide).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุด / ปิดกล้อง",stop).build()).build();}
+    private Notification notification(String body){NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("avatar","Floating Avatar",NotificationManager.IMPORTANCE_LOW));PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,AvatarService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);PendingIntent lock=PendingIntent.getService(this,2,new Intent(this,AvatarService.class).setAction("TOGGLE_LOCK"),PendingIntent.FLAG_IMMUTABLE);PendingIntent hide=PendingIntent.getService(this,3,new Intent(this,AvatarService.class).setAction("TOGGLE_VISIBILITY"),PendingIntent.FLAG_IMMUTABLE);if(presentation!=null){
+        Intent scopedStop=new Intent(this,AvatarService.class).setAction("STOP_PRESENTATION").setData(android.net.Uri.parse("sbr-presentation:"+presentation.token)).putExtra("presentation_token",presentation.token);
+        PendingIntent end=PendingIntent.getService(this,4,scopedStop,PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this,"avatar").setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("SBR Presentation Live").setContentText(body).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุดตัวละคร / กล้อง",end).build()).build();
+        }if(streamMode)return new Notification.Builder(this,"avatar").setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("SBR Stream Lab").setContentText(body).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุด / บันทึกไฟล์",stop).build()).build();return new Notification.Builder(this,"avatar").setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("SBR Avatar Studio").setContentText(body).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_lock_lock,locked?"ปลดล็อก":"ล็อก",lock).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_view,hidden?"แสดง":"ซ่อน",hide).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุด / ปิดกล้อง",stop).build()).build();}
     private void startStream(Intent intent){
         streamMode=true;streamActive=true;streamStatus="กำลังเตรียม GPU และโมเดล";demoMode=intent.getBooleanExtra("demo",false);faceSession=!demoMode;hidden=false;overlayHidden=false;overlayLocked=false;
         activeModel=intent.getStringExtra("model");
@@ -540,7 +565,7 @@ public class AvatarService extends LifecycleService {
         main.removeCallbacks(watchdog);main.removeCallbacks(demoLoop);main.removeCallbacks(monitor);stopCamera();removeOverlay();updateNotification();
         if(stream!=null)stream.close();else{streamFinalizing=false;HubQueueService.resourceChanged();stopSelf();}
     }
-    private void fail(int token,String message){if(dead||token!=generation)return;if(presentation!=null){presentation.failed=true;presentationStatus(message);}overlayVoiceToken="";DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_ERROR,DiagnosticLog.Outcome.ERROR);if(streamMode)streamStatus="ผิดพลาด: "+message;Toast.makeText(this,message,Toast.LENGTH_LONG).show();status=message;if(streamMode&&stream!=null){finishStream();return;}main.removeCallbacks(watchdog);main.removeCallbacks(demoLoop);main.removeCallbacks(monitor);stopCamera();removeOverlay();stopSelf();}
+    private void fail(int token,String message){if(dead||token!=generation)return;if(presentation!=null){presentation.failed=true;presentationStatus(message);if(BackgroundVoiceService.linkedTo(presentation.token))stopService(new Intent(this,BackgroundVoiceService.class));}overlayVoiceToken="";DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_ERROR,DiagnosticLog.Outcome.ERROR);if(streamMode)streamStatus="ผิดพลาด: "+message;Toast.makeText(this,message,Toast.LENGTH_LONG).show();status=message;if(streamMode&&stream!=null){finishStream();return;}main.removeCallbacks(watchdog);main.removeCallbacks(demoLoop);main.removeCallbacks(monitor);stopCamera();removeOverlay();stopSelf();}
     private void stopCamera(){
         generation++;cameraBound=false;trackingHeld=false;lastFacePose=null;main.removeCallbacks(deliver);synchronized(deliveryLock){deliveryPose.clear();deliveryPosted=false;}
         if(analysis!=null){analysis.clearAnalyzer();analysis=null;}if(provider!=null){provider.unbindAll();provider=null;}
@@ -548,5 +573,6 @@ public class AvatarService extends LifecycleService {
         if(old!=null||oldUpper!=null)executor.execute(()->{try{if(old!=null)old.close();}finally{if(oldUpper!=null)oldUpper.close();}});
     }
     private void removeOverlay(){finishDiagnostics();clearLiveExpressions();geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;sentPose.clear();metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode||presentation!=null){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}RendererHost.release(old);}}
-    @Override public void onDestroy(){BackgroundVoiceService.unregisterPoseListener(voicePoseListener);finishDiagnostics();telemetryWeb=null;DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_STOP,DiagnosticLog.Outcome.OK);dead=true;overlayVoiceToken="";running=false;if(streamMode){streamActive=false;if(stream!=null){streamFinalizing=true;stream.close();stream=null;}}faceSession=false;overlayHidden=false;overlayLocked=false;calibrationStatus="";latestPose=null;activeModel="";if(status.startsWith("กำลังจับใบหน้า")||status.equals("กำลังเปิดกล้อง")||status.startsWith("ไม่พบ")||status.equals("โหมดจำลอง"))status="หยุดแล้ว";main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();executor.shutdown();if(power!=null&&thermalListener!=null)try{power.removeThermalStatusListener(thermalListener);}catch(Exception ignored){}actualFps=0;mouthOutput=0;inferenceMs=0;renderFps=-1;renderCap=0;heatLimited=false;removeOverlay();if(presentation!=null){PresentationTarget old=presentation;presentation=null;if(presentationReservation==old)presentationReservation=null;if(BackgroundVoiceService.linkedTo(old.token))stopService(new Intent(this,BackgroundVoiceService.class));if(!old.cancelled&&!old.failed)old.status.accept("หยุดตัวละครแล้ว · กลับไปเปิดฉากใหม่");}else if(presentationReservation!=null&&!presentationReservation.claimed){PresentationTarget pending=presentationReservation;presentationReservation=null;if(!pending.cancelled)pending.status.accept("ยังไม่ได้เริ่มตัวละคร · เปิดฉากใหม่");}stopForeground(STOP_FOREGROUND_REMOVE);HubQueueService.resourceChanged();super.onDestroy();}
+    @Override public void onTaskRemoved(Intent rootIntent){if(presentation!=null)stopPresentationNow();super.onTaskRemoved(rootIntent);}
+    @Override public void onDestroy(){BackgroundVoiceService.unregisterPoseListener(voicePoseListener);finishDiagnostics();telemetryWeb=null;DiagnosticLog.get(this).event(DiagnosticLog.Event.SESSION_STOP,DiagnosticLog.Outcome.OK);dead=true;overlayVoiceToken="";running=false;if(streamMode){streamActive=false;if(stream!=null){streamFinalizing=true;stream.close();stream=null;}}faceSession=false;overlayHidden=false;overlayLocked=false;calibrationStatus="";latestPose=null;activeModel="";if(status.startsWith("กำลังจับใบหน้า")||status.equals("กำลังเปิดกล้อง")||status.startsWith("ไม่พบ")||status.equals("โหมดจำลอง"))status="หยุดแล้ว";main.removeCallbacks(demoLoop);main.removeCallbacks(watchdog);main.removeCallbacks(monitor);stopCamera();executor.shutdown();if(power!=null&&thermalListener!=null)try{power.removeThermalStatusListener(thermalListener);}catch(Exception ignored){}actualFps=0;mouthOutput=0;inferenceMs=0;renderFps=-1;renderCap=0;heatLimited=false;removeOverlay();if(presentation!=null){PresentationTarget old=presentation;presentation=null;old.owner=null;if(presentationReservation==old)presentationReservation=null;if(BackgroundVoiceService.linkedTo(old.token))stopService(new Intent(this,BackgroundVoiceService.class));if(!old.cancelled&&!old.failed)old.status.accept("หยุดตัวละครแล้ว · กลับไปเปิดฉากใหม่");}stopForeground(STOP_FOREGROUND_REMOVE);HubQueueService.resourceChanged();super.onDestroy();}
 }

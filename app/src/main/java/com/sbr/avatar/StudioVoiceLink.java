@@ -38,6 +38,12 @@ final class StudioVoiceLink {
  static boolean presentationClaim(String request,String reservation,boolean cancelled,boolean running,boolean finalizing){
   return !cancelled&&!running&&!finalizing&&request!=null&&!request.isEmpty()&&request.equals(reservation);
  }
+ static boolean presentationStop(String expected,String reserved){
+  return expected!=null&&!expected.isEmpty()&&expected.equals(reserved);
+ }
+ static boolean waitForLinkedAvatar(String expected,String active,boolean presentation){
+  return expected!=null&&!expected.isEmpty()&&(expected.equals(active)||(!presentation&&(active==null||active.isEmpty())));
+ }
  static boolean matches(String expected,String active,boolean running,boolean face){
   return expected!=null&&!expected.isEmpty()&&expected.equals(active)&&running&&face;
  }

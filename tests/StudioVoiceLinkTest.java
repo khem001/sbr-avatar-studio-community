@@ -14,6 +14,17 @@ public final class StudioVoiceLinkTest {
   check(!StudioVoiceLink.presentationClaim("one","one",false,false,true));
   check(!StudioVoiceLink.presentationClaim("","",false,false,false));
   check(!StudioVoiceLink.presentationClaim(null,"one",false,false,false));
+  check(StudioVoiceLink.presentationStop("one","one"));
+  check(!StudioVoiceLink.presentationStop("old","one"));
+  check(!StudioVoiceLink.presentationStop("",""));
+  check(!StudioVoiceLink.presentationStop(null,"one"));
+  check(!StudioVoiceLink.presentationStop("one",null));
+  check(StudioVoiceLink.waitForLinkedAvatar("one","one",true));
+  check(!StudioVoiceLink.waitForLinkedAvatar("one","",true));
+  check(!StudioVoiceLink.waitForLinkedAvatar("one","other",true));
+  check(StudioVoiceLink.waitForLinkedAvatar("one","",false));
+  check(!StudioVoiceLink.waitForLinkedAvatar("one","other",false));
+  check(!StudioVoiceLink.waitForLinkedAvatar("","",false));
   StudioVoiceLink.Owner owner=new StudioVoiceLink.Owner();Object old=new Object(),next=new Object();
   check(owner.acquire(old)&&owner.owns(old)&&!owner.acquire(next));
   check(!owner.release(next)&&owner.owns(old));

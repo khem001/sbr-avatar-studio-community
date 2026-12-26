@@ -48,7 +48,11 @@ public final class PresentationLiveActivity extends Activity {
  private CheckBox showAvatar,cameraTracking;
  private Spinner voiceMode;
  private AvatarService.PresentationTarget liveTarget;
- private boolean resumed;
+ private boolean resumed,sourceFailed,previewLoaded,previewReady;
+ private int previewEpoch;
+ private long previewStart;
+ private final android.os.Handler previewHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+ private final Runnable previewProbe=()->verifyAvatar(avatar,previewEpoch);
  private android.content.SharedPreferences prefs;
  private String model;
  private int panelPercent;
@@ -210,7 +214,7 @@ public final class PresentationLiveActivity extends Activity {
   boolean withAvatar=showAvatar.isChecked()&&!model.isEmpty()&&ModelLibrary.ids(this).contains(model);
   panelPercent=withAvatar?avatarWidth.getProgress()+15:0;panelLeft=avatarSide.getSelectedItemPosition()==1;
   prefs.edit().putInt("presentationAspect",aspect.getSelectedItemPosition()).putBoolean("presentationFrame",frame.isChecked()).putBoolean("presentationAvatar",showAvatar.isChecked()).putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
-  source=url;presenting=true;editing=preview;
+  source=url;presenting=true;editing=preview;sourceFailed=false;previewLoaded=false;previewReady=false;
   android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);if(ime!=null)ime.hideSoftInputFromWindow(link.getWindowToken(),0);link.clearFocus();title.clearFocus();
   // Shared host lifecycle, separate network-enabled presentation profile.
   // No JavaScript interface, local file access, mixed content or permission grants.
@@ -232,7 +236,7 @@ public final class PresentationLiveActivity extends Activity {
    }
    @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())message("เปิด Canva ไม่สำเร็จ · ตรวจลิงก์และอินเทอร์เน็ต");}
    @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(r.isForMainFrame())message("Canva ตอบกลับข้อผิดพลาด · ตรวจสิทธิ์และลิงก์");}
-   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==browser){browser=null;slidePanel=null;RendererHost.release(v);message("Browser หยุดทำงาน · กด Back เพื่อเปิดใหม่");}return true;}
+   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==browser){browser=null;slidePanel=null;sourceFailed=true;stopLiveTarget();RendererHost.release(v);message("Browser หยุดทำงาน · กด Back เพื่อเปิดใหม่");}return true;}
   });
   }
   stage=new FrameLayout(this){
@@ -287,11 +291,15 @@ public final class PresentationLiveActivity extends Activity {
  private void placePanels(){if(panels!=null)panels.requestLayout();}
  private final View.OnLayoutChangeListener liveHostListener=(v,l,t,r,b,ol,ot,or,ob)->startLiveWhenSized();
  private void startLiveWhenSized(){
-  if(closed||!resumed||!presenting||editing||(pdfView!=null&&!pdfView.ready())||liveTarget!=null||avatarPanel==null||!cameraTracking.isChecked()||avatarPanel.getWidth()<2||avatarPanel.getHeight()<2||!avatarPanel.isAttachedToWindow())return;
+  if(closed||!resumed||!presenting||editing||sourceFailed||(pdfView!=null&&!pdfView.ready())||liveTarget!=null||avatarPanel==null||!cameraTracking.isChecked()||avatarPanel.getWidth()<2||avatarPanel.getHeight()<2||!avatarPanel.isAttachedToWindow())return;
   avatarPanel.removeOnLayoutChangeListener(liveHostListener);
   AvatarService.PresentationTarget target=new AvatarService.PresentationTarget(model,avatarPanel,text->{if(presenting&&!closed&&liveTarget!=null){if(text==null){if(avatarNotice!=null)avatarNotice.setVisibility(View.GONE);}else avatarError(text);}},this::startLinkedVoice);
   liveTarget=target;
   if(!AvatarService.requestPresentation(this,target)){liveTarget=null;avatarError("เริ่มเซสชันตัวละครไม่ได้ · เปิดฉากใหม่");}
+ }
+ private void stopLiveTarget(){
+  if(avatarPanel!=null)avatarPanel.removeOnLayoutChangeListener(liveHostListener);
+  AvatarService.PresentationTarget session=liveTarget;liveTarget=null;AvatarService.endPresentation(this,session);
  }
  private void startLinkedVoice(){
   int mode=voiceMode.getSelectedItemPosition();if(mode==0||liveTarget==null||!presenting||closed)return;
@@ -306,7 +314,7 @@ public final class PresentationLiveActivity extends Activity {
   WebView local=RendererHost.create(this);avatar=local;
   local.setWebViewClient(new RendererResourceGuard.Client(){
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest q){return true;}
-   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==avatar){avatar=null;RendererHost.release(v);avatarError("Renderer ตัวละครหยุดทำงาน");}return true;}
+   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==avatar){releasePreview();avatarError("Renderer ตัวละครหยุดทำงาน");}return true;}
   });
   avatarPanel.addView(local,0,new FrameLayout.LayoutParams(-1,-1));
   // Wait for real measured dimensions before creating model textures.
@@ -314,23 +322,33 @@ public final class PresentationLiveActivity extends Activity {
  }
  private final View.OnLayoutChangeListener avatarLoadListener=(v,l,t,r,b,ol,ot,or,ob)->loadAvatarWhenSized();
  private void loadAvatarWhenSized(){
-  if(avatar==null||avatarPanel==null||avatarPanel.getWidth()<2||avatarPanel.getHeight()<2||avatar.getWidth()<2||avatar.getHeight()<2)return;
+  if(!resumed||previewLoaded||avatar==null||avatarPanel==null||avatarPanel.getWidth()<2||avatarPanel.getHeight()<2||avatar.getWidth()<2||avatar.getHeight()<2)return;
   avatar.removeOnLayoutChangeListener(avatarLoadListener);
   WebView local=avatar;
   try{
    ModelLibrary.load(this,local,model,prefs.getBoolean("physics",true),true);
-   verifyAvatar(local,android.os.SystemClock.uptimeMillis());
-  }catch(Exception|LinkageError|OutOfMemoryError e){avatar=null;RendererHost.release(local);avatarError("เปิดโมเดลไม่ได้");}
+   previewLoaded=true;resumePreviewProbe();
+  }catch(Exception|LinkageError|OutOfMemoryError e){releasePreview();avatarError("เปิดโมเดลไม่ได้");}
  }
- private void verifyAvatar(WebView local,long start){
-  if(!presenting||local!=avatar||closed)return;
-  local.evaluateJavascript(RendererGate.READY_PROBE,value->{
-   if(!presenting||local!=avatar||closed)return;
+ private void suspendPreviewProbe(){previewEpoch++;previewHandler.removeCallbacks(previewProbe);}
+ private void resumePreviewProbe(){
+  if(!resumed||!presenting||closed||avatar==null||!previewLoaded||previewReady)return;
+  suspendPreviewProbe();previewStart=android.os.SystemClock.uptimeMillis();verifyAvatar(avatar,previewEpoch);
+ }
+ private boolean currentProbe(WebView local,int epoch){return resumed&&presenting&&!closed&&local!=null&&local==avatar&&epoch==previewEpoch&&!previewReady;}
+ private void verifyAvatar(WebView local,int epoch){
+  if(!currentProbe(local,epoch))return;
+  try{local.evaluateJavascript(RendererGate.READY_PROBE,value->{
+   if(!currentProbe(local,epoch))return;
    int state=RendererGate.parse(value);
-   if(RendererGate.ready(state)){if(avatarNotice!=null)avatarNotice.setVisibility(View.GONE);return;}
-   if(state==-2||state==-3||RendererGate.expired(start,android.os.SystemClock.uptimeMillis())){avatar=null;RendererHost.release(local);avatarError("ตัวละครไม่พร้อม · กลับไปเปิดใหม่");return;}
-   local.postDelayed(()->verifyAvatar(local,start),250);
-  });
+   if(RendererGate.ready(state)){previewReady=true;if(avatarNotice!=null)avatarNotice.setVisibility(View.GONE);return;}
+   if(state==-2||state==-3||RendererGate.expired(previewStart,android.os.SystemClock.uptimeMillis())){releasePreview();avatarError("ตัวละครไม่พร้อม · กลับไปเปิดใหม่");return;}
+   previewHandler.postDelayed(previewProbe,250);
+  });}catch(RuntimeException e){releasePreview();avatarError("ตัวละครไม่พร้อม · กลับไปเปิดใหม่");}
+ }
+ private void releasePreview(){
+  suspendPreviewProbe();previewLoaded=false;previewReady=false;
+  WebView old=avatar;avatar=null;if(old!=null)old.removeOnLayoutChangeListener(avatarLoadListener);RendererHost.release(old);
  }
  private void avatarError(String text){if(avatarNotice!=null){avatarNotice.setText(text);avatarNotice.setVisibility(View.VISIBLE);}}
  private void message(String text){if(notice!=null){notice.setText(text);notice.setVisibility(View.VISIBLE);}}
@@ -419,10 +437,9 @@ public final class PresentationLiveActivity extends Activity {
   if(editing&&prefs!=null)prefs.edit().putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
   editing=false;presenting=false;source=null;
   if(editor!=null)editor.cancelGesture();editor=null;if(editorBar!=null)root.removeView(editorBar);editorBar=null;captionView=null;composition=null;
-  if(avatarPanel!=null)avatarPanel.removeOnLayoutChangeListener(liveHostListener);if(avatar!=null)avatar.removeOnLayoutChangeListener(avatarLoadListener);
-  AvatarService.PresentationTarget session=liveTarget;liveTarget=null;AvatarService.endPresentation(this,session);
+  stopLiveTarget();
   if(pdfView!=null){pdfView.dispose();pdfView=null;}
-  WebView local=avatar;avatar=null;RendererHost.release(local);avatarPanel=null;avatarNotice=null;panels=null;slidePanel=null;
+  releasePreview();avatarPanel=null;avatarNotice=null;panels=null;slidePanel=null;
   WebView old=browser;browser=null;RendererHost.release(old);
   if(stage!=null){root.removeView(stage);stage=null;}if(frameImage!=null)frameImage.setImageDrawable(null);if(logoImage!=null)logoImage.setImageDrawable(null);frameImage=null;logoImage=null;notice=null;
   root.getChildAt(0).setVisibility(View.VISIBLE);fullscreen(false);StudioStyle.systemBars(this,false);
@@ -435,7 +452,15 @@ public final class PresentationLiveActivity extends Activity {
   return super.dispatchKeyEvent(event);
  }
  @Override public void onBackPressed(){if(presenting){leave();return;}super.onBackPressed();}
- @Override protected void onPause(){resumed=false;if(browser!=null)browser.onPause();if(avatar!=null)avatar.onPause();super.onPause();}
- @Override protected void onResume(){super.onResume();resumed=true;if(browser!=null)browser.onResume();if(avatar!=null)avatar.onResume();startLiveWhenSized();}
+ @Override protected void onPause(){
+  resumed=false;suspendPreviewProbe();
+  if(liveTarget!=null&&!liveTarget.claimed){sourceFailed=true;stopLiveTarget();avatarError("ยังไม่ได้เริ่มกล้อง · กลับไปเปิดฉากใหม่");}
+  if(browser!=null)browser.onPause();if(avatar!=null)avatar.onPause();super.onPause();
+ }
+ @Override protected void onResume(){
+  super.onResume();resumed=true;if(browser!=null)browser.onResume();
+  if(avatar!=null){avatar.onResume();if(previewLoaded)resumePreviewProbe();else loadAvatarWhenSized();}
+  startLiveWhenSized();
+ }
  @Override protected void onDestroy(){closed=true;if(presenting)leave();imageWorker.shutdown();super.onDestroy();}
 }
