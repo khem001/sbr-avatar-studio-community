@@ -167,8 +167,8 @@ public final class HubQueueService extends ContextWrapper {
     diag(DiagnosticLog.Event.HUB_HEALTH,DiagnosticLog.Outcome.OK);
     if(!permitted())return false;
     if(!HubQueueContract.supported(health,id)){end("Hub ยังไม่รองรับคิว Avatar หรือยังไม่ active");return false;}
-    if(!id.equals(installation)){sourceHandoff.clear();registeredToken="";ikiPreviewCache.clear();journal.clear();clearRevision();directRecovery.clear();remoteDiagnostics.clear();taskNotice.resetRemote();}
-    if(directHealth!=null&&(directHealth.optLong("permission_epoch",-1)!=health.optLong("permission_epoch",-1)||directHealth.optLong("module_epoch",-1)!=health.optLong("module_epoch",-1)))taskNotice.resetRemote();
+    if(!id.equals(installation)){replay.motionReceipt().clear();sourceHandoff.clear();registeredToken="";ikiPreviewCache.clear();journal.clear();clearRevision();directRecovery.clear();remoteDiagnostics.clear();taskNotice.resetRemote();}
+    if(!credentials.creatorGranted()||directHealth!=null&&(directHealth.optLong("permission_epoch",-1)!=health.optLong("permission_epoch",-1)||directHealth.optLong("module_epoch",-1)!=health.optLong("module_epoch",-1))){replay.motionReceipt().clear();taskNotice.resetRemote();}
     directHealth=health;
     DiagnosticLog.get(this).directCapability(true,HubDirectSession.enabled(health,id),HubQueueContract.CREATOR.equals(scope),HubDirectSession.directAllowed(health,id,scope));
     installation=id;pushSupported=HubWakePolicy.supported(health);if(!pushSupported)registeredToken="";creatorSupported=HubQueueContract.creatorSupported(health,id);negotiated=true;
@@ -340,6 +340,8 @@ public final class HubQueueService extends ContextWrapper {
    boolean freshDurableExecution=false,mutationAdmissionAttempted=false;
    final boolean previewBatch="iki.preview_batch".equals(lease.request.op);
    boolean freshPreviewBatch=false,previewResultPrepared=false;
+   final boolean motionRead="iki.motion_review".equals(lease.request.op);
+   final long motionPermission=directHealth.optLong("permission_epoch",-1),motionModule=directHealth.optLong("module_epoch",-1);
    long previewPermission=-1,previewModule=-1;
    JSONObject result;
    try{
@@ -377,6 +379,13 @@ public final class HubQueueService extends ContextWrapper {
      if(HubWakePolicy.leaseRemaining(admissionDeadline,System.currentTimeMillis())<=0)throw new IOException("Lease expired before execution");
      mutationAdmissionAttempted=true;
      result=replay.begin(id,scope,lease.request,System.currentTimeMillis()/1000);
+     if(motionRead&&result==null&&receiptAllowed(lease,true)&&HubLocalCommands.ikiMotionPreviewSupported(directHealth,id)){
+      result=replay.motionReceipt().get(id,lease,motionPermission,motionModule,System.currentTimeMillis()/1000);
+      if(result!=null){
+       String model=lease.request.args.getString("model_id"),hash=lease.request.args.getString("sha256");
+       if(!receiptAllowed(lease,true)||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(ModelLibrary.ikiFile(HubQueueService.this,model)))||!receiptAllowed(lease,true))throw new IOException("Motion revision conflict");
+      }
+     }
     }
     journal.running(monitorTicket,result!=null,System.currentTimeMillis());
     taskNotice.phase(taskTicket,result!=null?"ใช้ผลเดิม":"กำลังประมวลผล");
@@ -598,6 +607,7 @@ public final class HubQueueService extends ContextWrapper {
      if(!receiptAllowed(lease,true))throw new IOException("Preview batch permission");
      replay.completePreviewBatch(id,lease,previewPermission,previewModule,result);
     }else replay.complete(id,scope,lease.request,result);
+    if(motionRead&&receiptAllowed(lease,true))replay.motionReceipt().remember(id,lease,motionPermission,motionModule,System.currentTimeMillis()/1000,result);
     }
     if("ok".equals(result.optString("status")))span.ok();}
    }catch(Exception|OutOfMemoryError e){
@@ -657,7 +667,15 @@ public final class HubQueueService extends ContextWrapper {
    try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_RECEIPT)){
     receipt=HubTransport.complete(credential,lease,completedResult,()->completionAllowed(lease,completedResult));
     if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");span.ok();
-   }catch(Exception unconfirmed){taskNotice.finishFailed(taskTicket,"ส่งผลแล้วหรือการส่งหยุด · Hub ยังไม่ยืนยัน");throw unconfirmed;}
+   }catch(Exception unconfirmed){
+    if("Hub HTTP 400".equals(unconfirmed.getMessage())&&motionRead&&"ok".equals(completedResult.optString("status"))){
+     DiagnosticLog.get(this).hubError(stage,unconfirmed);emptyWakeCache.clear();
+     taskNotice.finishFailed(taskTicket,"ตรวจการเคลื่อนไหวแล้ว · Hub ปฏิเสธผล (400)");
+     update("Hub ปฏิเสธผล Motion (400) · รอตรวจสัญญาข้อมูล");return HubWakePolicy.WAIT;
+    }
+    taskNotice.finishFailed(taskTicket,"ส่งผลแล้วหรือการส่งหยุด · Hub ยังไม่ยืนยัน");throw unconfirmed;
+   }
+   if(motionRead)replay.motionReceipt().acknowledged(id,lease,motionPermission,motionModule,System.currentTimeMillis()/1000);
    diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
    sourceHandoff.acknowledged(lease.request.op,"ok".equals(completedResult.optString("status")));

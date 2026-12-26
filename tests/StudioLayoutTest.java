@@ -6,6 +6,7 @@ public final class StudioLayoutTest{
   ok(StudioLayout.available(1024,600,false)==824&&StudioLayout.available(1024,600,true)==924);
   ok(StudioLayout.available(400,800,false)==368);
   ok(StudioLayout.split(824)&&!StudioLayout.split(640));
+  ok(!StudioLayout.voiceSplit(360)&&!StudioLayout.voiceSplit(715)&&StudioLayout.voiceSplit(716)&&StudioLayout.voiceSplit(1024));
   ok(StudioLayout.columns(368)==1&&StudioLayout.columns(824)==2&&StudioLayout.columns(924)==3);
   ok(StudioLayout.previewHeight(600,true)==410&&StudioLayout.previewHeight(1000,true)==480&&StudioLayout.previewHeight(400,false)==230);
   ok(StudioLayout.threePane(1200,800)&&!StudioLayout.threePane(1024,600)&&!StudioLayout.threePane(1200,400));

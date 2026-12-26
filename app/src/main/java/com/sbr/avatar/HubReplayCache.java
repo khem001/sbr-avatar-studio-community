@@ -16,6 +16,35 @@ final class HubReplayCache {
  private static final Set<String> MUTATIONS=new HashSet<>(Arrays.asList("draft.create","draft.create_image","draft.create_asset","draft.patch","draft.restore","draft.publish","asset.release","iki.prepare_layers","iki.create","iki.edit"));
  private final File root;private final java.util.function.LongSupplier freeBytes;
  private long lastMaintenance=-1;
+ /** One bounded in-memory successful read result, retained only until ACK or expiry.
+  * Never use the durable mutation ledger for a read. Motion preview has image-cache
+  * dependencies and is deliberately not eligible. No disk writes or extra wake. */
+ static final class MotionReceipt {
+  private String key="",body="";
+  void clear(){key="";body="";}
+  private String binding(String installation,HubQueueContract.Lease lease,long permission,long module,long now)throws Exception{
+   if(!"iki.motion_review".equals(lease.request.op)||!HubQueueContract.CREATOR.equals(lease.scope)||permission<0||module<0||now<0||now>=lease.request.expires)return "";
+   return MeshRevision.hash(installation+"\n"+lease.request.id+"\n"+permission+"\n"+module+"\n"+fingerprint(lease.scope,lease.request));
+  }
+  JSONObject get(String installation,HubQueueContract.Lease lease,long permission,long module,long now)throws Exception{
+   String identity=binding(installation,lease,permission,module,now);
+   if(identity.isEmpty()||!identity.equals(key))return null;
+   return new JSONObject(body);
+  }
+  void remember(String installation,HubQueueContract.Lease lease,long permission,long module,long now,JSONObject result)throws Exception{
+   String identity=binding(installation,lease,permission,module,now);
+   if(identity.isEmpty()||!"ok".equals(result.optString("status")))return;
+   JSONObject data=result.optJSONObject("result");
+   if(!HubLocalCommands.PROTOCOL.equals(result.optString("protocol"))||!lease.request.id.equals(result.optString("request_id"))||!lease.request.op.equals(result.optString("operation"))||!"android-local".equals(result.optString("source"))||data==null||!lease.request.args.getString("model_id").equals(data.optString("model_id"))||!lease.request.args.getString("sha256").equals(data.optString("model_sha256")))throw new IOException("Motion receipt identity");
+   String encoded=result.toString();if(encoded.getBytes(StandardCharsets.UTF_8).length>HubLocalCommands.MAX_RESULT)throw new IOException("Motion receipt size");
+   key=identity;body=encoded;
+  }
+  void acknowledged(String installation,HubQueueContract.Lease lease,long permission,long module,long now)throws Exception{
+   if(!key.isEmpty()&&key.equals(binding(installation,lease,permission,module,now)))clear();
+  }
+ }
+ private final MotionReceipt motionReceipt=new MotionReceipt();
+ MotionReceipt motionReceipt(){return motionReceipt;}
  HubReplayCache(File root){this(root,root::getUsableSpace);}
  HubReplayCache(File root,java.util.function.LongSupplier freeBytes){this.root=root;this.freeBytes=freeBytes;}
  static boolean tracked(String op){return MUTATIONS.contains(op);}

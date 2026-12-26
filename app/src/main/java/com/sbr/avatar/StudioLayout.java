@@ -10,6 +10,7 @@ final class StudioLayout {
  static int railWidth(boolean collapsed){return collapsed?68:168;}
  static int available(int w,int h,boolean collapsed){return Math.max(0,w-(rail(w,h)?railWidth(collapsed):0)-32);}
  static boolean split(int available){return available>=680;}
+ static boolean voiceSplit(int width){return split(Math.max(0,width-36));}
  static int columns(int available){return available>=900?3:available>=520?2:1;}
  static boolean creatorSplit(int w,int h){return w>=900&&h>=360;}
  static int creatorInspectorWidth(int w){return Math.max(210,Math.min(260,w/4));}
