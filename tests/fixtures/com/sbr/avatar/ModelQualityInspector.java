@@ -8,7 +8,7 @@ import org.json.*;
 
 /** Read-only whole-model authoring report. Geometry samples are not rendered poses. */
 final class ModelQualityInspector {
- static final int MAX_DETAILS=120;
+ static final int MAX_DETAILS=HubDraftCommands.QUALITY_DETAILS_LIMIT;
  static final class Report {
   final JSONArray issues=new JSONArray(); int warnings,blockers,version,layers,vertices,triangles,masked,rigged,poseLayers,fallbackLayers,deformers,physicsGroups,parameters,offsets;
   long pixels,pngBytes,packBytes,samples,folds,compressed;

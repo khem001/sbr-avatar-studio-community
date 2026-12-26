@@ -14,6 +14,14 @@ final class HubDraftCommands {
  private static String uuid(JSONObject a)throws Exception{String id=str(a,"project_id",36);if(!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))throw new IOException("Project ID");return id;}
  private static String hash(JSONObject a,String k)throws Exception{String h=str(a,k,64);if(!MeshRevision.validHash(h))throw new IOException("Hash");return h;}
  private static String layerId(JSONObject a,String key)throws Exception{String id=str(a,key,40);if(!id.matches("[A-Za-z][A-Za-z0-9_-]{0,39}"))throw new IOException("Layer ID");return id;}
+ static final int QUALITY_DETAILS_LIMIT=120;
+ static void validateSuite(JSONArray cases)throws Exception{
+  if(cases.length()<2||cases.length()>3)throw new IOException("Preview suite requires 2 or 3 poses");
+  Set<String> names=new HashSet<>();for(int i=0;i<cases.length();i++){JSONObject c=cases.getJSONObject(i);HubLocalCommands.keys(c,"name","pose");String name=HubLocalCommands.string(c,"name",40);if(!name.matches("[A-Za-z][A-Za-z0-9_-]{0,39}")||!names.add(name))throw new IOException("Pose name");HubPreviewContract.validate(c.getJSONObject("pose"));}
+ }
+ static void validatePoses(JSONArray poses)throws Exception{
+  if(poses.length()<1||poses.length()>32)throw new IOException("Pose count");for(int i=0;i<poses.length();i++)HubPreviewContract.validate(poses.getJSONObject(i));
+ }
  static void validateArgs(String op,JSONObject a)throws Exception{
   switch(op){
    case "asset.append":keys(a,"sha256","total_bytes","offset","base64");hash(a,"sha256");integer(a,"total_bytes",1,HubAssetInbox.MAX_BYTES);integer(a,"offset",0,HubAssetInbox.MAX_BYTES-1);str(a,"base64",6000);return;
@@ -23,10 +31,10 @@ final class HubDraftCommands {
    case "draft.create":keys(a,"model_id","base_sha256","name");String id=str(a,"model_id",220);if(!id.endsWith(".sbrmesh")||id.startsWith("builtin:")||id.contains("/")||id.contains("\\")||id.contains(".."))throw new IOException("Model ID");hash(a,"base_sha256");str(a,"name",80);return;
    case "draft.create_image":keys(a,"image_project_id","image_revision","entry","name","layer_id","kind");String image=str(a,"image_project_id",36);if(!image.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))throw new IOException("Image project ID");integer(a,"image_revision",1,Long.MAX_VALUE);String entry=str(a,"entry",30);if(!Arrays.asList("source","original","result").contains(entry))throw new IOException("Image entry");str(a,"name",80);layerId(a,"layer_id");str(a,"kind",20);return;
    case "draft.get":keys(a,"project_id","revision","offset");integer(a,"offset",0,320);break;
-   case "draft.pose_inspect":keys(a,"project_id","revision","layer_id","poses");layerId(a,"layer_id");if(a.get("poses")!=JSONObject.NULL)MeshPoseInspector.validatePoses(a.getJSONArray("poses"));break;
+   case "draft.pose_inspect":keys(a,"project_id","revision","layer_id","poses");layerId(a,"layer_id");if(a.get("poses")!=JSONObject.NULL)validatePoses(a.getJSONArray("poses"));break;
    case "draft.creator_plan":keys(a,"project_id","revision");break;
-   case "draft.preview_suite":keys(a,"project_id","revision","cases","physics");HubCreatorAssist.validateSuite(a.getJSONArray("cases"));if(!(a.get("physics") instanceof Boolean))throw new IOException("Physics flag");break;
-   case "draft.quality_inspect":keys(a,"project_id","revision","offset");integer(a,"offset",0,ModelQualityInspector.MAX_DETAILS);break;
+   case "draft.preview_suite":keys(a,"project_id","revision","cases","physics");validateSuite(a.getJSONArray("cases"));if(!(a.get("physics") instanceof Boolean))throw new IOException("Physics flag");break;
+   case "draft.quality_inspect":keys(a,"project_id","revision","offset");integer(a,"offset",0,QUALITY_DETAILS_LIMIT);break;
    case "draft.mesh_inspect":keys(a,"project_id","revision","layer_id");layerId(a,"layer_id");break;
    case "draft.layer":keys(a,"project_id","revision","layer_id","offset");layerId(a,"layer_id");integer(a,"offset",0,MeshPack.MAX);break;
    case "draft.texture":keys(a,"project_id","revision","layer_id","offset");layerId(a,"layer_id");integer(a,"offset",0,MeshPack.MAX);break;

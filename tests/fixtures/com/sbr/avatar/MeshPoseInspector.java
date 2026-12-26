@@ -25,9 +25,7 @@ final class MeshPoseInspector {
   JSONArray a=layer.optJSONArray("keyforms");if(a==null)return new Channel[0];if(a.length()>4)throw new IOException("Channel budget");Channel[] out=new Channel[a.length()];for(int i=0;i<out.length;i++)out[i]=new Channel(a.getJSONObject(i),count);return out;
  }
  private static double cross(float[] base,double[] off,int a,int b,int c){double ax=base[a]+off[a],ay=base[a+1]+off[a+1],bx=base[b]+off[b],by=base[b+1]+off[b+1],cx=base[c]+off[c],cy=base[c+1]+off[c+1];return (bx-ax)*(cy-ay)-(by-ay)*(cx-ax);}
- static void validatePoses(JSONArray poses)throws Exception{
-  if(poses.length()<1||poses.length()>32)throw new IOException("Pose count");for(int i=0;i<poses.length();i++)HubPreviewContract.validate(poses.getJSONObject(i));
- }
+ static void validatePoses(JSONArray poses)throws Exception{HubDraftCommands.validatePoses(poses);}
  private static Map<String,Double> effective(JSONObject pose,JSONArray custom)throws Exception{
   HubPreviewContract.validate(pose);Map<String,Double> result=new HashMap<>();
   for(String p:HubPreviewContract.BUILTIN)result.put(p,pose.optDouble(p,0));

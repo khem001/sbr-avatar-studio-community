@@ -19,6 +19,7 @@ RETIRED = (
     "LiveMeshGeometry", "LiveRigGraph", "LiveMeshDiagram", "LiveRigDiagram", "HistoricalDraftExecutor",
     "LargeRigEditing", "LargeMeshDrag", "HubRigCommands", "MeshSelection",
     "MeshTopology", "RigMirror", "KeyformSheet",
+    "HubCreatorAssist", "MeshPoseInspector", "ModelQualityInspector",
     "MeshEditorActivity", "LargeTexturePreviewActivity", "StudioInspector",
     "ExpressionGallery", "LargeMeshCanvas", "CubismLocalPack", "VoiceLabActivity",
     "AiModelCenterActivity", "AiModelBank", "AiModelFiles", "ImageAiRuntime", "InochiAssets",

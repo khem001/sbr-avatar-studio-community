@@ -60,10 +60,7 @@ final class HubCreatorAssist {
    .put("steps",new JSONArray().put("inspect source and fill missing parts").put("adaptive mesh eligible unrigged layers").put("smart rig only if eligible; otherwise preserve authored rig").put("dry-run explicit patch").put("apply against same revision and inspect again").put("render pose suite and review actual PNGs").put("device QA before separate publish"))
    .put("device_certified",false).put("auto_publish",false);
  }
- static void validateSuite(JSONArray cases)throws Exception{
-  if(cases.length()<2||cases.length()>3)throw new IOException("Preview suite requires 2 or 3 poses");
-  Set<String> names=new HashSet<>();for(int i=0;i<cases.length();i++){JSONObject c=cases.getJSONObject(i);HubLocalCommands.keys(c,"name","pose");String name=HubLocalCommands.string(c,"name",40);if(!name.matches("[A-Za-z][A-Za-z0-9_-]{0,39}")||!names.add(name))throw new IOException("Pose name");HubPreviewContract.validate(c.getJSONObject("pose"));}
- }
+ static void validateSuite(JSONArray cases)throws Exception{HubDraftCommands.validateSuite(cases);}
  static JSONObject suite(HubLocalCommands.Models models,String id,long revision,String mesh,JSONArray cases,boolean physics,BooleanSupplier permitted)throws Exception{
   // Preview is read-only; missing final body parts do not invalidate a working draft.
   validateSuite(cases);String clean=MeshPack.validateDraft(mesh);
