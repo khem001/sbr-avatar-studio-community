@@ -67,3 +67,8 @@ Legacy draft.* commands already fail queue admission. Keep the original allowlis
 ### Historical Draft test reference correction
 
 Community Android #600 reported four javac errors in MeshSelectionTest and HubCompositeMathTest because the test callers still used HubDraftCommands.patch. Iki Creator #511 passed. Redirect the four calls to the existing HistoricalDraftExecutor fixture without changing inputs, expected results or assertions. Add a recursive Java test-source guard for retired execute/patch references. No production behavior change. Full CI remains required.
+
+
+### Historical quality review dispatch correction
+
+Android #601 passed compilation but failed HubCreatorAssistTest line 22: its positive draft.quality_inspect test still used the retired production HubLocalCommands.execute path. Retain the original unauthorized rejection, add an authorized production refusal, and exercise the original historical quality report through HistoricalDraftExecutor with denied/revoked permission and empty installation checks. Keep all original quality, revision, patch and retry assertions. Inspected the related Hub/Creator test callers; the other positive historical operations already use the fixture. No production or runtime change. Local full JVM dependencies unavailable; full CI remains required.

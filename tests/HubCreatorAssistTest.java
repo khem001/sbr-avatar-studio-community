@@ -19,7 +19,12 @@ public final class HubCreatorAssistTest{
    JSONObject qa=new JSONObject().put("project_id",id).put("revision",1).put("offset",0);
    HubLocalCommands.Request quality=HubDraftCommandsTest.req("quality","draft.quality_inspect",qa,now);
    reject(()->HubLocalCommands.execute(quality,now,rigs,rigs,models,"test",false,()->true));
-   JSONObject report=HubLocalCommands.execute(quality,now,rigs,rigs,models,"test",true,()->true).getJSONObject("result");
+   // The current dispatcher rejects retired Draft operations regardless of scope.
+   reject(()->HubLocalCommands.execute(quality,now,rigs,rigs,models,"test",true,()->true));
+   // Historical quality review is tested in the fixture, including permission.
+   reject(()->HistoricalDraftExecutor.execute(quality,rigs,models,"test",()->false));
+   reject(()->HistoricalDraftExecutor.execute(quality,rigs,models,"",()->true));
+   JSONObject report=HistoricalDraftExecutor.execute(quality,rigs,models,"test",()->true);
    ok(report.getInt("layers")==10&&!report.getBoolean("rendered")&&report.getInt("blockers")==0&&rigs.revisions(id).size()==1);
    JSONObject smart=patchArgs(id,1,new JSONObject().put("type","rig.smart_setup"));
    HubLocalCommands.Request sr=HubDraftCommandsTest.req("smart","draft.patch",smart,now);
