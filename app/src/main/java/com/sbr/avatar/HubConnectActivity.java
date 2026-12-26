@@ -37,7 +37,7 @@ public final class HubConnectActivity extends Activity {
  private static void checked(Switch v,boolean value){if(v.isChecked()!=value)v.setChecked(value);}
  private void section(String title){page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(14),dp(10),dp(14),dp(12));StudioStyle.panel(page);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);sections.addView(page,p);label(title,18).setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);}
  private void browser(String path){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(HubBootstrap.ORIGIN+path)));}catch(Exception e){show("ไม่พบเบราว์เซอร์");}}
- private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
+ private boolean idle(){return !AvatarService.studioOccupied()&&!BackgroundVoiceService.busy;}
  @Override public void onCreate(Bundle saved){super.onCreate(saved);if(SbrApplication.redirectIfRecovery(this))return;
   if(!HubBootstrap.enabled()){finish();return;}
   credentials=new HubCredentials(this);

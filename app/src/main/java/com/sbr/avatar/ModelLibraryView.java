@@ -127,7 +127,7 @@ final class ModelLibraryView extends LinearLayout {
   if(pages>1){LinearLayout nav=new LinearLayout(activity);Button prev=button("ก่อนหน้า",false,()->{page--;redraw();});prev.setEnabled(page>0&&!capturing);nav.addView(prev,new LayoutParams(0,-2,1));TextView count=label((page+1)+" / "+pages,14,true);count.setGravity(Gravity.CENTER);nav.addView(count,new LayoutParams(0,-2,1));Button next=button("ถัดไป",false,()->{page++;redraw();});next.setEnabled(page+1<pages&&!capturing);nav.addView(next,new LayoutParams(0,-2,1));parent.addView(nav);}
  }
  private static void release(List<Item> list){for(Item item:list)if(item.thumb!=null&&!item.thumb.isRecycled())item.thumb.recycle();}
- private boolean studioIdle(){return !HubQueueService.running&&!AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
+ private boolean studioIdle(){return !HubQueueService.running&&!AvatarService.studioOccupied()&&!BackgroundVoiceService.busy;}
  private boolean permit(long ticket){return !closed&&foreground&&captureEpoch==ticket&&studioIdle();}
  void resume(){foreground=true;if(thumbnailsSuspended){thumbnailsSuspended=false;redraw();}}
  void pause(){foreground=false;cancelCapture();}

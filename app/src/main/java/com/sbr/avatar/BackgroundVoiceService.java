@@ -69,7 +69,7 @@ public final class BackgroundVoiceService extends Service{
    String token=intent.getStringExtra("avatar_token");final String link=token==null?"":token;
    if(!link.isEmpty()&&!link.matches("[0-9a-f-]{36}"))throw new IllegalArgumentException("เซสชันตัวละครไม่ถูกต้อง");
    final boolean presentationLink=intent.getBooleanExtra("presentation_link",false);
-   if(presentationLink&&!AvatarService.presentationVoiceLinkValid(link))throw new IllegalStateException("ฉากนำเสนอหยุดแล้ว");
+   if(!StudioVoiceLink.voiceModeAllowed(AvatarService.presentationInUse(),presentationLink,presentationLink&&AvatarService.presentationVoiceLinkValid(link)))throw new IllegalStateException("เซสชันเสียงไม่ตรงกับ Studio ปัจจุบัน");
    clearLink();PLAYBACK.begin(link);if(!link.isEmpty())notifyPose();
    boolean share=intent.getBooleanExtra("share_capture",false);
    if(share)LiveVoiceEngine.requireShareCapture(this);

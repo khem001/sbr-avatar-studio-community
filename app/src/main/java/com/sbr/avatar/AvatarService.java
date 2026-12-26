@@ -30,15 +30,18 @@ public class AvatarService extends LifecycleService {
         AvatarService owner;
         PresentationTarget(String model,android.widget.FrameLayout host,java.util.function.Consumer<String> status,Runnable started){this.model=model;this.host=host;this.status=status;this.started=started;}
     }
-    private static PresentationTarget presentationReservation;
+    private static volatile PresentationTarget presentationReservation;
     private PresentationTarget presentation;
     static boolean presentationInUse(){return presentationReservation!=null;}
+    // Reservation is published before the service is started; readers on the
+    // Hub worker must not treat the unclaimed host as an idle Studio.
+    static boolean studioOccupied(){return StudioVoiceLink.studioOccupied(presentationInUse(),running,streamFinalizing);}
     static boolean presentationVoiceLinkValid(String token){return presentationReservation!=null&&presentationReservation.claimed&&!presentationReservation.cancelled&&StudioVoiceLink.matches(token,overlayVoiceToken,running,faceSession)&&presentationReservation.token.equals(token);}
     static boolean requestPresentation(Context context,PresentationTarget target){
         if(target==null||presentationReservation!=null||running||streamFinalizing||BackgroundVoiceService.busy)return false;
         presentationReservation=target;
         try{context.startForegroundService(new Intent(context,AvatarService.class).setAction("START_PRESENTATION").putExtra("presentation_token",target.token));return true;}
-        catch(Exception e){presentationReservation=null;return false;}
+        catch(Exception e){presentationReservation=null;HubQueueService.resourceChanged();return false;}
     }
     static void endPresentation(Context context,PresentationTarget target){
         if(target==null||target!=presentationReservation)return;
@@ -46,7 +49,7 @@ public class AvatarService extends LifecycleService {
         if(target.token.equals(overlayVoiceToken)){overlayVoiceToken="";faceSession=false;}
         if(target.owner!=null){target.owner.stopPresentationNow();return;}
         presentationReservation=null;
-        context.stopService(new Intent(context,AvatarService.class));
+        context.stopService(new Intent(context,AvatarService.class));HubQueueService.resourceChanged();
     }
     private void stopPresentationNow(){
         PresentationTarget target=presentation;
@@ -59,7 +62,7 @@ public class AvatarService extends LifecycleService {
     private static void rejectPendingPresentation(String token,String message){
         PresentationTarget target=presentationReservation;
         if(target!=null&&!target.claimed&&StudioVoiceLink.presentationStop(token,target.token)){
-            presentationReservation=null;target.cancelled=true;target.status.accept(message);
+            presentationReservation=null;target.cancelled=true;HubQueueService.resourceChanged();target.status.accept(message);
         }
     }
     private void presentationStatus(String message){if(presentation!=null&&!presentation.cancelled) presentation.status.accept(message);}

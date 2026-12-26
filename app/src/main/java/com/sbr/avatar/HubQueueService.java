@@ -138,7 +138,7 @@ public final class HubQueueService extends ContextWrapper {
  private int failures=0;
  private void diag(DiagnosticLog.Event event,DiagnosticLog.Outcome outcome){DiagnosticLog.get(this).event(event,outcome);}
  private boolean permitted(){return !SbrApplication.recoveryBlocked()&&!stopped&&active==this&&jobAllowed.getAsBoolean()&&!Thread.currentThread().isInterrupted()&&generation.equals(credentials.connectSession());}
- private boolean idle(){return !AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy;}
+ private boolean idle(){return !AvatarService.studioOccupied()&&!BackgroundVoiceService.busy;}
  private long waitResources(){if(!"พักรับคำสั่งระหว่างใช้ Studio / Voice".equals(status))diag(DiagnosticLog.Event.HUB_QUEUE_BUSY,DiagnosticLog.Outcome.SAMPLE);update("พักรับคำสั่งระหว่างใช้ Studio / Voice");return HubWakePolicy.RESOURCE_WAIT;}
  private boolean receiptAllowed(HubQueueContract.Lease lease,boolean successful){
   return permitted()&&System.currentTimeMillis()/1000<lease.request.expires&&

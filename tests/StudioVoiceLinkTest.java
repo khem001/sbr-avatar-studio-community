@@ -2,6 +2,11 @@ package com.sbr.avatar;
 public final class StudioVoiceLinkTest {
  static void check(boolean ok){if(!ok)throw new AssertionError();}
  public static void main(String[] args){
+  for(int bits=0;bits<8;bits++){
+   boolean reserved=(bits&1)!=0,running=(bits&2)!=0,finalizing=(bits&4)!=0;
+   check(StudioVoiceLink.studioOccupied(reserved,running,finalizing)==(bits!=0));
+   check(StudioVoiceLink.voiceModeAllowed(reserved,running,finalizing)==(reserved?running&&finalizing:!running));
+  }
   check(StudioVoiceLink.matches("a","a",true,true));
   check(!StudioVoiceLink.matches("a","b",true,true));
   check(!StudioVoiceLink.matches("a","a",false,true));

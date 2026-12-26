@@ -34,6 +34,12 @@ final class StudioVoiceLink {
   return result;
  }
 
+ // The pending reservation has the same admission priority as a running scene.
+ static boolean studioOccupied(boolean presentation,boolean running,boolean finalizing){return presentation||running||finalizing;}
+ // A generic gaming/standalone voice request must not join a reserved scene.
+ // A presentation request is allowed only with its currently claimed token.
+ static boolean voiceModeAllowed(boolean reserved,boolean presentation,boolean valid){return reserved?presentation&&valid:!presentation;}
+
  // Only the exact one-time reserved Activity session may claim the live host.
  static boolean presentationClaim(String request,String reservation,boolean cancelled,boolean running,boolean finalizing){
   return !cancelled&&!running&&!finalizing&&request!=null&&!request.isEmpty()&&request.equals(reservation);
