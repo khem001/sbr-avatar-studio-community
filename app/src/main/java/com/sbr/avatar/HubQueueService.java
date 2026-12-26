@@ -412,6 +412,7 @@ public final class HubQueueService extends ContextWrapper {
         JSONObject result=new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL).put("image_inference","not_verified").put("split_edit",agentWrite&&credentials.publishGranted()?"candidate":"not_available").put("device_qa","not_verified");
         if(HubQueueContract.nativeReadinessSupported(directHealth,id))result.put("native_readiness",new JSONObject().put("protocol",HubQueueContract.NATIVE_READINESS).put("package",getPackageName()).put("version",BuildConfig.VERSION_NAME).put("version_code",BuildConfig.VERSION_CODE).put("creator_granted",credentials.creatorGranted()).put("publish_granted",credentials.publishGranted()).put("write_protocol_negotiated",agentWrite).put("rig_level",rigLevel).put("scoped_abort_negotiated",HubQueueContract.scopedAbortSupported(directHealth,id)));
         if(offset==0&&HubLocalCommands.ikiInboxBatchSupported(directHealth,id))result.put("inbox_batch_protocol",HubLocalCommands.INBOX_BATCH_PROTOCOL);
+        if(offset==0&&HubLocalCommands.ikiIntegratedReviewSupported(directHealth,id))result.put("integrated_review_protocol",HubLocalCommands.INTEGRATED_REVIEW_PROTOCOL);
         if(offset==0&&HubLocalCommands.ikiCapacitySupported(directHealth,id)){
          JSONObject capacity=new JSONObject().put("protocol",HubLocalCommands.CAPACITY_PROTOCOL)
            .put("inbox",new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id)).inventory(allow))
@@ -426,7 +427,10 @@ public final class HubQueueService extends ContextWrapper {
        }
        String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);
        if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model revision conflict");
-       JSONObject report=IkiRemoteEditor.agent(HubQueueService.this,file,"iki.agent_review".equals(op),allow);
+       boolean integrated="iki.integrated_review".equals(op);
+       if(integrated&&!HubLocalCommands.ikiIntegratedReviewSupported(directHealth,id))throw new IOException("Integrated review capability not negotiated");
+       JSONObject combined=integrated?IkiRemoteEditor.integratedReview(HubQueueService.this,file,args,allow,done->taskNotice.measure(taskTicket,done,2,"steps")):null;
+       JSONObject report=integrated?combined.getJSONObject("report"):IkiRemoteEditor.agent(HubQueueService.this,file,"iki.agent_review".equals(op),allow);
        if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Agent model changed or permission revoked");
        boolean split=IkiSplitModel.isArchive(file),canEdit=credentials.publishGranted()&&(!split||agentWrite);
        boolean repairReady=repair&&canEdit&&"sbrIkiLocalFoldRepair".equals(report.optString("localFoldRepair"));
@@ -434,8 +438,11 @@ public final class HubQueueService extends ContextWrapper {
        if(HubLocalCommands.ikiReviewViewSupported(directHealth,id)&&report.optJSONObject("reviewView")!=null)registry.put("review_view_protocol",HubLocalCommands.REVIEW_VIEW_PROTOCOL);
        if(HubLocalCommands.ikiPreviewBatchSupported(directHealth,id))registry.put("preview_batch_protocol",HubLocalCommands.PREVIEW_BATCH_PROTOCOL);
        if(HubLocalCommands.ikiMotionPreviewSupported(directHealth,id))registry.put("motion_preview_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL);
+       if(HubLocalCommands.ikiIntegratedReviewSupported(directHealth,id))registry.put("integrated_review_protocol",HubLocalCommands.INTEGRATED_REVIEW_PROTOCOL);
        if(HubDirectSession.ikiPreviewEnabled(directHealth,id))registry.put("preview_direct_protocol",HubDirectSession.IKI_PREVIEW_PROTOCOL);
-       return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
+       JSONObject agentResult=new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
+       if(integrated)agentResult.put("integrated_review_protocol",HubLocalCommands.INTEGRATED_REVIEW_PROTOCOL).put("motion_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL).put("motion_evidence",combined.getJSONObject("motion_evidence")).put("physics_simulated",true).put("visual_review","required");
+       return agentResult;
       }
       if("iki.list".equals(op)){
        ArrayList<String> ids=new ArrayList<>();for(String model:ModelLibrary.ids(HubQueueService.this))if(ModelLibrary.iki(model)&&(agent||!IkiSplitModel.isArchive(ModelLibrary.ikiFile(HubQueueService.this,model))))ids.add(model);

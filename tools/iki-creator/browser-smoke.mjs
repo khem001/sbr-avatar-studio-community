@@ -433,6 +433,20 @@ try{
   const q={session:st.session,revision:st.revision,clip,options:{repeat:2,loop:"Idle",expression:"",next:"Nod"}};
   const review=await page.evaluate(q=>window.sbrIkiMotionReview(q),q);
   assert.ok(review.ok,JSON.stringify(review));assert.equal(review.completedClips,3);assert.ok(review.frames>60);assert.equal(review.testedPoses,Math.min(120,review.frames));
+  // Match the Android integrated sequence on a single loaded editor document.
+  const integratedReviewEvidence=await page.evaluate(async q=>{
+   const rig=await window.sbrIkiAgentReview({session:q.session,revision:q.revision});
+   const motion=window.sbrIkiMotionReview(q);
+   const after=window.sbrIkiLocalCommand({op:"inspect",offset:0});
+   return {rig,motion,session:after.session,revision:after.revision};
+  },q);
+  assert.ok(integratedReviewEvidence.rig.ok,JSON.stringify(integratedReviewEvidence.rig));
+  assert.equal(integratedReviewEvidence.rig.revision,q.revision);
+  assert.equal(integratedReviewEvidence.rig.visualReview,"required");
+  assert.ok(integratedReviewEvidence.rig.testedPoses>0);
+  assert.deepEqual(integratedReviewEvidence.motion,review);
+  assert.equal(integratedReviewEvidence.session,q.session);assert.equal(integratedReviewEvidence.revision,q.revision);
+  assert.deepEqual(decode(await readExport()).motions.sbr_test,[clip]);
   assert.equal((await page.evaluate(q=>window.sbrIkiMotionReview({...q,revision:q.revision+1}),q)).ok,false);
   assert.equal((await page.evaluate(q=>window.sbrIkiMotionReview({...q,options:{...q.options,repeat:4}}),q)).ok,false);
   const frame=await page.evaluate(({clip,options})=>{

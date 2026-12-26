@@ -63,6 +63,12 @@ public class HubLocalCommandsTest {
    check(!HubLocalCommands.ikiMotionPreviewSupported(health,"qa"));
    health.put("avatar_iki_motion_preview_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL);
    check(HubLocalCommands.ikiMotionPreviewSupported(health,"qa")&&!HubLocalCommands.ikiMotionPreviewSupported(health,"other"));
+   check(!HubQueueContract.operationSupported(health,"qa","iki.integrated_review"));
+   health.put("avatar_iki_integrated_review_protocol",HubLocalCommands.INTEGRATED_REVIEW_PROTOCOL);
+   check(HubQueueContract.operationSupported(health,"qa","iki.integrated_review")&&!HubQueueContract.operationSupported(health,"other","iki.integrated_review"));
+   health.remove("avatar_iki_motion_preview_protocol");check(!HubQueueContract.operationSupported(health,"qa","iki.integrated_review"));
+   health.put("avatar_iki_motion_preview_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL);
+   health.remove("avatar_iki_integrated_review_protocol");
    check(!HubLocalCommands.ikiCapacitySupported(health,"qa"));
    health.put("avatar_iki_capacity_protocol",HubLocalCommands.CAPACITY_PROTOCOL);
    check(HubLocalCommands.ikiCapacitySupported(health,"qa")&&!HubLocalCommands.ikiCapacitySupported(health,"other"));
@@ -236,6 +242,10 @@ public class HubLocalCommandsTest {
      .put("curves",new JSONArray().put(new JSONObject().put("parameter","ParamAngleX").put("interpolation","linear").put("keys",new JSONArray().put(new JSONArray().put(0).put(0)))));
    JSONObject motion=new JSONObject(identity.toString()).put("clip",clip).put("options",new JSONObject().put("repeat",1).put("loop","Idle").put("expression","").put("next",""));
    check(HubLocalCommands.parse(req("iki.motion_review",motion,1100),1000).op.equals("iki.motion_review"));
+   check(HubLocalCommands.parse(req("iki.integrated_review",motion,1100),1000).op.equals("iki.integrated_review"));
+   check(!HubReplayCache.tracked("iki.integrated_review")&&!HubLocalCommands.ikiWritesModel("iki.integrated_review"));
+   JSONObject invalidIntegratedReview=new JSONObject(motion.toString());invalidIntegratedReview.getJSONObject("options").put("repeat",4);reject(req("iki.integrated_review",invalidIntegratedReview,1100));
+   reject(req("iki.integrated_review",new JSONObject(motion.toString()).put("frame",60),1100));
    motion.put("frame",60);check(HubLocalCommands.parse(req("iki.motion_preview",motion,1100),1000).op.equals("iki.motion_preview"));
    reject(req("iki.motion_preview",new JSONObject(motion.toString()).put("frame",3901),1100));
    reject(req("iki.motion_review",motion,1100));

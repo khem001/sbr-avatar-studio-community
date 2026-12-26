@@ -284,8 +284,9 @@ final class IkiRemoteEditor {
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,false,permit);
   try{return job.motionFrame(args);}finally{job.dispose();}
  }
- private JSONObject motionReport(JSONObject args)throws Exception{
-  JSONObject current=open();
+ private JSONObject motionReport(JSONObject args)throws Exception{return motionReportOpened(args,open());}
+ private JSONObject motionReportOpened(JSONObject args,JSONObject current)throws Exception{
+  check();
   JSONObject q=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision"))
     .put("clip",args.getJSONObject("clip")).put("options",args.getJSONObject("options"));
   Object raw=eval("window.sbrIkiMotionReview?window.sbrIkiMotionReview(JSON.parse("+JSONObject.quote(q.toString())+")):null");
@@ -301,8 +302,9 @@ final class IkiRemoteEditor {
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,false,permit);
   try{return job.motionReport(args);}finally{job.dispose();}
  }
- private JSONObject agent(boolean review)throws Exception{
-  JSONObject current=open();
+ private JSONObject agent(boolean review)throws Exception{return agentOpened(review,open());}
+ private JSONObject agentOpened(boolean review,JSONObject current)throws Exception{
+  check();
   JSONObject identity=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision"));
   String q="JSON.parse("+JSONObject.quote(identity.toString())+")";
   Object raw;
@@ -324,6 +326,22 @@ final class IkiRemoteEditor {
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,false,permit);
   try{return job.agent(review);}finally{job.dispose();}
+ }
+ /** Existing full geometry review and runtime motion sampling, on one
+  * private imported document and exact editor revision. No model writes. */
+ static JSONObject integratedReview(Context c,File input,JSONObject args,BooleanSupplier permit,java.util.function.IntConsumer progress)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,false,permit);
+  try{
+   JSONObject current=job.open();job.check();
+   JSONObject rig=job.agentOpened(true,current);
+   if(progress!=null)progress.accept(1);
+   job.check();
+   JSONObject motion=job.motionReportOpened(args,current);
+   if(progress!=null)progress.accept(2);
+   job.check();
+   return new JSONObject().put("report",rig).put("motion_evidence",motion);
+  }finally{job.dispose();}
  }
  private void dispose(){
   // Deny new asset requests and callbacks immediately, even if UI disposal
