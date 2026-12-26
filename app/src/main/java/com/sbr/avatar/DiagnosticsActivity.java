@@ -16,6 +16,7 @@ public final class DiagnosticsActivity extends Activity {
  private TextView text(LinearLayout l,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(StudioLayout.INK);t.setPadding(0,dp(5),0,dp(8));l.addView(t);return t;}
  private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);StudioStyle.button(b,false);b.setOnClickListener(v->{if(!busy)r.run();});l.addView(b);return b;}
  @Override public void onCreate(Bundle b){super.onCreate(b);if(SbrApplication.redirectIfRecovery(this))return;log=DiagnosticLog.get(this);
+  if(b!=null){exportDays=b.getInt("exportDays",7);exportFilter=b.getString("exportFilter","all");}
   ScrollView s=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(18),dp(12),dp(18),dp(18));l.setBackgroundColor(StudioLayout.BG);s.setFillViewport(true);s.addView(l);StudioStyle.content(this,s,false);
   StudioStyle.title(text(l,"Diagnostics Center",24));text(l,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);
   text(l,"Android "+Build.VERSION.RELEASE+" · API "+Build.VERSION.SDK_INT+" · Target "+getApplicationInfo().targetSdkVersion+" · Page "+(android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)/1024)+" KiB",13);text(l,"เก็บข้อมูลในเครื่อง · ไม่มีการส่งอัตโนมัติ · พื้นที่เป็นเพดาน ไม่จองล่วงหน้า",14);
@@ -33,7 +34,8 @@ public final class DiagnosticsActivity extends Activity {
   details.setOnClickListener(view->{boolean shown=notes.getVisibility()==android.view.View.VISIBLE;notes.setVisibility(shown?android.view.View.GONE:android.view.View.VISIBLE);details.setText(shown?"รายละเอียดการวัด +":"รายละเอียดการวัด −");});l.addView(notes);
   text(notes,"Connect: บันทึก FCM, คิว Legacy, Direct QA capability, Lease, Negotiation, Status, GET/PUT, Verify, Journal และ Native ACK พร้อมข้อผิดพลาดแบบรหัส · ไม่มี Token หรือภาพ · อ่านระยะไกลได้เมื่อ Hub รองรับและเปิดสิทธิ์แยกใน Connect",13);
   text(notes,"Render updates/s ไม่ใช่ FPS ของเกม · PSS เฉพาะโปรเซสหลัก ไม่รวม WebView renderer ทั้งหมด · CPU เทียบหนึ่งคอร์ จึงเกิน 100% ได้ · AI time เป็นเวลางานรวม ไม่ใช่ inference เพียงอย่างเดียว",13);
-  text(notes,"บันทึกเมื่อเริ่มงาน เปลี่ยนสถานะ พบความผิดปกติ และจบงาน · มีสรุปสำรองเฉพาะเซสชันที่ทำงาน · RAM ใช้ตัวอย่างจาก Monitor เดิม · P95 เป็นสถิติ CPU draw ไม่ใช่ GPU frame time · ยังไม่วัด GPU load หรือ A/V drift",13);
+  text(notes,"บันทึกเมื่อเริ่มงาน เปลี่ยนสถานะ พบความผิดปกติ และจบงาน · มีสรุปสำรองเฉพาะเซสชันที่ทำงาน · RAM ใช้ตัวอย่างจาก Monitor เดิม · P95/P99 คือช่วงห่างของ draw callback ไม่ใช่เวลาแสดงผลจริง · เวลาส่งคำสั่งวาดไม่ใช่ GPU time · PSS หลังปิดเป็นเพียงค่าที่สังเกตได้ ไม่ยืนยันว่า RAM คืนหมด",13);
+  text(notes,"Log ใหม่: Batch รายท่า/ไฟล์ · Voice/Camera Timeline · Model Complexity · Frame Pacing · RAM checkpoints · ส่งออกในเครื่องตามหมวดเดิม · ไม่เพิ่มสิทธิ์อ่านระยะไกล",13);
   btn(l,"กลับ Settings",this::finish);reload();
  }
  /** Explicit local diagnostic only; no polling, new log files or raw exit descriptions. */
@@ -92,6 +94,7 @@ public final class DiagnosticsActivity extends Activity {
   if(busy)return;metrics.setText(AvatarService.running?String.format(Locale.US,"Render %.1f updates/s · cap %d\nTracking %.1f FPS · %.1f ms\nPSS %d MiB · Thermal %d",AvatarService.renderFps,AvatarService.renderCap,AvatarService.actualFps,AvatarService.inferenceMs,AvatarService.appPssMb,AvatarService.thermalState):"ไม่มี Studio session ที่กำลังทำงาน");
   run("กำลังตรวจ Log",()->usage());
  }
- @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(SbrApplication.recoveryBlocked()||isFinishing())return;if(req!=101||res!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();run("กำลังส่งออกรายงาน",()->{try(OutputStream raw=getContentResolver().openOutputStream(uri,"wt")){if(raw==null)throw new IOException("Open failed");BufferedOutputStream out=new BufferedOutputStream(raw,65536);log.export(out,exportDays,exportFilter);}return "ส่งออกแล้ว · นำไฟล์ JSONL มาให้ ChatGPT วิเคราะห์ได้";});}
+ @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(SbrApplication.recoveryBlocked()||isFinishing())return;if(req!=101||res!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();run("กำลังส่งออกรายงาน",()->{try(OutputStream raw=getContentResolver().openOutputStream(uri,"wt")){if(raw==null)throw new IOException("Open failed");try(BufferedOutputStream out=new BufferedOutputStream(raw,65536)){log.export(out,exportDays,exportFilter);}}return "ส่งออกแล้ว · นำไฟล์ JSONL มาให้ ChatGPT วิเคราะห์ได้";});}
+ @Override protected void onSaveInstanceState(Bundle out){out.putInt("exportDays",exportDays);out.putString("exportFilter",exportFilter);super.onSaveInstanceState(out);}
  @Override protected void onDestroy(){closed=true;worker.shutdown();super.onDestroy();}
 }

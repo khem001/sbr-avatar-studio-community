@@ -19,8 +19,8 @@ final class DiagnosticLog {
  private final ArrayBlockingQueue<Pending> pending=new ArrayBlockingQueue<>(128);
  private final java.util.concurrent.atomic.AtomicBoolean draining=new java.util.concurrent.atomic.AtomicBoolean();
  private static final class Pending{
-  final long ticket,now;final String line;final boolean critical;
-  Pending(long ticket,long now,String line,boolean critical){this.ticket=ticket;this.now=now;this.line=line;this.critical=critical;}
+  final long ticket,now;final String line;final boolean critical;final int group;
+  Pending(long ticket,long now,String line,boolean critical,int group){this.ticket=ticket;this.now=now;this.line=line;this.critical=critical;this.group=group;}
  }
  private void schedule(){
   if(!draining.compareAndSet(false,true))return;
@@ -32,11 +32,11 @@ final class DiagnosticLog {
      synchronized(gate){
       int i=0;
       while(i<records.size()){
-       Pending first=records.get(i++);if(!enabled||first.ticket!=epoch)continue;
+       Pending first=records.get(i++);if(!enabled||first.ticket!=epoch||(policy.groups&first.group)==0)continue;
        java.util.ArrayList<String> lines=new java.util.ArrayList<>(32);lines.add(first.line);
        while(i<records.size()){
         Pending next=records.get(i);
-        if(next.ticket!=first.ticket||next.critical!=first.critical||next.now/DiagnosticStore.DAY!=first.now/DiagnosticStore.DAY)break;
+        if(next.ticket!=first.ticket||next.critical!=first.critical||next.now/DiagnosticStore.DAY!=first.now/DiagnosticStore.DAY||(policy.groups&next.group)==0)break;
         lines.add(next.line);i++;
        }
        try{if(!store.appendBatch(first.now,lines,first.critical))dropped.addAndGet(lines.size());}
@@ -65,16 +65,12 @@ final class DiagnosticLog {
  long dropped(){return dropped.get();}
  long evicted(){return store.evicted();}
  void configure(DiagnosticStore.Policy next)throws IOException{
-  synchronized(gate){store.configure(next,System.currentTimeMillis());policy=next;
+  synchronized(gate){store.configure(next,System.currentTimeMillis());
+   if(policy.groups!=next.groups){epoch++;pending.clear();} // retire old group tickets, including in-flight telemetry
+   policy=next;
    prefs.edit().putInt("storage_mib",(int)(next.bytes/DiagnosticStore.MIB)).putInt("retention_days",next.days).remove("sample_seconds").putInt("groups",next.groups).apply();}
  }
- private static int group(String event){
-  if(event.startsWith("HUB_"))return DiagnosticStore.Policy.CONNECT;
-  if(event.startsWith("VOICE_"))return DiagnosticStore.Policy.VOICE;
-  if(event.equals("IKI_MODEL_COMPLEXITY")||event.startsWith("IMAGE_")||event.startsWith("LAYER_")||event.startsWith("PROJECT_")||event.startsWith("RIG_")||event.startsWith("AI_MODEL_")||event.equals("CONTOUR_MESH")||event.equals("MESH_REFINE")||event.equals("BATCH_LAYER_IMPORT")||event.startsWith("EXPORT_"))return DiagnosticStore.Policy.CREATOR;
-  if(event.equals("RESOURCE_MEMORY")||event.equals("FRAME_PACING")||event.equals("CAMERA_TIMELINE")||event.equals("PRESENTATION_PDF_RENDER")||event.equals("CAMERA_WORKER_RETIRE")||event.equals("RUNTIME")||event.equals("RUNTIME_SUMMARY")||event.equals("RENDERER_SAMPLE")||event.startsWith("BENCHMARK_")||event.startsWith("V2_RUNTIME_"))return DiagnosticStore.Policy.PERFORMANCE;
-  return DiagnosticStore.Policy.OTHER;
- }
+ private static int group(String event){return DiagnosticStore.eventGroup(event);}
  boolean performance(){return enabled&&(policy.groups&DiagnosticStore.Policy.PERFORMANCE)!=0;}
  DiagnosticStore remoteStore(){return store;}
  long size()throws IOException{return store.size(System.currentTimeMillis());}
@@ -86,8 +82,8 @@ final class DiagnosticLog {
   if(ticket<0||!enabled||ticket!=epoch)return;
   final long now=System.currentTimeMillis();final String line=j.toString();
   final boolean critical="ERROR".equals(j.optString("outcome"))||"OOM".equals(j.optString("outcome"))||"NATIVE_ERROR".equals(j.optString("outcome"))||"HUB_RECOVERY".equals(j.optString("event"))||"HUB_RESOURCE_SNAPSHOT".equals(j.optString("event"));
-  if((policy.groups&group(j.optString("event")))==0)return;
-  if(pending.remainingCapacity()<=(critical?0:16)||!pending.offer(new Pending(ticket,now,line,critical))){dropped.incrementAndGet();return;}
+  int category=group(j.optString("event"));if((policy.groups&category)==0)return;
+  if(pending.remainingCapacity()<=(critical?0:16)||!pending.offer(new Pending(ticket,now,line,critical,category))){dropped.incrementAndGet();return;}
   schedule();
  }
  private JSONObject base(Event event,Outcome outcome)throws Exception{JSONObject j=new JSONObject().put("schema",1).put("time_ms",System.currentTimeMillis()).put("elapsed_ms",SystemClock.elapsedRealtime()).put("app_version",BuildConfig.VERSION_NAME).put("event",event.name()).put("outcome",outcome.name());String correlation=HubDiagnosticTrace.correlation();if(!correlation.isEmpty())j.put("request_sha256",correlation);return j;}
@@ -289,29 +285,41 @@ final class DiagnosticLog {
  /** Metadata and exit reason numbers only. No trace, description, process name, identifiers. */
  void export(OutputStream out)throws Exception{export(out,0,"all");}
  void export(OutputStream out,int days,String filter)throws Exception{
+  // Export is explicit, on the existing UI worker. Drain already queued
+  // writes before taking the bounded store snapshot; fail, not silently
+  // succeed, if the writer cannot reach this barrier.
+  if(!pending.isEmpty())schedule();
+  writer.submit(()->{}).get(5,TimeUnit.SECONDS);
   long now=System.currentTimeMillis(),from=days<=0?0:Math.max(0,now-days*DiagnosticStore.DAY);
   DiagnosticStore.Policy p=policy;JSONObject header=new JSONObject().put("schema",1).put("type","report_header").put("app_version",BuildConfig.VERSION_NAME).put("created_ms",now).put("android_api",Build.VERSION.SDK_INT).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL).put("available_processors",Runtime.getRuntime().availableProcessors()).put("recording_enabled",enabled).put("direct_transfer_client_supported",true).put("retention_days",p.days).put("storage_limit_bytes",p.bytes).put("recording_mode","event_driven_active_checkpoints").put("groups",p.groups).put("rotation","oldest_segments_ordinary_first").put("export_order","day_then_stream; sort time_ms for chronology").put("from_ms",from).put("filter",filter).put("evicted_bytes_this_process",evicted()).put("dropped_this_process_approx",dropped.get());
   ActivityManager am=context.getSystemService(ActivityManager.class);
   if(am!=null){ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);header.put("total_ram_mib",m.totalMem/1048576).put("available_ram_mib",m.availMem/1048576);}
   write(out,header);
   if(Build.VERSION.SDK_INT>=30&&am!=null&&since>0){try{for(android.app.ApplicationExitInfo exit:am.getHistoricalProcessExitReasons(context.getPackageName(),0,16)){if(exit.getTimestamp()<Math.max(Math.max(since,from),now-p.days*DiagnosticStore.DAY)||exit.getTimestamp()>now)continue;write(out,new JSONObject().put("schema",1).put("type","process_exit").put("time_ms",exit.getTimestamp()).put("reason",exit.getReason()).put("status",exit.getStatus()).put("pss_kib",exit.getPss()).put("rss_kib",exit.getRss()));}}catch(Exception ignored){}}
-  int[] count={0};
-  store.write(now,from,now,new OutputStream(){
+  int[] count={0,0,0}; // exported, filtered, malformed
+  int scanned=store.write(now,from,now,new OutputStream(){
    final ByteArrayOutputStream line=new ByteArrayOutputStream();
    @Override public void write(int value)throws IOException{
     if(value!='\n'){if(line.size()>=DiagnosticStore.MAX_LINE)throw new IOException("Diagnostic record size");line.write(value);return;}
     byte[] raw=line.toByteArray();line.reset();JSONObject row;
-    try{row=new JSONObject(new String(raw,StandardCharsets.UTF_8));}catch(Exception invalid){return;}
-    if(row.optLong("time_ms",-1)<from||row.optLong("time_ms",-1)>now)return;
-    String outcome=row.optString("outcome"),event=row.optString("event");
-    if("errors".equals(filter)&&!("ERROR".equals(outcome)||"OOM".equals(outcome)||"NATIVE_ERROR".equals(outcome)))return;
-    if("performance".equals(filter)&&group(event)!=DiagnosticStore.Policy.PERFORMANCE)return;
-    if("connect".equals(filter)&&group(event)!=DiagnosticStore.Policy.CONNECT)return;
-    if("creator".equals(filter)&&group(event)!=DiagnosticStore.Policy.CREATOR)return;
-    if("voice".equals(filter)&&group(event)!=DiagnosticStore.Policy.VOICE)return;
+    try{row=new JSONObject(new String(raw,StandardCharsets.UTF_8));}catch(Exception invalid){count[2]++;return;}
+    if(row.optLong("time_ms",-1)<0){count[2]++;return;}
+    if(row.optLong("time_ms",-1)<from||row.optLong("time_ms",-1)>now||!DiagnosticStore.exportMatches(filter,row.optString("event"),row.optString("outcome"))){count[1]++;return;}
     out.write(raw);out.write('\n');count[0]++;
    }
-  });write(out,new JSONObject().put("schema",1).put("type","report_end").put("record_count",count[0]));out.flush();
+   @Override public void write(byte[] b,int off,int len)throws IOException{
+    int start=off,end=off+len;
+    for(int i=off;i<end;i++)if(b[i]=='\n'){append(b,start,i-start);write('\n');start=i+1;}
+    append(b,start,end-start);
+   }
+   private void append(byte[] b,int off,int len)throws IOException{
+    if(line.size()+len>DiagnosticStore.MAX_LINE)throw new IOException("Diagnostic record size");line.write(b,off,len);
+   }
+  });
+  if(scanned!=count[0]+count[1]+count[2])throw new IOException("Diagnostic export record count mismatch");
+  write(out,new JSONObject().put("schema",1).put("type","report_end").put("record_count",count[0])
+   .put("scanned_records",scanned).put("filtered_records",count[1]).put("malformed_records",count[2])
+   .put("dropped_this_process_approx",dropped.get()));out.flush();
  }
  private static void write(OutputStream out,JSONObject j)throws IOException{out.write((j.toString()+"\n").getBytes(StandardCharsets.UTF_8));}
 }

@@ -51,6 +51,23 @@ public final class DiagnosticStoreTest{
   ok(ram.firstPss==-1&&ram.latestPss==-1);
   ram.observe(2,2,0,60,300,0,-1,-1);ram.observe(3,3,0,60,500,0,-1,-1);ram.observe(4,4,0,60,350,0,-1,-1);
   ok(ram.firstPss==300&&ram.peakPss==500&&ram.latestPss==350);
+  // New diagnostics retain their original category and local export routing.
+  for(String event:new String[]{"FRAME_PACING","RESOURCE_MEMORY","CAMERA_TIMELINE","CAMERA_WORKER_RETIRE","PRESENTATION_PDF_RENDER"})
+   ok(DiagnosticStore.eventGroup(event)==DiagnosticStore.Policy.PERFORMANCE&&DiagnosticStore.exportMatches("performance",event,"SAMPLE")&&!DiagnosticStore.exportMatches("voice",event,"SAMPLE"));
+  ok(DiagnosticStore.exportMatches("voice","VOICE_TIMELINE","SAMPLE"));
+  ok(DiagnosticStore.exportMatches("connect","HUB_BATCH_METRIC","ERROR"));
+  ok(DiagnosticStore.exportMatches("creator","IKI_MODEL_COMPLEXITY","OK")&&DiagnosticStore.exportMatches("creator","RIG_NATIVE_IMPORT","OK"));
+  ok(DiagnosticStore.exportMatches("errors","RESOURCE_MEMORY","OOM")&&!DiagnosticStore.exportMatches("errors","FRAME_PACING","SAMPLE"));
+  String firstRow="x".repeat(4095)+"\n",many=firstRow.repeat(4)+"ไทย\n\n{}\npartial";
+  byte[] raw=many.getBytes(StandardCharsets.UTF_8);ByteArrayOutputStream copied=new ByteArrayOutputStream();
+  ok(DiagnosticStore.copyCompleteLines(new ByteArrayInputStream(raw),raw.length,copied)==6);
+  ok(copied.toString("UTF-8").equals(firstRow.repeat(4)+"ไทย\n{}\n"));
+  copied.reset();ok(DiagnosticStore.copyCompleteLines(new ByteArrayInputStream(raw),4096,copied)==1&&copied.toString("UTF-8").equals(firstRow));
+  try{DiagnosticStore.copyCompleteLines(new ByteArrayInputStream(raw),raw.length+1,copied);throw new AssertionError();}catch(IOException expected){}
+  byte[] tooLong=("x".repeat(4097)+"\n").getBytes(StandardCharsets.UTF_8);
+  try{DiagnosticStore.copyCompleteLines(new ByteArrayInputStream(tooLong),tooLong.length,copied);throw new AssertionError();}catch(IOException expected){}
+  byte[] max=("x".repeat(4096)+"\n{}\n").getBytes(StandardCharsets.UTF_8);
+  copied.reset();ok(DiagnosticStore.copyCompleteLines(new ByteArrayInputStream(max),max.length,copied)==1&&copied.toString("UTF-8").equals("{}\n"));
   File dir=Files.createTempDirectory("diagnostic-test").toFile();
   DiagnosticStore store=new DiagnosticStore(dir);long d=100*DiagnosticStore.DAY;
   store.configure(new DiagnosticStore.Policy(DiagnosticStore.MAX_DAY+DiagnosticStore.MAX_CRITICAL,7,120,31),d);

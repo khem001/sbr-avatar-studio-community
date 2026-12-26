@@ -26,6 +26,23 @@ final class DiagnosticStore {
   }
  }
  final File root;
+ static int eventGroup(String event){
+  if(event.startsWith("HUB_"))return Policy.CONNECT;
+  if(event.startsWith("VOICE_"))return Policy.VOICE;
+  if(event.equals("IKI_MODEL_COMPLEXITY")||event.startsWith("IMAGE_")||event.startsWith("LAYER_")||event.startsWith("PROJECT_")||event.startsWith("RIG_")||event.startsWith("AI_MODEL_")||event.equals("CONTOUR_MESH")||event.equals("MESH_REFINE")||event.equals("BATCH_LAYER_IMPORT")||event.startsWith("EXPORT_"))return Policy.CREATOR;
+  if(event.equals("RESOURCE_MEMORY")||event.equals("FRAME_PACING")||event.equals("CAMERA_TIMELINE")||event.equals("PRESENTATION_PDF_RENDER")||event.equals("CAMERA_WORKER_RETIRE")||event.equals("RUNTIME")||event.equals("RUNTIME_SUMMARY")||event.equals("RENDERER_SAMPLE")||event.startsWith("BENCHMARK_")||event.startsWith("V2_RUNTIME_"))return Policy.PERFORMANCE;
+  return Policy.OTHER;
+ }
+ static boolean exportMatches(String filter,String event,String outcome){
+  switch(filter){
+   case "errors":return "ERROR".equals(outcome)||"OOM".equals(outcome)||"NATIVE_ERROR".equals(outcome);
+   case "performance":return eventGroup(event)==Policy.PERFORMANCE;
+   case "connect":return eventGroup(event)==Policy.CONNECT;
+   case "creator":return eventGroup(event)==Policy.CREATOR;
+   case "voice":return eventGroup(event)==Policy.VOICE;
+   default:return true;
+  }
+ }
  /** Sparse process-memory checkpoints. Missing PSS is -1, not zero.
   * AFTER means the caller reached its close-attempt boundary, not GC or
   * proof that the OS/driver has returned every allocation. */
@@ -187,17 +204,30 @@ final class DiagnosticStore {
  private synchronized List<Part> snapshot(long now)throws IOException{List<Part> rows=pruned(now);trim(rows,0,null);return rows;}
  // Read a bounded snapshot without blocking the writer on a slow export
  // destination. Concurrent deletion is an explicit export failure, not success.
- private int copy(Part part,OutputStream out)throws IOException{
-  if(part.length>SEGMENT)throw new IOException("Diagnostic segment exceeds budget");
-  int count=0;
-  try(InputStream in=new BufferedInputStream(new FileInputStream(part.file))){
-   ByteArrayOutputStream line=new ByteArrayOutputStream();long remaining=part.length;
-   while(remaining-->0){int c=in.read();if(c<0)break; // crash-tail repair may shorten final bytes
-    if(c=='\n'){if(line.size()>0&&line.size()<MAX_LINE){line.writeTo(out);out.write('\n');count++;}line.reset();}
-    else{if(line.size()>=MAX_LINE)throw new IOException("Invalid diagnostic record");line.write(c);}
+ // Copy complete newline-terminated records within the captured length.
+ // Chunked I/O avoids a virtual read call for every byte of a large report.
+ static int copyCompleteLines(InputStream in,long remaining,OutputStream out)throws IOException{
+  if(remaining<0||remaining>SEGMENT)throw new IOException("Diagnostic segment exceeds budget");
+  byte[] block=new byte[16384];ByteArrayOutputStream line=new ByteArrayOutputStream(256);int count=0;
+  while(remaining>0){
+   int n=in.read(block,0,(int)Math.min(block.length,remaining));
+   if(n<=0)throw new IOException("Diagnostic snapshot changed; retry export");
+   remaining-=n;int start=0;
+   for(int i=0;i<n;i++)if(block[i]=='\n'){
+    int size=i-start;
+    if(line.size()+size>MAX_LINE)throw new IOException("Invalid diagnostic record");
+    line.write(block,start,size);
+    if(line.size()>0&&line.size()<MAX_LINE){line.writeTo(out);out.write('\n');count++;}
+    line.reset();start=i+1;
    }
+   int tail=n-start;
+   if(line.size()+tail>MAX_LINE)throw new IOException("Invalid diagnostic record");
+   line.write(block,start,tail);
   }
-  return count;
+  return count; // Incomplete crash tail at the snapshot boundary is ignored.
+ }
+ private int copy(Part part,OutputStream out)throws IOException{
+  try(InputStream in=new FileInputStream(part.file)){return copyCompleteLines(in,part.length,out);}
  }
  int write(long now,OutputStream out)throws IOException{return write(now,0,now,out);}
  int write(long now,long from,long to,OutputStream out)throws IOException{
