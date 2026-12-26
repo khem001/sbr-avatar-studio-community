@@ -70,6 +70,7 @@ final class ModelLibrary {
         HubModelSlot.requireUnused(modelFile(c,slot),c.getSharedPreferences("assetRights",0).contains(slot),c.getSharedPreferences("meshRevisions",0).contains(slot));
     }
     static synchronized String storeIki(Context c,File source,String declaration,String parent,String parentHash,String sourceHash,java.util.function.BooleanSupplier permitted,IkiCommitIntent intent,String slot)throws Exception{
+        final long started=android.os.SystemClock.elapsedRealtime();
         if(slot!=null){if(intent==null||slot.equals(parent))throw new IOException("Scoped model requires distinct durable intent");requireUnusedIkiSlot(c,slot);}
         if(!BuildConfig.IKI_CREATOR_ENABLED||source.length()<1)throw new IOException("Iki size limit");
         boolean split=IkiSplitModel.isArchive(source);if(source.length()>(split?IkiSplitArchive.MAX_ARCHIVE:IkiBackupGuard.MAX))throw new IOException("Iki size limit");
@@ -77,7 +78,9 @@ final class ModelLibrary {
         if(declaration==null||declaration.trim().length()<5||declaration.length()>2000)throw new IOException("Rights declaration required");
         if(parent!=null&&(!MeshRevision.validHash(parentHash)||!parentHash.equals(runtimeRightsHash(c,parent))||!parentHash.equals(MeshRevision.hashIkiFile(ikiFile(c,parent)))))throw new IOException("Iki parent changed");
         if(sourceHash!=null)IkiLayerBundle.verified(new File(c.getFilesDir(),"iki-source-v1"),sourceHash);
-        if(split){try(IkiSplitModel checked=IkiSplitModel.open(source,()->!permitted.getAsBoolean())){}}else IkiBackupGuard.validate(source);
+        DiagnosticLog diagnostics=DiagnosticLog.get(c);long metricTicket=diagnostics.creatorTicket(),modelBytes=source.length();
+        DiagnosticStore.ModelComplexity metrics=metricTicket<0?null:new DiagnosticStore.ModelComplexity();
+        if(split){try(IkiSplitModel checked=IkiSplitModel.open(source,()->!permitted.getAsBoolean(),metrics)){}}else IkiBackupGuard.validate(source,metrics);
         String id=slot;
         if(id==null){id="SBR Avatar.sbrmesh3";int i=2;while(modelFile(c,id).exists()||!rights(c,id).isEmpty()||!revisionInfo(c,id).isEmpty())id="SBR Avatar ("+(i++)+").sbrmesh3";}
         else requireUnusedIkiSlot(c,id);
@@ -102,7 +105,7 @@ final class ModelLibrary {
                 if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,ikiRevisionMetadata(runtimeRightsHash(c,id),parent,parentHash,sourceHash,null)).commit())throw new IOException("Revision metadata");
             }
             if(!permitted.getAsBoolean())throw new IOException("Publication permission");
-            ok=true;return id;
+            ok=true;diagnostics.modelComplexity(metricTicket,started,modelBytes,split,metrics);return id;
         }finally{
             if(!ok){if(moved)dest.delete();if(metadataTouched){c.getSharedPreferences("assetRights",0).edit().remove(id).commit();c.getSharedPreferences("meshRevisions",0).edit().remove(id).commit();}}
         }

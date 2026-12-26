@@ -11,7 +11,7 @@ import org.json.JSONObject;
 /** Opt-in local diagnostics. Fixed event codes and numeric values; no exception messages or user data. */
 final class DiagnosticLog {
  enum Event {OVERLAY_START,STREAM_START,SESSION_STOP,SESSION_ERROR,STREAM_FINISH,RUNTIME,RUNTIME_SUMMARY,RENDERER_SAMPLE,VOICE_LIVE,IMAGE_SEMANTIC,BENCHMARK_RESULT,BENCHMARK_ABORT,
- IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,HUB_NETWORK_RECOVERED,HUB_NETWORK_MONITOR_ERROR,HUB_FGS_TIMEOUT,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT,V2_RUNTIME_LOAD,V2_RUNTIME_RESOURCE_STOP,HUB_MUTATION_UNCERTAIN,HUB_DIRECT_QA,HUB_DIRECT_CAPABILITY,HUB_DIRECT_LEASE,HUB_DIRECT_NEGOTIATE,HUB_DIRECT_STATUS,HUB_DIRECT_GET,HUB_DIRECT_VERIFY,HUB_DIRECT_PUT,HUB_DIRECT_JOURNAL,HUB_DIRECT_ACK,HUB_LEGACY_ASSET,HUB_TRACE_STAGE,HUB_RECOVERY,HUB_RESOURCE_SNAPSHOT,HUB_DIAGNOSTICS_READ,HUB_BATCH_METRIC,PRESENTATION_PDF_RENDER,CAMERA_WORKER_RETIRE,VOICE_TIMELINE,CAMERA_TIMELINE}
+ IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,HUB_NETWORK_RECOVERED,HUB_NETWORK_MONITOR_ERROR,HUB_FGS_TIMEOUT,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT,V2_RUNTIME_LOAD,V2_RUNTIME_RESOURCE_STOP,HUB_MUTATION_UNCERTAIN,HUB_DIRECT_QA,HUB_DIRECT_CAPABILITY,HUB_DIRECT_LEASE,HUB_DIRECT_NEGOTIATE,HUB_DIRECT_STATUS,HUB_DIRECT_GET,HUB_DIRECT_VERIFY,HUB_DIRECT_PUT,HUB_DIRECT_JOURNAL,HUB_DIRECT_ACK,HUB_LEGACY_ASSET,HUB_TRACE_STAGE,HUB_RECOVERY,HUB_RESOURCE_SNAPSHOT,HUB_DIAGNOSTICS_READ,HUB_BATCH_METRIC,PRESENTATION_PDF_RENDER,CAMERA_WORKER_RETIRE,VOICE_TIMELINE,CAMERA_TIMELINE,IKI_MODEL_COMPLEXITY,RIG_NATIVE_IMPORT}
  enum Outcome {OK,ERROR,CANCELLED,OOM,NATIVE_ERROR,START,SAMPLE}
  private static volatile DiagnosticLog instance;
  private final Context context;private final SharedPreferences prefs;private final DiagnosticStore store;
@@ -71,7 +71,7 @@ final class DiagnosticLog {
  private static int group(String event){
   if(event.startsWith("HUB_"))return DiagnosticStore.Policy.CONNECT;
   if(event.startsWith("VOICE_"))return DiagnosticStore.Policy.VOICE;
-  if(event.startsWith("IMAGE_")||event.startsWith("LAYER_")||event.startsWith("PROJECT_")||event.startsWith("RIG_")||event.startsWith("AI_MODEL_")||event.equals("CONTOUR_MESH")||event.equals("MESH_REFINE")||event.equals("BATCH_LAYER_IMPORT")||event.startsWith("EXPORT_"))return DiagnosticStore.Policy.CREATOR;
+  if(event.equals("IKI_MODEL_COMPLEXITY")||event.startsWith("IMAGE_")||event.startsWith("LAYER_")||event.startsWith("PROJECT_")||event.startsWith("RIG_")||event.startsWith("AI_MODEL_")||event.equals("CONTOUR_MESH")||event.equals("MESH_REFINE")||event.equals("BATCH_LAYER_IMPORT")||event.startsWith("EXPORT_"))return DiagnosticStore.Policy.CREATOR;
   if(event.equals("CAMERA_TIMELINE")||event.equals("PRESENTATION_PDF_RENDER")||event.equals("CAMERA_WORKER_RETIRE")||event.equals("RUNTIME")||event.equals("RUNTIME_SUMMARY")||event.equals("RENDERER_SAMPLE")||event.startsWith("BENCHMARK_")||event.startsWith("V2_RUNTIME_"))return DiagnosticStore.Policy.PERFORMANCE;
   return DiagnosticStore.Policy.OTHER;
  }
@@ -186,6 +186,25 @@ final class DiagnosticLog {
  Timeline timeline(boolean voice){
   long t=ticket();if(t<0||(policy.groups&(voice?DiagnosticStore.Policy.VOICE:DiagnosticStore.Policy.PERFORMANCE))==0)return null;
   try{return new Timeline(t,voice,SystemClock.elapsedRealtime());}catch(RuntimeException|LinkageError|OutOfMemoryError ignored){return null;}
+ }
+ long creatorTicket(){return (policy.groups&DiagnosticStore.Policy.CREATOR)!=0?ticket():-1;}
+ void modelComplexity(long ticket,long started,long bytes,boolean split,DiagnosticStore.ModelComplexity m){
+  if(ticket<0||ticket!=creatorTicket()||m==null)return;
+  try{
+   JSONObject j=base(Event.IKI_MODEL_COMPLEXITY,Outcome.OK).put("duration_ms",Math.max(0,SystemClock.elapsedRealtime()-started))
+    .put("model_bytes",bytes).put("split_storage",split).put("declared_parts",m.parts).put("declared_parameters",m.parameters)
+    .put("texture_count",m.textures).put("texture_pixels",m.pixels).put("rgba8_estimate_bytes",m.rgbaEstimate());
+   if(m.textureBytes>=0)j.put("encoded_texture_bytes",m.textureBytes);
+   if(m.meshKnown)j.put("explicit_mesh_parts",m.meshParts).put("explicit_vertices",m.vertices).put("explicit_triangles",m.triangles);
+   int[] counts={DiagnosticStore.ModelComplexity.count(m.deformers),DiagnosticStore.ModelComplexity.count(m.physics),DiagnosticStore.ModelComplexity.count(m.chains)};
+   String[] keys={"declared_deformers","declared_physics","declared_physics_chains"};
+   for(int i=0;i<counts.length;i++)if(counts[i]>=0)j.put(keys[i],counts[i]);
+   memory(j);enqueue(ticket,j);
+  }catch(Exception|LinkageError|OutOfMemoryError ignored){}
+ }
+ void rigImport(long ticket,long started,Outcome outcome){
+  if(ticket<0||ticket!=creatorTicket())return;
+  try{job(ticket,Event.RIG_NATIVE_IMPORT,outcome,started,0,0);}catch(RuntimeException|LinkageError|OutOfMemoryError ignored){}
  }
  void job(long t,Event event,Outcome outcome,long started,int width,int height){
   if(t<0||!enabled||t!=epoch)return;

@@ -228,15 +228,17 @@ public final class IkiCreatorActivity extends Activity {
  }
  /** Keep native controls locked until the real editor transaction completes.
   * Status checks run only during an active import and only in the foreground. */
+ private long importMetricTicket=-1,importMetricStart;
+ private void finishImportMetric(DiagnosticLog.Outcome outcome){long ticket=importMetricTicket;importMetricTicket=-1;if(ticket>=0)DiagnosticLog.get(this).rigImport(ticket,importMetricStart,outcome);}
  private void startLayerImport(){
   if(closed||awaitingLayerImport)return;
-  setSaving(true);awaitingLayerImport=true;
+  setSaving(true);awaitingLayerImport=true;importMetricTicket=DiagnosticLog.get(this).creatorTicket();importMetricStart=android.os.SystemClock.elapsedRealtime();
   status.setText("กำลังตรวจ Layer และสร้าง Rig · รอผลจาก Creator");
   web.evaluateJavascript("window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false",value->{
    if(closed)return;
    if(!"true".equals(value)){
     if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}
-    awaitingLayerImport=false;setSaving(false);status.setText("Creator กำลังทำงานหรือยังไม่พร้อม");return;
+    finishImportMetric(DiagnosticLog.Outcome.ERROR);awaitingLayerImport=false;setSaving(false);status.setText("Creator กำลังทำงานหรือยังไม่พร้อม");return;
    }
    scheduleImportStatus();
   });
@@ -266,8 +268,10 @@ public final class IkiCreatorActivity extends Activity {
     }
    }
    if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}
+   finishImportMetric(state.equals("committed")?DiagnosticLog.Outcome.OK:DiagnosticLog.Outcome.ERROR);
    status.setText(state.equals("committed")?"สร้าง Rig แล้ว · ตรวจภาพ Preview ก่อนบันทึก":"นำเข้าไม่สำเร็จ · "+receipt.optString("error","ตรวจชุด Layer"));
   }catch(Exception e){
+   finishImportMetric(DiagnosticLog.Outcome.ERROR);
    // Uncertain receipt: retain every source file rather than guessing ownership.
    status.setText("ตรวจสอบผลการนำเข้าไม่ได้ · ดูสถานะใน Creator");
   }
@@ -289,7 +293,7 @@ public final class IkiCreatorActivity extends Activity {
  @Override protected void onPause(){resumed=false;importHandler.removeCallbacks(importStatusCheck);super.onPause();if(web!=null){web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(true)",null);web.onPause();}}
  @Override protected void onResume(){super.onResume();resumed=true;if(web!=null){web.onResume();web.evaluateJavascript("window.sbrIkiPause&&window.sbrIkiPause(false)",null);}scheduleImportStatus();}
  @Override protected void onDestroy(){
-  closed=true;cancelled=true;importHandler.removeCallbacks(importStatusCheck);
+  closed=true;cancelled=true;importHandler.removeCallbacks(importStatusCheck);finishImportMetric(DiagnosticLog.Outcome.CANCELLED);
   try{if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}RendererHost.release(web);web=null;}
   finally{
    // No source deletion or UI-thread archive lock while a save retains

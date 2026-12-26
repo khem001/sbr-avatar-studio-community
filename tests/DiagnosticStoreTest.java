@@ -23,6 +23,15 @@ public final class DiagnosticStoreTest{
   ok(camera.mark(DiagnosticStore.Milestone.VOICE_END,560)==-1);
   ok(camera.mark(DiagnosticStore.Milestone.CAMERA_END,561)==61);
   ok(camera.mark(DiagnosticStore.Milestone.CAMERA_BOUND,562)==-1);
+  DiagnosticStore.ModelComplexity model=new DiagnosticStore.ModelComplexity();
+  model.mesh(24,18);model.mesh(8,6);ok(model.meshKnown&&model.meshParts==2&&model.vertices==16&&model.triangles==8);
+  model.pixels=64_000_000;ok(model.rgbaEstimate()==256_000_000L);
+  ok(DiagnosticStore.ModelComplexity.optional(-2,0)==0);
+  ok(DiagnosticStore.ModelComplexity.optional(0,2)==-1);
+  ok(DiagnosticStore.ModelComplexity.optional(-1,2)==-1);
+  ok(DiagnosticStore.ModelComplexity.count(-2)==0&&DiagnosticStore.ModelComplexity.count(-1)==-1);
+  model.mesh(3,6);ok(!model.meshKnown&&model.meshParts==2&&model.vertices==16);
+  DiagnosticStore.ModelComplexity unknown=new DiagnosticStore.ModelComplexity();unknown.mesh(-2,3);ok(!unknown.meshKnown);
   File dir=Files.createTempDirectory("diagnostic-test").toFile();
   DiagnosticStore store=new DiagnosticStore(dir);long d=100*DiagnosticStore.DAY;
   store.configure(new DiagnosticStore.Policy(DiagnosticStore.MAX_DAY+DiagnosticStore.MAX_CRITICAL,7,120,31),d);

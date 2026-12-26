@@ -21,19 +21,20 @@ final class IkiSplitModel implements Closeable {
  static boolean isArchive(File f)throws IOException{
   try(InputStream in=new FileInputStream(f)){return in.read()==0x50&&in.read()==0x4b&&in.read()==3&&in.read()==4;}
  }
- static IkiSplitModel open(File f,BooleanSupplier stop)throws Exception{return open(f,stop,null);}
+ static IkiSplitModel open(File f,BooleanSupplier stop)throws Exception{return open(f,stop,null,null);}
+ static IkiSplitModel open(File f,BooleanSupplier stop,DiagnosticStore.ModelComplexity metrics)throws Exception{return open(f,stop,null,metrics);}
  /** For renderer admission only: reject a descriptor outside the selected
   * profile before streaming all PNGs. Non-renderer storage inspection keeps
   * the full archive envelope. */
- static IkiSplitModel openForDevice(File f,BooleanSupplier stop,boolean high)throws Exception{return open(f,stop,Boolean.valueOf(high));}
- private static IkiSplitModel open(File f,BooleanSupplier stop,Boolean high)throws Exception{
+ static IkiSplitModel openForDevice(File f,BooleanSupplier stop,boolean high)throws Exception{return open(f,stop,Boolean.valueOf(high),null);}
+ private static IkiSplitModel open(File f,BooleanSupplier stop,Boolean high,DiagnosticStore.ModelComplexity metrics)throws Exception{
   if(!f.isFile()||f.length()<1||f.length()>IkiSplitArchive.MAX_ARCHIVE)throw new IOException("Split model size");
   ZipFile zip=new ZipFile(f);boolean ok=false;
   try{
    ZipEntry entry=zip.getEntry(IkiSplitArchive.DESCRIPTOR);
    if(entry==null||entry.isDirectory())throw new IOException("Missing descriptor");
    byte[] bytes=TextureArchive.read(zip,entry,IkiSplitArchive.MAX_DESCRIPTOR,stop);
-   List<IkiSplitArchive.Page> pages=parse(bytes);
+   List<IkiSplitArchive.Page> pages=parse(bytes,metrics);
    if(high!=null){
     try(HubDiagnosticTrace.Span budget=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_MODEL_BUDGET)){
      if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Split archive cancelled");
@@ -44,7 +45,8 @@ final class IkiSplitModel implements Closeable {
    IkiSplitModel model=new IkiSplitModel(zip,bytes,pages);ok=true;return model;
   }finally{if(!ok)zip.close();}
  }
- static List<IkiSplitArchive.Page> parse(byte[] bytes)throws IOException{
+ static List<IkiSplitArchive.Page> parse(byte[] bytes)throws IOException{return parse(bytes,null);}
+ private static List<IkiSplitArchive.Page> parse(byte[] bytes,DiagnosticStore.ModelComplexity metrics)throws IOException{
   if(bytes==null||bytes.length<1||bytes.length>IkiSplitArchive.MAX_DESCRIPTOR)throw new IOException("Split descriptor size");
   try(JsonReader r=new JsonReader(new InputStreamReader(new ByteArrayInputStream(bytes),StandardCharsets.UTF_8.newDecoder()))){
    r.setLenient(false);r.beginObject();Set<String> fields=new HashSet<>();List<String> references=null;List<IkiSplitArchive.Page> entries=null;
@@ -52,7 +54,7 @@ final class IkiSplitModel implements Closeable {
     String name=r.nextName();if(!fields.add(name))throw new IOException("Duplicate split field");
     switch(name){
      case "format":if(r.peek()!=JsonToken.STRING||!"sbr-texture-model/1".equals(r.nextString()))throw new IOException("Split format");break;
-     case "model":references=geometry(r);break;
+     case "model":references=geometry(r,metrics);break;
      case "textures":entries=entries(r);break;
      default:throw new IOException("Unknown split field");
     }
@@ -60,17 +62,18 @@ final class IkiSplitModel implements Closeable {
    r.endObject();
    if(fields.size()!=3||r.peek()!=JsonToken.END_DOCUMENT||entries==null||references==null||references.size()!=entries.size())throw new IOException("Split descriptor envelope");
    for(int i=0;i<entries.size();i++)if(!references.get(i).equals("sbr-texture:"+entries.get(i).hash))throw new IOException("Split texture order/identity");
+   if(metrics!=null){metrics.textures=entries.size();metrics.textureBytes=0;for(IkiSplitArchive.Page page:entries){metrics.pixels+=(long)page.width*page.height;metrics.textureBytes+=page.bytes;}}
    return entries;
   }catch(IllegalStateException|IllegalArgumentException e){throw new IOException("Split descriptor JSON",e);}
  }
- private static List<String> geometry(JsonReader r)throws IOException{
+ private static List<String> geometry(JsonReader r,DiagnosticStore.ModelComplexity metrics)throws IOException{
   Set<String> fields=new HashSet<>();List<String> refs=null;r.beginObject();
   while(r.hasNext()){
    String field=r.nextName();if(!fields.add(field))throw new IOException("Duplicate model field");
    switch(field){
     case "canvas":IkiBackupGuard.canvas(r);break;
-    case "parts":IkiBackupGuard.array(r,320,true);break;
-    case "parameters":IkiBackupGuard.array(r,256,false);break;
+    case "parts":IkiBackupGuard.parts(r,metrics);break;
+    case "parameters":int n=IkiBackupGuard.array(r,256,false);if(metrics!=null)metrics.parameters=n;break;
     case "textures":
      refs=new ArrayList<>();r.beginArray();
      while(r.hasNext()){
@@ -80,7 +83,7 @@ final class IkiSplitModel implements Closeable {
       r.endObject();refs.add(source);
      }
      r.endArray();break;
-    default:IkiBackupGuard.skip(r,2);
+    default:IkiBackupGuard.optional(r,field,2,metrics);
    }
   }
   r.endObject();

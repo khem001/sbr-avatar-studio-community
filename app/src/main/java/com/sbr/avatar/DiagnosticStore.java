@@ -26,6 +26,19 @@ final class DiagnosticStore {
   }
  }
  final File root;
+ /** Declared model complexity, not GPU allocation or visual quality. */
+ static final class ModelComplexity {
+  int parts,parameters,textures,meshParts;long vertices,triangles,pixels;
+  long textureBytes=-1;boolean meshKnown=true;
+  int deformers=-2,physics=-2,chains=-2;
+  void mesh(int coordinates,int indices){
+   if(coordinates<0||indices<0||coordinates%2!=0||indices%3!=0){meshKnown=false;return;}
+   meshParts++;vertices+=coordinates/2;triangles+=indices/3;
+  }
+  static int optional(int previous,int count){return previous==-2?count:-1;}
+  static int count(int n){return n==-2?0:n;}
+  long rgbaEstimate(){return pixels*4;}
+ }
  /** One bounded timeline per admitted camera or voice session. All clocks
   * are monotonic; duplicate and late callbacks cannot write another mark. */
  enum Milestone {
