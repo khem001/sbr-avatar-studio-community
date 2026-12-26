@@ -516,10 +516,14 @@ public class AvatarService extends LifecycleService {
         });}catch(Exception e){jsBusy=false;sentPose.clear();fail(generation,"แสดงตัวละครไม่สำเร็จ");}
     }
     private DiagnosticLog.Timeline cameraTiming;
+    private DiagnosticLog.MemoryTrack cameraMemory;
     private void startCamera(){
         if(!CAMERA_OWNER.owns(this)&&!CAMERA_OWNER.acquire(this)){fail(generation,"รอคืนระบบจับใบหน้าเดิม");return;}
         final int token=++generation;
-        final DiagnosticLog.Timeline timing=DiagnosticLog.get(this).timeline(false);cameraTiming=timing;
+        final DiagnosticLog log=DiagnosticLog.get(this);
+        final DiagnosticLog.Timeline timing=log.timeline(false);cameraTiming=timing;
+        if(cameraMemory==null)cameraMemory=log.trackMemory(DiagnosticLog.MemoryScope.CAMERA);
+        final DiagnosticLog.MemoryTrack memory=cameraMemory;
         boolean iki=ModelLibrary.iki(activeModel);
         boolean legacy=ModelLibrary.DEFAULT.equals(activeModel)||ModelLibrary.VIOLET.equals(activeModel)||ModelLibrary.BLUE.equals(activeModel);
         android.content.SharedPreferences tracking=getSharedPreferences("avatar",MODE_PRIVATE);
@@ -531,10 +535,12 @@ public class AvatarService extends LifecycleService {
         executor.execute(()->{
             if(dead||token!=generation)return;
             FaceLandmarker local=null;UpperTracking extra=null;
+            if(memory!=null)memory.mark(DiagnosticStore.MemoryPhase.BEFORE);
             try{
                 local=FaceLandmarker.createFromOptions(this,FaceLandmarker.FaceLandmarkerOptions.builder().setBaseOptions(BaseOptions.builder().setModelAssetPath("face_landmarker.task").build()).setRunningMode(RunningMode.VIDEO).setOutputFaceBlendshapes(true).setNumFaces(1).build());
                 extra=new UpperTracking(this,bodyOn,handOn);
                 if(timing!=null)timing.mark(DiagnosticStore.Milestone.CAMERA_MODEL_READY,DiagnosticLog.Outcome.SAMPLE);
+                if(memory!=null)memory.mark(DiagnosticStore.MemoryPhase.READY);
                 if(dead||token!=generation){closeTracking(local,extra);return;}
                 final FaceLandmarker f=local;final UpperTracking u=extra;
                 main.post(()->{if(dead||token!=generation){closeTracking(f,u);return;}tracker=f;upper=u;bindCamera(token,executor,f,u,timing);});
@@ -610,7 +616,11 @@ public class AvatarService extends LifecycleService {
         // closes. Its main-thread release follows any queued stale handoff.
         if(CAMERA_OWNER.owns(this)){
             final DiagnosticLog log=DiagnosticLog.get(this);final long ticket=log.performance()?log.ticket():-1,started=SystemClock.elapsedRealtime();
-            executor.execute(()->main.post(()->{if(CAMERA_OWNER.release(this)){try{log.job(ticket,DiagnosticLog.Event.CAMERA_WORKER_RETIRE,DiagnosticLog.Outcome.OK,started,0,0);}finally{HubQueueService.resourceChanged();}}}));
+            final DiagnosticLog.MemoryTrack memory=cameraMemory;cameraMemory=null;
+            executor.execute(()->{
+                if(memory!=null)memory.mark(DiagnosticStore.MemoryPhase.AFTER);
+                main.post(()->{if(CAMERA_OWNER.release(this)){try{log.job(ticket,DiagnosticLog.Event.CAMERA_WORKER_RETIRE,DiagnosticLog.Outcome.OK,started,0,0);}finally{HubQueueService.resourceChanged();}}});
+            });
         }
         executor.shutdown();
     }

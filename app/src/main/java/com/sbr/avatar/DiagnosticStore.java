@@ -26,6 +26,26 @@ final class DiagnosticStore {
   }
  }
  final File root;
+ /** Sparse process-memory checkpoints. Missing PSS is -1, not zero.
+  * AFTER means the caller reached its close-attempt boundary, not GC or
+  * proof that the OS/driver has returned every allocation. */
+ enum MemoryPhase {BEFORE,READY,AFTER,INCOMPLETE}
+ static final class MemoryWindow {
+  private int seen;private boolean ended;
+  long firstPss=-1,peakPss=-1,firstJava=-1,firstNative=-1;
+  boolean accepts(MemoryPhase phase){
+   if(phase==null||ended||(seen&(1<<phase.ordinal()))!=0)return false;
+   return phase==MemoryPhase.BEFORE?seen==0:(seen&1)!=0;
+  }
+  boolean record(MemoryPhase phase,long pss,long javaHeap,long nativeHeap){
+   if(!accepts(phase)||pss< -1||javaHeap<0||nativeHeap<0)return false;
+   seen|=1<<phase.ordinal();
+   if(phase==MemoryPhase.BEFORE){firstPss=pss;firstJava=javaHeap;firstNative=nativeHeap;}
+   if(pss>=0)peakPss=Math.max(peakPss,pss);
+   if(phase==MemoryPhase.AFTER||phase==MemoryPhase.INCOMPLETE)ended=true;
+   return true;
+  }
+ }
  /** Declared model complexity, not GPU allocation or visual quality. */
  static final class ModelComplexity {
   int parts,parameters,textures,meshParts;long vertices,triangles,pixels;
@@ -59,10 +79,12 @@ final class DiagnosticStore {
  static final class RuntimeWindow {
   static final long CHECKPOINT=120000,UNSTABLE_CHECKPOINT=15000;
   long started=-1,lastWrite=-1,startCpu;int samples,renderSamples,trackSamples,peakPss,peakThermal,lowStreak;
+  int firstPss=-1,latestPss=-1;
   double renderSum,trackSum;int lastState=-1,lastCap=-1,lastThermal=-1,lastPss;boolean lastSlow;
   String observe(long now,long cpu,int state,int cap,int pss,int thermal,float render,float track){
    boolean first=started<0;
    if(first){started=now;startCpu=cpu;}
+   if(pss>0){if(firstPss<0)firstPss=pss;latestPss=pss;}
    samples++;peakPss=Math.max(peakPss,pss);peakThermal=Math.max(peakThermal,thermal);
    if(Float.isFinite(render)&&render>=0){renderSum+=render;renderSamples++;}
    if(Float.isFinite(track)&&track>=0){trackSum+=track;trackSamples++;}

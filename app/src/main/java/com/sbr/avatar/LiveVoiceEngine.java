@@ -248,6 +248,8 @@ final class LiveVoiceEngine {
    DiagnosticLog diagnostics=DiagnosticLog.get(context);long ticket=diagnostics.ticket(),sessionStart=SystemClock.elapsedRealtime();
    long inferCount=0,inferSum=0,inferMax=0;boolean failed=false,firstValid=true;
    mark(DiagnosticStore.Milestone.VOICE_RUN_BEGIN);
+   DiagnosticLog.MemoryTrack memory=diagnostics.trackMemory(DiagnosticLog.MemoryScope.VOICE);
+   if(memory!=null)memory.mark(DiagnosticStore.MemoryPhase.BEFORE);
    diagnostics.voice(ticket,DiagnosticLog.Outcome.START,0,coreMs,0,0,0,0,0,0,0,0,0);
    try(RvcPreview.Engine engine=new RvcPreview.Engine(context,new File(pack,"contentvec.onnx"),new File(pack,"rmvpe.onnx"),new File(pack,"voice.onnx"),profile,this::active,true,stopOnHeat)){
     mark(DiagnosticStore.Milestone.VOICE_MODEL_READY);
@@ -258,6 +260,7 @@ final class LiveVoiceEngine {
     RvcPreview.Audio warm=engine.run(new float[coreIn+OVERLAP],semitones,ignored->{});
     StreamVoiceMath.liveAvailable(warm.samples,warm.rate,coreOut);
     mark(DiagnosticStore.Milestone.VOICE_WARM_READY);
+    if(memory!=null)memory.mark(DiagnosticStore.MemoryPhase.READY);
     if(!active())return;
     outputThread=new Thread(this::playback,"SBR-LiveOutput");outputThread.start();
     if(!playbackReady.await(3,TimeUnit.SECONDS))throw new IOException("เปิดเสียงออกไม่ทันเวลา");
@@ -314,6 +317,7 @@ final class LiveVoiceEngine {
     for(Thread t:new Thread[]{input,outputThread})if(t!=null)while(t.isAlive())try{t.join();}catch(InterruptedException e){interrupted=true;}
     if(interrupted)Thread.currentThread().interrupt();
     queue.clear();rendered.clear();
+    if(memory!=null)memory.mark(DiagnosticStore.MemoryPhase.AFTER);
     finishTiming();
     if(!captureError.isEmpty()){failed=true;result=captureError;}
     else if(!playbackError.isEmpty()){failed=true;result=playbackError;}

@@ -32,6 +32,7 @@ final class IkiRemoteEditor {
  private final CompletableFuture<Void> loaded=new CompletableFuture<>();
  private ImageReader reader;private VirtualDisplay display;private Presentation presentation;private WebView web;
  private volatile boolean closed,disposing;private volatile IOException rendererFailure;
+ private DiagnosticLog.MemoryTrack memory;
  private IkiRemoteEditor(Context c,File input,boolean create,boolean allowSplitRead,boolean splitOutput,BooleanSupplier permit){context=c.getApplicationContext();this.input=input;this.create=create;this.allowSplitRead=allowSplitRead;this.splitOutput=splitOutput;this.permit=permit;}
  private boolean allowed(){
   return !closed&&!disposing&&permit.getAsBoolean();
@@ -128,6 +129,8 @@ final class IkiRemoteEditor {
  }
  private JSONObject open()throws Exception{
   check();
+  if(memory==null)memory=DiagnosticLog.get(context).trackMemory(DiagnosticLog.MemoryScope.CONNECT_IKI);
+  if(memory!=null)memory.mark(DiagnosticStore.MemoryPhase.BEFORE);
   boolean high=(allowSplitRead||splitOutput)&&IkiCreatorActivity.highResources(context);
   if(!create&&IkiSplitModel.isArchive(input)){
    if(!allowSplitRead)throw new IOException("Split model requires negotiated read capability");
@@ -148,7 +151,7 @@ final class IkiRemoteEditor {
   if(!(initial instanceof JSONObject)||!((JSONObject)initial).optBoolean("ok")||!((JSONObject)initial).has("revision"))throw new IOException("Iki command adapter missing");
   long base=((JSONObject)initial).getLong("revision");
   if(!Boolean.TRUE.equals(eval(create?"window.sbrIkiImportNativePsd?window.sbrIkiImportNativePsd():false":"window.sbrIkiOpenNativeModel?window.sbrIkiOpenNativeModel():false")))throw new IOException("Iki import refused");
-  JSONObject opened=ready(base,create);span.ok();return opened;}
+  JSONObject opened=ready(base,create);span.ok();if(memory!=null)memory.mark(DiagnosticStore.MemoryPhase.READY);return opened;}
  }
  private void run(File dest,JSONArray edits,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,boolean repair,HubAssetInbox inbox)throws Exception{
   HubLocalCommands.requireAdvancedCapability(edits,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repair);
@@ -348,9 +351,13 @@ final class IkiRemoteEditor {
   // is delayed. Only the main thread destroys Android rendering objects.
   disposing=true;
   CompletableFuture<Void> done=new CompletableFuture<>();
-  MAIN.post(()->{try{close();}finally{done.complete(null);}});
-  try{done.get(3,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}catch(Exception ignored){}
-  finally{IkiSplitModel current=archive;archive=null;if(current!=null)try{current.close();}catch(IOException ignored){}}
+  MAIN.post(()->{try{close();done.complete(null);}catch(RuntimeException|LinkageError|OutOfMemoryError e){done.completeExceptionally(e);throw e;}});
+  boolean returned=false;
+  try{done.get(3,TimeUnit.SECONDS);returned=true;}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}catch(Exception ignored){}
+  finally{
+   IkiSplitModel current=archive;archive=null;if(current!=null)try{current.close();}catch(IOException ignored){returned=false;}
+   if(memory!=null)memory.mark(returned?DiagnosticStore.MemoryPhase.AFTER:DiagnosticStore.MemoryPhase.INCOMPLETE);
+  }
  }
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,BooleanSupplier permit)throws Exception{render(c,input,create,edits,dest,false,permit);}
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,BooleanSupplier permit)throws Exception{

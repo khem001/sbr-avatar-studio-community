@@ -32,6 +32,7 @@ final class PresentationPdf extends FrameLayout {
  private volatile boolean disposed;
  // Renderer is accessed exclusively on worker. Everything else is main-thread.
  private PdfRenderer renderer;
+ private DiagnosticLog.MemoryTrack memory; // Same serial image worker.
  private int count,desired,wantedW,wantedH;
  private boolean pending,ready;
  private final Runnable resizeRender=()->enqueue();
@@ -70,6 +71,8 @@ final class PresentationPdf extends FrameLayout {
    Bitmap bitmap=null;int pages=0,index=0;String error=null;DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.OK;
    try{
     if(disposed){log.job(ticket,DiagnosticLog.Event.PRESENTATION_PDF_RENDER,DiagnosticLog.Outcome.CANCELLED,started,0,0);return;}
+    if(memory==null)memory=log.trackMemory(DiagnosticLog.MemoryScope.PRESENTATION_PDF);
+    if(memory!=null)memory.mark(DiagnosticStore.MemoryPhase.BEFORE);
     openRenderer();pages=renderer.getPageCount();if(pages<1)throw new IOException("Empty PDF");
     index=StreamGeometry.presentationPageIndex(requested,0,pages);
     try(PdfRenderer.Page page=renderer.openPage(index)){
@@ -85,6 +88,7 @@ final class PresentationPdf extends FrameLayout {
     error=e instanceof SecurityException?"PDF ต้องใช้รหัสผ่านหรือไม่มีสิทธิ์อ่าน":"เปิดหรือแสดง PDF ไม่สำเร็จ · ตรวจไฟล์ในเครื่อง";
    }
    log.job(ticket,DiagnosticLog.Event.PRESENTATION_PDF_RENDER,disposed&&outcome==DiagnosticLog.Outcome.OK?DiagnosticLog.Outcome.CANCELLED:outcome,started,bitmap==null?0:bitmap.getWidth(),bitmap==null?0:bitmap.getHeight());
+   if(bitmap!=null&&memory!=null)memory.mark(DiagnosticStore.MemoryPhase.READY);
    final Bitmap result=bitmap;final int total=pages,actual=index;final String failure=error;
    main.post(()->complete(requested,w,h,total,actual,result,failure));
   });
@@ -133,6 +137,10 @@ final class PresentationPdf extends FrameLayout {
  }
  void dispose(){
   if(disposed)return;disposed=true;main.removeCallbacks(resizeRender);removeCallbacks(resizeRender);pageView.setImageDrawable(null);
-  worker.execute(()->{if(renderer!=null){try{renderer.close();}finally{renderer=null;}}});
+  worker.execute(()->{
+   boolean returned=false;
+   try{if(renderer!=null){try{renderer.close();}finally{renderer=null;}}returned=true;}
+   finally{if(memory!=null){memory.mark(returned?DiagnosticStore.MemoryPhase.AFTER:DiagnosticStore.MemoryPhase.INCOMPLETE);memory=null;}}
+  });
  }
 }

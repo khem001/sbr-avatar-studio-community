@@ -17,6 +17,7 @@ public final class IkiCreatorActivity extends Activity {
  private static final String RESTORE_DRAFT="restore_iki_draft";private volatile boolean openDraft;private String recoveredSource;
  private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton,moreButton;
  private final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+ private DiagnosticLog.MemoryTrack editorMemory;
  private boolean saving,awaitingLayerImport,resumed;private final android.os.Handler importHandler=new android.os.Handler(android.os.Looper.getMainLooper());private volatile boolean closed;private volatile IkiSplitModel openArchive;private volatile File stagedBundle;private volatile boolean cancelled;private volatile String openModel,openHash;private String parentModel,parentHash;private final Map<String,File> consumedBundles=new LinkedHashMap<>();
  static boolean highResources(Context context){
   android.app.ActivityManager manager=context.getSystemService(android.app.ActivityManager.class);
@@ -54,6 +55,8 @@ public final class IkiCreatorActivity extends Activity {
  @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;
   guidedToken=getIntent().getStringExtra(CreatorBatchHandoff.TOKEN);guidedSource=getIntent().getStringExtra(CreatorBatchHandoff.SOURCE);
   if(!BuildConfig.IKI_CREATOR_ENABLED||!AvatarService.enterEditor(this)){if(getIntent().getBooleanExtra("local_iki_handoff",false))new File(getCacheDir(),"iki-aligned-handoff.json").delete();finish();return;}
+  editorMemory=DiagnosticLog.get(this).trackMemory(DiagnosticLog.MemoryScope.IKI_CREATOR);
+  if(editorMemory!=null)editorMemory.mark(DiagnosticStore.MemoryPhase.BEFORE);
   if(guidedToken!=null||guidedSource!=null){
    if(!CreatorBatchHandoff.validToken(guidedToken)||!MeshRevision.validHash(guidedSource)||getIntent().getBooleanExtra("local_iki_handoff",false)||getIntent().hasExtra("iki_model_id")){finish();return;}
    String hints=getIntent().getStringExtra("guided_arm_hints");
@@ -268,6 +271,7 @@ public final class IkiCreatorActivity extends Activity {
     }
    }
    if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}
+   if(state.equals("committed")&&editorMemory!=null)editorMemory.mark(DiagnosticStore.MemoryPhase.READY);
    finishImportMetric(state.equals("committed")?DiagnosticLog.Outcome.OK:DiagnosticLog.Outcome.ERROR);
    status.setText(state.equals("committed")?"สร้าง Rig แล้ว · ตรวจภาพ Preview ก่อนบันทึก":"นำเข้าไม่สำเร็จ · "+receipt.optString("error","ตรวจชุด Layer"));
   }catch(Exception e){
@@ -303,7 +307,7 @@ public final class IkiCreatorActivity extends Activity {
      synchronized(this){if(openArchive!=null){try{openArchive.close();}catch(IOException ignored){}openArchive=null;}}
      synchronized(consumedBundles){for(File f:consumedBundles.values())f.delete();consumedBundles.clear();}
      if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}
-    }finally{importHandler.post(()->AvatarService.leaveEditor(this));}
+    }finally{try{if(editorMemory!=null)editorMemory.mark(DiagnosticStore.MemoryPhase.AFTER);}finally{importHandler.post(()->AvatarService.leaveEditor(this));}}
    });
    worker.shutdown();super.onDestroy();
   }

@@ -19,6 +19,7 @@ public final class ImageCutoutActivity extends Activity {
  private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106,IMPORT_DEPTH=107,EXPORT_STRUCTURE=108,IMPORT_DEPTH_MODEL=109,EXPORT_FACE_HINTS=110,IMPORT_SEMANTIC=111,IMPORT_SEMANTIC_MODEL=112;
  private static final long INPUT_MAX=24L*1024*1024,EDITOR_INPUT_MAX=68L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
+ private DiagnosticLog.MemoryTrack editorMemory;
  private volatile boolean closed,cancelled;private boolean busy;
  private File work,readyZip,batchReady;
  private SamLayerBatch.Snapshot batchSnapshot;
@@ -48,6 +49,8 @@ public final class ImageCutoutActivity extends Activity {
  private void updateZoom(){if(zoomLabel!=null)zoomLabel.setText(String.format(Locale.US,"%.1f×",viewport.zoom));}
  private void resetZoom(){viewport.reset();updateZoom();if(canvas!=null)canvas.invalidate();}
  @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;if(!AvatarService.enterEditor(this)){finish();return;}
+  editorMemory=DiagnosticLog.get(this).trackMemory(DiagnosticLog.MemoryScope.IMAGE_EDITOR);
+  if(editorMemory!=null)editorMemory.mark(DiagnosticStore.MemoryPhase.BEFORE);
   projectStore=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
   work=new File(getCacheDir(),"cutout-"+UUID.randomUUID());if(!work.mkdir()){finish();return;}
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(StudioLayout.BG);
@@ -246,6 +249,7 @@ public final class ImageCutoutActivity extends Activity {
   log.job(ticket,event,DiagnosticLog.Outcome.START,started,event==DiagnosticLog.Event.IMAGE_IMPORT?0:w,event==DiagnosticLog.Event.IMAGE_IMPORT?0:h);
   worker.execute(()->{String done;DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.OK;
    try{done=workItem.run();}catch(InterruptedIOException e){outcome=DiagnosticLog.Outcome.CANCELLED;done="ยกเลิกแล้ว";}catch(OutOfMemoryError e){outcome=DiagnosticLog.Outcome.OOM;done="RAM ไม่พอ · ปิดแอปอื่นแล้วลองใหม่";}catch(LinkageError e){outcome=DiagnosticLog.Outcome.NATIVE_ERROR;done="ระบบประมวลผลภาพไม่พร้อมใช้งาน";}catch(Exception e){outcome=DiagnosticLog.Outcome.ERROR;String m=e.getMessage();done=m==null?"ทำงานไม่สำเร็จ":"ไม่สำเร็จ: "+m;}
+   if(outcome==DiagnosticLog.Outcome.OK&&editorMemory!=null)editorMemory.mark(DiagnosticStore.MemoryPhase.READY);
    log.job(ticket,event,outcome,started,event==DiagnosticLog.Event.IMAGE_IMPORT?0:w,event==DiagnosticLog.Event.IMAGE_IMPORT?0:h);
    final String msg=done;runOnUiThread(()->{if(!closed){busy(false,msg);refreshLayers();}});});
  }
@@ -1129,7 +1133,7 @@ public final class ImageCutoutActivity extends Activity {
  @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW){samCache.clear();semanticCache.clear();}}
  @Override public void onLowMemory(){super.onLowMemory();samCache.clear();semanticCache.clear();}
  @Override public void onBackPressed(){if(isFinishing()||SbrApplication.recoveryBlocked()){super.onBackPressed();return;}if(busy){cancelled=true;status.setText("กำลังยกเลิกงาน");return;}new AlertDialog.Builder(this).setTitle("ออกจาก Image Editor?").setMessage("การแก้ไขหลังบันทึกล่าสุดจะหาย · โปรเจกต์ที่บันทึกและไฟล์ส่งออกแล้วไม่ถูกลบ").setNegativeButton("อยู่ต่อ",null).setPositiveButton("ออก",(d,w)->super.onBackPressed()).show();}
- @Override protected void onDestroy(){closed=true;cancelled=true;samCache.clear();semanticCache.clear();final File dir=work;final Bitmap a=source,b=result,c=originalSource;source=result=originalSource=null;mask=backgroundMask=null;worker.execute(()->{try{if(a!=null)a.recycle();if(b!=null&&b!=a)b.recycle();if(c!=null&&c!=a&&c!=b)c.recycle();if(dir!=null){File[] fs=dir.listFiles();if(fs!=null)for(File f:fs)f.delete();dir.delete();}}finally{runOnUiThread(()->AvatarService.leaveEditor(this));}});worker.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){closed=true;cancelled=true;samCache.clear();semanticCache.clear();final File dir=work;final Bitmap a=source,b=result,c=originalSource;source=result=originalSource=null;mask=backgroundMask=null;worker.execute(()->{try{if(a!=null)a.recycle();if(b!=null&&b!=a)b.recycle();if(c!=null&&c!=a&&c!=b)c.recycle();if(dir!=null){File[] fs=dir.listFiles();if(fs!=null)for(File f:fs)f.delete();dir.delete();}}finally{try{if(editorMemory!=null)editorMemory.mark(DiagnosticStore.MemoryPhase.AFTER);}finally{runOnUiThread(()->AvatarService.leaveEditor(this));}}});worker.shutdown();super.onDestroy();}
  private final class CutView extends View{
   final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);final RectF area=new RectF();float downX,downY,lastX,lastY,lastFocusX,lastFocusY;boolean tap,multi,dragging;
   final ScaleGestureDetector pinch;
