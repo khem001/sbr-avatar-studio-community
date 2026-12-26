@@ -121,3 +121,11 @@ for(const dir of ['tools','tests','.github/workflows']){
   assert(!/app\/src\/main\/assets\/(?:mesh\.js|mesh\.html|avatar\.html|rig\.js)|app\/src\/main\/java\/com\/sbr\/avatar\/RendererHtml\.java/.test(source),'obsolete fixture path: '+dir+'/'+entry.name);
  }
 }
+
+// Old renderer-only classes are absent from production; historic JVM tests retain their original implementations.
+const removedRendererHelpers=["RendererTextureSource","RendererMetrics","BenchmarkFixture","LiveMeshGeometry","LiveRigGraph","RendererTexturePage","LiveMeshDiagram"];
+for(const name of removedRendererHelpers){
+ assert(!fs.existsSync(path.join(samDir,name+'.java')),'retired helper file '+name);
+ for(const p of java)assert(!new RegExp('\\b'+name+'\\b').test(fs.readFileSync(p,'utf8')),'retired helper reference '+name+': '+path.relative(root,p));
+}
+assert(!fs.readFileSync(path.join(samDir,'AvatarService.java'),'utf8').includes('sbrTakeRuntimeMetrics'),'obsolete Mesh metrics bridge');

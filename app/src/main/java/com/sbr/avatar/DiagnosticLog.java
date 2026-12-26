@@ -198,16 +198,6 @@ final class DiagnosticLog {
    if(inferCount>0)put(j,"inference_mean_ms",inferSum/(double)inferCount);enqueue(t,j);
   }catch(Exception ignored){}
  }
- void renderer(long ticket,String raw){
-  if(ticket<0||!enabled||ticket!=epoch)return;long[] v=RendererMetrics.parseRuntime(raw);if(v==null)return;
-  try{JSONObject j=base(Event.RENDERER_SAMPLE,Outcome.SAMPLE);for(int i=0;i<RendererMetrics.KEYS.length;i++)j.put(RendererMetrics.KEYS[i],v[i]);for(int i=0;i<RendererMetrics.WINDOW_KEYS.length;i++)j.put(RendererMetrics.WINDOW_KEYS[i],v[RendererMetrics.KEYS.length+i]);enqueue(ticket,j);}catch(Exception ignored){}
- }
- void benchmark(long ticket,int layers,int mode,long loadMs,long duration,int frames,long cpuMs,int pss,int thermalStart,int thermalEnd,int[] v){
-  if(ticket<0||!enabled||ticket!=epoch||v==null||v.length!=RendererMetrics.KEYS.length||(layers!=24&&layers!=64&&layers!=128&&layers!=198&&layers!=262&&layers!=320)||mode<0||mode>2||duration<10000||duration>18000||frames<1)return;
-  try{JSONObject j=base(Event.BENCHMARK_RESULT,Outcome.OK).put("fixture_version",BenchmarkFixture.fixtureVersion(layers)).put("benchmark_mode",mode).put("target_fps",30).put("load_ms",loadMs).put("measure_ms",duration).put("frames",frames).put("process_cpu_ms",cpuMs).put("app_pss_mib",pss).put("thermal_start",thermalStart).put("thermal_end",thermalEnd);
-   put(j,"render_updates_s",frames*1000.0/duration);for(int i=0;i<v.length;i++)j.put(RendererMetrics.KEYS[i],v[i]);enqueue(ticket,j);
-  }catch(Exception ignored){}
- }
  /** Metadata and exit reason numbers only. No trace, description, process name, identifiers. */
  void export(OutputStream out)throws Exception{export(out,0,"all");}
  void export(OutputStream out,int days,String filter)throws Exception{

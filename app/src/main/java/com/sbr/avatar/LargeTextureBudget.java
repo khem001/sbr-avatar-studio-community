@@ -5,6 +5,7 @@ import java.util.*;
 final class LargeTextureBudget {
  static final long MIB=1048576L, MAX_UNIQUE_BYTES=16*MIB,MAX_LOGICAL_BYTES=32*MIB,MAX_LOGICAL_PIXELS=32_000_000L,MAX_ARCHIVE=24*MIB;
  static final int MAX_TEXTURES=320;
+ static final long STORAGE_RESERVE=128*MIB;
  private final Map<String,Entry> entries=new HashMap<>();private final Set<String> used=new HashSet<>();
  static final class Entry{final long bytes,pixels;Entry(long bytes,long pixels){this.bytes=bytes;this.pixels=pixels;}}
  long uniqueBytes,logicalBytes,logicalPixels;int references;private boolean legacyImages=true;

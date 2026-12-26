@@ -100,7 +100,7 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.LargeTextureBudgetTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/CreatorPngProfileTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.CreatorPngProfileTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LargeTextureBudget.java app/src/main/java/com/sbr/avatar/RendererTextureSource.java tests/RendererTextureSourceTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LargeTextureBudget.java tests/fixtures/com/sbr/avatar/RendererTextureSource.java tests/RendererTextureSourceTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.RendererTextureSourceTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/IkiResourceRoute.java tests/IkiResourceRouteTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.IkiResourceRouteTest
@@ -127,9 +127,9 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.PhysicsGroupsTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PhysicsResponse.java tests/PhysicsResponseTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.PhysicsResponseTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RendererMetrics.java tests/RendererMetricsTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/fixtures/com/sbr/avatar/RendererMetrics.java tests/RendererMetricsTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.RendererMetricsTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/BenchmarkFixture.java tests/BenchmarkFixtureTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/fixtures/com/sbr/avatar/BenchmarkFixture.java tests/BenchmarkFixtureTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.BenchmarkFixtureTest
           java -cp /tmp/sbr-tests com.sbr.avatar.PngTuberPackTest
           java -cp /tmp/sbr-tests com.sbr.avatar.PerformanceBudgetTest
@@ -328,7 +328,7 @@ jobs:
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubDirectSessionTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/HubDirectJournal.java tests/HubDirectJournalTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubDirectJournalTest
-          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/LiveMeshGeometry.java app/src/main/java/com/sbr/avatar/LiveRigGraph.java tests/LiveMeshGeometryTest.java
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract tests/fixtures/com/sbr/avatar/LiveMeshGeometry.java tests/fixtures/com/sbr/avatar/LiveRigGraph.java tests/LiveMeshGeometryTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.LiveMeshGeometryTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.HubQueueContractTest
           javac -cp /tmp/sbr-contract -d /tmp/sbr-contract tests/HubModelSlotTest.java

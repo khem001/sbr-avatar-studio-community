@@ -61,7 +61,9 @@ class ContentsTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Retired or bundled weight files"):
                     contents.check(p)
             for name in ("LargeRuntimeRenderer", "HubPosePreview", "BenchmarkActivity",
-                         "LiveRevisionWorkspace", "RendererHtml"):
+                         "LiveRevisionWorkspace", "RendererHtml", "RendererTextureSource",
+                         "RendererTexturePage", "RendererMetrics", "BenchmarkFixture",
+                         "LiveMeshGeometry", "LiveRigGraph", "LiveMeshDiagram"):
                 self.fixture(p, banned=name)
                 with self.assertRaisesRegex(ValueError, "Retired DEX class"):
                     contents.check(p)

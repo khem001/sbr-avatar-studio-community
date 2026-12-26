@@ -132,7 +132,7 @@ final class ModelLibrary {
     }
     static synchronized String storeLargeMesh(Context c,String name,File source,String geometry,String declaration,java.util.function.BooleanSupplier permitted)throws Exception{
         if(declaration==null||declaration.trim().length()<5||declaration.length()>2000||!permitted.getAsBoolean())throw new IOException("Publication permission");
-        if(dir(c).getUsableSpace()<RendererTextureSource.RESERVE+LargeTextureBudget.MAX_ARCHIVE)throw new IOException("Storage reserve");
+        if(dir(c).getUsableSpace()<LargeTextureBudget.STORAGE_RESERVE+LargeTextureBudget.MAX_ARCHIVE)throw new IOException("Storage reserve");
         String base=name.replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(base.isEmpty())base="Avatar";base=base.substring(0,Math.min(65,base.length()));String id=base+".sbrv2";int n=2;
         while(modelFile(c,id).exists())id=base+" ("+(n++)+").sbrv2";
         File dest=modelFile(c,id),temp=new File(dir(c),"import-"+UUID.randomUUID()+".tmp");boolean published=false,success=false;

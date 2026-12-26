@@ -15,6 +15,8 @@ RETIRED_ASSETS = frozenset(("assets/avatar.html", "assets/rig.js", "assets/mesh.
 RETIRED = (
     "LargeRuntimeRenderer", "HubPosePreview", "BenchmarkActivity",
     "LiveRevisionWorkspace", "RendererHtml",
+    "RendererTextureSource", "RendererTexturePage", "RendererMetrics", "BenchmarkFixture",
+    "LiveMeshGeometry", "LiveRigGraph", "LiveMeshDiagram",
     "MeshEditorActivity", "LargeTexturePreviewActivity", "StudioInspector",
     "ExpressionGallery", "LargeMeshCanvas", "CubismLocalPack", "VoiceLabActivity",
     "AiModelCenterActivity", "AiModelBank", "AiModelFiles", "ImageAiRuntime", "InochiAssets",

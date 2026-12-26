@@ -227,7 +227,6 @@ public class AvatarService extends LifecycleService {
                 String reason=diagWindow.observe(now,cpu,state,renderCap,appPssMb,thermal,hidden?-1:renderFps,hidden||!faceSession?-1:actualFps);
                 if(reason!=null){
                     d.runtime(ticket,reason,streamMode,faceSession,hidden,BackgroundVoiceService.busy,renderFps,actualFps,inferenceMs,renderCap,appPssMb,thermal,streamMode&&stream!=null?stream.measuredFps():-1,(float)diagWindow.cpu(now,cpu),trackingHeld,now-diagSessionStart,diagWindow.peakPss,diagWindow.peakThermal);
-                    if(web!=null&&pageFinished&&!hidden){final WebView sampled=web;final int session=generation;sampled.evaluateJavascript("window.sbrTakeRuntimeMetrics?window.sbrTakeRuntimeMetrics():null",value->{if(!dead&&running&&web==sampled&&generation==session)d.renderer(ticket,value);});}
                 }
             }
         }

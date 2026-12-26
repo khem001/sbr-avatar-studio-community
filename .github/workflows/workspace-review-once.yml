@@ -86,9 +86,9 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.PhysicsGroupsTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/PhysicsResponse.java tests/PhysicsResponseTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.PhysicsResponseTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/RendererMetrics.java tests/RendererMetricsTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/fixtures/com/sbr/avatar/RendererMetrics.java tests/RendererMetricsTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.RendererMetricsTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/BenchmarkFixture.java tests/BenchmarkFixtureTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests tests/fixtures/com/sbr/avatar/BenchmarkFixture.java tests/BenchmarkFixtureTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.BenchmarkFixtureTest
           java -cp /tmp/sbr-tests com.sbr.avatar.PngTuberPackTest
           java -cp /tmp/sbr-tests com.sbr.avatar.PerformanceBudgetTest
