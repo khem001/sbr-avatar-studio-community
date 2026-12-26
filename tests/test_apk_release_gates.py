@@ -66,7 +66,8 @@ class ContentsTests(unittest.TestCase):
                          "LiveMeshGeometry", "LiveRigGraph", "LiveMeshDiagram", "LiveRigDiagram", "HistoricalDraftExecutor",
                          "LargeRigEditing", "LargeMeshDrag", "HubRigCommands", "MeshSelection",
                          "MeshTopology", "RigMirror", "KeyformSheet",
-                         "HubCreatorAssist", "MeshPoseInspector", "ModelQualityInspector"):
+                         "HubCreatorAssist", "MeshPoseInspector", "ModelQualityInspector",
+                         "LargeWorkspace", "RigTexturePack"):
                 self.fixture(p, banned=name)
                 with self.assertRaisesRegex(ValueError, "Retired DEX class"):
                     contents.check(p)

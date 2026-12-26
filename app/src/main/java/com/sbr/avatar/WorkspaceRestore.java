@@ -11,7 +11,8 @@ import org.json.JSONObject;
 
 /** Owner-selected restore; bounded, validated, no overwrite and no credentials. */
 final class WorkspaceRestore {
- static final String[] PROJECTS={"creator-projects-v1","rig-drafts-v1",LargeWorkspace.ROOT};
+ private static final String LEGACY_TEXTURE_PROJECTS="rig-texture-projects-v2";
+ static final String[] PROJECTS={"creator-projects-v1","rig-drafts-v1",LEGACY_TEXTURE_PROJECTS};
  static void check(BooleanSupplier stop)throws IOException{if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");}
  static File[] files(File dir)throws IOException{if(!dir.exists())return new File[0];if(!dir.isDirectory()||Files.isSymbolicLink(dir.toPath()))throw new IOException("Invalid directory");File[] f=dir.listFiles();if(f==null)throw new IOException("Cannot list");Arrays.sort(f,Comparator.comparing(File::getName));return f;}
  static void clear(File f){if(f.isDirectory()&&!Files.isSymbolicLink(f.toPath())){File[] children=f.listFiles();if(children!=null)for(File c:children)clear(c);}f.delete();}
@@ -103,7 +104,7 @@ final class WorkspaceRestore {
       }
       if(name.startsWith("r-")){archives++;latest=Math.max(latest,Long.parseLong(name.substring(2,name.length()-4)));}
       else{if(++recoveries>1)throw new IOException("Recovery limit");recoveryBase=Long.parseLong(name.substring(9,name.length()-4));}
-      if(kind.equals(LargeWorkspace.ROOT)){
+      if(kind.equals(LEGACY_TEXTURE_PROJECTS)){
        LargeRigTexturePack.inspect(item,stop);
       }else if(kind.equals("rig-drafts-v1")){
        RigDraftArchive.Data d=RigDraftArchive.load(item);JSONObject m=new JSONObject(d.meta);

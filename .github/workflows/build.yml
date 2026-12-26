@@ -283,9 +283,9 @@ jobs:
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/GuidedLayerPlan.java app/src/main/java/com/sbr/avatar/SemanticLayerPlan.java tests/GuidedLayerPlanTest.java tests/SemanticLayerPlanTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.GuidedLayerPlanTest
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.SemanticLayerPlanTest
-          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/RigTexturePack.java tests/RigTexturePackTest.java
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract tests/fixtures/com/sbr/avatar/RigTexturePack.java tests/RigTexturePackTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.RigTexturePackTest
-          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/LargeRigTexturePack.java app/src/main/java/com/sbr/avatar/LargeWorkspace.java tests/LargeRigTexturePackTest.java
+          javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/LargeRigTexturePack.java tests/fixtures/com/sbr/avatar/LargeWorkspace.java tests/LargeRigTexturePackTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.LargeRigTexturePackTest
           javac -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" -d /tmp/sbr-contract app/src/main/java/com/sbr/avatar/SmartRigPlanner.java tests/SmartRigPlannerTest.java
           java -cp "/tmp/sbr-contract:/tmp/sbr-tests:$JSON_JAR" com.sbr.avatar.SmartRigPlannerTest

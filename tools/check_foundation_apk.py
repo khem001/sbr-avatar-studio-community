@@ -20,6 +20,7 @@ RETIRED = (
     "LargeRigEditing", "LargeMeshDrag", "HubRigCommands", "MeshSelection",
     "MeshTopology", "RigMirror", "KeyformSheet",
     "HubCreatorAssist", "MeshPoseInspector", "ModelQualityInspector",
+    "LargeWorkspace", "RigTexturePack",
     "MeshEditorActivity", "LargeTexturePreviewActivity", "StudioInspector",
     "ExpressionGallery", "LargeMeshCanvas", "CubismLocalPack", "VoiceLabActivity",
     "AiModelCenterActivity", "AiModelBank", "AiModelFiles", "ImageAiRuntime", "InochiAssets",
