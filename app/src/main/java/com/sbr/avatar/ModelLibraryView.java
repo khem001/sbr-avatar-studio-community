@@ -14,22 +14,22 @@ import org.json.*;
 
 /** Real local model catalog; no network or background renderers. */
 final class ModelLibraryView extends LinearLayout {
- interface Actions{void select(String id);void studio();void creator();void requestIkiImport();void replay();void openProject(String id);}
+ interface Actions{void select(String id);void studio();void requestIkiImport();void openProject(String id);}
  private final Activity activity;private final Actions actions;private final SharedPreferences prefs;private final ThumbnailCache thumbnails;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final ArrayList<Item> items=new ArrayList<>();private final ArrayList<Project> projects=new ArrayList<>();
- private final LinearLayout grid,projectList;private final TextView stats;private final EditText search;private final Spinner sort;private final Button mode;private final Button[] tabs=new Button[3];
+ private final LinearLayout grid,projectList;private final TextView stats;private final EditText search;private final Spinner sort;private final Button mode;private final Button[] tabs=new Button[4];
  private final Map<String,LinearLayout> visibleCards=new HashMap<>();
- private final String selected;private int width,tab;private volatile boolean closed,foreground;private boolean ready,capturing,thumbnailsSuspended;private int page=0;private volatile long thumbEpoch;private List<String> thumbPage=Collections.emptyList();private volatile long captureEpoch;private AlertDialog captureDialog;private boolean list;private final Set<String> favorites;
+ private final String selected;private int width,tab;private volatile boolean closed,foreground;private boolean ready,capturing,thumbnailsSuspended;private int page=0;private volatile long thumbEpoch;private List<String> thumbPage=Collections.emptyList();private volatile long captureEpoch;private AlertDialog captureDialog;private boolean list;private final Set<String> favorites,hidden;
  private static final class Project{final String id,name;final long revision,modified;Project(String id,String name,long revision,long modified){this.id=id;this.name=name;this.revision=revision;this.modified=modified;}}
- private static final class Item{String id,label,format;long modified;Bitmap thumb;String key;}
+ private static final class Item{String id,label,format,hiddenKey;long modified;Bitmap thumb;String key;}
  ModelLibraryView(Activity a,String selected,int width,Actions actions){
-  super(a);activity=a;this.actions=actions;this.selected=selected;this.width=width;prefs=a.getSharedPreferences("avatar_library",0);thumbnails=new ThumbnailCache(a.getCacheDir());favorites=new HashSet<>(prefs.getStringSet("favorites",Collections.emptySet()));list=prefs.getBoolean("list",false);tab=Math.max(0,Math.min(2,prefs.getInt("tab",0)));
+  super(a);activity=a;this.actions=actions;this.selected=selected;this.width=width;prefs=a.getSharedPreferences("avatar_library",0);thumbnails=new ThumbnailCache(a.getCacheDir());favorites=new HashSet<>(prefs.getStringSet("favorites",Collections.emptySet()));hidden=new HashSet<>(prefs.getStringSet("hiddenModels",Collections.emptySet()));list=prefs.getBoolean("list",false);tab=LibraryQuery.restoreTab(prefs.getInt("tab",0),0);
   setOrientation(VERTICAL);
   LinearLayout header=column();header.setBackground(StudioStyle.shape(a,StudioLayout.WHITE,16,StudioLayout.LINE));header.setPadding(dp(14),dp(12),dp(14),dp(12));addView(header);
   stats=label("กำลังอ่านคลังในเครื่อง",13,false);header.addView(stats);
-  LinearLayout tabBar=new LinearLayout(a);String[] names={"โมเดลทั้งหมด","โปรเจกต์","รายการโปรด"};for(int i=0;i<3;i++){final int n=i;tabs[i]=button(names[i],i==tab,()->{tab=n;page=0;prefs.edit().putInt("tab",n).apply();refreshTabs();redraw();});tabBar.addView(tabs[i],new LayoutParams(0,-2,1));}header.addView(tabBar);
-  LinearLayout shortcuts=new LinearLayout(a);shortcuts.addView(button("สร้างโปรเจกต์",true,actions::creator),new LayoutParams(0,-2,1));shortcuts.addView(button("นำเข้าโมเดล V3",false,actions::requestIkiImport),new LayoutParams(0,-2,1));shortcuts.addView(button("Replay",false,actions::replay),new LayoutParams(0,-2,1));LayoutParams shortcutSize=new LayoutParams(-1,-2);shortcutSize.topMargin=dp(12);header.addView(shortcuts,shortcutSize);
+  LinearLayout tabBar=new LinearLayout(a);String[] names={"โมเดล","โปรเจกต์","โปรด","ซ่อน"};for(int i=0;i<tabs.length;i++){final int n=i;tabs[i]=button(names[i],i==tab,()->{tab=n;page=0;prefs.edit().putInt("tab",n).apply();refreshTabs();redraw();});tabBar.addView(tabs[i],new LayoutParams(0,-2,1));}header.addView(tabBar);
+  Button importModel=button("นำเข้าโมเดล",false,actions::requestIkiImport);header.addView(importModel);
   search=new EditText(a);search.setSingleLine(true);search.setTextSize(14);search.setHint("ค้นหาชื่อโมเดลหรือชนิดไฟล์");header.addView(search);
   LinearLayout controls=new LinearLayout(a);
   sort=new Spinner(a);sort.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"ชื่อ A–Z","แก้ไขล่าสุด"}));controls.addView(sort,new LayoutParams(0,-2,1));mode=button(list?"แบบตาราง":"แบบรายการ",false,()->{});mode.setOnClickListener(v->{list=!list;prefs.edit().putBoolean("list",list).apply();mode.setText(list?"แบบตาราง":"แบบรายการ");redraw();});controls.addView(mode);header.addView(controls);
@@ -47,7 +47,8 @@ final class ModelLibraryView extends LinearLayout {
   try{
    for(String id:ModelLibrary.ids(activity)){
     if(Thread.currentThread().isInterrupted()){release(loaded);return;}
-    Item item=new Item();item.id=id;item.label=ModelLibrary.label(id);item.format="IKI";
+    Item item=new Item();item.id=id;item.label=HubModelSlot.valid(id)?"งาน Hub · "+id.substring(8,16):ModelLibrary.label(id);item.format="IKI";
+    try{item.hiddenKey=LibraryQuery.hiddenKey(id,ModelLibrary.runtimeRightsHash(activity,id));}catch(Exception ignored){}
     try{item.modified=ModelLibrary.modified(activity,id);}catch(Exception ignored){}
     loaded.add(item);
    }
@@ -99,9 +100,9 @@ final class ModelLibraryView extends LinearLayout {
  }
  private void redraw(){
   if(closed||!ready||thumbnailsSuspended)return;visibleCards.clear();if(tab==1){grid.removeAllViews();loadPage(Collections.emptyList());stats.setText("โปรเจกต์ในเครื่อง · "+projects.size());drawProjects();return;}grid.removeAllViews();ArrayList<Item> visible=new ArrayList<>();
-  for(Item i:items)if((tab!=2||favorites.contains(i.id))&&LibraryQuery.includes(i.label,i.format,favorites.contains(i.id),tab==2?LibraryQuery.FAVORITES:LibraryQuery.ALL,search.getText().toString()))visible.add(i);
+  for(Item i:items)if(LibraryQuery.visibleInTab(tab,isHidden(i),favorites.contains(i.id),selected.equals(i.id))&&LibraryQuery.includes(i.label,i.format,favorites.contains(i.id),tab==2?LibraryQuery.FAVORITES:LibraryQuery.ALL,search.getText().toString()))visible.add(i);
   visible.sort(sort.getSelectedItemPosition()==1?Comparator.<Item>comparingLong(i->i.modified).reversed().thenComparing(i->i.label,String.CASE_INSENSITIVE_ORDER):Comparator.comparing(i->i.label,String.CASE_INSENSITIVE_ORDER));
-  stats.setText((tab==2?"รายการโปรด ":"โมเดล ")+visible.size()+" / "+items.size());
+  stats.setText((tab==3?"โมเดลที่ซ่อน ":tab==2?"รายการโปรด ":"โมเดล ")+visible.size()+" / "+items.size());
   if(visible.isEmpty()){loadPage(Collections.emptyList());grid.addView(label("ไม่พบโมเดลตามตัวกรอง",14,false));return;}
   int pages=LibraryQuery.pageCount(visible.size());page=LibraryQuery.page(page,visible.size());
   List<Item> shown=new ArrayList<>(visible.subList(page*LibraryQuery.PAGE,Math.min(visible.size(),(page+1)*LibraryQuery.PAGE)));loadPage(shown);
@@ -114,14 +115,31 @@ final class ModelLibraryView extends LinearLayout {
   if(row!=null&&index%cols!=0)for(int i=index%cols;i<cols;i++)row.addView(new View(activity),new LayoutParams(0,1,1));
   addPageNavigation(grid,pages);
  }
+ private boolean isHidden(Item item){return item.hiddenKey!=null&&hidden.contains(item.hiddenKey);}
+ private void modelOptions(Item item){
+  if(closed||capturing)return;
+  boolean archived=isHidden(item),active=selected.equals(item.id);
+  ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> runs=new ArrayList<>();
+  if(item.key!=null){names.add(item.thumb!=null?"สร้างภาพย่อใหม่":"สร้างภาพย่อ");runs.add(()->capture(item));}
+  names.add(archived?"แสดงในคลัง":"ซ่อนจากคลัง");
+  runs.add(()->{
+   if(closed||capturing)return;
+   if(item.hiddenKey==null){Toast.makeText(activity,"ยังตรวจข้อมูลรุ่นของโมเดลไม่ได้",Toast.LENGTH_SHORT).show();return;}
+   if(active&&!archived){Toast.makeText(activity,"ยกเลิกเลือกโมเดลก่อนซ่อน",Toast.LENGTH_SHORT).show();return;}
+   if(archived)hidden.remove(item.hiddenKey);else hidden.add(item.hiddenKey);
+   prefs.edit().putStringSet("hiddenModels",new HashSet<>(hidden)).apply();redraw();
+  });
+  new AlertDialog.Builder(activity).setTitle(item.label).setItems(names.toArray(new String[0]),(d,n)->runs.get(n).run()).setNegativeButton("ปิด",null).show();
+ }
  private void populateCard(LinearLayout cell,Item item){
    cell.removeAllViews();cell.setPadding(dp(9),dp(9),dp(9),dp(9));boolean active=selected.equals(item.id);cell.setBackground(StudioStyle.shape(activity,active?StudioLayout.PALE:StudioLayout.WHITE,12,active?StudioLayout.PURPLE:StudioLayout.LINE));
    if(item.thumb!=null){ImageView iv=new ImageView(activity);iv.setImageBitmap(item.thumb);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);iv.setContentDescription("ภาพเรนเดอร์โมเดล Iki จริง");iv.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(iv,new LayoutParams(-1,dp(list?104:154)));cell.addView(label("ภาพเรนเดอร์จริง · ท่ากลาง",11,false));}
    else{TextView placeholder=label(item.format+" · เปิด Studio เพื่อดูภาพ",13,false);placeholder.setGravity(Gravity.CENTER);placeholder.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(placeholder,new LayoutParams(-1,dp(64)));}
-   cell.addView(label(item.label,15,true));cell.addView(label(item.format+(active?" · เลือกแล้ว":""),12,false));
+   cell.addView(label(item.label,15,true));cell.addView(label(item.format+(active?" · เลือกแล้ว":"")+(isHidden(item)?" · ซ่อนจากคลัง":""),12,false));
    cell.addView(label(item.modified>0?java.text.DateFormat.getDateTimeInstance().format(new Date(item.modified)):"โมเดลในตัวแอป",11,false));
-   LinearLayout actionsRow=new LinearLayout(activity);Button select=button(active?"เปิด Studio":"เลือก",active,active?actions::studio:()->actions.select(item.id));actionsRow.addView(select,new LayoutParams(0,-2,1));Button star=button(favorites.contains(item.id)?"★":"☆",false,()->{if(!favorites.add(item.id))favorites.remove(item.id);prefs.edit().putStringSet("favorites",new HashSet<>(favorites)).apply();redraw();});star.setContentDescription(favorites.contains(item.id)?"นำออกจากรายการโปรด":"เพิ่มในรายการโปรด");actionsRow.addView(star,new LayoutParams(dp(48),-2));cell.addView(actionsRow);
-   if(item.key!=null){Button render=button(item.thumb!=null?"สร้างภาพย่อใหม่":"สร้างภาพย่อ",false,()->capture(item));render.setEnabled(!capturing);cell.addView(render);}
+   LinearLayout actionsRow=new LinearLayout(activity);Button select=button(active?"เปิด Studio":isHidden(item)?"แสดงในคลัง":"เลือก",active,active?actions::studio:isHidden(item)?()->{if(closed||capturing)return;hidden.remove(item.hiddenKey);prefs.edit().putStringSet("hiddenModels",new HashSet<>(hidden)).apply();redraw();}:()->actions.select(item.id));actionsRow.addView(select,new LayoutParams(0,-2,1));Button star=button(favorites.contains(item.id)?"★":"☆",false,()->{if(!favorites.add(item.id))favorites.remove(item.id);prefs.edit().putStringSet("favorites",new HashSet<>(favorites)).apply();redraw();});star.setContentDescription(favorites.contains(item.id)?"นำออกจากรายการโปรด":"เพิ่มในรายการโปรด");actionsRow.addView(star,new LayoutParams(dp(48),-2));
+   Button more=button("⋯",false,()->modelOptions(item));more.setContentDescription("เครื่องมือโมเดล");more.setEnabled(!capturing);
+   actionsRow.addView(more,new LayoutParams(dp(48),-2));cell.addView(actionsRow);
  }
  private void addPageNavigation(LinearLayout parent,int pages){
   if(pages>1){LinearLayout nav=new LinearLayout(activity);Button prev=button("ก่อนหน้า",false,()->{page--;redraw();});prev.setEnabled(page>0&&!capturing);nav.addView(prev,new LayoutParams(0,-2,1));TextView count=label((page+1)+" / "+pages,14,true);count.setGravity(Gravity.CENTER);nav.addView(count,new LayoutParams(0,-2,1));Button next=button("ถัดไป",false,()->{page++;redraw();});next.setEnabled(page+1<pages&&!capturing);nav.addView(next,new LayoutParams(0,-2,1));parent.addView(nav);}

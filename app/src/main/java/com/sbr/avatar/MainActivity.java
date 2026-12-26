@@ -326,19 +326,21 @@ public class MainActivity extends Activity {
         });
     }
     private void models(){
-        heading(content,"คลังโมเดลและโปรเจกต์","ค้นหา · จัดรายการโปรด · เลือกตัวละคร");
+        heading(content,"Library","");
         catalog=new ModelLibraryView(this,selectedModel(),workspaceWidth(),new ModelLibraryView.Actions(){
             public void select(String id){if(ModelLibrary.ids(MainActivity.this).contains(id)){prefs.edit().putString("model",id).apply();showTab(1);}}
-            public void studio(){switchStudio(false);}public void creator(){showTab(3);}public void requestIkiImport(){pickOwned(47);}public void replay(){openReplay();}public void openProject(String id){openLibraryProject(id);}
+            public void studio(){switchStudio(false);}public void requestIkiImport(){pickOwned(47);}public void openProject(String id){openLibraryProject(id);}
         });catalog.restoreQuery(libraryQuery,libraryFilter,librarySort);if(resumed)catalog.resume();add(content,catalog,12);
-        String selected=selectedModel();LinearLayout library=advanced(content,"จัดการโมเดลที่เลือก · "+ModelLibrary.label(selected));
+        String selected=selectedModel();if(selected.isEmpty())return;
+        LinearLayout library=advanced(content,"จัดการโมเดลที่เลือก");
+        add(library,text(ModelLibrary.label(selected),14,INK,true),8);
+        action(library,"ยกเลิกเลือก",false,()->{if(fileBusy||AvatarService.studioOccupied()||BackgroundVoiceService.busy){toast("หยุดเซสชันก่อนยกเลิกเลือก");return;}prefs.edit().remove("model").apply();showTab(1);});
 
         if(BuildConfig.IKI_CREATOR_ENABLED&&ModelLibrary.iki(selected))action(library,"แก้ไขโมเดล SBR Mesh V3",true,()->openIkiCreator(selected));
 
         if(ModelLibrary.iki(selected))action(library,"ข้อมูลรุ่นและประวัติโมเดล",false,()->{String info=ModelLibrary.revisionInfo(this,selected);new AlertDialog.Builder(this).setTitle("ประวัติสำเนาในเครื่อง").setMessage(info.isEmpty()?"โมเดลเดิม · ไม่มีประวัติรุ่นที่บันทึกไว้":info).setPositiveButton("ปิด",null).show();});
         if(ModelLibrary.custom(selected))action(library,"ลบโมเดลที่เลือก",false,()->confirmDelete(selected));
-        LinearLayout manage=advanced(content,"เครื่องมือนำเข้า / ส่งออกและข้อมูลไฟล์");
-        add(manage,text("SBR Mesh V3 / Iki · นำเข้าจากไฟล์โมเดลหรือสร้างจาก PSD / PNG Layers",13,MUTED,false),8);
+        LinearLayout manage=library;
         if(ModelLibrary.iki(selected))action(manage,"สำรองโมเดลที่เลือก",false,()->{if(fileBusy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/octet-stream");i.putExtra(Intent.EXTRA_TITLE,selected);startActivityForResult(i,43);});
         if(ModelLibrary.custom(selected))action(manage,"ดูบันทึกสิทธิ์ของโมเดล",false,()->new AlertDialog.Builder(this).setTitle("บันทึกผู้ใช้ · ไม่ใช่การรับรองทางกฎหมาย").setMessage(ModelLibrary.rights(this,selected)).setPositiveButton("ปิด",null).show());
         add(manage,text("หลังเปลี่ยนโมเดล ให้กลับ Studio แล้วเริ่มตัวละครใหม่เพื่อใช้กับหน้าต่างลอย",13,MUTED,false),0);
@@ -355,19 +357,18 @@ public class MainActivity extends Activity {
         if(BuildConfig.IKI_CREATOR_ENABLED){
             LinearLayout automatic=card(work);
             add(automatic,text("SBR Creator",20,INK,true),6);
-            add(automatic,text("SBR Mesh · PSD / PNG Layers · Auto Rig",14,MUTED,false),12);
+            add(automatic,text("สร้างจาก PSD / PNG Layers และ Auto Rig",14,MUTED,false),12);
             action(automatic,"สร้างโมเดลใหม่",true,this::openIkiCreator);
             if(ModelLibrary.iki(selected))action(automatic,"แก้ไขโมเดลที่เลือก",false,()->openIkiCreator(selected));
             add(automatic,text("ภาพต้นฉบับและ Rig บันทึกเป็นสำเนาใหม่",12,MUTED,false),0);
         }
         LinearLayout image=card(work);
         add(image,text("Image Editor",18,INK,true),6);
-        add(image,text("Polygon / Mask / Brush",14,MUTED,false),12);
-        action(image,"เปิด Image Editor",true,this::openImageCutout);
+        add(image,text("แยกเลเยอร์ · Polygon / Mask / Brush",14,MUTED,false),12);
+        action(image,"เปิด Image Editor",false,this::openImageCutout);
         LinearLayout monitor=card(live);
         add(monitor,text("ประวัติงานและ Connect",18,INK,true),6);
-        add(monitor,text("งานล่าสุดและประวัติ",14,MUTED,false),8);
-        add(monitor,text(HubQueueService.running?"Connect กำลังทำงาน":"Connect ยังไม่ได้เปิด",13,MUTED,false),12);
+
         if(HubBootstrap.enabled()){studioTask=text("",13,MUTED,false);add(monitor,studioTask,8);action(monitor,"เปิด Live Monitor",false,()->openHub(true));}
         action(monitor,"Replay / ส่งออก Time-lapse",false,this::openReplay);
         LinearLayout more=advanced(live,"ข้อมูลไฟล์และเครื่องมือเพิ่มเติม");

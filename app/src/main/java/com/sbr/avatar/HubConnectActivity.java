@@ -20,7 +20,7 @@ public final class HubConnectActivity extends Activity {
  private HubCredentials credentials;private HubBootstrap pending;private LinearLayout page,sections;private TextView status;
  private Button request,accept,health,forget,receive,recoverReceipt,monitorButton;private Switch grant,connect,creatorGrant,publishGrant,diagnosticsGrant;
  private LinearLayout pairingPanel,permissionsCard,permissionPanel,advancedPanel;
- private TextView permissionState,deliveryState,pairingHint;
+ private TextView deliveryState,pairingHint;
  private LinearLayout connectColumns,primaryColumn,secondaryColumn;
  private TextView permissionHint;
  private LinearLayout root;private ScrollView settingsScroll;private LiveCreatorPanel monitorPanel;private boolean monitorMode;private LiveCreatorShell monitorShell;
@@ -54,7 +54,7 @@ public final class HubConnectActivity extends Activity {
   sections=primaryColumn;
   section("Connect");
   status=label("",17);StudioStyle.status(status);status.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
-  permissionState=label("",14);deliveryState=label("",14);queueState=label("",15);
+  queueState=label("",15);
   taskState=label("",14);taskState.setOnClickListener(v->browser("/"));taskBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);taskBar.setProgressTintList(android.content.res.ColorStateList.valueOf(StudioLayout.PURPLE));taskBar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(StudioLayout.PURPLE));page.addView(taskBar,new LinearLayout.LayoutParams(-1,dp(8)));
   connect=setting("เชื่อมต่อ ChatGPT",this::toggleSession);
   monitorButton=btn("เปิด Live Monitor",()->showMonitor(true));StudioStyle.button(monitorButton,true);
@@ -78,6 +78,7 @@ public final class HubConnectActivity extends Activity {
   Button advancedToggle=btn("รายละเอียดและการกู้คืน +",()->{});
   advancedPanel=new LinearLayout(this);advancedPanel.setOrientation(LinearLayout.VERTICAL);advancedPanel.setVisibility(android.view.View.GONE);advancedCard.addView(advancedPanel,new LinearLayout.LayoutParams(-1,-2));page=advancedPanel;
   advancedToggle.setOnClickListener(v->{boolean open=advancedPanel.getVisibility()!=android.view.View.VISIBLE;advancedPanel.setVisibility(open?android.view.View.VISIBLE:android.view.View.GONE);advancedToggle.setText(open?"รายละเอียดและการกู้คืน −":"รายละเอียดและการกู้คืน +");});
+  deliveryState=label("",14);
   receive=btn("รับคำสั่งด้วยตนเอง",()->{HubQueueService.signal();show("ขอตรวจคิวด้วยตนเองแล้ว");});
   recoverReceipt=btn("กู้ Receipt เดิม (ไม่ส่งไฟล์ซ้ำ)",()->{HubQueueService.signalReceiptRecovery();show("ขอตรวจ Receipt ของคำสั่งเดิมแล้ว");});
   health=btn("ตรวจสอบ Hub / FCM ใหม่",this::checkHealth);
@@ -121,10 +122,12 @@ public final class HubConnectActivity extends Activity {
   String state=paired?"มีข้อมูลจับคู่ในเครื่อง":"ยังไม่ได้จับคู่";
   if(!paired&&fresh)state="รอนำเข้าไฟล์ตอบกลับจาก Hub";
   if(running)state="Connect เปิดอยู่";else if(paired)state="Connect ปิดอยู่ · จับคู่แล้ว";if(!notice.isEmpty())state+="\n"+notice;changed(status,state);status.setTextColor(running?StudioLayout.PURPLE:StudioLayout.INK);
-  changed(permissionState,paired?(creator?"สิทธิ์ในแอป: สร้างและแก้ไขโมเดล Iki"+(credentials.publishGranted()?" · เพิ่มโมเดลเข้าคลังได้":""):allowed?"สิทธิ์ในแอป: อ่านข้อมูล":"สิทธิ์ในแอป: ยังไม่ได้อนุญาต"):"ต้องจับคู่ก่อนอนุญาตสิทธิ์");
   changed(deliveryState,HubWakePolicy.deliveryLabel(BuildConfig.FIREBASE_ENABLED,running,HubQueueService.delivery,HubQueueService.receivedFcm));
-  changed(queueState,!running&&credentials.timedOut()?"Android พัก Connect · เปิดใหม่ได้โดยใช้สิทธิ์เดิม":HubQueueService.status);
-  visible(queueState,running||credentials.timedOut());visible(deliveryState,paired);visible(permissionState,paired);
+  String queue=!running&&credentials.timedOut()?"Android พัก Connect · เปิดใหม่ได้โดยใช้สิทธิ์เดิม":HubQueueService.status;
+  // Keep a single main status, but do not hide a delivery problem inside the advanced fold.
+  if(running&&(HubQueueService.delivery==HubWakePolicy.Delivery.ERROR||HubQueueService.delivery==HubWakePolicy.Delivery.HUB_NOT_READY))queue+="\n"+HubWakePolicy.deliveryLabel(BuildConfig.FIREBASE_ENABLED,true,HubQueueService.delivery,HubQueueService.receivedFcm);
+  changed(queueState,queue);
+  visible(queueState,running||credentials.timedOut());visible(deliveryState,paired);
   changed(pairingHint,fresh?"1. เปิด Hub และนำเข้าไฟล์คำขอ\n2. บันทึกไฟล์ตอบกลับที่เข้ารหัส แล้วนำเข้าที่นี่":"เริ่มสร้างไฟล์คำขอจับคู่ แล้วเปิด Hub เพื่อยืนยันอุปกรณ์");
   visible(pairingPanel,!paired);visible(accept,!paired&&fresh);
   changed(request,fresh?"สร้างคำขอใหม่":"สร้างไฟล์คำขอจับคู่");
