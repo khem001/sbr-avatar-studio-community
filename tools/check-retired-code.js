@@ -64,3 +64,8 @@ assert(!model.includes('new ArrayList<>(Arrays.asList(MESH,DEFAULT,VIOLET,BLUE))
 const retiredScreens=/\b(?:MeshEditorActivity|LargeTexturePreviewActivity|StudioInspector|ExpressionGallery|LargeMeshCanvas)\b/;
 for(const p of java)assert(!retiredScreens.test(fs.readFileSync(p,'utf8')),'retired screen reference: '+path.relative(root,p));
 assert(!retiredScreens.test(fs.readFileSync(path.join(root,'AndroidManifest.xml'),'utf8')),'retired screen in manifest');
+
+// Iki-only catalog; a cache miss must never fall back to the legacy preview.
+const catalog=fs.readFileSync(path.join(samDir,'ModelLibraryView.java'),'utf8');
+assert(!/\b(?:HubPosePreview|editableMesh|libraryPng|benchmarkHtml)\b/.test(catalog),'legacy catalog thumbnail path');
+assert(catalog.includes('IkiRemoteEditor.preview(')&&catalog.includes('ThumbnailKey.ofIki('),'Iki thumbnail route missing');

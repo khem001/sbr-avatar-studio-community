@@ -20,9 +20,9 @@ final class ModelLibraryView extends LinearLayout {
  private final ArrayList<Item> items=new ArrayList<>();private final ArrayList<Project> projects=new ArrayList<>();
  private final LinearLayout grid,projectList;private final TextView stats;private final EditText search;private final Spinner sort;private final Button mode;private final Button[] tabs=new Button[3];
  private final Map<String,LinearLayout> visibleCards=new HashMap<>();
- private final String selected;private int width,tab;private volatile boolean closed,foreground;private boolean ready,capturing,thumbnailsSuspended;private int page=0;private volatile long thumbEpoch;private List<String> thumbPage=Collections.emptyList();private volatile long captureEpoch;private HubPosePreview localPreview;private AlertDialog captureDialog;private boolean list;private final Set<String> favorites;
+ private final String selected;private int width,tab;private volatile boolean closed,foreground;private boolean ready,capturing,thumbnailsSuspended;private int page=0;private volatile long thumbEpoch;private List<String> thumbPage=Collections.emptyList();private volatile long captureEpoch;private AlertDialog captureDialog;private boolean list;private final Set<String> favorites;
  private static final class Project{final String id,name;final boolean rig;final long revision,modified;Project(String id,String name,boolean rig,long revision,long modified){this.id=id;this.name=name;this.rig=rig;this.revision=revision;this.modified=modified;}}
- private static final class Item{String id,label,format;long modified;int layers=-1;Bitmap thumb;boolean full;String key;}
+ private static final class Item{String id,label,format;long modified;Bitmap thumb;String key;}
  ModelLibraryView(Activity a,String selected,int width,Actions actions){
   super(a);activity=a;this.actions=actions;this.selected=selected;this.width=width;prefs=a.getSharedPreferences("avatar_library",0);thumbnails=new ThumbnailCache(a.getCacheDir());favorites=new HashSet<>(prefs.getStringSet("favorites",Collections.emptySet()));list=prefs.getBoolean("list",false);tab=Math.max(0,Math.min(2,prefs.getInt("tab",0)));
   setOrientation(VERTICAL);
@@ -72,7 +72,7 @@ final class ModelLibraryView extends LinearLayout {
   if(ids.equals(thumbPage))return;
   thumbPage=ids;long epoch=++thumbEpoch;
   // Caller removes old ImageViews before releasing their bitmap references.
-  for(Item item:items){if(item.thumb!=null&&!item.thumb.isRecycled())item.thumb.recycle();item.thumb=null;item.key=null;item.full=false;item.layers=-1;}
+  for(Item item:items){if(item.thumb!=null&&!item.thumb.isRecycled())item.thumb.recycle();item.thumb=null;item.key=null;}
   if(rows.isEmpty())return;
   List<Item> requested=new ArrayList<>(rows);
   worker.execute(()->{
@@ -80,16 +80,17 @@ final class ModelLibraryView extends LinearLayout {
     if(closed||epoch!=thumbEpoch||Thread.currentThread().isInterrupted())return;
     Item loaded=new Item();
     try{
-     JSONArray layers=null;
-     if(ModelLibrary.custom(target.id)&&ModelLibrary.mesh(target.id)){
-      String normalized=ModelLibrary.editableMesh(activity,target.id);layers=new JSONObject(normalized).getJSONArray("layers");
-      loaded.layers=layers.length();loaded.key=ThumbnailKey.of(normalized);loaded.thumb=thumbnails.read(loaded.key);loaded.full=loaded.thumb!=null;
-     }
-     if(loaded.thumb==null){byte[] png=ModelLibrary.libraryPng(activity,target.id,layers);if(png!=null)loaded.thumb=LibraryThumbnail.decode(png,128);}
-    }catch(Exception|OutOfMemoryError ignored){}
+     String hash=ModelLibrary.runtimeRightsHash(activity,target.id);
+     loaded.key=ThumbnailKey.ofIki(hash);
+     loaded.thumb=thumbnails.read(loaded.key);
+     // Cache misses do not hash/parse the whole model or start a renderer.
+     if(loaded.thumb!=null)verifiedModel(target.id,loaded.key);
+    }catch(Exception|OutOfMemoryError ignored){
+     if(loaded.thumb!=null)loaded.thumb.recycle();loaded.thumb=null;loaded.key=null;
+    }
     activity.runOnUiThread(()->{
      if(closed||epoch!=thumbEpoch){if(loaded.thumb!=null)loaded.thumb.recycle();return;}
-     target.thumb=loaded.thumb;target.key=loaded.key;target.layers=loaded.layers;target.full=loaded.full;
+     target.thumb=loaded.thumb;target.key=loaded.key;
      // A decoded thumbnail changes only its own card, not the entire grid.
      LinearLayout card=visibleCards.get(target.id);if(card!=null)populateCard(card,target);
     });
@@ -115,12 +116,12 @@ final class ModelLibraryView extends LinearLayout {
  }
  private void populateCard(LinearLayout cell,Item item){
    cell.removeAllViews();cell.setPadding(dp(9),dp(9),dp(9),dp(9));boolean active=selected.equals(item.id);cell.setBackground(StudioStyle.shape(activity,active?StudioLayout.PALE:StudioLayout.WHITE,12,active?StudioLayout.PURPLE:StudioLayout.LINE));
-   if(item.thumb!=null){ImageView iv=new ImageView(activity);iv.setImageBitmap(item.thumb);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);iv.setContentDescription(item.full?"ภาพเรนเดอร์โมเดลจริง":item.format.equals("SBR MESH")?"ภาพชิ้นส่วนจริง":"ภาพ PNG จริง");iv.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(iv,new LayoutParams(-1,dp(list?104:154)));cell.addView(label(item.full?"ภาพเรนเดอร์จริง · ท่ากลาง":item.format.equals("SBR MESH")?"ภาพชิ้นส่วน · ไม่ใช่ภาพเรนเดอร์":"ภาพสีหน้าปกติ",11,false));}
+   if(item.thumb!=null){ImageView iv=new ImageView(activity);iv.setImageBitmap(item.thumb);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);iv.setContentDescription("ภาพเรนเดอร์โมเดล Iki จริง");iv.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(iv,new LayoutParams(-1,dp(list?104:154)));cell.addView(label("ภาพเรนเดอร์จริง · ท่ากลาง",11,false));}
    else{TextView placeholder=label(item.format+" · เปิด Studio เพื่อดูภาพ",13,false);placeholder.setGravity(Gravity.CENTER);placeholder.setBackground(StudioStyle.shape(activity,0xffe9e5f2,10,0));cell.addView(placeholder,new LayoutParams(-1,dp(64)));}
-   cell.addView(label(item.label,15,true));cell.addView(label(item.format+(item.layers>=0?" · "+item.layers+" layers":"")+(active?" · เลือกแล้ว":""),12,false));
+   cell.addView(label(item.label,15,true));cell.addView(label(item.format+(active?" · เลือกแล้ว":""),12,false));
    cell.addView(label(item.modified>0?java.text.DateFormat.getDateTimeInstance().format(new Date(item.modified)):"โมเดลในตัวแอป",11,false));
    LinearLayout actionsRow=new LinearLayout(activity);Button select=button(active?"เปิด Studio":"เลือก",active,active?actions::studio:()->actions.select(item.id));actionsRow.addView(select,new LayoutParams(0,-2,1));Button star=button(favorites.contains(item.id)?"★":"☆",false,()->{if(!favorites.add(item.id))favorites.remove(item.id);prefs.edit().putStringSet("favorites",new HashSet<>(favorites)).apply();redraw();});star.setContentDescription(favorites.contains(item.id)?"นำออกจากรายการโปรด":"เพิ่มในรายการโปรด");actionsRow.addView(star,new LayoutParams(dp(48),-2));cell.addView(actionsRow);
-   if(item.key!=null){Button render=button(item.full?"สร้างภาพย่อใหม่":"สร้างภาพย่อเต็มตัว",false,()->capture(item));render.setEnabled(!capturing);cell.addView(render);}
+   if(item.key!=null){Button render=button(item.thumb!=null?"สร้างภาพย่อใหม่":"สร้างภาพย่อ",false,()->capture(item));render.setEnabled(!capturing);cell.addView(render);}
  }
  private void addPageNavigation(LinearLayout parent,int pages){
   if(pages>1){LinearLayout nav=new LinearLayout(activity);Button prev=button("ก่อนหน้า",false,()->{page--;redraw();});prev.setEnabled(page>0&&!capturing);nav.addView(prev,new LayoutParams(0,-2,1));TextView count=label((page+1)+" / "+pages,14,true);count.setGravity(Gravity.CENTER);nav.addView(count,new LayoutParams(0,-2,1));Button next=button("ถัดไป",false,()->{page++;redraw();});next.setEnabled(page+1<pages&&!capturing);nav.addView(next,new LayoutParams(0,-2,1));parent.addView(nav);}
@@ -136,29 +137,40 @@ final class ModelLibraryView extends LinearLayout {
   if(closed||thumbnailsSuspended)return;
   thumbnailsSuspended=true;thumbEpoch++;thumbPage=Collections.emptyList();
   visibleCards.clear();grid.removeAllViews();
-  for(Item item:items){if(item.thumb!=null&&!item.thumb.isRecycled())item.thumb.recycle();item.thumb=null;item.key=null;item.full=false;item.layers=-1;}
+  for(Item item:items){if(item.thumb!=null&&!item.thumb.isRecycled())item.thumb.recycle();item.thumb=null;item.key=null;}
  }
- private void cancelCapture(){captureEpoch++;if(localPreview!=null){localPreview.detach();localPreview=null;}if(captureDialog!=null){AlertDialog d=captureDialog;captureDialog=null;d.dismiss();}}
+ private File verifiedModel(String id,String key)throws Exception{
+  File model=ModelLibrary.ikiFile(activity,id);
+  String hash=ModelLibrary.runtimeRightsHash(activity,id);
+  if(!key.equals(ThumbnailKey.ofIki(hash))||!hash.equals(MeshRevision.hashIkiFile(model))||!hash.equals(ModelLibrary.runtimeRightsHash(activity,id)))throw new java.io.IOException("Iki model changed");
+  return model;
+ }
+ private void cancelCapture(){captureEpoch++;if(captureDialog!=null){AlertDialog d=captureDialog;captureDialog=null;d.dismiss();}}
  private void capture(Item item){
   if(closed||!foreground||capturing||item.key==null)return;
-  if(!studioIdle()){Toast.makeText(activity,"ปิด Connect และ Studio ก่อนสร้างภาพย่อ",Toast.LENGTH_LONG).show();return;}
-  capturing=true;long ticket=++captureEpoch;final long pageTicket=thumbEpoch;redraw();
-  FrameLayout host=new FrameLayout(activity);host.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(300)));LinearLayout wrapper=column();TextView status=label("กำลังเรนเดอร์โมเดลจริง · ท่ากลาง",14,false);wrapper.addView(status);wrapper.addView(host);
-  HubPosePreview renderer=new HubPosePreview(activity,host);localPreview=renderer;renderer.attachLocal();
-  AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(item.label).setView(wrapper).setNegativeButton("ยกเลิก",(d,w)->cancelCapture()).create();captureDialog=dialog;
+  if(!studioIdle()||AvatarService.presentationInUse()){Toast.makeText(activity,"ปิด Connect และ Studio ก่อนสร้างภาพย่อ",Toast.LENGTH_LONG).show();return;}
+  capturing=true;long ticket=++captureEpoch;final long pageTicket=thumbEpoch;final String key=item.key;redraw();
+  AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(item.label).setMessage("กำลังเรนเดอร์โมเดล Iki จริง · ท่ากลาง").setNegativeButton("ยกเลิก",(d,w)->cancelCapture()).create();captureDialog=dialog;
   dialog.setOnDismissListener(d->{if(captureDialog==dialog)cancelCapture();});dialog.show();
   worker.execute(()->{Bitmap bitmap=null;String error=null;try{
-   String mesh=ModelLibrary.editableMesh(activity,item.id);String key=ThumbnailKey.of(mesh);if(!key.equals(item.key)||!permit(ticket))throw new java.io.IOException("โมเดลเปลี่ยนหรือยกเลิก");
-   byte[] png=renderer.captureLocal(ModelLibrary.benchmarkHtml(activity,mesh),HubPreviewContract.command(new JSONObject(),mesh),false,()->permit(ticket));
-   if(!permit(ticket))throw new java.io.IOException("ยกเลิก");
+   // Reuse the real native Iki capture path; local explicit action only.
+   // Bound the existing worker permit for the complete private editor job.
+   long deadline=SystemClock.elapsedRealtime()+60_000L;
+   java.util.function.BooleanSupplier allowed=()->permit(ticket)&&pageTicket==thumbEpoch&&SystemClock.elapsedRealtime()<deadline;
+   if(!allowed.getAsBoolean())throw new java.io.InterruptedIOException("Cancelled");
+   File model=verifiedModel(item.id,key);
+   if(!allowed.getAsBoolean())throw new java.io.InterruptedIOException("Cancelled");
+   byte[] png=IkiRemoteEditor.preview(activity,model,new JSONObject(),true,allowed);
+   if(!allowed.getAsBoolean())throw new java.io.InterruptedIOException("Cancelled");
    bitmap=LibraryThumbnail.decode(png,ThumbnailKey.SIDE);
-   if(!key.equals(ThumbnailKey.of(ModelLibrary.editableMesh(activity,item.id)))||!permit(ticket))throw new java.io.IOException("โมเดลเปลี่ยนหรือยกเลิก");
+   verifiedModel(item.id,key);
+   if(!allowed.getAsBoolean())throw new java.io.InterruptedIOException("Cancelled");
    try{thumbnails.write(key,bitmap);}catch(Exception ignored){}
-  }catch(Exception|OutOfMemoryError e){error="สร้างภาพย่อไม่สำเร็จ · ตรวจ Renderer และอุณหภูมิ";}
+  }catch(Exception|OutOfMemoryError e){error="สร้างภาพย่อ Iki ไม่สำเร็จ · ตรวจโมเดลและ Renderer";}
   final Bitmap result=bitmap;final String failure=error;
-  activity.runOnUiThread(()->{boolean accepted=permit(ticket)&&pageTicket==thumbEpoch&&failure==null&&result!=null;if(captureDialog==dialog){captureDialog=null;dialog.dismiss();}if(localPreview==renderer){renderer.detach();localPreview=null;}capturing=false;
+  activity.runOnUiThread(()->{boolean accepted=permit(ticket)&&pageTicket==thumbEpoch&&failure==null&&result!=null;if(captureDialog==dialog){captureDialog=null;dialog.dismiss();}capturing=false;
    if(!accepted){if(result!=null)result.recycle();if(!closed&&permit(ticket)&&failure!=null)Toast.makeText(activity,failure,Toast.LENGTH_LONG).show();}
-   else{Bitmap previous=item.thumb;item.thumb=result;item.full=true;LinearLayout card=visibleCards.get(item.id);if(card!=null)populateCard(card,item);if(previous!=null)previous.recycle();}
+   else{Bitmap previous=item.thumb;item.thumb=result;LinearLayout card=visibleCards.get(item.id);if(card!=null)populateCard(card,item);if(previous!=null)previous.recycle();}
    if(!closed)redraw();
   });
   });

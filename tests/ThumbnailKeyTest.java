@@ -1,8 +1,13 @@
 package com.sbr.avatar;
 public final class ThumbnailKeyTest{
  public static void main(String[] args)throws Exception{
-  String a=ThumbnailKey.of("{\"layers\":[]}"),b=ThumbnailKey.of("{\"layers\":[1]}");
-  if(!ThumbnailKey.valid(a)||a.equals(b)||!a.equals(ThumbnailKey.of("{\"layers\":[]}")))throw new AssertionError("key");
+  String hash="a".repeat(64),a=ThumbnailKey.ofIki(hash),b=ThumbnailKey.ofIki("b".repeat(64));
+  if(!ThumbnailKey.valid(a)||a.equals(b)||!a.equals(ThumbnailKey.ofIki(hash)))throw new AssertionError("key");
+  String legacy=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(("sbr-neutral-v1\n"+hash).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+  if(a.equals(legacy))throw new AssertionError("Legacy cache namespace");
+  for(String invalid:new String[]{null,"../x","A".repeat(64),"a".repeat(63)}){
+   try{ThumbnailKey.ofIki(invalid);throw new AssertionError("Invalid model hash accepted");}catch(java.io.IOException expected){}
+  }
   if(ThumbnailKey.valid("../x")||ThumbnailKey.valid(null)||ThumbnailKey.MAX_CACHE_BYTES!=6*1024*1024)throw new AssertionError("budget");
   java.nio.file.Path root=java.nio.file.Files.createTempDirectory("thumb-proof");
   try{

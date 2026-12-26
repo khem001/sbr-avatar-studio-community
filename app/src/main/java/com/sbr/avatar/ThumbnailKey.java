@@ -22,8 +22,9 @@ final class ThumbnailKey {
    long bytes=f.length();if(java.nio.file.Files.deleteIfExists(f.toPath()))total-=bytes;
   }
  }
- static String of(String normalizedMesh)throws Exception{
-  byte[] digest=MessageDigest.getInstance("SHA-256").digest(("sbr-neutral-v1\n"+normalizedMesh).getBytes(StandardCharsets.UTF_8));
+ static String ofIki(String modelHash)throws Exception{
+  if(!valid(modelHash))throw new java.io.IOException("Invalid Iki model hash");
+  byte[] digest=MessageDigest.getInstance("SHA-256").digest(("sbr-iki-neutral-v1\n"+modelHash).getBytes(StandardCharsets.UTF_8));
   StringBuilder s=new StringBuilder(64);for(byte b:digest){int n=b&255;s.append(Character.forDigit(n>>>4,16)).append(Character.forDigit(n&15,16));}return s.toString();
  }
  static boolean valid(String key){return key!=null&&key.matches("[0-9a-f]{64}");}
