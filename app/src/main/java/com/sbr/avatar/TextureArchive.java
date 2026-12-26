@@ -52,6 +52,24 @@ final class TextureArchive {
    check(stop);if(in.read()!=-1||crc.getValue()!=e.getCrc())throw new IOException("Texture entry CRC");return data;
   }
  }
+ /** Compare the same ZIP entry against already retained bytes without
+  * allocating a second descriptor-sized array. Preserve size, CRC, EOF
+  * and cancellation checks; matching metadata alone is not sufficient. */
+ static void verifyEntry(ZipFile zip,ZipEntry e,byte[] expected,int max,BooleanSupplier stop)throws IOException{
+  if(expected==null||expected.length<1||expected.length>max||e.getSize()!=expected.length||e.getCrc()<0)throw new IOException("Texture entry size");
+  check(stop);
+  try(InputStream in=zip.getInputStream(e)){
+   byte[] buffer=new byte[Math.min(65536,expected.length)];CRC32 crc=new CRC32();int pos=0;
+   while(pos<expected.length){
+    check(stop);int n=in.read(buffer,0,Math.min(buffer.length,expected.length-pos));if(n<=0)throw new IOException("Texture entry truncated");
+    crc.update(buffer,0,n);
+    for(int i=0;i<n;i++)if(buffer[i]!=expected[pos+i])throw new IOException("Split descriptor changed");
+    pos+=n;
+   }
+   check(stop);if(in.read()!=-1||crc.getValue()!=e.getCrc())throw new IOException("Texture entry CRC");
+   check(stop);
+  }
+ }
  static Data load(File file,BooleanSupplier stop)throws Exception{
   check(stop);if(!file.isFile()||file.length()<1||file.length()>MAX_ARCHIVE)throw new IOException("Texture archive size");
   String meta=null,geometry=null;Map<String,byte[]> textures=new LinkedHashMap<>();Set<String> names=new HashSet<>();long total=0;

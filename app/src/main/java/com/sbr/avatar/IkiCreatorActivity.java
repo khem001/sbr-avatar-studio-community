@@ -83,7 +83,7 @@ public final class IkiCreatorActivity extends Activity {
       IkiDraftStore.Draft draft=drafts().open();
       if(draft.source!=null)IkiLayerBundle.verified(sourceDirectory(),draft.source);
       if(draft.parent!=null&&(!draft.parentHash.equals(ModelLibrary.runtimeRightsHash(IkiCreatorActivity.this,draft.parent))||!draft.parentHash.equals(MeshRevision.hashIkiFile(ModelLibrary.ikiFile(IkiCreatorActivity.this,draft.parent)))))return RendererResourceGuard.blockedIki();
-      IkiSplitModel candidate=IkiSplitModel.open(draft.file,()->closed);boolean adopted=false;
+      IkiSplitModel candidate=IkiSplitModel.openForDevice(draft.file,()->closed,home.contains("ramTier=high"));boolean adopted=false;
       try{
        candidate.requireDeviceBudget(home.contains("ramTier=high")&&highResources(IkiCreatorActivity.this));
        if(!draft.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(draft.file))))return RendererResourceGuard.blockedIki();
@@ -92,7 +92,7 @@ public final class IkiCreatorActivity extends Activity {
       }finally{if(!adopted)candidate.close();}
      }
      if(p.equals("/iki/local-model")&&!r.isForMainFrame()){String id=openModel,hash=openHash;if(id==null||hash==null)return RendererResourceGuard.blockedIki();File f=ModelLibrary.ikiFile(IkiCreatorActivity.this,id);if(!hash.equals(MeshRevision.hashIkiFile(f)))return RendererResourceGuard.blockedIki();InputStream stream;
-      if(IkiSplitModel.isArchive(f)){IkiSplitModel candidate=IkiSplitModel.open(f,()->closed);boolean adopted=false;
+      if(IkiSplitModel.isArchive(f)){IkiSplitModel candidate=IkiSplitModel.openForDevice(f,()->closed,home.contains("ramTier=high"));boolean adopted=false;
        try{candidate.requireDeviceBudget(home.contains("ramTier=high")&&highResources(IkiCreatorActivity.this));if(!hash.equals(MeshRevision.hashIkiFile(f)))return RendererResourceGuard.blockedIki();synchronized(IkiCreatorActivity.this){if(closed)return RendererResourceGuard.blockedIki();if(openArchive!=null)openArchive.close();openArchive=candidate;stream=candidate.descriptor();adopted=true;}}
        finally{if(!adopted)candidate.close();}}
       else stream=new FileInputStream(f);

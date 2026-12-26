@@ -133,12 +133,12 @@ final class IkiRemoteEditor {
    if(!allowSplitRead)throw new IOException("Split model requires negotiated read capability");
    IkiSplitModel candidate;
    try(HubDiagnosticTrace.Span model=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_MODEL_OPEN)){
-    try{candidate=IkiSplitModel.open(input,()->!allowed());}
-    catch(InterruptedIOException cancelled){throw cancelled;}
+    try{candidate=IkiSplitModel.openForDevice(input,()->!allowed(),high);}
+    catch(InterruptedIOException|IkiSplitArchive.DeviceBudgetExceeded refused){throw refused;}
     catch(IOException invalid){throw new IOException("Iki model archive invalid",invalid);}
     model.ok();
    }
-   try(HubDiagnosticTrace.Span budget=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_MODEL_BUDGET)){candidate.requireDeviceBudget(high);check();archive=candidate;budget.ok();}
+   try{check();archive=candidate;}
    catch(Exception|OutOfMemoryError error){candidate.close();throw error;}
   }
   if(archive!=null||splitOutput)home=HOME+"&storage=split"+(high?"&ramTier=high":"");

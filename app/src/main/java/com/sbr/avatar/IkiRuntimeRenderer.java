@@ -17,7 +17,7 @@ final class IkiRuntimeRenderer {
    if(archive==null){
     String hash=ModelLibrary.runtimeRightsHash(context,id);
     if(!hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(file))))throw new IOException("Split rights hash mismatch");
-    IkiSplitModel candidate=IkiSplitModel.open(file,()->Thread.currentThread().isInterrupted());
+    IkiSplitModel candidate=IkiSplitModel.openForDevice(file,()->Thread.currentThread().isInterrupted(),high);
     boolean ok=false;
     try{candidate.requireDeviceBudget(high&&IkiCreatorActivity.highResources(context));if(!hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(file))))throw new IOException("Split file changed");archive=candidate;ok=true;}
     finally{if(!ok)candidate.close();}

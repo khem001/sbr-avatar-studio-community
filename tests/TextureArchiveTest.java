@@ -30,6 +30,21 @@ public final class TextureArchiveTest {
    reject(()->TextureArchive.load(f,()->false));
    try(ZipOutputStream z=new ZipOutputStream(new FileOutputStream(f))){entry(z,"draft.json","{}".getBytes());entry(z,"geometry.json","{}".getBytes());entry(z,"textures/"+h+".png",new byte[PngLayer.MAX_BYTES+1]);}
    reject(()->TextureArchive.load(f,()->false));
+   byte[] descriptor=new byte[3*65536+17];new Random(17).nextBytes(descriptor);
+   try(ZipOutputStream z=new ZipOutputStream(new FileOutputStream(f))){entry(z,"model.json",descriptor);}
+   try(ZipFile zip=new ZipFile(f)){
+    ZipEntry modelEntry=zip.getEntry("model.json");
+    TextureArchive.verifyEntry(zip,modelEntry,descriptor,descriptor.length,()->false);ok(true);
+    for(int offset:new int[]{0,65535,65536,descriptor.length-1}){
+     byte[] altered=descriptor.clone();altered[offset]^=1;
+     reject(()->TextureArchive.verifyEntry(zip,modelEntry,altered,descriptor.length,()->false));
+    }
+    reject(()->TextureArchive.verifyEntry(zip,modelEntry,Arrays.copyOf(descriptor,descriptor.length-1),descriptor.length,()->false));
+    reject(()->TextureArchive.verifyEntry(zip,modelEntry,descriptor,descriptor.length-1,()->false));
+    int[] steps={0};reject(()->TextureArchive.verifyEntry(zip,modelEntry,descriptor,descriptor.length,()->++steps[0]>=4));
+    ZipEntry badCrc=new ZipEntry(modelEntry);badCrc.setCrc((modelEntry.getCrc()+1)&0xffffffffL);
+    reject(()->TextureArchive.verifyEntry(zip,badCrc,descriptor,descriptor.length,()->false));
+   }
    System.out.println("TextureArchiveTest: "+checks+" checks passed");
   }finally{Files.deleteIfExists(f.toPath());Files.deleteIfExists(dir);}
  }

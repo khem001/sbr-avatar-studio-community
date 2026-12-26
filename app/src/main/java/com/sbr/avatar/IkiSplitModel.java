@@ -21,7 +21,12 @@ final class IkiSplitModel implements Closeable {
  static boolean isArchive(File f)throws IOException{
   try(InputStream in=new FileInputStream(f)){return in.read()==0x50&&in.read()==0x4b&&in.read()==3&&in.read()==4;}
  }
- static IkiSplitModel open(File f,BooleanSupplier stop)throws Exception{
+ static IkiSplitModel open(File f,BooleanSupplier stop)throws Exception{return open(f,stop,null);}
+ /** For renderer admission only: reject a descriptor outside the selected
+  * profile before streaming all PNGs. Non-renderer storage inspection keeps
+  * the full archive envelope. */
+ static IkiSplitModel openForDevice(File f,BooleanSupplier stop,boolean high)throws Exception{return open(f,stop,Boolean.valueOf(high));}
+ private static IkiSplitModel open(File f,BooleanSupplier stop,Boolean high)throws Exception{
   if(!f.isFile()||f.length()<1||f.length()>IkiSplitArchive.MAX_ARCHIVE)throw new IOException("Split model size");
   ZipFile zip=new ZipFile(f);boolean ok=false;
   try{
@@ -29,6 +34,12 @@ final class IkiSplitModel implements Closeable {
    if(entry==null||entry.isDirectory())throw new IOException("Missing descriptor");
    byte[] bytes=TextureArchive.read(zip,entry,IkiSplitArchive.MAX_DESCRIPTOR,stop);
    List<IkiSplitArchive.Page> pages=parse(bytes);
+   if(high!=null){
+    try(HubDiagnosticTrace.Span budget=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_MODEL_BUDGET)){
+     if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Split archive cancelled");
+     IkiSplitArchive.requireDeviceBudget(pages,high);budget.ok();
+    }
+   }
    IkiSplitArchive.verify(zip,bytes,pages,stop);
    IkiSplitModel model=new IkiSplitModel(zip,bytes,pages);ok=true;return model;
   }finally{if(!ok)zip.close();}
@@ -96,8 +107,7 @@ final class IkiSplitModel implements Closeable {
   }r.endArray();if(list.isEmpty())throw new IOException("Missing textures");return list;
  }
  void requireDeviceBudget(boolean high)throws IOException{
-  long pixels=0;for(IkiSplitArchive.Page page:pages.values())pixels+=(long)page.width*page.height;
-  IkiSplitArchive.requireDeviceBudget(pages.size(),pixels,high);
+  IkiSplitArchive.requireDeviceBudget(pages.values(),high);
  }
  /** Only the bounded, validated descriptor; no PNG expansion or renderer. */
  synchronized org.json.JSONObject modelMetadata()throws Exception{

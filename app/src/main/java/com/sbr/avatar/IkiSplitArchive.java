@@ -58,8 +58,15 @@ final class IkiSplitArchive {
    @Override public void close(){closed=true;bytes=null;}
   };
  }
+ static final class DeviceBudgetExceeded extends IOException{
+  DeviceBudgetExceeded(){super("Texture budget exceeds current device profile");}
+ }
  static void requireDeviceBudget(int count,long pixels,boolean high)throws IOException{
-  if(count<1||count>(high?MAX_PAGES:8)||pixels<1||pixels>(high?MAX_PIXELS:32_000_000L))throw new IOException("Texture budget exceeds current device profile");
+  if(count<1||count>(high?MAX_PAGES:8)||pixels<1||pixels>(high?MAX_PIXELS:32_000_000L))throw new DeviceBudgetExceeded();
+ }
+ static void requireDeviceBudget(Collection<Page> pages,boolean high)throws IOException{
+  long pixels=0;for(Page p:pages)pixels+=(long)p.width*p.height;
+  requireDeviceBudget(pages.size(),pixels,high);
  }
  private static void check(BooleanSupplier stop)throws IOException{
   if(stop.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Split archive cancelled");
@@ -129,7 +136,7 @@ final class IkiSplitArchive {
     check(stop);ZipEntry e=rows.nextElement();String name=e.getName();
     if(e.isDirectory()||!seen.add(name))throw new IOException("Split archive path");
     if(DESCRIPTOR.equals(name)){
-     if(e.getSize()!=descriptor.length||!Arrays.equals(descriptor,TextureArchive.read(zip,e,MAX_DESCRIPTOR,stop)))throw new IOException("Split descriptor changed");
+     TextureArchive.verifyEntry(zip,e,descriptor,MAX_DESCRIPTOR,stop);
     }else{
      Page p=expected.get(name);if(p==null||e.getSize()!=p.bytes||e.getCrc()<0)throw new IOException("Unexpected split texture");
      CRC32 crc=new CRC32();
