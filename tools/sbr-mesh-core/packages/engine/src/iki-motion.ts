@@ -225,6 +225,8 @@ export class IkiMotion {
     model: IkiModel,
     read: (id: string) => number,
     sink: (id: string, value: number) => void,
+    /** Optional per-instance idle RNG for reproducible offline review; live callers keep the default. */
+    rng?: () => number,
   ) {
     const rigs = model.physics ?? [];
     const chains = model.physicsChains ?? [];
@@ -246,7 +248,7 @@ export class IkiMotion {
         // and gaze ids it animates.
         if (!this.clips.loopOwns(id)) this.frame.set(id, value);
       },
-      { parameters: model.parameters },
+      { parameters: model.parameters, rng },
     );
     this.physics = new PhysicsMotion(rigs, model.parameters, read, sink);
     this.chains = new HairChainMotion(

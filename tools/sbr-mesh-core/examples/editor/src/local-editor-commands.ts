@@ -674,13 +674,19 @@ export function parseMotionRuntimeOptions(value:unknown):MotionRuntimeOptions{
  const optional=(v:unknown)=>{if(typeof v!=="string"||v.length>128)throw Error("Invalid runtime selection");return v;};
  return {repeat:int(a.repeat,1,3),loop:id(a.loop),expression:optional(a.expression),next:optional(a.next)};
 }
+/** Stable per-run QA input stream. Never replace Math.random globally or
+ * seed the live idle player. Same authored clip + clock + seed is repeatable. */
+export function reviewMotionRandom():()=>number{
+ let state=0x53425231;
+ return ()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;};
+}
 /** Preview-only driver. Same motion player as live; no model mutation or additional renderer. */
 export class MotionRuntimeSession{
  readonly model:IkiModel;readonly store:ParameterStore;readonly driver:IkiMotion;
  readonly duration:number;readonly outputs:Set<string>;readonly peaks:Record<string,number>=Object.create(null);
  private readonly sequence:string[];private position=0;private tailStart:number|null=null;private clock=0;private first=true;
  frames=0;completed=0;done=false;
- constructor(model:IkiModel,draft:IkiMotionClip,options:MotionRuntimeOptions,private sink?:(id:string,value:number)=>void){
+ constructor(model:IkiModel,draft:IkiMotionClip,options:MotionRuntimeOptions,private sink?:(id:string,value:number)=>void,rng?:()=>number){
   const clip=validateMotionDraft(model,draft),o=parseMotionRuntimeOptions(options);
   // Match the already admitted creator model envelope; no change to storage or live admission.
   if(model.parameters.length>LIMITS.parameters||model.parts.length>LIMITS.parts||(model.deformers?.length??0)>RIG_AUTHOR_LIMITS.deformers)throw Error("Runtime review model budget");
@@ -703,7 +709,7 @@ export class MotionRuntimeSession{
    this.store.set(id,v);const value=this.store.get(id);
    if(this.outputs.has(id))this.peaks[id]=Math.max(this.peaks[id]??0,Math.abs(value-(defaults.get(id)??0)));
    this.sink?.(id,value);
-  });
+  },rng);
   if(!this.driver.setLoop(o.loop)||o.expression&&!this.driver.playExpression(o.expression)||!this.driver.playMotion(this.sequence[0],0))throw Error("Runtime start rejected");
   for(const p of model.parameters)this.sink?.(p.id,this.store.get(p.id));
  }
@@ -729,7 +735,7 @@ export class MotionRuntimeSession{
 export function sampleGeneratedTransition(model:IkiModel){
  const clip=generatedTransitionClip(model);
  if(!clip)return undefined;
- const run=new MotionRuntimeSession(model,clip,{repeat:1,loop:"Idle",expression:"",next:""});
+ const run=new MotionRuntimeSession(model,clip,{repeat:1,loop:"Idle",expression:"",next:""},undefined,reviewMotionRandom());
  const selected=new Set<number>(transitionReviewFrames(clip)),samples:TransitionSample[]=[];
  for(let i=0;i<240&&!run.done;i++){
   run.step(1000/60);
@@ -741,7 +747,7 @@ export function sampleGeneratedTransition(model:IkiModel){
  return {frames:run.frames,tracks:clip.curves.map(c=>c.parameter),physicsOutputs:run.outputs.size,physicsActive:peak.filter(v=>v>1e-5).length,peak:Math.max(0,...peak),samples,geometryIssues:folds.offenders.slice(0,12).map(x=>x.target.kind+":"+x.target.id+":"+x.kind)};
 }
 export function reviewMotionRuntime(model:IkiModel,clip:IkiMotionClip,options:MotionRuntimeOptions){
- const run=new MotionRuntimeSession(model,clip,options);
+ const run=new MotionRuntimeSession(model,clip,options,undefined,reviewMotionRandom());
  const limit=Math.ceil((run.duration+5)*60)+2;
  // IkiMotion declares every parameter it may write, including its physics
  // outputs and authored clips. The remaining parameters stay at the same

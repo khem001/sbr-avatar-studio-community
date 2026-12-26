@@ -445,6 +445,8 @@ try{
   assert.equal(integratedReviewEvidence.rig.visualReview,"required");
   assert.ok(integratedReviewEvidence.rig.testedPoses>0);
   assert.deepEqual(integratedReviewEvidence.motion,review);
+  // Repeated standalone review also uses the same per-run idle input stream.
+  assert.deepEqual(await page.evaluate(q=>window.sbrIkiMotionReview(q),q),review);
   assert.equal(integratedReviewEvidence.session,q.session);assert.equal(integratedReviewEvidence.revision,q.revision);
   assert.deepEqual(decode(await readExport()).motions.sbr_test,[clip]);
   assert.equal((await page.evaluate(q=>window.sbrIkiMotionReview({...q,revision:q.revision+1}),q)).ok,false);
@@ -456,6 +458,12 @@ try{
    window.sbrIkiPreviewEnd();return {result,chunks};
   },q);
   assert.ok(frame,"Motion frame refused");assert.equal(frame.result.frame,30);assert.equal(frame.result.elapsed_ms,500);
+  const repeatedReviewFrame=await page.evaluate(({clip,options})=>{
+   const result=window.sbrIkiMotionPreviewBegin({clip,options,frame:30});
+   if(!result)return null;
+   const chunks=[];try{for(let offset=0;offset<result.bytes;offset+=24576)chunks.push(window.sbrIkiPreviewChunk(offset,Math.min(24576,result.bytes-offset)));return {result,chunks};}finally{window.sbrIkiPreviewEnd();}
+  },q);
+  assert.deepEqual(repeatedReviewFrame,frame);
   const image=Buffer.concat(frame.chunks.map(x=>Buffer.from(x,"base64")));
   assert.equal(image.length,frame.result.bytes);assert.equal(image.subarray(1,4).toString(),"PNG");
   assert.equal(await page.evaluate(({clip,options})=>window.sbrIkiMotionPreviewBegin({clip,options,frame:3901}),q),null);

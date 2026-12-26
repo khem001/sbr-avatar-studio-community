@@ -2,7 +2,7 @@ import { useEditorStore } from "./store";
 import {reviewView,summarizePreviewPixels,preparePreviewRegionBounds,readNeutralBaseline,summarizePreviewRegion,expressionRegionComparison,summarizeLayerEvidence,layerEvidenceTargets,previewPixelDifference,planVisualOrderFallback,planVisualMaskFallback,measureMaskFallback,planVisualMotionFallback,type GazeBindingUpdate,type PreviewQuality,type TransitionReview} from "./sbr-review-framing";
 import {agentModelReviewPlan} from "./rig-quality.mjs";
 import type {IkiModel} from "@ikijs/format";
-import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions, sampleGeneratedTransition } from "./local-editor-commands";
+import { installLocalEditorCommands, MotionRuntimeSession, parseMotionDraft, parseMotionRuntimeOptions, sampleGeneratedTransition, reviewMotionRandom } from "./local-editor-commands";
 import { validateSbrModel, validateParsedNativeModel, adoptSbrModel, validateSbrDocument } from "./sbr-model-import";
 import { readNativeLayers } from "./sbr-import-policy";
 import type { RigImportStage } from "./sbr-bounded-rig";
@@ -384,7 +384,7 @@ if (androidHost) {
       const q=input as {clip:unknown;options:unknown;frame:unknown};
       if(typeof q.frame!=="number"||!Number.isSafeInteger(q.frame)||q.frame<0||q.frame>3900||new TextEncoder().encode(JSON.stringify(q)).length>7000)return null;
       try{
-        const run=new MotionRuntimeSession(state.doc.getModel(),parseMotionDraft(q.clip),parseMotionRuntimeOptions(q.options));
+        const run=new MotionRuntimeSession(state.doc.getModel(),parseMotionDraft(q.clip),parseMotionRuntimeOptions(q.options),undefined,reviewMotionRandom());
         for(let i=0;i<=q.frame;i++){if(run.done)return null;run.step(1000/60);}
         const bytes=capturePose(run.pose(),true);
         if(!bytes)return null;
