@@ -10,6 +10,9 @@ public final class ReplayTimelineTest {
   check(ReplayTimeline.pts(0)==0&&ReplayTimeline.pts(15)==1000000&&ReplayTimeline.pts(360)==24000000);
   for(int i=1;i<=360;i++)check(ReplayTimeline.pts(i)>ReplayTimeline.pts(i-1));
   boolean bad=false;try{ReplayTimeline.pts(361);}catch(IllegalArgumentException e){bad=true;}check(bad);
+  check(Arrays.equals(ReplayTimeline.savedImages(java.util.Arrays.asList(9L,2L,9L,7L)),new long[]{2,7,9}));
+  check(ReplayTimeline.savedImages(java.util.Collections.emptyList()).length==0);
+  check(ReplayTimeline.savedImages(java.util.Arrays.asList(0L,-1L)).length==0);
   System.out.println("ReplayTimelineTest passed");
  }
 }

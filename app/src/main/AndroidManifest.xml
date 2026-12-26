@@ -19,7 +19,6 @@
  <application android:name=".SbrApplication" android:label="SBR Avatar Studio Beta" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
   <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
   <activity android:name=".VoiceStudioActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
-  <activity android:name=".BenchmarkActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".WorkspaceBackupActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".DiagnosticsActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".IkiCreatorActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>

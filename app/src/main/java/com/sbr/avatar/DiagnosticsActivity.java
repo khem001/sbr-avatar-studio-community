@@ -34,7 +34,6 @@ public final class DiagnosticsActivity extends Activity {
   text(notes,"Connect: บันทึก FCM, คิว Legacy, Direct QA capability, Lease, Negotiation, Status, GET/PUT, Verify, Journal และ Native ACK พร้อมข้อผิดพลาดแบบรหัส · ไม่มี Token หรือภาพ · อ่านระยะไกลได้เมื่อ Hub รองรับและเปิดสิทธิ์แยกใน Connect",13);
   text(notes,"Render updates/s ไม่ใช่ FPS ของเกม · PSS เฉพาะโปรเซสหลัก ไม่รวม WebView renderer ทั้งหมด · CPU เทียบหนึ่งคอร์ จึงเกิน 100% ได้ · AI time เป็นเวลางานรวม ไม่ใช่ inference เพียงอย่างเดียว",13);
   text(notes,"บันทึกเมื่อเริ่มงาน เปลี่ยนสถานะ พบความผิดปกติ และจบงาน · มีสรุปสำรองเฉพาะเซสชันที่ทำงาน · RAM ใช้ตัวอย่างจาก Monitor เดิม · P95 เป็นสถิติ CPU draw ไม่ใช่ GPU frame time · ยังไม่วัด GPU load หรือ A/V drift",13);
-  btn(l,"Renderer Benchmark · 24 / 64 / 128 / 198 / 262 / 320 Layers",()->startActivity(new Intent(this,BenchmarkActivity.class)));
   btn(l,"กลับ Settings",this::finish);reload();
  }
  /** Explicit local diagnostic only; no polling, new log files or raw exit descriptions. */

@@ -241,7 +241,6 @@ final class ModelLibrary {
     static String draftMonitorHtml(Context c,String model)throws Exception{return meshPage(c,MeshPack.validateDraft(model));}
     static String splitDraftMonitorHtml(Context c,RendererTexturePage page)throws IOException{return RendererHtml.splitMesh(asset(c,"mesh.html"),asset(c,"mesh.js"),page.model);}
     static String splitDraftMonitorHtml(Context c,String validatedSplitModel)throws IOException{return RendererHtml.splitMesh(asset(c,"mesh.html"),asset(c,"mesh.js"),validatedSplitModel);}
-    static String benchmarkHtml(Context c,String model)throws Exception{return meshPage(c,MeshPack.validate(model));}
     static void load(Context c,WebView view,String id,boolean physics,boolean overlay)throws Exception{
         loadOptions(c,view,id,ModelDisplay.query(c,id,overlay,physics));
     }

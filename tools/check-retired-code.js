@@ -84,3 +84,11 @@ assert(!/\b(?:requestMeshImport|project\.rig)\b/.test(catalog),'retired catalog 
 const queueService=fs.readFileSync(path.join(samDir,'HubQueueService.java'),'utf8');
 assert(!/\bpreviewCache\b|HubPosePreview\.capture\s*\(|ModelLibrary\.(?:editableMesh|localMeshIds)\s*\(/.test(queueService),'legacy Connect renderer/catalog route');
 assert(queueService.includes('HubDirectEntry.run(')&&queueService.includes('ikiPreviewCache,')&&queueService.includes('Draft รุ่นเก่าเลิกใช้งาน'),'Iki-only Direct preview routing');
+
+// Old benchmark did not measure Iki; Replay must consume stored image evidence only.
+for(const p of java)assert(!/\b(?:HubPosePreview|BenchmarkActivity|benchmarkHtml)\b/.test(fs.readFileSync(p,'utf8')),'retired preview/benchmark runtime: '+path.relative(root,p));
+assert(!/\bBenchmarkActivity\b/.test(manifest),'retired benchmark screen');
+for(const n of ['HubPosePreview.java','BenchmarkActivity.java'])assert(!fs.existsSync(path.join(samDir,n)),'retired runtime file '+n);
+const replayActivity=fs.readFileSync(path.join(samDir,'ReplayActivity.java'),'utf8');
+assert(replayActivity.includes('ReplayTimeline.savedImages(store.visualRevisions(id))')&&replayActivity.includes('store.readVisual(id,revision)'),'Replay saved-image route missing');
+assert(!/\b(?:draftMonitorHtml|captureLocal|RendererHost|WebView)\b/.test(replayActivity),'legacy Replay render fallback');
