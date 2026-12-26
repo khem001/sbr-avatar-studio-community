@@ -58,6 +58,32 @@ public final class HubAssetInboxTest{
   check(rejected&&box.status(hash,png.length).getInt("next_offset")==0);
   check(box.receiveDirectResponse(hash,full,200,"image/png",null,length,null,tag,tag,new ByteArrayInputStream(png),()->true,decoder).getBoolean("ready"));
   check(box.png(hash,()->true).equals(PngLayer.PREFIX+Base64.getEncoder().encodeToString(png)));
+  // Batch preflight is read-only; verified data may be reused, partial and
+  // corrupt files must never be counted as ready or silently deleted.
+  String batchMissing="1".repeat(64),batchPartial="2".repeat(64),batchFull="3".repeat(64),batchCorrupt="4".repeat(64),batchStale="5".repeat(64);
+  File batchFolder=committed.getParentFile();
+  Files.write(new File(batchFolder,batchPartial+".part").toPath(),Arrays.copyOf(png,half));
+  Files.write(new File(batchFolder,batchFull+".part").toPath(),png);
+  Files.write(new File(batchFolder,batchCorrupt+".png").toPath(),png);
+  File staleFile=new File(batchFolder,batchStale+".part");Files.write(staleFile.toPath(),Arrays.copyOf(png,half));
+  Files.setLastModifiedTime(staleFile.toPath(),java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()-90000000L));
+  org.json.JSONArray batchAssets=new org.json.JSONArray();for(String key:new String[]{hash,batchMissing,batchPartial,batchFull,batchCorrupt,batchStale})batchAssets.put(new org.json.JSONObject().put("sha256",key).put("total_bytes",png.length));
+  int[] batchDecodes={0},batchProgress={0};
+  org.json.JSONObject batchResult=box.statusBatch(batchAssets,()->true,bytes->{check(Arrays.equals(bytes,png));batchDecodes[0]++;},n->batchProgress[0]=n);
+  check(batchResult.getInt("ready")==1&&batchResult.getInt("missing")==1&&batchResult.getInt("partial")==1&&batchResult.getInt("needs_finalize")==1&&batchResult.getInt("blocked")==2);
+  check(batchResult.getLong("ready_bytes")==png.length&&batchResult.getLong("total_bytes")==6L*png.length&&!batchResult.getBoolean("all_ready")&&!batchResult.getBoolean("transfer_authorized"));
+  check(batchDecodes[0]==1&&batchProgress[0]==6);
+  org.json.JSONArray batchRows=batchResult.getJSONArray("assets");
+  check(batchRows.getJSONObject(2).getInt("next_offset")==half&&batchRows.getJSONObject(3).getString("status").equals("needs_finalize"));
+  check(batchRows.getJSONObject(4).getString("status").equals("blocked")&&!batchRows.getJSONObject(4).has("next_offset"));
+  check(batchRows.getJSONObject(5).getString("status").equals("expired_partial")&&staleFile.isFile());
+  check(new File(batchFolder,batchFull+".part").isFile()&&!new File(batchFolder,batchFull+".png").exists());
+  check(other.statusBatch(batchAssets,()->true,bytes->{throw new AssertionError("Other installation");},null).getInt("missing")==6);
+  boolean[] batchPermit={true};rejected=false;try{box.statusBatch(batchAssets,()->batchPermit[0],bytes->{batchPermit[0]=false;},null);}catch(InterruptedIOException e){rejected=true;}check(rejected);
+  rejected=false;try{box.statusBatch(new org.json.JSONArray().put(batchAssets.getJSONObject(0)).put(batchAssets.getJSONObject(0)),()->true,bytes->{throw new AssertionError("Validate before reading");},null);}catch(IOException e){rejected=true;}check(rejected);
+  org.json.JSONObject decodeFailure=box.statusBatch(new org.json.JSONArray().put(batchAssets.getJSONObject(0)),()->true,bytes->{throw new IOException("Decoder failure");},null);
+  check(decodeFailure.getInt("blocked")==1&&committed.isFile());
+  for(String key:new String[]{batchPartial,batchFull,batchCorrupt,batchStale})box.release(key,()->true);
   File prepared=new File(root,"prepared.json");
   byte[] preparedBytes="{\"format\":\"sbrlayers/1\",\"layers\":[]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
   IkiLayerBundle.stagePrepared(new BufferedInputStream(new ByteArrayInputStream(preparedBytes)),prepared,()->true);

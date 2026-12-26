@@ -411,6 +411,7 @@ public final class HubQueueService extends ContextWrapper {
         }
         JSONObject result=new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL).put("image_inference","not_verified").put("split_edit",agentWrite&&credentials.publishGranted()?"candidate":"not_available").put("device_qa","not_verified");
         if(HubQueueContract.nativeReadinessSupported(directHealth,id))result.put("native_readiness",new JSONObject().put("protocol",HubQueueContract.NATIVE_READINESS).put("package",getPackageName()).put("version",BuildConfig.VERSION_NAME).put("version_code",BuildConfig.VERSION_CODE).put("creator_granted",credentials.creatorGranted()).put("publish_granted",credentials.publishGranted()).put("write_protocol_negotiated",agentWrite).put("rig_level",rigLevel).put("scoped_abort_negotiated",HubQueueContract.scopedAbortSupported(directHealth,id)));
+        if(offset==0&&HubLocalCommands.ikiInboxBatchSupported(directHealth,id))result.put("inbox_batch_protocol",HubLocalCommands.INBOX_BATCH_PROTOCOL);
         if(offset==0&&HubLocalCommands.ikiCapacitySupported(directHealth,id)){
          JSONObject capacity=new JSONObject().put("protocol",HubLocalCommands.CAPACITY_PROTOCOL)
            .put("inbox",new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id)).inventory(allow))
@@ -462,6 +463,12 @@ public final class HubQueueService extends ContextWrapper {
        int offset=args.getInt("offset");for(int i=offset;i<Math.min(parts.length(),offset+16);i++){JSONObject part=parts.getJSONObject(i);rows.put(new JSONObject().put("id",part.getString("id")).put("width",part.getDouble("width")).put("height",part.getDouble("height")).put("order",part.getDouble("order")).put("deformer",part.optString("deformer","")));}
        JSONObject result=new JSONObject().put("model_id",model).put("sha256",hash).put("canvas",m.getJSONObject("canvas")).put("parts",rows).put("part_count",parts.length()).put("parameter_count",m.getJSONArray("parameters").length()).put("next_offset",offset+16<parts.length()?offset+16:JSONObject.NULL);
        String source=ModelLibrary.ikiSourceHash(HubQueueService.this,model);if(source!=null)result.put("source_sha256",source);return result;
+      }
+      if("iki.inbox_status".equals(op)){
+       if(!HubLocalCommands.ikiInboxBatchSupported(directHealth,id))throw new IOException("Iki Hub capability not negotiated");
+       JSONArray assets=args.getJSONArray("assets");
+       taskNotice.phase(taskTicket,"ตรวจ Layer ใน Inbox เป็นชุด");
+       return new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id)).statusBatch(assets,allow,HubCreatorPixels::validateDirectPng,done->taskNotice.measure(taskTicket,done,assets.length(),"steps"));
       }
       if("iki.prepare_layers".equals(op)){
        boolean framed=args.has("canvas");

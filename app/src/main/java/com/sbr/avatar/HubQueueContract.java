@@ -103,6 +103,7 @@ final class HubQueueContract {
    return legacyCreatorSupported(health,installation)||ikiEditorSupported(health,installation);
   if(HubDraftCommands.allowed(op))return legacyCreatorSupported(health,installation);
   if("iki.preview_batch".equals(op))return HubLocalCommands.ikiPreviewBatchSupported(health,installation);
+  if("iki.inbox_status".equals(op))return HubLocalCommands.ikiInboxBatchSupported(health,installation);
   if(HubLocalCommands.ikiOperation(op))return ikiEditorSupported(health,installation);
   return true; // Existing non-creator operations are checked by the parser.
  }

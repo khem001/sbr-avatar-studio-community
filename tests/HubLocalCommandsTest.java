@@ -39,6 +39,23 @@ public class HubLocalCommandsTest {
    health.put("avatar_iki_preview_batch_protocol",HubLocalCommands.PREVIEW_BATCH_PROTOCOL);
    check(HubQueueContract.operationSupported(health,"qa","iki.preview_batch"));check(!HubQueueContract.operationSupported(health,"other","iki.preview_batch"));
    health.remove("avatar_iki_preview_batch_protocol");
+   check(!HubQueueContract.operationSupported(health,"qa","iki.inbox_status"));
+   health.put("avatar_iki_inbox_batch_protocol",HubLocalCommands.INBOX_BATCH_PROTOCOL);
+   check(HubQueueContract.operationSupported(health,"qa","iki.inbox_status")&&!HubQueueContract.operationSupported(health,"other","iki.inbox_status"));
+   health.remove("avatar_iki_inbox_batch_protocol");
+   JSONArray inboxBatchAssets=new JSONArray();
+   for(int ii=0;ii<26;ii++)inboxBatchAssets.put(new JSONObject().put("sha256",String.format(java.util.Locale.ROOT,"%064x",ii)).put("total_bytes",1024));
+   JSONObject inboxBatchArgs=new JSONObject().put("assets",inboxBatchAssets);
+   check(HubLocalCommands.parse(req("iki.inbox_status",inboxBatchArgs,1100),1000).op.equals("iki.inbox_status"));
+   check(!HubReplayCache.tracked("iki.inbox_status"));
+   JSONObject inboxDuplicate=new JSONObject(inboxBatchArgs.toString());inboxDuplicate.getJSONArray("assets").put(inboxDuplicate.getJSONArray("assets").getJSONObject(0));reject(req("iki.inbox_status",inboxDuplicate,1100));
+   for(Object inboxSize:new Object[]{0,-1,1.5,"1024",PngLayer.MAX_BYTES+1}){
+    JSONObject inboxInvalid=new JSONObject(inboxBatchArgs.toString());inboxInvalid.getJSONArray("assets").getJSONObject(0).put("total_bytes",inboxSize);reject(req("iki.inbox_status",inboxInvalid,1100));
+   }
+   reject(req("iki.inbox_status",new JSONObject().put("assets",new JSONArray()),1100));
+   JSONArray inboxOver=new JSONArray();for(int ii=0;ii<32;ii++)inboxOver.put(new JSONObject().put("sha256",String.format(java.util.Locale.ROOT,"%064x",ii)).put("total_bytes",1));
+   check(HubLocalCommands.parse(req("iki.inbox_status",new JSONObject().put("assets",inboxOver),1100),1000).op.equals("iki.inbox_status"));
+   inboxOver.put(new JSONObject().put("sha256",String.format(java.util.Locale.ROOT,"%064x",32)).put("total_bytes",1));reject(req("iki.inbox_status",new JSONObject().put("assets",inboxOver),1100));
    check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
    health.put("avatar_iki_agent_write_protocol","wrong");check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
    health.put("avatar_iki_agent_write_protocol",HubLocalCommands.AGENT_WRITE_PROTOCOL);

@@ -6,7 +6,7 @@ import java.util.function.BooleanSupplier;
 import org.json.*;
 /** Private bounded content-addressed PNG staging. No arbitrary file names or URLs. */
 final class HubAssetInbox {
- static final int CHUNK=4500, MAX_FILES=128, MAX_BYTES=PngLayer.MAX_BYTES;
+ static final int CHUNK=4500, MAX_FILES=128, MAX_BYTES=PngLayer.MAX_BYTES, STATUS_BATCH_MAX=32;
  static final long RESERVE=128L*1024*1024,GLOBAL_MAX=256L*1024*1024;
  private static final Object LOCK=new Object();
  private final File root;private final boolean diskCapacity;
@@ -142,6 +142,51 @@ final class HubAssetInbox {
   if(n==total){byte[] data=read(stage);try{if(!MeshRevision.hash(new ByteArrayInputStream(data)).equals(hash))throw new IOException("Asset hash mismatch");PngLayer.inspect(data);decoder.validate(data);}catch(Exception e){Files.deleteIfExists(stage.toPath());throw e;}
    check(permitted);Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);return progress(hash,total,total,true);}
   check(permitted);return progress(hash,total,(int)n,false);
+ }}
+ /** Validate all requested identities before touching any files. No discovery
+  * of unrelated assets, no automatic cleanup or transfer admission. */
+ static void validateStatusBatch(JSONArray assets)throws Exception{
+  if(assets.length()<1||assets.length()>STATUS_BATCH_MAX)throw new IOException("Inbox batch count");
+  Set<String> seen=new HashSet<>();
+  for(int n=0;n<assets.length();n++){
+   JSONObject row=assets.getJSONObject(n);HubLocalCommands.keys(row,"sha256","total_bytes");
+   Object hash=row.get("sha256"),size=row.get("total_bytes");
+   if(!(hash instanceof String)||!MeshRevision.validHash((String)hash)||!seen.add((String)hash)||!(size instanceof Integer)||((Integer)size)<1||((Integer)size)>MAX_BYTES)throw new IOException("Inbox batch identity");
+  }
+ }
+ /** Report a point-in-time, installation-scoped snapshot. A partial file
+  * is not evidence of valid content, even if its length equals the total.
+  * Direct ingress still verifies original metadata, ranges, hash and PNG. */
+ JSONObject statusBatch(JSONArray assets,BooleanSupplier permitted,PngDecoder decoder,java.util.function.IntConsumer progress)throws Exception{synchronized(LOCK){
+  check(permitted);validateStatusBatch(assets);if(decoder==null)throw new IOException("Inbox decoder required");
+  JSONArray rows=new JSONArray();int ready=0,missing=0,partial=0,finalize=0,blocked=0;long readyBytes=0,totalBytes=0;
+  for(int n=0;n<assets.length();n++){
+   check(permitted);JSONObject asset=assets.getJSONObject(n);String hash=asset.getString("sha256");int total=asset.getInt("total_bytes");totalBytes+=total;
+   JSONObject row=new JSONObject().put("sha256",hash).put("total_bytes",total);
+   try{
+    File done=file(hash,".png"),stage=file(hash,".part");
+    if(!Files.notExists(done.toPath(),LinkOption.NOFOLLOW_LINKS)){
+     if(!Files.isRegularFile(done.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IOException("Asset path");
+     byte[] bytes=verifiedBytes(done,hash,total);if(bytes==null)throw new IOException("Asset unavailable");
+     decoder.validate(bytes);check(permitted);
+     row.put("status","ready").put("next_offset",total);ready++;readyBytes+=total;
+    }else if(Files.notExists(stage.toPath(),LinkOption.NOFOLLOW_LINKS)){
+     row.put("status","missing").put("next_offset",0);missing++;
+    }else{
+     if(!Files.isRegularFile(stage.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IOException("Asset path");
+     long length=Files.size(stage.toPath());
+     if(length>total)throw new IOException("Size conflict");
+     if(System.currentTimeMillis()-Files.getLastModifiedTime(stage.toPath(),LinkOption.NOFOLLOW_LINKS).toMillis()>86400000L){
+      row.put("status","expired_partial");blocked++;
+     }else if(length==total){row.put("status","needs_finalize").put("next_offset",total);finalize++;}
+     else{row.put("status","partial").put("next_offset",length);partial++;}
+    }
+   }catch(InterruptedIOException cancelled){throw cancelled;}
+   catch(Exception invalid){check(permitted);row.put("status","blocked").put("error","inbox_unverified");blocked++;}
+   check(permitted);rows.put(row);if(progress!=null)progress.accept(n+1);
+  }
+  check(permitted);
+  return new JSONObject().put("inbox_batch_protocol",HubLocalCommands.INBOX_BATCH_PROTOCOL).put("assets",rows).put("total",assets.length()).put("ready",ready).put("missing",missing).put("partial",partial).put("needs_finalize",finalize).put("blocked",blocked).put("ready_bytes",readyBytes).put("total_bytes",totalBytes).put("all_ready",ready==assets.length()).put("transfer_authorized",false);
  }}
  JSONObject status(String hash,int total)throws Exception{synchronized(LOCK){if(total<1||total>MAX_BYTES)throw new IOException("Size");File done=file(hash,".png");if(ready(done,hash,total))return progress(hash,total,total,true);long n=file(hash,".part").length();if(n>total)throw new IOException("Size conflict");return progress(hash,total,(int)n,false);}}
 }
