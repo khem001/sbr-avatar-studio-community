@@ -69,5 +69,15 @@ final class StreamGeometry{
   if(width<=0||!Double.isFinite(delta))return clamp(initial,lo,hi);
   return (int)Math.round(Math.max(lo,Math.min(hi,initial+delta*100/width)));
  }
+ // Native PDF raster: aspect-fit in the measured slide panel, no even-size
+ // constraint or crop. Long arithmetic prevents overflow at extreme inputs.
+ static int[] presentationPdfSize(int pageW,int pageH,int w,int h){
+  if(pageW<=0||pageH<=0||w<=0||h<=0)return new int[]{0,0};
+  if((long)pageW*h>=(long)pageH*w)return new int[]{w,Math.max(1,(int)((long)pageH*w/pageW))};
+  return new int[]{Math.max(1,(int)((long)pageW*h/pageH)),h};
+ }
+ static int presentationPageIndex(int current,int delta,int count){
+  return count<=0?0:(int)Math.max(0L,Math.min((long)count-1,(long)current+delta));
+ }
  static int[] avatar(int w,int h,int pct,int corner){return scene(w,h,w,h,pct,corner,-1,-1,360,456);}
 }

@@ -56,6 +56,21 @@ public class StreamGeometryTest {
   check(StreamGeometry.presentationResize(20,1920,1920,15,40)==40);
   check(StreamGeometry.presentationResize(100,-480,1920,50,100)==75);
   check(StreamGeometry.presentationResize(20,100,0,15,40)==20);
+  for(int[] panel:new int[][]{{1536,1080},{1080,1920},{1,1},{Integer.MAX_VALUE,Integer.MAX_VALUE}})
+   for(int[] page:new int[][]{{1920,1080},{595,842},{1,Integer.MAX_VALUE},{Integer.MAX_VALUE,1},{Integer.MAX_VALUE,Integer.MAX_VALUE}}){
+    int[] b=StreamGeometry.presentationPdfSize(page[0],page[1],panel[0],panel[1]);
+    check(b[0]>=1&&b[1]>=1&&b[0]<=panel[0]&&b[1]<=panel[1]);
+    check(b[0]==panel[0]||b[1]==panel[1]);
+    long err=Math.abs((long)b[0]*page[1]-(long)b[1]*page[0]);check(err<=Math.max(page[0],page[1]));
+   }
+  check(java.util.Arrays.equals(StreamGeometry.presentationPdfSize(1920,1080,1536,1080),new int[]{1536,864}));
+  check(java.util.Arrays.equals(StreamGeometry.presentationPdfSize(1,1,0,1080),new int[]{0,0}));
+  check(StreamGeometry.presentationPageIndex(0,-1,20)==0);
+  check(StreamGeometry.presentationPageIndex(19,1,20)==19);
+  check(StreamGeometry.presentationPageIndex(5,1,20)==6);
+  check(StreamGeometry.presentationPageIndex(5,-1,20)==4);
+  check(StreamGeometry.presentationPageIndex(Integer.MAX_VALUE,Integer.MAX_VALUE,20)==19);
+  check(StreamGeometry.presentationPageIndex(5,1,0)==0);
   System.out.println("Stream and non-overlapping presentation geometry tests passed");
  }
 }
