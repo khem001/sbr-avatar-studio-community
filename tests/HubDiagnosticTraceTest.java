@@ -46,7 +46,31 @@ public final class HubDiagnosticTraceTest{
   HubDiagnosticTrace.nativeImportStage("private/path",false,false,1);
   HubDiagnosticTrace.nativeImportStage("IKI_STORE",false,true,1);
   check(rows.size()==before+2&&rows.get(before).start&&!rows.get(before+1).ok&&rows.get(before+1).millis==123);
+  int batchStart=rows.size();
+  try(HubDiagnosticTrace.Batch b=HubDiagnosticTrace.batch(HubDiagnosticTrace.Phase.IKI_PREVIEW_BATCH,4)){
+   b.item(0,HubDiagnosticTrace.BatchState.VERIFIED,System.nanoTime(),100,null);
+   b.item(1,HubDiagnosticTrace.BatchState.ERROR,System.nanoTime(),999,"private/path");
+   b.item(2,HubDiagnosticTrace.BatchState.NOT_RUN,System.nanoTime(),-1,null);
+   b.item(3,HubDiagnosticTrace.BatchState.VERIFIED,System.nanoTime(),200,null);
+   b.item(0,HubDiagnosticTrace.BatchState.EXPIRED,System.nanoTime(),-1,"iki_preview_missing");
+   b.item(0,HubDiagnosticTrace.BatchState.EXPIRED,System.nanoTime(),-1,"iki_preview_missing");
+   b.item(3,HubDiagnosticTrace.BatchState.VERIFIED,System.nanoTime(),300,null);
+   b.finish();
+  }
+  check(rows.size()==batchStart+6);
+  check(rows.get(batchStart).item==1&&rows.get(batchStart).bytes==100);
+  check(rows.get(batchStart+1).bytes==-1&&rows.get(batchStart+1).errorKind==null);
+  check(rows.get(batchStart+4).batchState==HubDiagnosticTrace.BatchState.EXPIRED&&"iki_preview_missing".equals(rows.get(batchStart+4).errorKind));
+  check(rows.get(batchStart+5).item==0&&rows.get(batchStart+5).total==4&&rows.get(batchStart+5).completed==1&&rows.get(batchStart+5).batchState==HubDiagnosticTrace.BatchState.PARTIAL);
+  try(HubDiagnosticTrace.Batch b=HubDiagnosticTrace.batch(HubDiagnosticTrace.Phase.DIRECT_GET_BATCH,2)){
+   b.item(0,HubDiagnosticTrace.BatchState.VERIFIED,System.nanoTime(),55,null);
+  }
+  check(rows.get(rows.size()-1).batchState==HubDiagnosticTrace.BatchState.ABORTED&&rows.get(rows.size()-1).completed==1);
+  int end=rows.size();try(HubDiagnosticTrace.Batch b=HubDiagnosticTrace.batch(HubDiagnosticTrace.Phase.IKI_PREVIEW_BATCH,13)){b.finish();}
+  check(rows.size()==end);
   HubDiagnosticTrace.clear();
-  System.out.println("Diagnostic trace hash, propagated stages, errors and closed-context rejection passed");
+  try(HubDiagnosticTrace.Batch b=HubDiagnosticTrace.batch(HubDiagnosticTrace.Phase.IKI_PREVIEW_BATCH,1)){b.item(0,HubDiagnosticTrace.BatchState.VERIFIED,System.nanoTime(),42,null);b.finish();}
+  check(rows.size()==end);
+  System.out.println("Diagnostic trace hash, propagated stages, errors, bounded batch summaries and closed-context rejection passed");
  }
 }

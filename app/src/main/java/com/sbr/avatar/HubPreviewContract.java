@@ -90,19 +90,23 @@ final class HubPreviewContract {
  interface Capture{byte[] render(JSONObject pose)throws Exception;}
  static JSONObject batch(JSONArray poses,String project,Cache cache,Capture capture,java.util.function.BooleanSupplier permit,java.util.function.LongSupplier clock,java.util.function.IntConsumer progress)throws Exception{
   JSONArray rows=new JSONArray();boolean stopped=false;int captured=0;
+  try(HubDiagnosticTrace.Batch metrics=HubDiagnosticTrace.batch(HubDiagnosticTrace.Phase.IKI_PREVIEW_BATCH,poses.length())){
   for(int i=0;i<poses.length();i++){
    HubDirectUploadJob.check(permit);JSONObject item=poses.getJSONObject(i),row=new JSONObject().put("name",item.getString("name"));
-   if(stopped){rows.put(row.put("status","not_run"));continue;}
+   long started=System.nanoTime();
+   if(stopped){rows.put(row.put("status","not_run"));metrics.item(i,HubDiagnosticTrace.BatchState.NOT_RUN,started,-1,null);continue;}
    try{
     byte[] png=capture.render(item.getJSONObject("pose"));HubDirectUploadJob.check(permit);
     JSONObject info=cache.putMetadata(project,1,png,clock.getAsLong());
     row.put("status","captured").put("preview",info);captured++;
-   }catch(InterruptedIOException cancelled){throw cancelled;}
+    metrics.item(i,HubDiagnosticTrace.BatchState.VERIFIED,started,png.length,null);
+   }catch(InterruptedIOException cancelled){metrics.item(i,HubDiagnosticTrace.BatchState.CANCELLED,started,-1,null);throw cancelled;}
    catch(Exception failure){
     HubDirectUploadJob.check(permit);
     String error=HubDiagnosticTrace.ikiError(failure.getMessage());
     if(error==null||!error.startsWith("iki_preview_"))error="iki_preview_render";
     row.put("status","error").put("error",error);
+    metrics.item(i,HubDiagnosticTrace.BatchState.ERROR,started,-1,error);
     stopped=!("iki_preview_pose_unknown".equals(error)||"iki_preview_pose_range".equals(error)||"iki_preview_pose_invalid".equals(error));
    }
    rows.put(row);if(progress!=null)progress.accept(i+1);
@@ -111,10 +115,12 @@ final class HubPreviewContract {
   long now=clock.getAsLong();
   for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);if(!"captured".equals(row.getString("status")))continue;
    try{cache.metadata(project,1,row.getJSONObject("preview").getString("sha256"),now);}
-   catch(IOException expired){row.remove("preview");row.put("status","error").put("error","iki_preview_missing");captured--;}
+   catch(IOException expired){row.remove("preview");row.put("status","error").put("error","iki_preview_missing");captured--;metrics.item(i,HubDiagnosticTrace.BatchState.EXPIRED,System.nanoTime(),-1,"iki_preview_missing");}
   }
   HubDirectUploadJob.check(permit);
-  return new JSONObject().put("preview_batch_protocol",HubLocalCommands.PREVIEW_BATCH_PROTOCOL).put("poses",rows).put("captured",captured).put("total",poses.length()).put("complete",captured==poses.length()).put("physics_simulated",false).put("active_model_changed",false);
+  JSONObject summary=new JSONObject().put("preview_batch_protocol",HubLocalCommands.PREVIEW_BATCH_PROTOCOL).put("poses",rows).put("captured",captured).put("total",poses.length()).put("complete",captured==poses.length()).put("physics_simulated",false).put("active_model_changed",false);
+  metrics.finish();return summary;
+  }
  }
  /** Replay only an exact receipt whose captured PNGs are still available.
   * A persisted report is not proof that volatile pixels survived a restart. */

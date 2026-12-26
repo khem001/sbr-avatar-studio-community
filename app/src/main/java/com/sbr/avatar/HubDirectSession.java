@@ -71,7 +71,10 @@ final class HubDirectSession {
   HubDirectUploadJob.check(permitted);
   java.util.List<Request> children=parseBatchGet(health,installation,request,lease,expiry,args,clock.getAsLong());
   JSONArray completed=new JSONArray();
+  try(HubDiagnosticTrace.Batch metrics=HubDiagnosticTrace.batch(HubDiagnosticTrace.Phase.DIRECT_GET_BATCH,children.size())){
   for(Request child:children){
+   final int index=completed.length();long started=System.nanoTime();
+   try{
    HubDirectUploadJob.check(permitted);require(clock.getAsLong()<expiry);
    JSONObject evidence=download.run(child);
    HubDirectUploadJob.check(permitted);
@@ -81,10 +84,14 @@ final class HubDirectSession {
    integer(evidence,"permission_epoch",0,MAX_SAFE_INTEGER);integer(evidence,"module_epoch",0,MAX_SAFE_INTEGER);
    integer(evidence,"expires_at",1,expiry);
    completed.put(evidence.getString("transfer_id"));
+   metrics.item(index,HubDiagnosticTrace.BatchState.VERIFIED,started,child.bytes,null);
+   }catch(Exception|LinkageError|OutOfMemoryError e){metrics.item(index,HubDiagnosticTrace.BatchState.ERROR,started,-1,null);throw e;}
    if(progress!=null)progress.accept(completed.length());
   }
   HubDirectUploadJob.check(permitted);
-  return new JSONObject().put("batch_protocol",BATCH_GET_PROTOCOL).put("completed_transfers",completed).put("total",children.size());
+  JSONObject summary=new JSONObject().put("batch_protocol",BATCH_GET_PROTOCOL).put("completed_transfers",completed).put("total",children.size());
+  metrics.finish();return summary;
+  }
  }
  static boolean ikiPreviewEnabled(JSONObject health,String installation){
   return enabled(health,installation)&&HubLocalCommands.ikiAgentSupported(health,installation)&&IKI_PREVIEW_PROTOCOL.equals(health.optString("avatar_iki_preview_direct_protocol"));

@@ -65,10 +65,11 @@ final class PresentationPdf extends FrameLayout {
  private void enqueue(){
   if(disposed||pending||wantedW<2||wantedH<2)return;
   final int requested=desired,w=wantedW,h=wantedH;pending=true;
+  final DiagnosticLog log=DiagnosticLog.get(getContext());final long ticket=log.performance()?log.ticket():-1,started=android.os.SystemClock.elapsedRealtime();
   worker.execute(()->{
-   Bitmap bitmap=null;int pages=0,index=0;String error=null;
+   Bitmap bitmap=null;int pages=0,index=0;String error=null;DiagnosticLog.Outcome outcome=DiagnosticLog.Outcome.OK;
    try{
-    if(disposed)return;
+    if(disposed){log.job(ticket,DiagnosticLog.Event.PRESENTATION_PDF_RENDER,DiagnosticLog.Outcome.CANCELLED,started,0,0);return;}
     openRenderer();pages=renderer.getPageCount();if(pages<1)throw new IOException("Empty PDF");
     index=StreamGeometry.presentationPageIndex(requested,0,pages);
     try(PdfRenderer.Page page=renderer.openPage(index)){
@@ -79,9 +80,11 @@ final class PresentationPdf extends FrameLayout {
      page.render(bitmap,null,transform,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
     }
    }catch(Exception|LinkageError|OutOfMemoryError e){
+    outcome=e instanceof OutOfMemoryError?DiagnosticLog.Outcome.OOM:e instanceof LinkageError?DiagnosticLog.Outcome.NATIVE_ERROR:DiagnosticLog.Outcome.ERROR;
     if(bitmap!=null){bitmap.recycle();bitmap=null;}
     error=e instanceof SecurityException?"PDF ต้องใช้รหัสผ่านหรือไม่มีสิทธิ์อ่าน":"เปิดหรือแสดง PDF ไม่สำเร็จ · ตรวจไฟล์ในเครื่อง";
    }
+   log.job(ticket,DiagnosticLog.Event.PRESENTATION_PDF_RENDER,disposed&&outcome==DiagnosticLog.Outcome.OK?DiagnosticLog.Outcome.CANCELLED:outcome,started,bitmap==null?0:bitmap.getWidth(),bitmap==null?0:bitmap.getHeight());
    final Bitmap result=bitmap;final int total=pages,actual=index;final String failure=error;
    main.post(()->complete(requested,w,h,total,actual,result,failure));
   });

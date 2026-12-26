@@ -6,10 +6,42 @@ import java.util.function.Consumer;
 
 /** Bounded local diagnostics only. No credentials, payloads or network. */
 final class HubDiagnosticTrace {
- enum Phase {GET_HEADERS,GET_FRAMING,GET_BODY,INBOX_WRITE,INBOX_HASH,PNG_DECODE,INBOX_COMMIT,PUT_BODY,PUT_HEADERS,PUT_FRAMING,PUT_RECEIPT,CONTROL,ACK,QUEUE_EXECUTE,QUEUE_RECEIPT,IKI_SOURCE,IKI_BEGIN,IKI_RENDERER,IKI_IMPORT,IKI_RIG,IKI_EXPORT,IKI_STORE,IKI_LAYER_READ,IKI_LAYER_PREFLIGHT,IKI_LAYER_ROLES,IKI_LAYER_MEASURE,IKI_LAYER_ALIGN,IKI_RIG_GENERATE,IKI_RIG_ATTACH,IKI_ATLAS,IKI_RIG_PHYSICS,IKI_RIG_VALIDATE,IKI_RIG_QUALITY,IKI_RIG_COMMIT,IKI_PREVIEW_IDENTITY,IKI_PREVIEW_CAPABILITY,IKI_MODEL_OPEN,IKI_MODEL_BUDGET,IKI_PREVIEW_CAPTURE,IKI_PREVIEW_READBACK,IKI_PREVIEW_RECHECK,IKI_PREVIEW_CACHE}
+ enum Phase {GET_HEADERS,GET_FRAMING,GET_BODY,INBOX_WRITE,INBOX_HASH,PNG_DECODE,INBOX_COMMIT,PUT_BODY,PUT_HEADERS,PUT_FRAMING,PUT_RECEIPT,CONTROL,ACK,QUEUE_EXECUTE,QUEUE_RECEIPT,IKI_SOURCE,IKI_BEGIN,IKI_RENDERER,IKI_IMPORT,IKI_RIG,IKI_EXPORT,IKI_STORE,IKI_LAYER_READ,IKI_LAYER_PREFLIGHT,IKI_LAYER_ROLES,IKI_LAYER_MEASURE,IKI_LAYER_ALIGN,IKI_RIG_GENERATE,IKI_RIG_ATTACH,IKI_ATLAS,IKI_RIG_PHYSICS,IKI_RIG_VALIDATE,IKI_RIG_QUALITY,IKI_RIG_COMMIT,IKI_PREVIEW_IDENTITY,IKI_PREVIEW_CAPABILITY,IKI_MODEL_OPEN,IKI_MODEL_BUDGET,IKI_PREVIEW_CAPTURE,IKI_PREVIEW_READBACK,IKI_PREVIEW_RECHECK,IKI_PREVIEW_CACHE,IKI_PREVIEW_BATCH,DIRECT_GET_BATCH}
  static final class Record {
   final String correlation;final Phase phase;final boolean start,ok;final long millis;final int bytes,http;
-  Record(String c,Phase p,boolean s,boolean o,long m,int b,int h){correlation=c;phase=p;start=s;ok=o;millis=m;bytes=b;http=h;}
+  final BatchState batchState;final int item,total,completed;final String errorKind;
+  Record(String c,Phase p,boolean s,boolean o,long m,int b,int h){this(c,p,s,o,m,b,h,null,-1,-1,-1,null);}
+  Record(String c,Phase p,boolean s,boolean o,long m,int b,int h,BatchState state,int i,int n,int done,String error){correlation=c;phase=p;start=s;ok=o;millis=m;bytes=b;http=h;batchState=state;item=i;total=n;completed=done;errorKind=error;}
+ }
+ enum BatchState {VERIFIED,ERROR,NOT_RUN,CANCELLED,EXPIRED,COMPLETE,PARTIAL,ABORTED}
+ /** A bounded per-operation summary, with no names, poses, or transfer IDs.
+  * A verified transfer can be a replay; its bytes are not network traffic. */
+ static final class Batch implements AutoCloseable {
+  final Context context;final Phase phase;final int total;final BatchState[] states;final long started;int completed;boolean finished,closed;
+  Batch(Context context,Phase phase,int total){
+   this.context=context;this.phase=phase;this.total=total;states=context==null?null:new BatchState[total];started=context==null?0:System.nanoTime();
+  }
+  void item(int index,BatchState state,long since,int bytes,String error){
+   if(states==null||closed||index<0||index>=total||state==null)return;
+   if(state==BatchState.EXPIRED){if(states[index]!=BatchState.VERIFIED)return;completed--;}
+   else{if(states[index]!=null||state==BatchState.COMPLETE||state==BatchState.PARTIAL||state==BatchState.ABORTED)return;if(state==BatchState.VERIFIED)completed++;}
+   states[index]=state;
+   int verified=state==BatchState.VERIFIED&&bytes>=0&&bytes<=24*1024*1024?bytes:-1;
+   context.emit(new Record(context.correlation,phase,false,state==BatchState.VERIFIED,Math.max(0,(System.nanoTime()-since)/1_000_000),verified,-1,state,index+1,total,-1,batchError(error)));
+  }
+  void finish(){finished=true;}
+  public void close(){if(closed)return;closed=true;if(states==null)return;BatchState state=!finished?BatchState.ABORTED:completed==total?BatchState.COMPLETE:BatchState.PARTIAL;
+   context.emit(new Record(context.correlation,phase,false,state==BatchState.COMPLETE,Math.max(0,(System.nanoTime()-started)/1_000_000),-1,-1,state,0,total,completed,null));
+  }
+ }
+ static Batch batch(Phase phase,int total){
+  Context context=capture();
+  if(total<1||total>12||(phase!=Phase.IKI_PREVIEW_BATCH&&phase!=Phase.DIRECT_GET_BATCH))context=null;
+  return new Batch(context,phase,total);
+ }
+ private static String batchError(String error){
+  if(error==null)return null;
+  switch(error){case "iki_preview_pose_unknown":case "iki_preview_pose_range":case "iki_preview_pose_invalid":case "iki_preview_render":case "iki_preview_png":case "iki_preview_empty":case "iki_preview_not_ready":case "iki_preview_missing":case "iki_preview_permission":case "iki_preview_waiting_delivery":return error;default:return null;}
  }
  static final class Context {
   final String correlation;final Consumer<Record> sink;final AtomicBoolean open=new AtomicBoolean(true);

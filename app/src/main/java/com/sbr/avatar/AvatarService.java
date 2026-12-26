@@ -599,7 +599,10 @@ public class AvatarService extends LifecycleService {
     private void retireCameraWorker(){
         // The last worker task follows initialization, analysis and native
         // closes. Its main-thread release follows any queued stale handoff.
-        if(CAMERA_OWNER.owns(this))executor.execute(()->main.post(()->{if(CAMERA_OWNER.release(this))HubQueueService.resourceChanged();}));
+        if(CAMERA_OWNER.owns(this)){
+            final DiagnosticLog log=DiagnosticLog.get(this);final long ticket=log.performance()?log.ticket():-1,started=SystemClock.elapsedRealtime();
+            executor.execute(()->main.post(()->{if(CAMERA_OWNER.release(this)){try{log.job(ticket,DiagnosticLog.Event.CAMERA_WORKER_RETIRE,DiagnosticLog.Outcome.OK,started,0,0);}finally{HubQueueService.resourceChanged();}}}));
+        }
         executor.shutdown();
     }
     private void removeOverlay(){finishDiagnostics();clearLiveExpressions();geometryEpoch++;gestureEpoch++;overlayViewport=null;overlayRotation=-1;ready=false;pageFinished=false;jsBusy=false;sentPose.clear();metricsBusy=false;pendingPose=null;if(web!=null){WebView old=web;web=null;if(streamMode||presentation!=null){android.view.ViewParent parent=old.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(old);}else{try{wm.removeView(old);}catch(Exception ignored){}}RendererHost.release(old);}}
