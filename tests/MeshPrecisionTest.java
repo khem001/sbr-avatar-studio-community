@@ -12,7 +12,7 @@ public final class MeshPrecisionTest{
   check(MeshPrecision.inspect(layer).getInt("vertex_count")==count);
   IndexedMesh tri=new IndexedMesh(new float[]{0,0,1,0,0,1},new short[]{0,1,2});check(MeshPrecision.folded(tri,new float[]{0,0,10,0,0,10},new double[6])==0);check(MeshPrecision.folded(tri,new float[]{0,0,10,0,0,10},new double[]{0,0,-20,0,0,0})==1);
   JSONArray ops=new JSONArray().put(new JSONObject().put("type","mesh.uv").put("layer_id","layer0").put("vertices",new JSONArray().put(new JSONObject().put("index",1).put("u",u).put("v",v))));
-  String result=HubDraftCommands.patch(original,new JSONObject(),ops);check(new JSONObject(result).getJSONArray("layers").getJSONObject(0).has("mesh"));
+  String result=HistoricalDraftExecutor.patch(original,new JSONObject(),ops);check(new JSONObject(result).getJSONArray("layers").getJSONObject(0).has("mesh"));
   System.out.println("Mesh precision: UV validation, preserved keys, fold checks and Connect routing");
  }
 }

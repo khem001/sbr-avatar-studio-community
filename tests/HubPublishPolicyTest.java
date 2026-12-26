@@ -17,12 +17,12 @@ public final class HubPublishPolicyTest{
    public JSONObject publish(String project,long revision,String clean,String title,java.util.function.BooleanSupplier p)throws Exception{if(!p.getAsBoolean())throw new IOException();calls[0]++;check(clean.equals(mesh)&&title.equals("QA model"));return new JSONObject().put("model_id","QA.sbrmesh");}
   };
   JSONObject a=new JSONObject().put("project_id",id).put("revision",1);
-  JSONObject valid=HubDraftCommands.execute(request("draft.validate",a,now),rigs,models,"qa",()->true);check(valid.getBoolean("ready")&&valid.getInt("layers")==24&&calls[0]==0);
+  JSONObject valid=HistoricalDraftExecutor.execute(request("draft.validate",a,now),rigs,models,"qa",()->true);check(valid.getBoolean("ready")&&valid.getInt("layers")==24&&calls[0]==0);
   a.put("name","QA model").put("base_sha256",valid.getString("normalized_sha256"));
-  check(HubDraftCommands.execute(request("draft.publish",a,now),rigs,models,"qa",()->true).getString("model_id").equals("QA.sbrmesh")&&calls[0]==1);
-  boolean denied=false;try{HubDraftCommands.execute(request("draft.publish",a,now),rigs,models,"qa",()->false);}catch(Exception e){denied=true;}check(denied&&calls[0]==1);
-  a.put("base_sha256","0".repeat(64));denied=false;try{HubDraftCommands.execute(request("draft.publish",a,now),rigs,models,"qa",()->true);}catch(Exception e){denied=true;}check(denied&&calls[0]==1);
-  a.put("base_sha256",valid.getString("normalized_sha256"));rigs.saveExpected(id,1,f->RigDraftArchive.save(f,meta,mesh));denied=false;try{HubDraftCommands.execute(request("draft.publish",a,now),rigs,models,"qa",()->true);}catch(Exception e){denied=true;}check(denied&&calls[0]==1);
+  check(HistoricalDraftExecutor.execute(request("draft.publish",a,now),rigs,models,"qa",()->true).getString("model_id").equals("QA.sbrmesh")&&calls[0]==1);
+  boolean denied=false;try{HistoricalDraftExecutor.execute(request("draft.publish",a,now),rigs,models,"qa",()->false);}catch(Exception e){denied=true;}check(denied&&calls[0]==1);
+  a.put("base_sha256","0".repeat(64));denied=false;try{HistoricalDraftExecutor.execute(request("draft.publish",a,now),rigs,models,"qa",()->true);}catch(Exception e){denied=true;}check(denied&&calls[0]==1);
+  a.put("base_sha256",valid.getString("normalized_sha256"));rigs.saveExpected(id,1,f->RigDraftArchive.save(f,meta,mesh));denied=false;try{HistoricalDraftExecutor.execute(request("draft.publish",a,now),rigs,models,"qa",()->true);}catch(Exception e){denied=true;}check(denied&&calls[0]==1);
   denied=false;try{HubPublishPolicy.rights(" ");}catch(Exception e){denied=true;}check(denied);
   rigs.delete(id);root.delete();System.out.println("Publication contract: final validation, exact revision and hash, permission, no stale publication");
  }

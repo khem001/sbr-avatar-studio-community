@@ -135,3 +135,9 @@ for(const name of removedRendererHelpers){
  for(const p of java)assert(!new RegExp('\\b'+name+'\\b').test(fs.readFileSync(p,'utf8')),'retired helper reference '+name+': '+path.relative(root,p));
 }
 assert(!fs.readFileSync(path.join(samDir,'AvatarService.java'),'utf8').includes('sbrTakeRuntimeMetrics'),'obsolete Mesh metrics bridge');
+
+// Old Draft validation remains on the wire, but execution is test-only.
+assert(!fs.existsSync(path.join(samDir,'HistoricalDraftExecutor.java')),'historical Draft executor packaged');
+for(const p of java)assert(!/\bHistoricalDraftExecutor\b|\bHubDraftCommands\s*\.\s*(?:execute|patch)\s*\(/.test(fs.readFileSync(p,'utf8')),'legacy Draft executor caller: '+path.relative(root,p));
+const draftWire=fs.readFileSync(path.join(samDir,'HubDraftCommands.java'),'utf8');
+assert(draftWire.includes('static void validateArgs(')&&! /\b(?:execute|patch|persist)\s*\(/.test(draftWire),'legacy Draft executor retained in wire parser');

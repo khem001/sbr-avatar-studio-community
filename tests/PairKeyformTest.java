@@ -9,7 +9,7 @@ public final class PairKeyformTest{
   boolean denied=false;try{MeshPack.validate(model.put("version",14).toString());}catch(Exception e){denied=true;}check(denied);model.put("version",15);
   IndexedMesh mesh=MeshPrecision.mesh(l);int n=mesh.uv.length/2;RigKeyforms.refine(l,MeshRefinement.split(mesh,0));check(PairKeyform.corner(l.getJSONObject("pairKeyform"),1,-1).length()==(n+1)*2);MeshTopology.removeInterior(l,n);check(PairKeyform.corner(l.getJSONObject("pairKeyform"),1,-1).length()==n*2);
   JSONObject op=new JSONObject().put("type","keyform.pair_set").put("layer_id","layer0").put("a","yaw").put("b","pitch").put("x",1).put("y",-1).put("vertices",new JSONArray().put(new JSONObject().put("index",0).put("dx",5).put("dy",1)));
-  String changed=HubDraftCommands.patch(MeshPack.validate(BenchmarkFixture.model(24)),new JSONObject(),new JSONArray().put(op));check(new JSONObject(changed).getInt("version")==15);
+  String changed=HistoricalDraftExecutor.patch(MeshPack.validate(BenchmarkFixture.model(24)),new JSONObject(),new JSONArray().put(op));check(new JSONObject(changed).getInt("version")==15);
   System.out.println("V15 pair residual, legacy rejection, topology remap and Connect routing");
  }
 }

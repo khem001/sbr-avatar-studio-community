@@ -16,7 +16,7 @@ public final class RigMirrorTest{
   denied=false;before=b.toString();try{RigMirror.transfer(triangle,b,"yaw",1,"pitch",1,false);}catch(Exception ex){denied=true;}check(denied&&before.equals(b.toString()));
   JSONObject model=new JSONObject(MeshPack.validate(BenchmarkFixture.model(24)));JSONObject l=model.getJSONArray("layers").getJSONObject(0);RigKeyforms.channel(l,"yaw",1,true).put(0,5);
   JSONObject op=new JSONObject().put("type","keyform.mirror").put("source_layer_id","layer0").put("layer_id","layer0").put("source_param","yaw").put("source_at",1).put("target_param","yaw").put("target_at",-1).put("replace",false);
-  String result=HubDraftCommands.patch(model.toString(),new JSONObject(),new JSONArray().put(op));JSONObject edited=new JSONObject(result).getJSONArray("layers").getJSONObject(0);check(RigKeyforms.channel(edited,"yaw",-1,false)!=null&&RigKeyforms.channel(edited,"yaw",1,false).getDouble(0)==5);
+  String result=HistoricalDraftExecutor.patch(model.toString(),new JSONObject(),new JSONArray().put(op));JSONObject edited=new JSONObject(result).getJSONArray("layers").getJSONObject(0);check(RigKeyforms.channel(edited,"yaw",-1,false)!=null&&RigKeyforms.channel(edited,"yaw",1,false).getDouble(0)==5);
   System.out.println("Mirror transfer across grids, pair corner, coverage rejection, overwrite guard and Connect routing");
  }
 }

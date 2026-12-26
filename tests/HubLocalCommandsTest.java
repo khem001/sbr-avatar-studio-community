@@ -12,10 +12,11 @@ public class HubLocalCommandsTest {
   CreatorProjectStore images=new CreatorProjectStore(new File(temp,"images"),1024,8192),rigs=new CreatorProjectStore(new File(temp,"rigs"),1024,8192);
   String id=CreatorProjectStore.newId(),rig=CreatorProjectStore.newId();
   images.save(id,file->Files.write(file.toPath(),new byte[]{1,2,3}));images.save(id,file->Files.write(file.toPath(),new byte[]{4}));rigs.save(rig,file->Files.write(file.toPath(),new byte[]{5}));
-  String mesh=BenchmarkFixture.model(24);HubLocalCommands.Models models=new HubLocalCommands.Models(){
+  int[] assetCalls={0};String mesh=BenchmarkFixture.model(24);HubLocalCommands.Models models=new HubLocalCommands.Models(){
    public List<String> ids(){return Collections.singletonList("QA.sbrmesh");}
    public MeshImportReview inspect(String id)throws Exception{return MeshImportReview.prepare(id,mesh);}
    public JSONObject iki(String op,JSONObject args,java.util.function.BooleanSupplier allowed)throws Exception{check(allowed.getAsBoolean());return new JSONObject().put("operation",op);}
+   public JSONObject assetTransfer(String op,JSONObject args,java.util.function.BooleanSupplier allowed)throws Exception{check(allowed.getAsBoolean());assetCalls[0]++;return new JSONObject().put("operation",op);}
   };
   try{
    JSONObject empty=new JSONObject();
@@ -27,6 +28,23 @@ public class HubLocalCommandsTest {
    check(ml.getJSONObject("result").getJSONArray("models").length()==1);
    JSONObject inspect=HubLocalCommands.execute(HubLocalCommands.parse(req("model.inspect",new JSONObject().put("model_id","QA.sbrmesh"),1100),1000),1001,images,rigs,models);
    check(inspect.getJSONObject("result").getInt("layers")==24);check(inspect.getJSONObject("result").getString("normalized_sha256").length()==64);check(!inspect.toString().contains("data:image"));check(!list.toString().contains(temp.getAbsolutePath()));
+   // Parser compatibility does not grant execution. No actual draft writes
+   // even when called directly rather than through the queue admission check.
+   HubLocalCommands.Request retiredDraft=HubLocalCommands.parse(req("draft.create",new JSONObject().put("model_id","QA.sbrmesh").put("base_sha256","a".repeat(64)).put("name","Retired"),1100),1000);
+   boolean retiredDenied=false;try{HubLocalCommands.execute(retiredDraft,1001,images,rigs,models,"qa",true,()->true);}catch(IOException e){retiredDenied=true;}check(retiredDenied&&rigs.projects().size()==1&&assetCalls[0]==0);
+   for(String assetOp:new String[]{"asset.append","asset.status","asset.release"}){
+    JSONObject assetArgs=new JSONObject().put("sha256","a".repeat(64));
+    if(!"asset.release".equals(assetOp))assetArgs.put("total_bytes",1);
+    if("asset.append".equals(assetOp))assetArgs.put("offset",0).put("base64","AA==");
+    HubLocalCommands.Request assetRequest=HubLocalCommands.parse(req(assetOp,assetArgs,1100),1000);
+    int before=assetCalls[0];
+    for(int mode=0;mode<3;mode++){
+     final boolean allowAsset=mode!=1;boolean rejectedAsset=false;
+     try{HubLocalCommands.execute(assetRequest,1001,images,rigs,models,mode==2?"":"qa",mode!=0,()->allowAsset);}catch(IOException e){rejectedAsset=true;}
+     check(rejectedAsset&&assetCalls[0]==before);
+    }
+    check(assetOp.equals(HubLocalCommands.execute(assetRequest,1001,images,rigs,models,"qa",true,()->true).getJSONObject("result").getString("operation"))&&assetCalls[0]==before+1);
+   }
    JSONObject page=new JSONObject().put("offset",0);
    HubLocalCommands.Request iki=HubLocalCommands.parse(req("iki.list",page,1100),1000);
    boolean denied=false;try{HubLocalCommands.execute(iki,1001,images,rigs,models);}catch(IOException e){denied=true;}check(denied);

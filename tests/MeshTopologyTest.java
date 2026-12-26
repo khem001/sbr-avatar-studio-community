@@ -16,7 +16,7 @@ public final class MeshTopologyTest {
   String mesh=MeshPack.validateDraft(new JSONObject(MeshPack.validate(BenchmarkFixture.model(24))).put("version",14).toString());
   JSONObject layer=new JSONObject(mesh).getJSONArray("layers").getJSONObject(0);IndexedMesh mm=MeshPrecision.mesh(layer);int a=2*mm.triangles[0],b=2*mm.triangles[1],c=2*mm.triangles[2];double u=((double)mm.uv[a]+mm.uv[b]+mm.uv[c])/3,v=((double)mm.uv[a+1]+mm.uv[b+1]+mm.uv[c+1])/3;
   JSONArray ops=new JSONArray().put(new JSONObject().put("type","mesh.insert").put("layer_id","layer0").put("triangle",0).put("u",u).put("v",v)).put(new JSONObject().put("type","mesh.remove_interior").put("layer_id","layer0").put("index",mm.uv.length/2));
-  String edited=HubDraftCommands.patch(mesh,new JSONObject(),ops);check(RigKeyforms.vertexCount(new JSONObject(edited).getJSONArray("layers").getJSONObject(0))==mm.uv.length/2);
+  String edited=HistoricalDraftExecutor.patch(mesh,new JSONObject(),ops);check(RigKeyforms.vertexCount(new JSONObject(edited).getJSONArray("layers").getJSONObject(0))==mm.uv.length/2);
   System.out.println("Lasso, interior insertion/removal, keyform interpolation and Connect topology routing");
  }
 }

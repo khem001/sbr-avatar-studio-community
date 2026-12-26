@@ -292,7 +292,10 @@ final class HubLocalCommands {
     body.put("model_id",r.target).put("mesh_version",m.version).put("layers",m.layers).put("vertices",m.vertices).put("triangles",m.triangles).put("masked",m.masked).put("parameters",m.parameters).put("texels",m.texels).put("png_bytes",m.pngBytes).put("normalized_bytes",m.fileBytes).put("normalized_sha256",m.sha256);break;
    case "iki.agent_checkpoint":case "iki.agent_list":case "iki.agent_plan":case "iki.agent_review":case "iki.list":case "iki.inspect":case "iki.prepare_layers":case "iki.create":case "iki.edit":case "iki.preview":case "iki.preview_batch":case "iki.inbox_status":case "iki.preview_read":case "iki.motion_preview":case "iki.motion_review":case "iki.integrated_review":case "iki.source_verify":
     if(!creator||!permitted.getAsBoolean())throw new IOException("Creator scope required");body=models.iki(r.op,r.args,permitted);if(!permitted.getAsBoolean())throw new IOException("Creator permission revoked");break;
-   default:if(!creator||!permitted.getAsBoolean())throw new IOException("Creator scope required");body=HubDraftCommands.execute(r,rigs,models,installation,permitted);break;
+   case "asset.append":case "asset.status":case "asset.release":
+    if(!creator||!permitted.getAsBoolean()||installation.isEmpty())throw new IOException("Creator permission");
+    body=models.assetTransfer(r.op,r.args,permitted);break;
+   default:throw new IOException("Legacy Draft execution retired; use negotiated Iki operations");
   }
   JSONObject result=new JSONObject().put("protocol",PROTOCOL).put("request_id",r.id).put("operation",r.op).put("source","android-local").put("status","ok").put("result",body);
   if(result.toString().getBytes(StandardCharsets.UTF_8).length>MAX_RESULT)throw new IOException("Result size");
