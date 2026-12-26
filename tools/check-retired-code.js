@@ -153,3 +153,11 @@ function checkHistoricalDraftTestReferences(folder){
  }
 }
 checkHistoricalDraftTestReferences(path.join(__dirname,'../tests'));
+
+// Legacy editing math has no production owner after Draft executor retirement.
+const retiredEditingHelpers=["LargeRigEditing","LargeMeshDrag","HubRigCommands","MeshSelection","MeshTopology","RigMirror","KeyformSheet"];
+for(const name of retiredEditingHelpers){
+ assert(!fs.existsSync(path.join(samDir,name+'.java')),'retired editing helper '+name);
+ assert(fs.existsSync(path.join(__dirname,'../tests/fixtures/com/sbr/avatar',name+'.java')),'historical editing fixture missing '+name);
+ for(const p of java)assert(!new RegExp('\\b'+name+'\\b').test(fs.readFileSync(p,'utf8')),'retired editing caller '+name+': '+path.relative(root,p));
+}

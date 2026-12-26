@@ -17,6 +17,8 @@ RETIRED = (
     "LiveRevisionWorkspace", "RendererHtml",
     "RendererTextureSource", "RendererTexturePage", "RendererMetrics", "BenchmarkFixture",
     "LiveMeshGeometry", "LiveRigGraph", "LiveMeshDiagram", "LiveRigDiagram", "HistoricalDraftExecutor",
+    "LargeRigEditing", "LargeMeshDrag", "HubRigCommands", "MeshSelection",
+    "MeshTopology", "RigMirror", "KeyformSheet",
     "MeshEditorActivity", "LargeTexturePreviewActivity", "StudioInspector",
     "ExpressionGallery", "LargeMeshCanvas", "CubismLocalPack", "VoiceLabActivity",
     "AiModelCenterActivity", "AiModelBank", "AiModelFiles", "ImageAiRuntime", "InochiAssets",
