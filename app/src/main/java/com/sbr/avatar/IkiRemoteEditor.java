@@ -218,7 +218,10 @@ final class IkiRemoteEditor {
   eval("window.sbrIkiExportEnd();true");check();IkiBackupGuard.validate(dest);export.ok();}
  }
  private byte[] capture(JSONObject pose,JSONObject view)throws Exception{
-  open();
+  open();return captureOpened(pose,view);
+ }
+ private byte[] captureOpened(JSONObject pose,JSONObject view)throws Exception{
+  check();
   if(view!=null)HubLocalCommands.validateReviewView(view);
   String input=view==null?pose.toString():new JSONObject().put("pose",pose).put("view",view).toString();
   String entry=view==null?"sbrIkiPreviewBegin":"sbrIkiFramedPreviewBegin";
@@ -252,6 +255,15 @@ final class IkiRemoteEditor {
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,allowSplitRead,false,permit);
   try{return job.capture(pose,view);}finally{job.dispose();}
+ }
+ static JSONObject previewBatch(Context c,File input,JSONArray poses,JSONObject view,boolean allowSplitRead,String project,HubPreviewContract.Cache cache,BooleanSupplier permit,java.util.function.IntConsumer progress)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,allowSplitRead,false,permit);
+  try{
+   if(view!=null)HubLocalCommands.validateReviewView(view);
+   job.open();
+   return HubPreviewContract.batch(poses,project,cache,pose->job.captureOpened(pose,view),permit,()->System.currentTimeMillis()/1000,progress);
+  }finally{job.dispose();}
  }
  static final class MotionFrame {
   final byte[] png;final JSONObject evidence;

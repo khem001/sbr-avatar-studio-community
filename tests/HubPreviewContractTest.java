@@ -31,6 +31,23 @@ public final class HubPreviewContractTest {
   iki.clear();
   String early=iki.put("old",1,png,100).getString("sha256");String late=iki.put("new",1,png,200).getString("sha256");iki.expire(400);
   denied=false;try{iki.read("old",1,early,0,400);}catch(Exception e){denied=true;}check(denied);check(iki.read("new",1,late,0,400).getString("sha256").equals(late));
-  iki.clear();cache.clear();System.out.println("Pose validation, actual renderer units, revision-bound PNG chunks and expiry");
+  iki.clear();
+  JSONArray poses=new JSONArray();for(int i=0;i<5;i++)poses.put(new JSONObject().put("name","pose_"+i).put("pose",new JSONObject().put("test",i)));
+  int[] calls={0},progress={0};long[] clock={600};
+  JSONObject batch=HubPreviewContract.batch(poses,"batch",iki,poseRow->{calls[0]++;int v=poseRow.getInt("test");if(v==1)throw new java.io.IOException("Iki preview unknown parameter");if(v==3)throw new java.io.IOException("Iki renderer crashed");return BenchmarkFixture.png(v+1);},()->true,()->clock[0],n->progress[0]=n);
+  check(calls[0]==4&&progress[0]==4&&batch.getInt("captured")==2&&!batch.getBoolean("complete"));
+  JSONArray rows=batch.getJSONArray("poses");
+  check(rows.getJSONObject(1).getString("error").equals("iki_preview_pose_unknown"));
+  check(rows.getJSONObject(4).getString("status").equals("not_run"));
+  for(int i:new int[]{0,2}){JSONObject m=rows.getJSONObject(i).getJSONObject("preview");check(!m.has("base64"));check(iki.read("batch",1,m.getString("sha256"),0,600).getInt("total_bytes")==m.getInt("total_bytes"));}
+  iki.clear();calls[0]=0;
+  JSONObject all=HubPreviewContract.batch(poses,"batch",iki,poseRow->{calls[0]++;return BenchmarkFixture.png(poseRow.getInt("test")+1);},()->true,()->clock[0],null);
+  check(calls[0]==5&&all.getBoolean("complete")&&all.getInt("captured")==5);
+  boolean[] allowed={true};calls[0]=0;denied=false;
+  try{HubPreviewContract.batch(poses,"batch",iki,poseRow->{calls[0]++;allowed[0]=false;return png;},()->allowed[0],()->clock[0],null);}catch(java.io.InterruptedIOException cancelled){denied=true;}check(denied&&calls[0]==1);
+  iki.clear();clock[0]=600;
+  JSONObject expiry=HubPreviewContract.batch(poses,"batch",iki,poseRow->{clock[0]+=100;return BenchmarkFixture.png(poseRow.getInt("test")+1);},()->true,()->clock[0],null);
+  check(!expiry.getBoolean("complete")&&expiry.getJSONArray("poses").getJSONObject(0).getString("error").equals("iki_preview_missing"));
+  iki.clear();cache.clear();System.out.println("Pose validation, actual renderer units, revision-bound PNG chunks, batch and expiry");
  }
 }

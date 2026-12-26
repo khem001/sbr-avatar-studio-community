@@ -102,6 +102,7 @@ final class HubQueueContract {
   if("asset.append".equals(op)||"asset.status".equals(op)||"asset.release".equals(op))
    return legacyCreatorSupported(health,installation)||ikiEditorSupported(health,installation);
   if(HubDraftCommands.allowed(op))return legacyCreatorSupported(health,installation);
+  if("iki.preview_batch".equals(op))return HubLocalCommands.ikiPreviewBatchSupported(health,installation);
   if(HubLocalCommands.ikiOperation(op))return ikiEditorSupported(health,installation);
   return true; // Existing non-creator operations are checked by the parser.
  }

@@ -33,7 +33,12 @@ final class HubPreviewContract {
   private final LinkedHashMap<String,Entry> entries=new LinkedHashMap<>();private String project="";private long revision;
   private String key(String project,long revision,String hash){return renewReads?project+"\n"+revision+"\n"+hash:hash;}
   synchronized void expire(long now){entries.entrySet().removeIf(e->now>=e.getValue().expires);}
-  synchronized JSONObject put(String project,long revision,byte[] png,long now)throws Exception{
+  synchronized JSONObject put(String project,long revision,byte[] png,long now)throws Exception{return read(project,revision,store(project,revision,png,now),0,now);}
+  // Batch receipts carry only metadata; do not allocate base64 or advance delivery.
+  synchronized JSONObject putMetadata(String project,long revision,byte[] png,long now)throws Exception{
+   if(!renewReads)throw new IOException("Iki preview cache required");return metadata(project,revision,store(project,revision,png,now),now);
+  }
+  private String store(String project,long revision,byte[] png,long now)throws Exception{
    PngLayer.inspect(png);if(!renewReads&&(!this.project.equals(project)||this.revision!=revision)){entries.clear();this.project=project;this.revision=revision;}
    expire(now);String hash=MeshRevision.hash(new ByteArrayInputStream(png)),key=key(project,revision,hash);
    if(renewReads){
@@ -50,11 +55,16 @@ final class HubPreviewContract {
    }else{
     entries.remove(key);while(entries.size()>=MAX_ENTRIES)entries.remove(entries.keySet().iterator().next());entries.put(key,new Entry(png,now));
    }
-   return read(project,revision,hash,0,now);
+   return hash;
   }
   // Only after authenticated delivery ACK. Remain readable until expiry or pressure.
   synchronized void delivered(String project,long revision,String hash){if(renewReads){Entry e=entries.get(key(project,revision,hash));if(e!=null)e.delivered=true;}}
 
+  synchronized JSONObject metadata(String project,long revision,String hash,long now)throws Exception{
+   expire(now);Entry e=entries.get(key(project,revision,hash));
+   if(e==null||!renewReads&&(!this.project.equals(project)||this.revision!=revision))throw new IOException("Preview missing or expired");
+   return new JSONObject().put("project_id",project).put("revision",revision).put("sha256",hash).put("mime_type","image/png").put("width",dimension(e.bytes,16)).put("height",dimension(e.bytes,20)).put("total_bytes",e.bytes.length);
+  }
   synchronized JSONObject read(String project,long revision,String hash,int offset,long now)throws Exception{
    expire(now);Entry e=entries.get(key(project,revision,hash));
    if(e==null||!renewReads&&(!this.project.equals(project)||this.revision!=revision)||offset<0||offset>e.bytes.length)throw new IOException("Preview missing or expired");
@@ -73,6 +83,38 @@ final class HubPreviewContract {
    if(!permitted.getAsBoolean())throw new InterruptedIOException("Preview permission");return raw;
   }
   synchronized void clear(){entries.clear();project="";revision=0;}
+ }
+ /** One renderer owner supplies sequential actual PNGs. Only deterministic
+  * per-pose rejection can continue; renderer/cache failure stops remaining work.
+  * No extra cache budget, body replay or automatic approval. */
+ interface Capture{byte[] render(JSONObject pose)throws Exception;}
+ static JSONObject batch(JSONArray poses,String project,Cache cache,Capture capture,java.util.function.BooleanSupplier permit,java.util.function.LongSupplier clock,java.util.function.IntConsumer progress)throws Exception{
+  JSONArray rows=new JSONArray();boolean stopped=false;int captured=0;
+  for(int i=0;i<poses.length();i++){
+   HubDirectUploadJob.check(permit);JSONObject item=poses.getJSONObject(i),row=new JSONObject().put("name",item.getString("name"));
+   if(stopped){rows.put(row.put("status","not_run"));continue;}
+   try{
+    byte[] png=capture.render(item.getJSONObject("pose"));HubDirectUploadJob.check(permit);
+    JSONObject info=cache.putMetadata(project,1,png,clock.getAsLong());
+    row.put("status","captured").put("preview",info);captured++;
+   }catch(InterruptedIOException cancelled){throw cancelled;}
+   catch(Exception failure){
+    HubDirectUploadJob.check(permit);
+    String error=HubDiagnosticTrace.ikiError(failure.getMessage());
+    if(error==null||!error.startsWith("iki_preview_"))error="iki_preview_render";
+    row.put("status","error").put("error",error);
+    stopped=!("iki_preview_pose_unknown".equals(error)||"iki_preview_pose_range".equals(error)||"iki_preview_pose_invalid".equals(error));
+   }
+   rows.put(row);if(progress!=null)progress.accept(i+1);
+  }
+  // A long batch must not advertise images that already expired before delivery.
+  long now=clock.getAsLong();
+  for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);if(!"captured".equals(row.getString("status")))continue;
+   try{cache.metadata(project,1,row.getJSONObject("preview").getString("sha256"),now);}
+   catch(IOException expired){row.remove("preview");row.put("status","error").put("error","iki_preview_missing");captured--;}
+  }
+  HubDirectUploadJob.check(permit);
+  return new JSONObject().put("preview_batch_protocol",HubLocalCommands.PREVIEW_BATCH_PROTOCOL).put("poses",rows).put("captured",captured).put("total",poses.length()).put("complete",captured==poses.length()).put("physics_simulated",false).put("active_model_changed",false);
  }
  private static int dimension(byte[] b,int p){return ((b[p]&255)<<24)|((b[p+1]&255)<<16)|((b[p+2]&255)<<8)|(b[p+3]&255);}
 }

@@ -415,6 +415,7 @@ public final class HubQueueService extends ContextWrapper {
        boolean repairReady=repair&&canEdit&&"sbrIkiLocalFoldRepair".equals(report.optString("localFoldRepair"));
        JSONObject registry=new JSONObject().put("edit_operations",canEdit?HubLocalCommands.ikiEditTypes(advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repairReady):new JSONArray()).put("fold_repair_negotiated",repairReady).put("hair_optimize_negotiated",optimize&&canEdit).put("hair_replace_negotiated",replace&&canEdit).put("hair_crop_negotiated",crop&&canEdit).put("physics_rig_negotiated",physics&&canEdit).put("pose_rig_negotiated",pose&&canEdit).put("template_rig_negotiated",template&&canEdit).put("transfer_rig_negotiated",transfer&&canEdit).put("detailed_rig_negotiated",detailed&&canEdit).put("advanced_rig_negotiated",advanced&&canEdit).put("split_write_negotiated",agentWrite).put("publish_granted",credentials.publishGranted()).put("image_inference","not_verified").put("preview","static_pose").put("requires_actual_native_receipt",true).put("checkpoint_negotiated",checkpoint);
        if(HubLocalCommands.ikiReviewViewSupported(directHealth,id)&&report.optJSONObject("reviewView")!=null)registry.put("review_view_protocol",HubLocalCommands.REVIEW_VIEW_PROTOCOL);
+       if(HubLocalCommands.ikiPreviewBatchSupported(directHealth,id))registry.put("preview_batch_protocol",HubLocalCommands.PREVIEW_BATCH_PROTOCOL);
        if(HubLocalCommands.ikiMotionPreviewSupported(directHealth,id))registry.put("motion_preview_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL);
        if(HubDirectSession.ikiPreviewEnabled(directHealth,id))registry.put("preview_direct_protocol",HubDirectSession.IKI_PREVIEW_PROTOCOL);
        return new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("model_id",model).put("model_sha256",hash).put("storage",split?"split":"embedded").put("report",report).put("native_registry",registry).put("active_model_changed",false);
@@ -483,10 +484,11 @@ public final class HubQueueService extends ContextWrapper {
        return result.put("model_id",model).put("model_sha256",hash).put("motion_protocol",HubLocalCommands.MOTION_PREVIEW_PROTOCOL)
          .put("motion_evidence",report).put("physics_simulated",true).put("visual_review","required").put("active_model_changed",false);
       }
-      if("iki.preview".equals(op)||"iki.preview_read".equals(op)){
+      if("iki.preview".equals(op)||"iki.preview_batch".equals(op)||"iki.preview_read".equals(op)){
        String model=args.getString("model_id"),hash=args.getString("sha256");File file;JSONObject view=args.optJSONObject("view");
        try(HubDiagnosticTrace.Span capability=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_CAPABILITY)){
         if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");
+        if("iki.preview_batch".equals(op)&&!HubLocalCommands.ikiPreviewBatchSupported(directHealth,id))throw new IOException("Iki Hub capability not negotiated");
         if(view!=null&&!HubLocalCommands.ikiReviewViewSupported(directHealth,id))throw new IOException("Review view not negotiated");capability.ok();
        }
        try(HubDiagnosticTrace.Span identity=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_IDENTITY)){
@@ -502,11 +504,18 @@ public final class HubQueueService extends ContextWrapper {
          JSONObject result=ikiPreviewCache.read(key,1,args.getString("preview_sha256"),args.getInt("offset"),now).put("model_id",model).put("model_sha256",hash);cache.ok();return result;
         }
        }
-       byte[] png=IkiRemoteEditor.preview(HubQueueService.this,file,args.getJSONObject("pose"),view,agent,allow);
+       boolean batch="iki.preview_batch".equals(op);
+       JSONObject batchResult=batch?IkiRemoteEditor.previewBatch(HubQueueService.this,file,args.getJSONArray("poses"),view,agent,key,ikiPreviewCache,allow,done->taskNotice.measure(taskTicket,done,args.optJSONArray("poses").length(),"steps")):null;
+       byte[] png=batch?null:IkiRemoteEditor.preview(HubQueueService.this,file,args.getJSONObject("pose"),view,agent,allow);
        try(HubDiagnosticTrace.Span identity=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_RECHECK)){
         if(!allow.getAsBoolean())throw new IOException("Iki preview permission");
         if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file)))throw new IOException("Iki revision conflict");
         if(!allow.getAsBoolean())throw new IOException("Iki preview permission");identity.ok();
+       }
+       if(batch){
+        batchResult.put("model_id",model).put("model_sha256",hash);
+        if(view!=null)batchResult.put("view",view).put("review_view_protocol",HubLocalCommands.REVIEW_VIEW_PROTOCOL);
+        return batchResult;
        }
        try(HubDiagnosticTrace.Span cache=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_CACHE)){
         JSONObject preview=ikiPreviewCache.put(key,1,png,System.currentTimeMillis()/1000).put("model_id",model).put("model_sha256",hash).put("pose",args.getJSONObject("pose")).put("physics_simulated",false);
@@ -607,7 +616,7 @@ public final class HubQueueService extends ContextWrapper {
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
    sourceHandoff.acknowledged(lease.request.op,"ok".equals(completedResult.optString("status")));
    if("iki.preview_read".equals(lease.request.op)&&"ok".equals(completedResult.optString("status"))){JSONObject body=completedResult.optJSONObject("result");if(body!=null&&body.optBoolean("done"))ikiPreviewCache.delivered(body.optString("project_id"),body.optLong("revision"),body.optString("sha256"));}
-   if("ok".equals(result.optString("status")))taskNotice.finish(taskTicket,"Hub ยืนยันรับผลคำสั่งแล้ว");else taskNotice.finishFailed(taskTicket,"คำสั่งล้มเหลว · Hub รับผลแล้ว");
+   if("ok".equals(result.optString("status"))){JSONObject body=result.optJSONObject("result");if("iki.preview_batch".equals(lease.request.op)&&body!=null&&!body.optBoolean("complete"))taskNotice.finishFailed(taskTicket,"Preview บางท่าไม่สำเร็จ · Hub รับผลแล้ว");else taskNotice.finish(taskTicket,"Hub ยืนยันรับผลคำสั่งแล้ว");}else taskNotice.finishFailed(taskTicket,"คำสั่งล้มเหลว · Hub รับผลแล้ว");
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Continue an active drain only until the queue is empty.
   }catch(InterruptedException e){Thread.currentThread().interrupt();return HubWakePolicy.WAIT;}
   catch(Exception e){

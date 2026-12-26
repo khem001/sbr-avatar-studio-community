@@ -35,6 +35,10 @@ public class HubLocalCommandsTest {
    JSONObject health=new JSONObject().put("state","active").put("app_id","avatar").put("installation_id","qa").put("protocol","sbr-hub/1").put("avatar_queue_protocol","sbr-avatar-queue/1").put("avatar_iki_protocol","sbr-iki-editor/1");
    check(!HubLocalCommands.ikiAgentSupported(health,"qa"));
    health.put("avatar_iki_agent_protocol","sbr-iki-agent/1");check(HubLocalCommands.ikiAgentSupported(health,"qa"));check(!HubLocalCommands.ikiAgentSupported(health,"other"));
+   check(!HubQueueContract.operationSupported(health,"qa","iki.preview_batch"));
+   health.put("avatar_iki_preview_batch_protocol",HubLocalCommands.PREVIEW_BATCH_PROTOCOL);
+   check(HubQueueContract.operationSupported(health,"qa","iki.preview_batch"));check(!HubQueueContract.operationSupported(health,"other","iki.preview_batch"));
+   health.remove("avatar_iki_preview_batch_protocol");
    check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
    health.put("avatar_iki_agent_write_protocol","wrong");check(!HubLocalCommands.ikiAgentWriteSupported(health,"qa"));
    health.put("avatar_iki_agent_write_protocol",HubLocalCommands.AGENT_WRITE_PROTOCOL);
@@ -222,6 +226,14 @@ public class HubLocalCommandsTest {
    check(!HubReplayCache.tracked("iki.motion_preview")&&!HubReplayCache.tracked("iki.source_verify"));
    JSONObject preview=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","a".repeat(64)).put("pose",new JSONObject());
    check(HubLocalCommands.parse(req("iki.preview",preview,1100),1000).op.equals("iki.preview"));
+   JSONObject batch=new JSONObject().put("model_id","Iki Avatar.iki").put("sha256","a".repeat(64)).put("poses",new JSONArray().put(new JSONObject().put("name","neutral").put("pose",new JSONObject())).put(new JSONObject().put("name","smile").put("pose",new JSONObject().put("ParamMouthForm",1))));
+   check(HubLocalCommands.parse(req("iki.preview_batch",batch,1100),1000).op.equals("iki.preview_batch"));
+   JSONObject duplicate=new JSONObject(batch.toString());duplicate.getJSONArray("poses").getJSONObject(1).put("name","neutral");reject(req("iki.preview_batch",duplicate,1100));
+   JSONObject invalidBatch=new JSONObject(batch.toString());invalidBatch.getJSONArray("poses").getJSONObject(1).getJSONObject("pose").put("ParamMouthForm","1");reject(req("iki.preview_batch",invalidBatch,1100));
+   reject(req("iki.preview_batch",new JSONObject(batch.toString()).put("poses",new JSONArray()),1100));
+   JSONArray tooMany=new JSONArray();for(int i=0;i<13;i++)tooMany.put(new JSONObject().put("name","pose_"+i).put("pose",new JSONObject()));
+   reject(req("iki.preview_batch",new JSONObject(batch.toString()).put("poses",tooMany),1100));
+   check(!HubReplayCache.tracked("iki.preview_batch"));
    JSONObject fixedView=new JSONObject().put("x",0).put("y",0).put("width",800).put("height",1200);
    JSONObject framedPreview=new JSONObject(preview.toString()).put("view",fixedView);
    check(HubLocalCommands.parse(req("iki.preview",framedPreview,1100),1000).op.equals("iki.preview"));
