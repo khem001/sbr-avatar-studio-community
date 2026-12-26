@@ -21,7 +21,15 @@ public class HubQueueContractTest{
   }
   JSONObject legacy=new JSONObject(health.toString()).put("avatar_creator_protocol",HubDraftCommands.CAPABILITY);
   check(HubQueueContract.operationSupported(legacy,id,"asset.append"));
-  check(HubQueueContract.operationSupported(legacy,id,"draft.create_asset"));
+  // Retirement is deliberate; both old-only and mixed capability cannot
+  // activate a legacy draft engine on the new Android build.
+  JSONObject mixed=new JSONObject(independent.toString()).put("avatar_creator_protocol",HubDraftCommands.CAPABILITY);
+  for(String retired:new String[]{"draft.create_asset","draft.create","draft.create_image","draft.get","draft.layer","draft.mesh_inspect","draft.pose_inspect","draft.quality_inspect","draft.creator_plan","draft.patch_check","draft.preview_suite","draft.texture","draft.graph","draft.preview","draft.preview_read","draft.validate","draft.publish","draft.patch","draft.restore","draft.export","model.inspect"}){
+   check(!HubQueueContract.operationSupported(legacy,id,retired));
+   check(!HubQueueContract.operationSupported(mixed,id,retired));
+  }
+  check(HubQueueContract.operationSupported(mixed,id,"iki.create"));
+  for(String assetOp:new String[]{"asset.append","asset.status","asset.release"})check(HubQueueContract.operationSupported(mixed,id,assetOp));
   check(!HubQueueContract.operationSupported(independent,id,"draft.create_asset"));
   check(HubQueueContract.operationSupported(independent,id,"iki.prepare_layers"));
   check(!HubQueueContract.operationSupported(legacy,id,"iki.create"));

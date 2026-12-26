@@ -101,7 +101,9 @@ final class HubQueueContract {
   if(health==null||!supported(health,installation)||op==null)return false;
   if("asset.append".equals(op)||"asset.status".equals(op)||"asset.release".equals(op))
    return legacyCreatorSupported(health,installation)||ikiEditorSupported(health,installation);
-  if(HubDraftCommands.allowed(op))return legacyCreatorSupported(health,installation);
+  // Legacy Draft requests remain parseable for a bound failure receipt,
+  // but no longer execute on the installed Iki runtime.
+  if(HubDraftCommands.allowed(op)||"model.inspect".equals(op))return false;
   if("iki.integrated_review".equals(op))return HubLocalCommands.ikiIntegratedReviewSupported(health,installation);
   if("iki.preview_batch".equals(op))return HubLocalCommands.ikiPreviewBatchSupported(health,installation);
   if("iki.inbox_status".equals(op))return HubLocalCommands.ikiInboxBatchSupported(health,installation);

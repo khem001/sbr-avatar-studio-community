@@ -79,3 +79,8 @@ const exportPath=model.slice(model.indexOf('static void exportModel('),model.ind
 assert(exportPath.includes('ikiFile(c,id)')&&exportPath.includes('IkiRuntimeRenderer.verify('),'Iki export verification missing');
 assert(!/\b(?:largeMesh|mesh|pngt|exportTemplate|PngTuberPack|LargeRigTexturePack)\b/.test(exportPath),'legacy model export returned');
 assert(!/\b(?:requestMeshImport|project\.rig)\b/.test(catalog),'retired catalog action');
+
+// Native Connect must not instantiate the retired Draft renderer or cache.
+const queueService=fs.readFileSync(path.join(samDir,'HubQueueService.java'),'utf8');
+assert(!/\bpreviewCache\b|HubPosePreview\.capture\s*\(|ModelLibrary\.(?:editableMesh|localMeshIds)\s*\(/.test(queueService),'legacy Connect renderer/catalog route');
+assert(queueService.includes('HubDirectEntry.run(')&&queueService.includes('ikiPreviewCache,')&&queueService.includes('Draft รุ่นเก่าเลิกใช้งาน'),'Iki-only Direct preview routing');
