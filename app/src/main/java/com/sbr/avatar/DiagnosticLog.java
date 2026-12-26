@@ -11,7 +11,7 @@ import org.json.JSONObject;
 /** Opt-in local diagnostics. Fixed event codes and numeric values; no exception messages or user data. */
 final class DiagnosticLog {
  enum Event {OVERLAY_START,STREAM_START,SESSION_STOP,SESSION_ERROR,STREAM_FINISH,RUNTIME,RUNTIME_SUMMARY,RENDERER_SAMPLE,VOICE_LIVE,IMAGE_SEMANTIC,BENCHMARK_RESULT,BENCHMARK_ABORT,
- IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,HUB_NETWORK_RECOVERED,HUB_NETWORK_MONITOR_ERROR,HUB_FGS_TIMEOUT,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT,V2_RUNTIME_LOAD,V2_RUNTIME_RESOURCE_STOP,HUB_MUTATION_UNCERTAIN,HUB_DIRECT_QA,HUB_DIRECT_CAPABILITY,HUB_DIRECT_LEASE,HUB_DIRECT_NEGOTIATE,HUB_DIRECT_STATUS,HUB_DIRECT_GET,HUB_DIRECT_VERIFY,HUB_DIRECT_PUT,HUB_DIRECT_JOURNAL,HUB_DIRECT_ACK,HUB_LEGACY_ASSET,HUB_TRACE_STAGE,HUB_RECOVERY,HUB_RESOURCE_SNAPSHOT,HUB_DIAGNOSTICS_READ,HUB_BATCH_METRIC,PRESENTATION_PDF_RENDER,CAMERA_WORKER_RETIRE,VOICE_TIMELINE,CAMERA_TIMELINE,IKI_MODEL_COMPLEXITY,RIG_NATIVE_IMPORT}
+ IMAGE_IMPORT,IMAGE_ISNET,IMAGE_SAM,IMAGE_INPAINT,IMAGE_POLYGON,IMAGE_MASK_PREVIEW,LAYER_SAVE,LAYER_DELETE,LAYER_VALIDATE,EXPORT_PNG,EXPORT_ZIP,VOICE_CONVERT,AI_MODEL_IMPORT,AI_MODEL_DOWNLOAD,HUB_HEALTH,HUB_PAIR,HUB_SESSION,HUB_FCM_HINT,HUB_FCM_NO_SESSION,HUB_FCM_REJECTED,HUB_FCM_TOKEN_CHANGED,HUB_FCM_DELETED,HUB_FCM_REGISTER,HUB_QUEUE_BUSY,HUB_QUEUE_READ_SCOPE,HUB_QUEUE_CREATOR_SCOPE,HUB_QUEUE_EMPTY,HUB_QUEUE_LEASE,HUB_COMMAND_EXECUTE,HUB_RECEIPT,HUB_QUEUE_ERROR,HUB_NETWORK_RECOVERED,HUB_NETWORK_MONITOR_ERROR,HUB_FGS_TIMEOUT,PROJECT_SAVE,PROJECT_OPEN,PROJECT_DELETE,RIG_DRAFT_SAVE,RIG_DRAFT_OPEN,CONTOUR_MESH,MESH_REFINE,BATCH_LAYER_IMPORT,WORKSPACE_RESUME,WORKSPACE_PAUSE,PREVIEW_RENDER_EXIT,V2_RUNTIME_LOAD,V2_RUNTIME_RESOURCE_STOP,HUB_MUTATION_UNCERTAIN,HUB_DIRECT_QA,HUB_DIRECT_CAPABILITY,HUB_DIRECT_LEASE,HUB_DIRECT_NEGOTIATE,HUB_DIRECT_STATUS,HUB_DIRECT_GET,HUB_DIRECT_VERIFY,HUB_DIRECT_PUT,HUB_DIRECT_JOURNAL,HUB_DIRECT_ACK,HUB_LEGACY_ASSET,HUB_TRACE_STAGE,HUB_RECOVERY,HUB_RESOURCE_SNAPSHOT,HUB_DIAGNOSTICS_READ,HUB_BATCH_METRIC,PRESENTATION_PDF_RENDER,CAMERA_WORKER_RETIRE,VOICE_TIMELINE,CAMERA_TIMELINE,IKI_MODEL_COMPLEXITY,RIG_NATIVE_IMPORT,FRAME_PACING}
  enum Outcome {OK,ERROR,CANCELLED,OOM,NATIVE_ERROR,START,SAMPLE}
  private static volatile DiagnosticLog instance;
  private final Context context;private final SharedPreferences prefs;private final DiagnosticStore store;
@@ -72,7 +72,7 @@ final class DiagnosticLog {
   if(event.startsWith("HUB_"))return DiagnosticStore.Policy.CONNECT;
   if(event.startsWith("VOICE_"))return DiagnosticStore.Policy.VOICE;
   if(event.equals("IKI_MODEL_COMPLEXITY")||event.startsWith("IMAGE_")||event.startsWith("LAYER_")||event.startsWith("PROJECT_")||event.startsWith("RIG_")||event.startsWith("AI_MODEL_")||event.equals("CONTOUR_MESH")||event.equals("MESH_REFINE")||event.equals("BATCH_LAYER_IMPORT")||event.startsWith("EXPORT_"))return DiagnosticStore.Policy.CREATOR;
-  if(event.equals("CAMERA_TIMELINE")||event.equals("PRESENTATION_PDF_RENDER")||event.equals("CAMERA_WORKER_RETIRE")||event.equals("RUNTIME")||event.equals("RUNTIME_SUMMARY")||event.equals("RENDERER_SAMPLE")||event.startsWith("BENCHMARK_")||event.startsWith("V2_RUNTIME_"))return DiagnosticStore.Policy.PERFORMANCE;
+  if(event.equals("FRAME_PACING")||event.equals("CAMERA_TIMELINE")||event.equals("PRESENTATION_PDF_RENDER")||event.equals("CAMERA_WORKER_RETIRE")||event.equals("RUNTIME")||event.equals("RUNTIME_SUMMARY")||event.equals("RENDERER_SAMPLE")||event.startsWith("BENCHMARK_")||event.startsWith("V2_RUNTIME_"))return DiagnosticStore.Policy.PERFORMANCE;
   return DiagnosticStore.Policy.OTHER;
  }
  boolean performance(){return enabled&&(policy.groups&DiagnosticStore.Policy.PERFORMANCE)!=0;}
@@ -216,6 +216,21 @@ final class DiagnosticLog {
    if(render>=0&&!hidden)put(j,"render_updates_s",render);if(face&&!hidden){put(j,"tracking_fps",tracking);put(j,"tracking_inference_ms",inference);}
    if(stream&&output>0)put(j,"stream_output_fps",output);if(cpu>=0)put(j,"cpu_percent_one_core",cpu);memory(j);enqueue(t,j);
   }catch(Exception ignored){}
+ }
+ void framePacing(long t,org.json.JSONArray values,boolean stream,boolean presentation){
+  if(t<0||t!=ticket()||!performance()||values.length()!=10)return;
+  try{
+   double[] v=new double[10];
+   for(int i=0;i<v.length;i++){Object raw=values.get(i);if(!(raw instanceof Number))return;v[i]=((Number)raw).doubleValue();if(!Double.isFinite(v[i])||v[i]<0)return;}
+   if(v[0]<15||v[0]>144||v[1]<1||v[1]>Integer.MAX_VALUE||v[1]!=Math.rint(v[1])||v[2]<10000||v[2]>86400000
+     ||v[3]<=0||v[3]>v[4]||v[4]>v[5]||v[5]>v[2]||v[6]>v[1]||v[7]>v[1]||v[6]!=Math.rint(v[6])||v[7]!=Math.rint(v[7])||v[8]>v[9]+1e-6)return;
+   JSONObject j=base(Event.FRAME_PACING,Outcome.SAMPLE).put("stream",stream).put("presentation",presentation).put("render_cap",v[0])
+    .put("interval_count",(int)v[1]).put("window_ms",v[2]).put("mean_interval_ms",v[2]/v[1])
+    .put("p95_interval_upper_ms",v[3]).put("p99_interval_upper_ms",v[4]).put("max_interval_ms",v[5])
+    .put("over_two_target_periods",(int)v[6]).put("over_50ms",(int)v[7])
+    .put("mean_draw_call_ms",v[8]).put("max_draw_call_ms",v[9]);
+   enqueue(t,j);
+  }catch(Exception|LinkageError|OutOfMemoryError ignored){}
  }
  void runtimeSummary(long t,DiagnosticStore.RuntimeWindow w,long now,long cpu,boolean stream){
   if(t<0||t!=ticket()||!performance()||w.started<0)return;

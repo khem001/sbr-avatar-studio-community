@@ -92,7 +92,7 @@ public class AvatarService extends LifecycleService {
     private PowerManager power;
     private PowerManager.OnThermalStatusChangedListener thermalListener;
     private volatile boolean adaptive=false;private boolean adaptiveMesh=false;private final PerformanceBudget meshBudget=new PerformanceBudget();
-    private final PerformanceBudget budget=new PerformanceBudget();private volatile int thermalLevel=0;private int lastRenderCap=-1,lastMeshPressure=-1;private boolean lastTiming=false;private WebView telemetryWeb;private long lastRenderCount=-1,lastRenderSample=0;private boolean metricsBusy=false;private boolean pageFinished=false;private long rendererStarted=0;private int rendererRetries=0;
+    private final PerformanceBudget budget=new PerformanceBudget();private volatile int thermalLevel=0;private int lastRenderCap=-1,lastMeshPressure=-1;private long lastTimingTicket=Long.MIN_VALUE;private WebView telemetryWeb;private long lastRenderCount=-1,lastRenderSample=0;private boolean metricsBusy=false;private boolean pageFinished=false;private long rendererStarted=0;private int rendererRetries=0;
     static volatile float renderFps=-1f;static volatile int renderCap=0, appPssMb=0, thermalState=0;
     private boolean demoMode=false;private volatile boolean hidden=false;
     private volatile float headGain=1f,eyeGain=1f;
@@ -218,15 +218,20 @@ public class AvatarService extends LifecycleService {
         int wanted=streamMode?PerformanceBudget.streamRender(false,30):PerformanceBudget.sharedRender(ModelDisplay.fps(AvatarService.this,activeModel,true),thermalLevel,adaptive,BackgroundVoiceService.busy);renderCap=wanted;
         if(web!=null&&pageFinished&&!hidden){
             WebView target=web;
+            DiagnosticLog timingLog=DiagnosticLog.get(AvatarService.this);
+            final long timingTicket=ready&&timingLog.performance()?timingLog.ticket():-1;
             if(ready&&lastRenderCap!=wanted){lastRenderCap=wanted;target.evaluateJavascript("window.sbrRenderCap="+wanted+";window.sbrFpsTarget="+wanted+";",null);}
             if(ready){
-                if(telemetryWeb!=target){telemetryWeb=target;lastMeshPressure=-1;lastTiming=false;}
+                if(telemetryWeb!=target){telemetryWeb=target;lastMeshPressure=-1;lastTimingTicket=Long.MIN_VALUE;}
                 int pressure=PerformanceBudget.meshPressure(adaptiveMesh&&!streamMode,meshLevel,!streamMode&&BackgroundVoiceService.busy);
-                boolean timing=DiagnosticLog.get(AvatarService.this).performance();
-                if(lastMeshPressure!=pressure||lastTiming!=timing){lastMeshPressure=pressure;lastTiming=timing;target.evaluateJavascript("if(window.sbrSetMeshPressure)window.sbrSetMeshPressure("+pressure+");if(window.sbrSetTiming)window.sbrSetTiming("+timing+");",null);}
+                if(lastMeshPressure!=pressure||lastTimingTicket!=timingTicket){lastMeshPressure=pressure;lastTimingTicket=timingTicket;target.evaluateJavascript("if(window.sbrSetMeshPressure)window.sbrSetMeshPressure("+pressure+");if(window.sbrSetTiming)window.sbrSetTiming("+(timingTicket>=0)+","+timingTicket+");",null);}
             }
-            if(!metricsBusy){metricsBusy=true;target.evaluateJavascript(RendererGate.READY_PROBE,value->{
-                if(target!=web||dead||!running)return;metricsBusy=false;int n=RendererGate.parse(value);long sample=SystemClock.uptimeMillis();
+            if(!metricsBusy){metricsBusy=true;target.evaluateJavascript(timingTicket>=0?RendererGate.TIMING_PROBE:RendererGate.READY_PROBE,value->{
+                if(target!=web||dead||!running)return;metricsBusy=false;
+                int n;org.json.JSONArray timing=null;
+                if(timingTicket>=0){try{org.json.JSONArray result=new org.json.JSONArray(value);n=result.getInt(0);timing=result.optJSONArray(1);}catch(Exception invalid){return;}}
+                else n=RendererGate.parse(value);
+                long sample=SystemClock.uptimeMillis();
                 if(n==-2||n==-3){rendererFailure(n);return;}
                 if(!ready&&RendererGate.ready(n)){rendererReady();return;}
                 if(!ready)return;
@@ -234,6 +239,7 @@ public class AvatarService extends LifecycleService {
                 if(n<0){rendererFailure(-2);return;}
                 renderFps=lastRenderCount<0||n<lastRenderCount||lastRenderSample==0?-1:(n-lastRenderCount)*1000f/Math.max(1,sample-lastRenderSample);
                 lastRenderCount=n;lastRenderSample=sample;
+                if(timing!=null&&!hidden)timingLog.framePacing(timingTicket,timing,streamMode,presentation!=null);
             });}
         }
         if(ready&&(lastPssSample==0||now-lastPssSample>=6000)){appPssMb=(int)(Debug.getPss()/1024);lastPssSample=now;}

@@ -3,7 +3,7 @@ import {loadIkiModel,parseIkiModelWithLocalTextures,StandardParameter as P,DEFAU
 import {PoseMotion,nativePoseValues,fingerBindingPlan,fingerParameterValue,upperBodyBindingPlan,upperBodyParameterValue,trackedAperture,eyeExpressionEffect,applyEyeExpression,expressionMixDuration} from "./avatar-motion.mjs";
 import {frameView,overlayBounds} from "./avatar-framing.mjs";
 import {measurePosedFraming} from "./posed-framing.mjs";
-import {RenderClock,frameCap,bindDraw} from "./render-clock.mjs";
+import {RenderClock,frameCap,bindDraw,FrameTiming} from "./render-clock.mjs";
 const canvas=document.querySelector<HTMLCanvasElement>("#avatar")!;
 const w=window as any,q=new URLSearchParams(location.search);
 import {readBoundedUtf8,validateModelEnvelope,parseSplitDescriptor,readSplitTexture,requireGpuTextureSize} from "./limits.mjs";
@@ -12,6 +12,13 @@ const lifetime=new AbortController();
 w.sbrState="loading";w.sbrFrames=0;
 const renderClock=new RenderClock(frameCap(q.get("fps")??60));
 w.sbrRenderCap=renderClock.cap;let draw:(()=>void)|undefined;
+let frameTiming:FrameTiming|undefined,timingEpoch=-1;
+w.sbrSetTiming=(enabled:boolean,epoch=0)=>{
+ if(dead||!enabled){frameTiming=undefined;timingEpoch=-1;return;}
+ if(!frameTiming||epoch!==timingEpoch){frameTiming=new FrameTiming();timingEpoch=epoch;}
+};
+w.sbrTakeFrameTiming=()=>frameTiming?.take()??null;
+document.addEventListener("visibilitychange",()=>frameTiming?.reset());
 const pose=new PoseMotion();
 let fingerBindings:ReturnType<typeof fingerBindingPlan>=[],upperBindings:ReturnType<typeof upperBodyBindingPlan>=[];
 let idle:IdleMotion|undefined;
@@ -107,7 +114,9 @@ function tick(now:number){
   physics?.update(pose.time);chains?.update(pose.time);
  }
  if(draw&&renderClock.due(now,w.sbrRenderCap)){
-  draw();w.sbrFrames++;if(w.sbrState==="loading")w.sbrState="loaded";
+  if(frameTiming&&!document.hidden){const start=performance.now();draw();frameTiming.record(now,renderClock.cap,performance.now()-start);}
+  else draw();
+  w.sbrFrames++;if(w.sbrState==="loading")w.sbrState="loaded";
  }
  raf=requestAnimationFrame(tick);
  }catch(e){
@@ -117,13 +126,13 @@ function tick(now:number){
  }
 }
 w.sbrSetPaused=(value:boolean)=>{
- if(dead||paused===value)return;paused=value;cancelAnimationFrame(raf);pose.resetClock();renderClock.reset();
+ if(dead||paused===value)return;paused=value;cancelAnimationFrame(raf);pose.resetClock();renderClock.reset();frameTiming?.reset();
  if(!player||!draw)return;if(!value)raf=requestAnimationFrame(tick);
 };
 // Reports actual pose state, not claimed render FPS. Used by local diagnostics/tests.
 w.sbrIkiMotionState=()=>({current:pose.current.slice(0,11),fingers:Object.fromEntries(fingerBindings.map(b=>[b.id,player?.getParameter(b.id)])),upperBody:Object.fromEntries(upperBindings.map(b=>[b.id,player?.getParameter(b.id)])),held:pose.held,activeMs:pose.time,framing:framing?.source,samples:framing?.samples??0,framingReason:framing?.reason,view:currentView,renderCap:renderClock.cap,draws:w.sbrFrames});
 function shutdown(){
- if(dead)return;dead=true;lifetime.abort();cancelAnimationFrame(raf);draw=undefined;
+ if(dead)return;dead=true;lifetime.abort();cancelAnimationFrame(raf);draw=undefined;frameTiming=undefined;
  const old=player;player=undefined;
  try{old?.destroy();}finally{
   model=undefined;physics=undefined;chains=undefined;idle=undefined;framing=undefined;currentView=undefined;

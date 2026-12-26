@@ -1970,7 +1970,8 @@ try{
  const bounds=await page.evaluate(()=>window.sbrOverlayBounds());assert.ok(bounds.length===2&&bounds[0]>0&&bounds[1]>=.45&&bounds[1]<=1);
  await page.evaluate(()=>window.sbrSetTrackingHold(true));const held=await page.evaluate(()=>window.sbrIkiMotionState());await page.evaluate(()=>window.setPose(-30,0,0,0,0,0));await page.waitForTimeout(100);assert.deepEqual((await page.evaluate(()=>window.sbrIkiMotionState())).current,held.current);await page.evaluate(()=>{window.sbrSetTrackingHold(false);window.setPose(0,0,0,0,0,0);});
  const png=await page.locator("canvas").screenshot();assert.ok(png.length>1000,"Canvas screenshot is unexpectedly small");
- const count=await page.evaluate(()=>{window.sbrRenderCap=15;return {n:window.sbrFrames,t:performance.now()};});
+ assert.equal(await page.evaluate(()=>window.sbrTakeFrameTiming()),null);
+ const count=await page.evaluate(()=>{window.sbrSetTiming(true,1);window.sbrRenderCap=15;return {n:window.sbrFrames,t:performance.now()};});
  await page.waitForFunction(n=>window.sbrFrames>n,count.n,{timeout:10000});await page.waitForTimeout(400);
  const capped=await page.evaluate(()=>({n:window.sbrFrames,t:performance.now(),cap:window.sbrIkiMotionState().renderCap}));
  assert.equal(capped.cap,15);assert.ok(capped.n-count.n<=Math.ceil((capped.t-count.t)*15/1000)+2,"Actual draw calls must respect runtime cap");
@@ -1978,6 +1979,13 @@ try{
  await page.waitForTimeout(150);assert.equal(await page.evaluate(()=>window.sbrFrames),pausedCount);
  await page.evaluate(()=>{window.sbrRenderCap=60;window.sbrSetPaused(false);});
  await page.waitForFunction(n=>window.sbrFrames>n,pausedCount,{timeout:10000});
+ assert.equal(await page.evaluate(()=>window.sbrTakeFrameTiming()),null);
+ const timingHandle=await page.waitForFunction(()=>window.sbrTakeFrameTiming(),undefined,{timeout:30000,polling:250});
+ const timing=await timingHandle.jsonValue();await timingHandle.dispose();
+ assert.equal(timing.length,10);assert.equal(timing[0],60);assert.ok(timing[1]>0&&timing[2]>=10000);
+ assert.ok(timing[3]>0&&timing[3]<=timing[4]&&timing[4]<=timing[5]);
+ assert.ok(timing[8]>=0&&timing[8]<=timing[9]);
+ await page.evaluate(()=>window.sbrSetTiming(false));assert.equal(await page.evaluate(()=>window.sbrTakeFrameTiming()),null);
  // Exercise the exact acknowledged native packet path and its lifecycle,
  // without substituting a mock runtime or changing pose smoothing.
  assert.equal(await page.evaluate(()=>window.sbrApplyTrackingPose(false,18,0,0,0,0,.7)),true);
