@@ -45,7 +45,13 @@ for(const p of java){
 }
 for(const p of java){const s=fs.readFileSync(p,'utf8');assert(!/\b(?:fallbackPolling|fallbackSwitch|FALLBACK_SECONDS|inspectLargeTexturePack|inspectLargeTextureUri)\b/.test(s),'retired polling or duplicate inspector in '+path.relative(root,p));}
 const model=fs.readFileSync(path.join(root,'java/com/sbr/avatar/ModelLibrary.java'),'utf8');
-for(const n of ['reviewMesh','storeReviewedMesh','storeMesh'])assert(new RegExp('\\b'+n+'\\s*\\(').test(model),'required import path: '+n);
+// Legacy model publication is retired; read-only backup validation remains.
+const retiredLibraryWrites=['storeLargeMesh','reviewMesh','editableMesh','localMeshIds','duplicateMesh','storeReviewedMesh','storeMesh'];
+for(const n of retiredLibraryWrites){
+ assert(!new RegExp('\\b'+n+'\\s*\\(').test(model),'retired library entry: '+n);
+ for(const p of java)assert(!new RegExp('\\bModelLibrary\\s*\\.\\s*'+n+'\\b').test(fs.readFileSync(p,'utf8')),'retired library caller: '+path.relative(root,p));
+}
+assert(model.includes('static String importIki(')&&model.includes('static synchronized String storeIki(')&&model.includes('static String validate(String source)'),'Iki import or backup validator missing');
 assert(!fs.existsSync(path.join(samDir,'LargeRuntimeRenderer.java')),'retired V2 live renderer file');
 console.log('Retired-code regression guard passed across '+java.length+' Java files');
 

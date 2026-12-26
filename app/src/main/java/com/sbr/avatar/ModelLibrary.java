@@ -2,8 +2,6 @@ package com.sbr.avatar;
 
 import android.content.Context;
 import android.net.Uri;
-import android.database.Cursor;
-import android.provider.OpenableColumns;
 import android.util.Xml;
 import android.webkit.WebView;
 import org.xmlpull.v1.XmlPullParser;
@@ -19,13 +17,6 @@ final class ModelLibrary {
     private static final Set<String> TAGS=new HashSet<>(Arrays.asList("svg","g","defs","path","rect","circle","ellipse","line","polygon","polyline","linearGradient","radialGradient","stop","clipPath","image"));
     private static final Set<String> ATTRS=new HashSet<>(Arrays.asList("id","class","viewBox","width","height","x","y","x1","y1","x2","y2","cx","cy","r","rx","ry","fx","fy","fr","d","points","fill","stroke","stroke-width","stroke-linecap","stroke-linejoin","stroke-miterlimit","fill-rule","clip-rule","opacity","fill-opacity","stroke-opacity","offset","stop-color","stop-opacity","transform","gradientTransform","gradientUnits","clipPathUnits","clip-path","preserveAspectRatio","aria-label"));
     private static final Set<String> REQUIRED=new HashSet<>(Arrays.asList("head","body","eyeL","eyeR","browL","browR","mouth"));
-    private static String read(InputStream in,int limit) throws IOException {
-        if(in==null)throw new IOException("เปิดไฟล์ไม่ได้");
-        try(InputStream src=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){
-            byte[] b=new byte[8192];int n;while((n=src.read(b))!=-1){if(out.size()+n>limit)throw new IOException("ไฟล์ใหญ่เกินขีดจำกัด "+(limit/1024)+" KB");out.write(b,0,n);}
-            return out.toString("UTF-8");
-        }
-    }
     private static File dir(Context c){File f=new File(c.getFilesDir(),"models");f.mkdirs();return f;}
     static List<String> ids(Context c){
         List<String> out=new ArrayList<>();File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2|iki|sbrmesh3)"));
@@ -130,23 +121,6 @@ final class ModelLibrary {
         if(!note.startsWith("ผู้ใช้ยืนยันเอง: ")||i<0||note.length()<i+marker.length()+65)throw new IOException("Missing model rights");
         String hash=note.substring(i+marker.length(),i+marker.length()+64);if(!MeshRevision.validHash(hash)||note.charAt(i+marker.length()+64)!='\n')throw new IOException("Invalid model rights");return hash;
     }
-    static synchronized String storeLargeMesh(Context c,String name,File source,String geometry,String declaration,java.util.function.BooleanSupplier permitted)throws Exception{
-        if(declaration==null||declaration.trim().length()<5||declaration.length()>2000||!permitted.getAsBoolean())throw new IOException("Publication permission");
-        if(dir(c).getUsableSpace()<LargeTextureBudget.STORAGE_RESERVE+LargeTextureBudget.MAX_ARCHIVE)throw new IOException("Storage reserve");
-        String base=name.replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(base.isEmpty())base="Avatar";base=base.substring(0,Math.min(65,base.length()));String id=base+".sbrv2";int n=2;
-        while(modelFile(c,id).exists())id=base+" ("+(n++)+").sbrv2";
-        File dest=modelFile(c,id),temp=new File(dir(c),"import-"+UUID.randomUUID()+".tmp");boolean published=false,success=false;
-        try{
-            LargeRigTexturePack.Info info=LargeRigTexturePack.rewrite(source,temp,geometry,()->!permitted.getAsBoolean());
-            LargeRigTexturePack.runtimeGeometry(info,info.geometry);String hash=LargeRigTexturePack.runtimeHash(temp);
-            if(!permitted.getAsBoolean()||dest.exists())throw new IOException("Publication permission or conflict");
-            java.nio.file.Files.move(temp.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);published=true;
-            recordRights(c,id,declaration,dest);
-            if(!permitted.getAsBoolean()||!hash.equals(runtimeRightsHash(c,id)))throw new IOException("Publication verification");
-            if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,"Texture V2 · experimental runtime · "+info.layers+" layers\nSHA-256: "+hash).commit())throw new IOException("Revision metadata");
-            success=true;return id;
-        }finally{temp.delete();if(published&&!success){delete(c,id);c.getSharedPreferences("assetRights",0).edit().remove(id).commit();}}
-    }
     static boolean pngt(String id){return id!=null&&id.endsWith(".pngt");}
     static boolean custom(String id){return id!=null&&!id.isEmpty()&&!id.startsWith("builtin:");}
     private static File modelFile(Context c,String id)throws IOException{
@@ -154,47 +128,8 @@ final class ModelLibrary {
         File f=new File(dir(c),id);if(!f.getCanonicalFile().getParentFile().equals(dir(c).getCanonicalFile()))throw new IOException("ชื่อโมเดลไม่ถูกต้อง");return f;
     }
     static synchronized boolean delete(Context c,String id)throws IOException{boolean ok=modelFile(c,id).delete();if(ok){c.getSharedPreferences("assetRights",0).edit().remove(id).apply();c.getSharedPreferences("meshRevisions",0).edit().remove(id).apply();}return ok;}
-    private static String fileName(Context c,Uri uri){
-        String name="Avatar";
-        try(Cursor q=c.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(q!=null&&q.moveToFirst()&&q.getString(0)!=null)name=q.getString(0);}catch(Exception ignored){}
-        name=name.replaceFirst("(?i)\\.(svg|zip|pngt|sbrmesh)$","").replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(name.isEmpty())name="Avatar";return name.substring(0,Math.min(65,name.length()));
-    }
-    static MeshImportReview reviewMesh(Context c,Uri uri)throws Exception{return MeshImportReview.prepare(fileName(c,uri),read(c.getContentResolver().openInputStream(uri),MeshPack.MAX));}
-    static String editableMesh(Context c,String id)throws Exception{if(!custom(id)||!mesh(id)||!ids(c).contains(id))throw new IOException("เลือกโมเดล Mesh ที่นำเข้าแล้ว");return MeshPack.validate(read(new FileInputStream(modelFile(c,id)),MeshPack.MAX));}
-    static List<String> localMeshIds(Context c){List<String> list=new ArrayList<>();for(String id:ids(c))if(custom(id)&&mesh(id))list.add(id);return list;}
-    static String duplicateMesh(Context c,MeshImportReview review)throws Exception{
-        for(String id:localMeshIds(c)){File file=modelFile(c,id);long len=file.length();if(len==review.fileBytes&&MeshRevision.identical(len,MeshRevision.hash(new FileInputStream(file)),review.fileBytes,review.sha256))return id;}
-        return null;
-    }
     static long modified(Context c,String id)throws IOException{return custom(id)?modelFile(c,id).lastModified():0;}
     static String revisionInfo(Context c,String id){return c.getSharedPreferences("meshRevisions",0).getString(id,"");}
-    static synchronized String storeReviewedMesh(Context c,MeshImportReview review,String declaration,String parent)throws Exception{return storeReviewedMesh(c,review,declaration,parent,()->true);}
-    static synchronized String storeReviewedMesh(Context c,MeshImportReview review,String declaration,String parent,java.util.function.BooleanSupplier permitted)throws Exception{
-        String duplicate=duplicateMesh(c,review);if(duplicate!=null)throw new IOException("มีไฟล์เนื้อหาเดียวกันในคลังแล้ว: "+label(duplicate));
-        String parentHash="";
-        if(parent!=null){if(!localMeshIds(c).contains(parent))throw new IOException("ไม่พบโมเดลรุ่นก่อนหน้า");parentHash=MeshRevision.hash(new FileInputStream(modelFile(c,parent)));}
-        if(!permitted.getAsBoolean())throw new IOException("Publication permission");
-        String id=storeMesh(c,review.name,review.validatedData,declaration,permitted);
-        try{
-            String storedHash=MeshRevision.hash(new FileInputStream(modelFile(c,id)));
-            if(!storedHash.equals(review.sha256))throw new IOException("ข้อมูลที่บันทึกไม่ตรงกับข้อมูลที่ตรวจ");
-            String info="สำเนาในเครื่อง · Mesh V"+review.version+" · "+review.layers+" เลเยอร์\nSHA-256: "+storedHash;
-            if(parent!=null)info+="\nรุ่นก่อนหน้า (ผู้ใช้ระบุ): "+label(parent)+"\nSHA-256 รุ่นก่อนหน้า: "+parentHash;
-            else info+="\nไม่ได้ระบุรุ่นก่อนหน้า";
-            info+="\nเวลาบันทึก: "+new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(new java.util.Date())+"\nไม่ใช่การรับรอง Revision จาก Hub";
-            if(!permitted.getAsBoolean())throw new IOException("Publication permission");
-            if(!c.getSharedPreferences("meshRevisions",0).edit().putString(id,info).commit())throw new IOException("บันทึกประวัติไม่ได้");
-            return id;
-        }catch(Exception e){delete(c,id);throw e;}
-    }
-    static synchronized String storeMesh(Context c,String name,String data,String declaration)throws Exception{return storeMesh(c,name,data,declaration,()->true);}
-    private static synchronized String storeMesh(Context c,String name,String data,String declaration,java.util.function.BooleanSupplier permitted)throws Exception{
-        String safe=MeshPack.validate(data);LibraryStorage.require(dir(c),safe.getBytes(StandardCharsets.UTF_8).length);String base=name.replaceAll("[^\\p{L}\\p{M}\\p{N}_ ()-]","_").trim();if(base.isEmpty())base="Avatar";base=base.substring(0,Math.min(65,base.length()));String id=base+".sbrmesh";int n=2;
-        while(modelFile(c,id).exists())id=base+" ("+(n++)+").sbrmesh";
-        File dest=modelFile(c,id),tmp=File.createTempFile("import-",".tmp",dir(c));
-        try{try(FileOutputStream out=new FileOutputStream(tmp)){out.write(safe.getBytes(StandardCharsets.UTF_8));out.getFD().sync();}if(!permitted.getAsBoolean())throw new IOException("Publication permission");if(!tmp.renameTo(dest))throw new IOException("บันทึกโมเดลไม่ได้");}finally{tmp.delete();}
-        try{if(!permitted.getAsBoolean())throw new IOException("Publication permission");recordRights(c,id,declaration,dest);return id;}catch(Exception e){delete(c,id);throw e;}
-    }
     static String validate(String source)throws Exception{
         String lower=source.toLowerCase(Locale.ROOT);
         if(lower.contains("<!")||lower.contains("<?")&&!lower.trim().startsWith("<?xml"))throw new IOException("ไม่อนุญาต declaration, entity หรือ comment");
