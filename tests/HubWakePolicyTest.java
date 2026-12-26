@@ -36,6 +36,23 @@ public final class HubWakePolicyTest{
   check(HubWakePolicy.leaseRemaining(1100,1000000)==100000);
   check(HubWakePolicy.leaseRemaining(1100,1100000)==0);
   check(HubWakePolicy.leaseRemaining(1700,1000000)==0);
+  JSONObject offered=new JSONObject().put("request",new JSONObject().put("expires_at",1600));
+  check(HubWakePolicy.offeredDeadline(offered)==1600); // old server
+  offered.put("lease_expires_at",1180);
+  check(HubWakePolicy.offeredDeadline(offered)==1180);
+  check(HubWakePolicy.leaseRemaining(HubWakePolicy.offeredDeadline(offered),1180000)==0);
+  check(!resource.readyLease(()->true,()->true,()->HubWakePolicy.leaseRemaining(1180,1180000),false,
+   ()->{throw new AssertionError("Expired offer");},()->{throw new AssertionError("Expired offer");}));
+  offered.put("lease_expires_at",1700);check(HubWakePolicy.offeredDeadline(offered)==1600);
+  for(Object invalid:new Object[]{"1180",0,-1,JSONObject.NULL}){
+   offered.put("lease_expires_at",invalid);boolean rejected=false;
+   try{HubWakePolicy.offeredDeadline(offered);}catch(java.io.IOException expected){rejected=true;}
+   check(rejected);
+  }
+  check(HubWakePolicy.resourceReady("diagnostics.read",false));
+  for(String operation:new String[]{"iki.create","iki.preview","iki.preview_batch","asset.fetch","asset.status","iki.agent_list","model.list","unknown"}){
+   check(!HubWakePolicy.resourceReady(operation,false));check(HubWakePolicy.resourceReady(operation,true));
+  }
   check(HubWakePolicy.availableScope(true,false).equals("avatar.read"));
   check(HubWakePolicy.availableScope(true,true).equals("avatar.creator"));
   check(HubWakePolicy.availableScope(false,true).equals("avatar.read"));

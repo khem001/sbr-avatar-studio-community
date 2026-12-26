@@ -66,6 +66,23 @@ final class HubWakePolicy {
  }
  static boolean scopeCurrent(String scope,boolean creator){return (creator?HubQueueContract.CREATOR:HubQueueContract.SCOPE).equals(scope);}
  static String availableScope(boolean creator,boolean creatorAvailable){return creator&&creatorAvailable?HubQueueContract.CREATOR:HubQueueContract.SCOPE;}
+ /** Use the authenticated outer lease deadline for admission when supplied.
+  * Older Hubs omit it; retain the original request deadline without inventing a TTL.
+  * Never rewrite the immutable request or its mutation fingerprint. */
+ static long offeredDeadline(JSONObject reply)throws Exception{
+  Object raw=reply.getJSONObject("request").get("expires_at");
+  if(!(raw instanceof Integer||raw instanceof Long)||((Number)raw).longValue()<=0)throw new IOException("Expiry");
+  long command=((Number)raw).longValue();
+  if(!reply.has("lease_expires_at"))return command;
+  Object offer=reply.get("lease_expires_at");
+  if(!(offer instanceof Integer||offer instanceof Long)||((Number)offer).longValue()<=0)throw new IOException("Lease expiry");
+  return Math.min(command,((Number)offer).longValue());
+ }
+ /** Only the bounded, separately consented log read is independent of Studio/Voice.
+  * Other reads can touch model files or the renderer and keep their resource guard. */
+ static boolean resourceReady(String operation,boolean idle){
+  return idle||HubRemoteDiagnostics.OP.equals(operation);
+ }
  static long leaseRemaining(long expiry,long nowMs){
   if(nowMs<0||expiry<=0||expiry>Long.MAX_VALUE/1000)return 0;
   long left=expiry*1000-nowMs;
@@ -86,7 +103,7 @@ final class HubWakePolicy {
  static String idleStatus(boolean pushReady){return pushReady?"Connect รอสัญญาณ FCM":"Connect พร้อม · กดรับคำสั่งเอง";}
  static long empty(){return WAIT;}
  /** A recent Health snapshot followed by a verified empty queue can avoid
-  * a duplicate push round trip. A leased request still requires fresh Health. */
+  * a duplicate push/view round trip. A leased request still requires fresh Health. */
  static final class EmptyWakeCache {
   private static final long WINDOW_MS=15000;
   private long verified=-1;private String installation="",scope="";
@@ -95,8 +112,8 @@ final class HubWakePolicy {
    clear();if(id==null||id.isEmpty()||currentScope==null||healthVerifiedMs<0)return;
    installation=id;scope=currentScope;verified=healthVerifiedMs;
   }
-  boolean reusable(boolean push,String id,String currentScope,long monotonicMs){
-   return push&&verified>=0&&monotonicMs>=verified&&monotonicMs-verified<WINDOW_MS&&installation.equals(id)&&scope.equals(currentScope);
+  boolean reusable(boolean wake,String id,String currentScope,long monotonicMs){
+   return wake&&verified>=0&&monotonicMs>=verified&&monotonicMs-verified<WINDOW_MS&&installation.equals(id)&&scope.equals(currentScope);
   }
  }
  /** Registration failures must not repeatedly delay an authenticated drain. */

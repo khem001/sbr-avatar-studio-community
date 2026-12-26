@@ -68,6 +68,7 @@ public final class HubQueueService extends ContextWrapper {
   status="Connect · Android ยังไม่รับงาน · กดรับคำสั่งใหม่";delivery=HubWakePolicy.Delivery.ERROR;return false;
  }
  static void signal(){enqueue(HubEventWake.MANUAL);}
+ static void viewSignal(){enqueue(HubEventWake.VIEW);}
  static void signalReceiptRecovery(){enqueue(HubEventWake.RECOVER);}
  static void refreshConnection(){enqueue(HubEventWake.REFRESH);}
  static boolean pushSignal(){boolean accepted=enqueue(HubEventWake.PUSH);if(accepted)receivedFcm=true;return accepted;}
@@ -88,9 +89,9 @@ public final class HubQueueService extends ContextWrapper {
    // Finite retry budget belongs to this actual wake, not an earlier failed drain.
    failures=0;
    sourceHandoff.clear();
-   pushWake=HubEventWake.PUSH.equals(kind);
+   cacheWake=HubEventWake.cacheEligible(kind);
    registrationAttempt.clear();
-   if(!pushWake&&HubEventWake.refresh(kind)){emptyWakeCache.clear();refreshHealth.set(true);}
+   if(!cacheWake&&HubEventWake.refresh(kind)){emptyWakeCache.clear();refreshHealth.set(true);}
    if(HubEventWake.refreshRegistration(kind))registeredToken="";
    // Immutable for this work item, including retries after HTTP failure.
    final boolean recoveryOnly=HubEventWake.recoveryOnly(kind);
@@ -115,7 +116,7 @@ public final class HubQueueService extends ContextWrapper {
   private JSONObject directHealth;
  private final HubWakePolicy.EmptyWakeCache emptyWakeCache=new HubWakePolicy.EmptyWakeCache();
  private final HubWakePolicy.RegistrationAttempt registrationAttempt=new HubWakePolicy.RegistrationAttempt();
- private boolean pushWake=false;
+ private boolean cacheWake=false;
  private long healthVerifiedMs=-1;
  private String healthScope="";
  private final HubRemoteDiagnostics remoteDiagnostics=new HubRemoteDiagnostics();
@@ -178,11 +179,11 @@ public final class HubQueueService extends ContextWrapper {
    String id=credential.getString("installation_id");final boolean wantsCreator=credentials.creatorGranted();
    String preferredScope=HubWakePolicy.availableScope(wantsCreator,true);
    boolean refreshRequested=refreshHealth.getAndSet(false);
-   boolean firstPush=pushWake;pushWake=false;
-   boolean cachedPush=firstPush&&negotiated&&!refreshRequested&&emptyWakeCache.reusable(true,id,preferredScope,SystemClock.elapsedRealtime())&&
+   boolean firstCachedWake=cacheWake;cacheWake=false;
+   boolean cachedWake=firstCachedWake&&negotiated&&!refreshRequested&&emptyWakeCache.reusable(true,id,preferredScope,SystemClock.elapsedRealtime())&&
       !HubWakePolicy.needsRegistration(registeredToken,registeredScope,preferredScope);
    emptyWakeCache.clear();
-   if(refreshRequested||!negotiated||!id.equals(installation)||!preferredScope.equals(healthScope)||firstPush&&!cachedPush){
+   if(refreshRequested||!negotiated||!id.equals(installation)||!preferredScope.equals(healthScope)||firstCachedWake&&!cachedWake){
     if(!refreshCapabilities(credential,id,preferredScope))return HubWakePolicy.WAIT;
    }
    final String scope=HubWakePolicy.availableScope(wantsCreator,creatorSupported);
@@ -215,7 +216,6 @@ public final class HubQueueService extends ContextWrapper {
    // A user-started session may drain on explicit wake even without FCM.
    // Empty normally waits for a new wake. A source ACK may allow one finite handoff check.
    if(!scopePermit.getAsBoolean())return permitted()?2:HubWakePolicy.WAIT;
-   if(!idle())return waitResources();
    stage=HubQueueContract.CREATOR.equals(scope)?DiagnosticLog.Event.HUB_QUEUE_CREATOR_SCOPE:DiagnosticLog.Event.HUB_QUEUE_READ_SCOPE;
    diag(stage,DiagnosticLog.Outcome.START);
    boolean direct=HubDirectSession.directAllowed(directHealth,id,scope);
@@ -226,6 +226,9 @@ public final class HubQueueService extends ContextWrapper {
    String grant=credentials.diagnosticsGrant();
    boolean remote=HubRemoteDiagnostics.supported(directHealth),pollSharing=remote&&diagnostic.enabled()&&!grant.isEmpty();
    if(!pollSharing)remoteDiagnostics.clear();
+   // An actual wake may fetch one offer for consented diagnostics even while Studio/Voice is busy.
+   // There is still one serial queue and no idle polling or selective server-side lease claim.
+   if(!idle()&&(!pollSharing||reconcile))return waitResources();
    JSONObject reply;
    try{reply=remote?HubTransport.diagnosticsPoll(credential,scope,direct,reconcile,pollSharing,scopePermit):direct?HubTransport.directPoll(credential,scope,reconcile,scopePermit):HubTransport.poll(credential,scope,scopePermit);}
    catch(Exception e){if(!permitted())return HubWakePolicy.WAIT;if(!scopePermit.getAsBoolean())return 2;if(!idle())return waitResources();throw e;}
@@ -234,13 +237,14 @@ public final class HubQueueService extends ContextWrapper {
    // returned lease and immediately request another. Wait only within its
    // original expiry; the server remains authoritative after that deadline.
    boolean leased="leased".equals(reply.optString("state"));
-   boolean refreshLease=cachedPush&&!"empty".equals(reply.optString("state"));
+   boolean refreshLease=cachedWake&&!"empty".equals(reply.optString("state"));
+   final long admissionDeadline=leased?HubWakePolicy.offeredDeadline(reply):0;
+   final String offeredOperation=leased?reply.getJSONObject("request").optString("operation"):"";
    if(leased){
     if(!HubQueueContract.CAPABILITY.equals(reply.optString("protocol"))||!id.equals(reply.optString("installation_id"))||!scope.equals(reply.optString("scope")))throw new IOException("Wrong queue binding");
-    Object value=reply.getJSONObject("request").get("expires_at");if(!(value instanceof Integer||value instanceof Long))throw new IOException("Expiry");
-    final long expiry=((Number)value).longValue();
-    if(!RESOURCES.readyLease(scopePermit,this::idle,()->HubWakePolicy.leaseRemaining(expiry,System.currentTimeMillis()),refreshLease,
+    if(!RESOURCES.readyLease(scopePermit,()->HubWakePolicy.resourceReady(offeredOperation,idle()),()->HubWakePolicy.leaseRemaining(admissionDeadline,System.currentTimeMillis()),refreshLease,
       ()->refreshCapabilities(credential,id,preferredScope)&&scopePermit.getAsBoolean(),this::waitResources)){
+     if(HubWakePolicy.leaseRemaining(admissionDeadline,System.currentTimeMillis())<=0)diagnostic.recovery(DiagnosticLog.Recovery.LEASE_EXPIRED,-1);
      update("Connect · Lease เดิมหมดอายุหรือสิทธิ์เปลี่ยน · รอ Hub ตรวจผล");return HubWakePolicy.WAIT;
     }
    }else if(refreshLease){
@@ -252,6 +256,7 @@ public final class HubQueueService extends ContextWrapper {
     pushReady=pushSupported&&pushReady;
     delivery=pushReady?HubWakePolicy.Delivery.REGISTERED:pushSupported?HubWakePolicy.Delivery.ERROR:HubWakePolicy.Delivery.HUB_NOT_READY;
    }
+   if(leased&&HubWakePolicy.leaseRemaining(admissionDeadline,System.currentTimeMillis())<=0){diagnostic.recovery(DiagnosticLog.Recovery.LEASE_EXPIRED,-1);update("Connect · Lease เดิมหมดอายุ · รอ Hub ตรวจผล");return HubWakePolicy.WAIT;}
    final boolean sharing=pollSharing&&HubRemoteDiagnostics.supported(directHealth);
    if(!sharing)remoteDiagnostics.clear();
    taskNotice.site(reply,directHealth,id,scope);
@@ -304,12 +309,12 @@ public final class HubQueueService extends ContextWrapper {
     return recoveryDelay>=0?recoveryDelay:handoffDelay;
    }
    sourceHandoff.clear();
-   if(!idle()){update("Connect · พัก Lease เดิม · รอ Hub ตรวจผล");return HubWakePolicy.WAIT;}
+   if(!HubWakePolicy.resourceReady(lease.request.op,idle())){update("Connect · พัก Lease เดิม · รอ Hub ตรวจผล");return HubWakePolicy.WAIT;}
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
    DiagnosticLog.get(this).bindRequest(lease.request.id);diag(DiagnosticLog.Event.HUB_QUEUE_LEASE,DiagnosticLog.Outcome.OK);
    if(HubRemoteDiagnostics.OP.equals(lease.request.op)){
     long logEpoch=diagnostic.recordingEpoch();
-    java.util.function.BooleanSupplier allow=()->permitted()&&sharing&&diagnostic.enabled()&&diagnostic.recordingEpoch()==logEpoch&&grant.equals(credentials.diagnosticsGrant())&&System.currentTimeMillis()/1000<lease.request.expires;
+    java.util.function.BooleanSupplier allow=()->permitted()&&sharing&&diagnostic.enabled()&&diagnostic.recordingEpoch()==logEpoch&&grant.equals(credentials.diagnosticsGrant())&&HubWakePolicy.leaseRemaining(admissionDeadline,System.currentTimeMillis())>0;
     if(!allow.getAsBoolean()){remoteDiagnostics.clear();HubTransport.complete(credential,lease,HubQueueContract.failure(lease),()->receiptAllowed(lease,false));diag(DiagnosticLog.Event.HUB_DIAGNOSTICS_READ,DiagnosticLog.Outcome.ERROR);return 2;}
     JSONObject result;
     try{
@@ -350,7 +355,7 @@ public final class HubQueueService extends ContextWrapper {
      }
     }else if(durable){
      JSONObject binding=HubQueueContract.mutationBinding(reply,directHealth,id,lease);
-     java.util.function.BooleanSupplier startAllowed=()->receiptAllowed(lease,true)&&idle();
+     java.util.function.BooleanSupplier startAllowed=()->receiptAllowed(lease,true)&&idle()&&HubWakePolicy.leaseRemaining(admissionDeadline,System.currentTimeMillis())>0;
      if(!startAllowed.getAsBoolean())throw new IOException("Mutation permission");
      mutationAdmissionAttempted=true;
      result=replay.offer(id,lease,binding,System.currentTimeMillis()/1000);
@@ -361,6 +366,7 @@ public final class HubQueueService extends ContextWrapper {
      }
     }else{
      if(reply.has("mutation_begin_protocol"))throw new IOException("Unnegotiated mutation begin");
+     if(HubWakePolicy.leaseRemaining(admissionDeadline,System.currentTimeMillis())<=0)throw new IOException("Lease expired before execution");
      mutationAdmissionAttempted=true;
      result=replay.begin(id,scope,lease.request,System.currentTimeMillis()/1000);
     }

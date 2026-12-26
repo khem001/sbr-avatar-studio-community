@@ -141,7 +141,7 @@ public final class HubConnectActivity extends Activity {
   if(!allowed)HubQueueService.clearMonitor();if(!creator)HubQueueService.clearRevision();
   if(monitorPanel!=null)monitorPanel.render(HubQueueService.monitorSnapshot(),HubQueueService.status,allowed,HubQueueService.monitorReview(),null,creator&&running,task);
  }
- @Override protected void onResume(){super.onResume();ui.removeCallbacks(tick);tick.run();HubQueueService.signal();}
+ @Override protected void onResume(){super.onResume();ui.removeCallbacks(tick);tick.run();HubQueueService.viewSignal();}
  @Override protected void onPause(){ui.removeCallbacks(tick);super.onPause();}
  private void toggleDiagnostics(){
   if(!credentials.diagnosticsGrant().isEmpty()){try{credentials.grantDiagnostics(false);HubQueueService.refreshConnection();show("เพิกถอนสิทธิ์อ่าน Log แล้ว");}catch(Exception e){show("บันทึกสิทธิ์ไม่สำเร็จ");}return;}
