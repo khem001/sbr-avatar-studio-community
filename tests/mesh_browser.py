@@ -2,8 +2,8 @@ import pathlib, subprocess, tempfile, shutil, json, struct, zlib, base64, time, 
 import websocket
 import os, signal, contextlib
 root=pathlib.Path(__file__).resolve().parents[1]
-js=(root/"app/src/main/assets/mesh.js").read_text()
-html=(root/"app/src/main/assets/mesh.html").read_text()
+js=(root/"tests/fixtures/legacy-renderer/mesh.js").read_text()
+html=(root/"tests/fixtures/legacy-renderer/mesh.html").read_text()
 # Enable the real capture entry point in this isolated file:// test only.
 js=js.replace('const connectPreview=win.location.pathname==="/connect-preview";','const connectPreview=win.location.pathname==="/connect-preview"||win.location.protocol==="file:";')
 js=js.replace('const draftCapture=win.location.pathname==="/connect-preview"&&win.location.origin==="https://sbr.invalid";','const draftCapture=(win.location.pathname==="/connect-preview"&&win.location.origin==="https://sbr.invalid")||win.location.protocol==="file:";')

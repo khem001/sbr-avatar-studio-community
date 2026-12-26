@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const rig=require('../app/src/main/assets/rig.js');
+const rig=require('./fixtures/legacy-renderer/rig.js');
 assert.equal(rig.normalize([]).length,20);
 assert.equal(rig.normalize([Infinity,NaN,100])[2],25);
 const neutral=rig.geometry([]), open=rig.geometry([0,0,0,0,0,1]);

@@ -56,6 +56,15 @@ class ContentsTests(unittest.TestCase):
             p = Path(tmp) / "fake.apk"
             self.fixture(p)
             contents.check(p)
+            for name in contents.RETIRED_ASSETS:
+                self.fixture(p, extra=name)
+                with self.assertRaisesRegex(ValueError, "Retired or bundled weight files"):
+                    contents.check(p)
+            for name in ("LargeRuntimeRenderer", "HubPosePreview", "BenchmarkActivity",
+                         "LiveRevisionWorkspace", "RendererHtml"):
+                self.fixture(p, banned=name)
+                with self.assertRaisesRegex(ValueError, "Retired DEX class"):
+                    contents.check(p)
             for kwargs in ({"banned": "AiModelBank"}, {"extra": "assets/model.onnx"},
                            {"missing": "assets/hand_landmarker.task"},
                            {"active": [n for n in contents.ACTIVE if n != "SamMaskInference"]}):

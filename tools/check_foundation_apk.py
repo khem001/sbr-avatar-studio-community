@@ -5,14 +5,16 @@ import zipfile
 
 REQUIRED_ASSETS = (
     "assets/iki/index.html", "assets/iki/runtime.html", "assets/licenses/Iki-MIT.txt",
-    "assets/avatar.html", "assets/rig.js", "assets/mesh.html", "assets/mesh.js",
     "assets/face_landmarker.task", "assets/pose_landmarker_lite.task",
     "assets/hand_landmarker.task", "assets/licenses/COMPONENTS.txt",
     "assets/licenses/Apache-2.0.txt", "assets/licenses/runtime-dependencies.txt",
     "assets/licenses/model-sha256.txt", "assets/licenses/ONNXRuntime-MIT.txt",
     "assets/licenses/ONNXRuntime-audit.txt",
 )
+RETIRED_ASSETS = frozenset(("assets/avatar.html", "assets/rig.js", "assets/mesh.html", "assets/mesh.js"))
 RETIRED = (
+    "LargeRuntimeRenderer", "HubPosePreview", "BenchmarkActivity",
+    "LiveRevisionWorkspace", "RendererHtml",
     "MeshEditorActivity", "LargeTexturePreviewActivity", "StudioInspector",
     "ExpressionGallery", "LargeMeshCanvas", "CubismLocalPack", "VoiceLabActivity",
     "AiModelCenterActivity", "AiModelBank", "AiModelFiles", "ImageAiRuntime", "InochiAssets",
@@ -68,7 +70,7 @@ def check(path):
         if len(names) != len(set(names)):
             raise ValueError("Duplicate APK entries")
         banned = [n for n in names if n.startswith(("assets/cubism/", "assets/inochi/"))
-                  or n == "assets/miko.html"
+                  or n == "assets/miko.html" or n in RETIRED_ASSETS
                   or n.lower().endswith((".moc3", ".model3.json", ".inx", ".inp",
                                          ".pth", ".index", ".onnx"))
                   or "live2d" in n.lower()]

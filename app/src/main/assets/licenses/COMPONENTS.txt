@@ -32,3 +32,5 @@ Stream microphone milestone: Android AudioRecord, NoiseSuppressor (if available)
 Community Test Bot A and B: retired; geometric SVG fixtures and earlier starter character artwork are no longer bundled. Original SVG variants and Mesh diagnostic geometry remain.
 
 SwiftF0 0.3.0 (MIT, Lars Nieradzik): optional owner-initiated download only; no bundled ONNX weights. Pinned upstream commit d1ba77fe5331310b778ebe126b6cb3656d41d24f, model Git blob 3619f9ab7ad7c852b995550c74d971be236225d7 (135090 bytes). See SwiftF0-MIT.txt. https://github.com/lars76/swift-f0
+
+Current runtime clarification: the historical SBR SVG and Mesh renderer assets and HTML assembly helper are now repository-only regression fixtures, not packaged Android assets. Iki is the active model runtime; its generated license notice remains required. Earlier development milestone statements above are historical, not current release capability or rights certification. Preserve the original source and attribution in the repository.

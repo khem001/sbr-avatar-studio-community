@@ -1,4 +1,4 @@
-const assert=require("node:assert/strict"),m=require("../app/src/main/assets/mesh.js"),g=m.grid(4);
+const assert=require("node:assert/strict"),m=require("./fixtures/legacy-renderer/mesh.js"),g=m.grid(4);
 assert.equal(g.uv.length,50);assert.equal(g.indices.length,96);assert(Math.max(...g.indices)<25);
 const layer={kind:"mouth",x:117,y:139,w:26,h:24};
 const a=m.deform(layer,g.uv,m.pose([]),0,new Float32Array(50));
@@ -277,7 +277,7 @@ console.log("Persistent GPU positions: aligned slots, bounds and upload invalida
 // Closed-form spring: equivalent constant-goal trajectories at different frame rates
 // away from hard displacement stops and the final idle snap.
 {
- const svg=require('../app/src/main/assets/rig.js');
+ const svg=require('./fixtures/legacy-renderer/rig.js');
  for(const [stiff,damp] of [[85,9],[100,20],[20,25],[180,4],[95,9]]){
   const integrate=dt=>{const st={x:0,v:0};for(let i=0;i<Math.round(.3/dt);i++)m.spring(st,2,dt,stiff,damp);return st;};
   const a=integrate(.01),b=integrate(.03),c=integrate(.06);

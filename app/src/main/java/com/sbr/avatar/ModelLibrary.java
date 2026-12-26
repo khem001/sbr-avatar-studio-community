@@ -14,7 +14,7 @@ import java.util.*;
 
 final class ModelLibrary {
     static final String MESH="builtin:mesh", DEFAULT="builtin:original", VIOLET="builtin:violet", BLUE="builtin:blue";
-    static final int MAX=5*1024*1024; private static final int ASSET_MAX=512*1024;
+    static final int MAX=5*1024*1024;
     private static final String SVG="http://www.w3.org/2000/svg";
     private static final Set<String> TAGS=new HashSet<>(Arrays.asList("svg","g","defs","path","rect","circle","ellipse","line","polygon","polyline","linearGradient","radialGradient","stop","clipPath","image"));
     private static final Set<String> ATTRS=new HashSet<>(Arrays.asList("id","class","viewBox","width","height","x","y","x1","y1","x2","y2","cx","cy","r","rx","ry","fx","fy","fr","d","points","fill","stroke","stroke-width","stroke-linecap","stroke-linejoin","stroke-miterlimit","fill-rule","clip-rule","opacity","fill-opacity","stroke-opacity","offset","stop-color","stop-opacity","transform","gradientTransform","gradientUnits","clipPathUnits","clip-path","preserveAspectRatio","aria-label"));
@@ -26,7 +26,6 @@ final class ModelLibrary {
             return out.toString("UTF-8");
         }
     }
-    private static String asset(Context c,String name)throws IOException{return read(c.getAssets().open(name),ASSET_MAX);}
     private static File dir(Context c){File f=new File(c.getFilesDir(),"models");f.mkdirs();return f;}
     static List<String> ids(Context c){
         List<String> out=new ArrayList<>();File[] files=dir(c).listFiles((d,n)->n.matches("[\\p{L}\\p{M}\\p{N}_ .()-]{1,90}\\.(?:svg|pngt|sbrmesh|sbrv2|iki|sbrmesh3)"));

@@ -45,7 +45,7 @@ android {
     buildFeatures { buildConfig true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     sourceSets {
-        main.assets.exclude 'inochi/**', 'cubism/**', 'miko.html'
+        main.assets.exclude 'inochi/**', 'cubism/**', 'miko.html', 'avatar.html', 'rig.js', 'mesh.html', 'mesh.js'
     }
     androidResources { noCompress += ['task'] }
 }

@@ -99,3 +99,14 @@ assert(!fs.existsSync(path.join(samDir,'LiveRevisionWorkspace.java')),'retired m
 assert(queueService.includes('LiveCreatorReview.acceptIki('),'native receipt monitor missing');
 const monitor=fs.readFileSync(path.join(samDir,'LiveCreatorShell.java'),'utf8');
 assert(!/\b(?:WebView|RendererHost|CreatorProjectStore)\b/.test(monitor),'monitor must not load another model');
+
+// Retired renderer files remain only as regression fixtures, never APK assets.
+for(const name of ['avatar.html','rig.js','mesh.html','mesh.js']){
+ assert(!fs.existsSync(path.join(root,'assets',name)),'retired packaged asset '+name);
+ assert(fs.existsSync(path.join(__dirname,'../tests/fixtures/legacy-renderer',name)),'missing historical test fixture '+name);
+}
+assert(!fs.existsSync(path.join(samDir,'RendererHtml.java')),'retired HTML assembly class');
+for(const p of java){
+ const source=fs.readFileSync(p,'utf8');
+ assert(!/\bRendererHtml\b|["'](?:avatar\.html|rig\.js|mesh\.html|mesh\.js)["']/.test(source),'retired renderer asset route: '+path.relative(root,p));
+}
