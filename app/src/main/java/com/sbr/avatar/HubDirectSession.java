@@ -92,6 +92,26 @@ final class HubDirectSession {
   require(!GET.equals(s.request.direction)||!"server_stored".equals(state));
   return state;
  }
+ /** One readback only after an ambiguous transport timeout on an actual ACK.
+  * Never retransmit ACK/body here, extend expiry, or accept a non-completed status.
+  * The caller has already persisted the exact verified local transfer. */
+ interface AckExchange{JSONObject exchange()throws Exception;}
+ static void completeAck(Session session,AckExchange send,AckExchange readback,java.util.function.BooleanSupplier permitted,java.util.function.LongSupplier clock)throws Exception{
+  HubDirectUploadJob.check(permitted);
+  require(session!=null&&clock.getAsLong()<session.expiry);
+  JSONObject reply;
+  try{reply=send.exchange();}
+  catch(java.net.SocketTimeoutException timeout){
+   // A failed or unavailable readback leaves the original timeout unresolved.
+   try{
+    HubDirectUploadJob.check(permitted);require(clock.getAsLong()<session.expiry);
+    JSONObject proof=readback.exchange();HubDirectUploadJob.check(permitted);
+    require("completed".equals(status(session,proof,clock.getAsLong())));return;
+   }catch(Exception unavailable){if(unavailable!=timeout)timeout.addSuppressed(unavailable);throw timeout;}
+  }
+  HubDirectUploadJob.check(permitted);
+  require("completed".equals(status(session,reply,clock.getAsLong())));
+ }
  static JSONObject recoveredReceipt(Session s,JSONObject reply,long now)throws Exception{
   require(s!=null&&PUT.equals(s.request.direction)&&now>=0&&now<s.expiry&&reply!=null&&reply.length()==4&&reply.toString().getBytes(StandardCharsets.UTF_8).length<=MAX_JSON);
   require(RECEIPT_PROTOCOL.equals(reply.get("protocol")));

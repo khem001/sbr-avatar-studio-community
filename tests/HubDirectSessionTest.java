@@ -98,6 +98,25 @@ public final class HubDirectSessionTest{
   ok(HubDirectSession.recoveryRequired(new JSONObject().put("state","empty").put("recovery_required",true)));
   ok(!HubDirectSession.recoveryRequired(new JSONObject().put("state","empty").put("recovery_required","true")));
   ok(!HubDirectSession.recoveryRequired(new JSONObject().put("state","leased").put("recovery_required",true)));
+  int[] calls={0,0};
+  HubDirectSession.completeAck(s,()->{calls[0]++;return s.evidence("completed");},()->{calls[1]++;throw new AssertionError("Unexpected readback");},()->true,()->now);
+  ok(calls[0]==1&&calls[1]==0);
+  HubDirectSession.completeAck(s,()->{calls[0]++;throw new java.net.SocketTimeoutException("lost ACK");},()->{calls[1]++;return s.evidence("completed");},()->true,()->now);
+  ok(calls[0]==2&&calls[1]==1);
+  reject(()->HubDirectSession.completeAck(s,()->{calls[0]++;throw new java.net.SocketTimeoutException("lost ACK");},()->{calls[1]++;return s.evidence("prepared");},()->true,()->now));
+  ok(calls[0]==3&&calls[1]==2);
+  reject(()->HubDirectSession.completeAck(s,()->{calls[0]++;throw new java.net.SocketTimeoutException("lost ACK");},()->{calls[1]++;return s.evidence("completed").put("module_epoch",99);},()->true,()->now));
+  ok(calls[0]==4&&calls[1]==3);
+  reject(()->HubDirectSession.completeAck(s,()->{calls[0]++;throw new IOException("Rejected ACK");},()->{calls[1]++;return s.evidence("completed");},()->true,()->now));
+  ok(calls[0]==5&&calls[1]==3);
+  reject(()->HubDirectSession.completeAck(s,()->{calls[0]++;return s.evidence("completed").put("lease_id","wrong");},()->{calls[1]++;return s.evidence("completed");},()->true,()->now));
+  ok(calls[0]==6&&calls[1]==3);
+  long[] time={now};
+  reject(()->HubDirectSession.completeAck(s,()->{calls[0]++;time[0]=s.expiry;throw new java.net.SocketTimeoutException("expired");},()->{calls[1]++;return s.evidence("completed");},()->true,()->time[0]));
+  ok(calls[0]==7&&calls[1]==3);
+  boolean[] allowed={true};
+  reject(()->HubDirectSession.completeAck(s,()->{calls[0]++;allowed[0]=false;throw new java.net.SocketTimeoutException("revoked");},()->{calls[1]++;return s.evidence("completed");},()->allowed[0],()->now));
+  ok(calls[0]==8&&calls[1]==3);
   System.out.println("Direct session proposal: "+checks+" contract checks passed");
  }
 }

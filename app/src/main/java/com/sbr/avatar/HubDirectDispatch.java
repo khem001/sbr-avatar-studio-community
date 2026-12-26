@@ -97,8 +97,8 @@ final class HubDirectDispatch {
   check(active);
   JSONObject evidence=HubDirectSession.nativeAck(session,true,System.currentTimeMillis()/1000);
   trace.accept(Stage.ACK);
-  JSONObject ack=control.acknowledge(session,evidence);check(active);
-  if(!"completed".equals(HubDirectSession.status(session,ack,System.currentTimeMillis()/1000)))throw new IOException("Direct native ACK not committed");
+  HubDirectSession.completeAck(session,()->control.acknowledge(session,evidence),()->control.status(session),active,()->System.currentTimeMillis()/1000);
+  check(active);
   trace.accept(Stage.JOURNAL);
   journal.acknowledged(session);
   if(HubDirectSession.PUT.equals(request.direction)&&previews!=null)previews.delivered(request.project,request.revision,request.hash);

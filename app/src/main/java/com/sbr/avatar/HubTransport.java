@@ -87,9 +87,9 @@ final class HubTransport {
    c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Accept","application/json");c.setRequestProperty("OAI-Sites-Authorization","Bearer "+service);
    if(installation!=null)c.setRequestProperty("Authorization","Bearer "+installation);
    HubRemoteDiagnostics.check(permit);try(OutputStream out=c.getOutputStream()){for(int offset=0;offset<bytes.length;){HubRemoteDiagnostics.check(permit);int n=Math.min(4096,bytes.length-offset);out.write(bytes,offset,n);offset+=n;}HubRemoteDiagnostics.check(permit);}
-   int code=c.getResponseCode();if(code<200||code>=300)throw new IOException("Hub HTTP "+code);
+   int code=c.getResponseCode();HubRemoteDiagnostics.check(permit);if(code<200||code>=300)throw new IOException("Hub HTTP "+code);
    String contentType=c.getContentType();if(contentType==null||!contentType.toLowerCase(java.util.Locale.ROOT).startsWith("application/json"))throw new IOException("Hub did not return JSON");
-   JSONObject result=new JSONObject(new String(read(c.getInputStream(),MAX_REPLY),StandardCharsets.UTF_8));if(result.has("error")||result.has("ok")&&!result.optBoolean("ok",false))throw new IOException("Hub rejected request");
+   JSONObject result=new JSONObject(new String(read(c.getInputStream(),MAX_REPLY),StandardCharsets.UTF_8));HubRemoteDiagnostics.check(permit);if(result.has("error")||result.has("ok")&&!result.optBoolean("ok",false))throw new IOException("Hub rejected request");
    return result;
   }finally{c.disconnect();}
  }

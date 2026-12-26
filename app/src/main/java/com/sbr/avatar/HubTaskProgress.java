@@ -43,8 +43,12 @@ final class HubTaskProgress {
   boolean determinate(){return total>0;}
   int percent(){return total>0?(int)(done*100/total):0;}
  }
- private Remote remote;private long serial,ticket,done,total,updated;private String operation="",phase="",unit="";private boolean active;
- synchronized long begin(String op,long now){ticket=++serial;operation=op!=null&&op.matches("[a-zA-Z0-9_.-]{1,64}")?op:"unknown";phase="รับคำสั่ง";active=true;done=total=0;unit="";updated=now;return ticket;}
+ private Remote remote;
+ // A local terminal preview result may contradict the last remote waiting snapshot.
+ // Bind that observation to the exact snapshot, never mutate the remote ledger.
+ private Remote localRemote,settledRemote;
+ private long serial,ticket,done,total,updated;private String operation="",phase="",unit="";private boolean active;
+ synchronized long begin(String op,long now){ticket=++serial;localRemote=remote;settledRemote=null;operation=op!=null&&op.matches("[a-zA-Z0-9_.-]{1,64}")?op:"unknown";phase="รับคำสั่ง";active=true;done=total=0;unit="";updated=now;return ticket;}
  synchronized boolean phase(long t,String value,long now){if(!active||t!=ticket)return false;phase=value;done=total=0;unit="";updated=now;return true;}
  synchronized boolean progress(long t,long d,long max,String u,long now){
   if(!active||t!=ticket||max<=0||max>MAX_BYTES||d<0||d>max||(!"bytes".equals(u)&&!"steps".equals(u)&&!"stored".equals(u)))return false;
@@ -52,25 +56,31 @@ final class HubTaskProgress {
   done=d;total=max;unit=u;updated=now;return true;
  }
  synchronized boolean finish(long t,String value,long now){if(!phase(t,value,now))return false;active=false;return true;}
- synchronized boolean interrupt(long now){return active&&finish(ticket,"รอบคำสั่งหยุด · ยังไม่ยืนยันผล",now);}
+ synchronized boolean finishFailed(long t,String value,long now){
+  if(!finish(t,value,now))return false;
+  if(localRemote!=null&&localRemote==remote&&"preview".equals(remote.stage)&&"waiting_native".equals(remote.state)&&("iki.preview".equals(operation)||"iki.preview_read".equals(operation)||"iki.preview_upload".equals(operation)))settledRemote=remote;
+  return true;
+ }
+ synchronized boolean interrupt(long now){return active&&finishFailed(ticket,"รอบคำสั่งหยุด · ยังไม่ยืนยันผล",now);}
  synchronized boolean remote(Remote r){
   if(r==null)return false;
   if(remote!=null){if(r.job.equals(remote.job)){if(r.revision<=remote.revision||terminal(remote.state))return false;}else if(r.updated<remote.updated)return false;}
-  remote=r;return true;
+  remote=r;settledRemote=null;return true;
  }
- synchronized void clearRemote(){remote=null;}
+ synchronized void clearRemote(){remote=null;localRemote=null;settledRemote=null;}
  synchronized View view(long now){
   boolean localVisible=!operation.isEmpty()&&(active||now-updated<=60);
-  Remote r=remote;boolean rv=r!=null&&r.fresh(now);
+  Remote r=remote;boolean rv=r!=null&&r.fresh(now),settled=rv&&r==settledRemote;
   if(!localVisible&&!rv)return new View("","",false,false,0,0,0);
   String title=rv?"งานจาก Hub · "+stageLabel(r.stage):operationLabel(operation);
   String detail=rv?stateLabel(r.state)+(r.total>0?" · "+r.done+"/"+r.total+" Layer ที่ยืนยันแล้ว":"")+(r.byteTotal>0?" · "+r.bytes+"/"+r.byteTotal+" ไบต์ที่ยืนยันแล้ว":""):"";
+  if(settled)detail="สถานะ Hub ล่าสุด: "+detail+" · รอบคำสั่งบนเครื่องสิ้นสุดแล้ว";
   if(rv&&!r.fileName.isEmpty())detail+="\nไฟล์: "+r.fileName;
   if(rv&&!r.reason.isEmpty()&&("blocked".equals(r.state)||"waiting_user".equals(r.state)))detail+=" · "+reasonLabel(r.reason);
   if(localVisible){if(!detail.isEmpty())detail+="\n";detail+="บนอุปกรณ์: "+operationLabel(operation)+" · "+phase;if(total>0)detail+=" · "+done+"/"+total+("steps".equals(unit)?" ขั้นตอน (ยังไม่ยืนยันผล)":"stored".equals(unit)?" ไบต์ใน Inbox":" ไบต์ผ่านสตรีม (ยังไม่ยืนยันผล)");}
   long d=0,t=0;
   if(active&&total>0){d=done;t=total;}else if(!active&&rv){if(r.byteTotal>0&&"transferring".equals(r.state)){d=r.bytes;t=r.byteTotal;}else if(r.total>0&&"transfer".equals(r.stage)){d=r.done;t=r.total;}}
-  return new View(title,detail,true,active||(rv&&r.active()),d,t,Math.max(localVisible?updated:0,rv?r.updated:0));
+  return new View(title,detail,true,active||(rv&&!settled&&r.active()),d,t,Math.max(localVisible?updated:0,rv?r.updated:0));
  }
  static String reasonLabel(String s){switch(s){case "network":return "รอเครือข่าย";case "capacity":return "พื้นที่ไม่พอ";case "permission":return "ตรวจสิทธิ์";case "receipt":return "ตรวจหลักฐานผลเดิม";case "offline":return "รออุปกรณ์";case "waiting_user":return "ต้องการการยืนยัน";default:return "ตรวจรายละเอียดบน Hub";}}
  static String operationLabel(String op){switch(op){

@@ -299,7 +299,7 @@ public final class HubQueueService extends ContextWrapper {
      HubDirectEntry.run(this,directHealth,credential,reply,ikiUpload?ikiPreviewCache:previewCache,()->permitted()&&credentials.creatorGranted()&&idle(),reconcile,stageName->taskNotice.phase(taskTicket,stageName),(done,total)->taskNotice.bytes(taskTicket,done,total));
      journal.local(ticket,true,System.currentTimeMillis());journal.acknowledged(ticket,System.currentTimeMillis());taskNotice.finish(taskTicket,"Hub ยืนยันรับผลแล้ว");diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OK);
      directRecovery.clear();failures=0;long next=HubWakePolicy.afterDirect(reconcile,permitted());DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.DIRECT_COMPLETE,next);update("Direct Transfer · ส่งผลยืนยันแล้ว");return next;
-    }catch(Exception|OutOfMemoryError e){emptyWakeCache.clear();refreshHealth.set(true);journal.local(ticket,false,System.currentTimeMillis());taskNotice.finish(taskTicket,"รับส่งไม่สำเร็จ · รอตรวจ Receipt เดิม");if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_DIRECT_QA,(Exception)e);else diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OOM);directRecovery.failed(directId,directExpiry,System.currentTimeMillis()/1000);long next=HubWakePolicy.afterDirect(reconcile,permitted());DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.DIRECT_FAILED,next);DiagnosticLog.get(this).resourceSnapshot(id);update("Direct Transfer · ตรวจ Receipt/Lease เดิม · ไม่ส่งไฟล์ซ้ำ");return next;}
+    }catch(Exception|OutOfMemoryError e){emptyWakeCache.clear();refreshHealth.set(true);journal.local(ticket,false,System.currentTimeMillis());taskNotice.finishFailed(taskTicket,"รับส่งไม่สำเร็จ · รอตรวจ Receipt เดิม");if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_DIRECT_QA,(Exception)e);else diag(DiagnosticLog.Event.HUB_DIRECT_QA,DiagnosticLog.Outcome.OOM);directRecovery.failed(directId,directExpiry,System.currentTimeMillis()/1000);long next=HubWakePolicy.afterDirect(reconcile,permitted());DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.DIRECT_FAILED,next);DiagnosticLog.get(this).resourceSnapshot(id);update("Direct Transfer · ตรวจ Receipt/Lease เดิม · ไม่ส่งไฟล์ซ้ำ");return next;}
    }
    HubQueueContract.Lease lease=HubQueueContract.lease(reply,id,System.currentTimeMillis()/1000,scope);
    if(!permitted())return HubWakePolicy.WAIT;
@@ -589,7 +589,7 @@ public final class HubQueueService extends ContextWrapper {
    journal.local(monitorTicket,"ok".equals(result.optString("status")),System.currentTimeMillis());
    taskNotice.phase(taskTicket,"ok".equals(result.optString("status"))?"ประมวลผลแล้ว · รอ Hub ยืนยัน":"ประมวลผลไม่สำเร็จ · รอ Hub ยืนยัน");
    if(!permitted())return HubWakePolicy.WAIT;
-   if(System.currentTimeMillis()/1000>=lease.request.expires&&!completionAllowed(lease,result)){update("คำสั่งหมดอายุ · ไม่ส่งผล");return 2;}
+   if(System.currentTimeMillis()/1000>=lease.request.expires&&!completionAllowed(lease,result)){taskNotice.finishFailed(taskTicket,"คำสั่งหมดอายุ · Hub ยังไม่ยืนยันผล");update("คำสั่งหมดอายุ · ไม่ส่งผล");return 2;}
    if(!id.equals(credentials.read().getString("installation_id"))){end("การจับคู่เปลี่ยนแล้ว");return HubWakePolicy.WAIT;}
    if(!permitted())return HubWakePolicy.WAIT;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
@@ -598,12 +598,16 @@ public final class HubQueueService extends ContextWrapper {
    stage=DiagnosticLog.Event.HUB_RECEIPT;
    diag(stage,DiagnosticLog.Outcome.START);
    final JSONObject completedResult=result;
-   JSONObject receipt;try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_RECEIPT)){receipt=HubTransport.complete(credential,lease,completedResult,()->completionAllowed(lease,completedResult));if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");span.ok();}
+   JSONObject receipt;
+   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_RECEIPT)){
+    receipt=HubTransport.complete(credential,lease,completedResult,()->completionAllowed(lease,completedResult));
+    if(!HubQueueContract.acknowledged(receipt,id,lease))throw new IOException("Invalid receipt");span.ok();
+   }catch(Exception unconfirmed){taskNotice.finishFailed(taskTicket,"ส่งผลแล้วหรือการส่งหยุด · Hub ยังไม่ยืนยัน");throw unconfirmed;}
    diag(DiagnosticLog.Event.HUB_RECEIPT,DiagnosticLog.Outcome.OK);
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
    sourceHandoff.acknowledged(lease.request.op,"ok".equals(completedResult.optString("status")));
    if("iki.preview_read".equals(lease.request.op)&&"ok".equals(completedResult.optString("status"))){JSONObject body=completedResult.optJSONObject("result");if(body!=null&&body.optBoolean("done"))ikiPreviewCache.delivered(body.optString("project_id"),body.optLong("revision"),body.optString("sha256"));}
-   taskNotice.finish(taskTicket,"ok".equals(result.optString("status"))?"Hub ยืนยันรับผลคำสั่งแล้ว":"คำสั่งล้มเหลว · Hub รับผลแล้ว");
+   if("ok".equals(result.optString("status")))taskNotice.finish(taskTicket,"Hub ยืนยันรับผลคำสั่งแล้ว");else taskNotice.finishFailed(taskTicket,"คำสั่งล้มเหลว · Hub รับผลแล้ว");
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Continue an active drain only until the queue is empty.
   }catch(InterruptedException e){Thread.currentThread().interrupt();return HubWakePolicy.WAIT;}
   catch(Exception e){

@@ -17,6 +17,21 @@ public final class HubTaskProgressTest {
   x.put("permission_epoch",4);check(HubTaskProgress.parse(reply,h,"device","avatar.creator",200)==null);x.put("permission_epoch",3);
   x.put("completed_layers",7);check(HubTaskProgress.parse(reply,h,"device","avatar.creator",200)==null);x.put("completed_layers",6).put("transferred_bytes",100).put("revision",2).put("state","completed").put("stage","complete");
   check(p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",200)));check(!p.view(200).active);check(!p.remote(remote));p.clearRemote();check(!p.view(800).visible);
+  x.put("job_id","job2").put("revision",1).put("updated_at",300).put("stage","preview").put("state","waiting_native");
+  check(p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",300)));
+  long preview=p.begin("iki.preview",301);check(p.view(301).active);
+  check(p.finishFailed(preview,"คำสั่งล้มเหลว · Hub รับผลแล้ว",302));
+  check(!p.view(302).active&&p.view(302).detail.contains("สถานะ Hub ล่าสุด")&&p.view(302).detail.contains("คำสั่งล้มเหลว"));
+  check(!p.view(370).active); // remote snapshot remains, local terminal line expires
+  check(!p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",302)));
+  x.put("revision",2).put("updated_at",303);
+  check(p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",303))&&p.view(303).active);
+  long other=p.begin("iki.agent_list",304);check(p.finishFailed(other,"failed",305)&&p.view(305).active);
+  long old=p.begin("iki.preview",306);x.put("revision",3).put("updated_at",307);
+  check(p.remote(HubTaskProgress.parse(reply,h,"device","avatar.creator",307)));
+  check(p.finishFailed(old,"failed",308)&&p.view(308).active);
+  long interrupted=p.begin("iki.preview",309);check(p.interrupt(310)&&!p.view(310).active);
+  check(!p.finishFailed(interrupted,"late",311));
   System.out.println("HubTaskProgressTest passed");
  }
 }

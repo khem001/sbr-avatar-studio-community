@@ -27,6 +27,7 @@ final class HubTaskNotice {
  void bytes(long t,long done,long total){measure(t,done,total,"bytes");}
  void measure(long t,long done,long total,String unit){synchronized(HubTaskNotice.class){if(current==this&&progress.progress(t,done,total,unit,now()))render(done==total);}}
  void finish(long t,String message){synchronized(HubTaskNotice.class){if(current==this&&progress.finish(t,message,now()))render(true);}}
+ void finishFailed(long t,String message){synchronized(HubTaskNotice.class){if(current==this&&progress.finishFailed(t,message,now()))render(true);}}
  void interrupt(){synchronized(HubTaskNotice.class){if(current==this&&progress.interrupt(now()))render(true);}}
  void resetRemote(){synchronized(HubTaskNotice.class){if(current==this){progress.clearRemote();render(true);}}}
  void site(JSONObject reply,JSONObject health,String installation,String scope){
