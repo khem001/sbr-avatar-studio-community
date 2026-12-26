@@ -96,8 +96,12 @@ final class HubDirectDispatch {
   }
   check(active);
   JSONObject evidence=HubDirectSession.nativeAck(session,true,System.currentTimeMillis()/1000);
-  trace.accept(Stage.ACK);
-  HubDirectSession.completeAck(session,()->control.acknowledge(session,evidence),()->control.status(session),active,()->System.currentTimeMillis()/1000);
+  // A completed GET status is exact server ACK evidence. Local PNG has
+  // already been revalidated and journaled above; avoid a duplicate ACK.
+  if(!HubDirectSession.GET.equals(request.direction)||!"completed".equals(status)){
+   trace.accept(Stage.ACK);
+   HubDirectSession.completeAck(session,()->control.acknowledge(session,evidence),()->control.status(session),active,()->System.currentTimeMillis()/1000);
+  }
   check(active);
   trace.accept(Stage.JOURNAL);
   journal.acknowledged(session);

@@ -288,6 +288,7 @@ public final class HubQueueService extends ContextWrapper {
     DiagnosticLog.get(this).bindRequest(directId);
     if(directExpiry<=now){DiagnosticLog.get(this).recovery(DiagnosticLog.Recovery.LEASE_EXPIRED,-1);update("Direct Transfer · คำสั่งหมดอายุ · ตรวจผลเดิมที่ Hub");return HubWakePolicy.WAIT;}
     boolean ikiUpload=HubDirectSession.IKI_PREVIEW_OP.equals(directRequest.optString("operation"));
+    if(HubDirectSession.BATCH_GET_OP.equals(directRequest.optString("operation"))&&!HubDirectSession.batchGetEnabled(directHealth,id))return HubWakePolicy.WAIT;
     if(ikiUpload&&!HubDirectSession.ikiPreviewEnabled(directHealth,id)||"draft.preview_upload".equals(directRequest.optString("operation"))&&!HubQueueContract.legacyCreatorSupported(directHealth,id))return HubWakePolicy.WAIT;
     if(reconcile&&!HubDirectSession.uploadOperation(directRequest.optString("operation"))){update("Direct Transfer · ไม่พบ PUT เดิมสำหรับกู้ Receipt");return HubWakePolicy.WAIT;}
     long hold=directRecovery.blockedDelay(directId,now);
@@ -412,6 +413,7 @@ public final class HubQueueService extends ContextWrapper {
         JSONObject result=new JSONObject().put("agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("models",rows).put("total",ids.size()).put("next_offset",offset+16<ids.size()?offset+16:JSONObject.NULL).put("image_inference","not_verified").put("split_edit",agentWrite&&credentials.publishGranted()?"candidate":"not_available").put("device_qa","not_verified");
         if(HubQueueContract.nativeReadinessSupported(directHealth,id))result.put("native_readiness",new JSONObject().put("protocol",HubQueueContract.NATIVE_READINESS).put("package",getPackageName()).put("version",BuildConfig.VERSION_NAME).put("version_code",BuildConfig.VERSION_CODE).put("creator_granted",credentials.creatorGranted()).put("publish_granted",credentials.publishGranted()).put("write_protocol_negotiated",agentWrite).put("rig_level",rigLevel).put("scoped_abort_negotiated",HubQueueContract.scopedAbortSupported(directHealth,id)));
         if(offset==0&&HubLocalCommands.ikiInboxBatchSupported(directHealth,id))result.put("inbox_batch_protocol",HubLocalCommands.INBOX_BATCH_PROTOCOL);
+        if(offset==0&&HubDirectSession.batchGetEnabled(directHealth,id))result.put("direct_get_batch_protocol",HubDirectSession.BATCH_GET_PROTOCOL);
         if(offset==0&&HubLocalCommands.ikiIntegratedReviewSupported(directHealth,id))result.put("integrated_review_protocol",HubLocalCommands.INTEGRATED_REVIEW_PROTOCOL);
         if(offset==0&&HubLocalCommands.ikiCapacitySupported(directHealth,id)){
          JSONObject capacity=new JSONObject().put("protocol",HubLocalCommands.CAPACITY_PROTOCOL)

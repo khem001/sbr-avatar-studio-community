@@ -14,10 +14,22 @@ final class HubDirectEntry{
   JSONObject r=lease.getJSONObject("request");HubLocalCommands.keys(r,"protocol","request_id","operation","expires_at","args");
   if(!HubLocalCommands.PROTOCOL.equals(r.optString("protocol"))||!(r.get("request_id") instanceof String)||!(r.get("operation") instanceof String)||!(lease.get("lease_id") instanceof String))throw new IOException("Direct request");
   Object expiry=r.get("expires_at");if(!(expiry instanceof Long)&&!(expiry instanceof Integer))throw new IOException("Direct expiry");
-  HubDirectSession.Request request=HubDirectSession.parse(installation,r.getString("request_id"),lease.getString("lease_id"),r.getString("operation"),((Number)expiry).longValue(),r.getJSONObject("args"),System.currentTimeMillis()/1000);
-  if(!HubDirectSession.requestAllowed(health,request))throw new IOException("Direct preview capability not negotiated");
+  String operation=r.getString("operation");
+  long requestExpiry=((Number)expiry).longValue();
   HubCredentials current=new HubCredentials(context);
   BooleanSupplier active=()->{if(!permitted.getAsBoolean()||!current.creatorGranted())return false;try{return installation.equals(current.read().getString("installation_id"));}catch(Exception ex){return false;}};
+  if(HubDirectSession.BATCH_GET_OP.equals(operation)){
+   if(reconcile)throw new IOException("Direct GET batch is not PUT reconciliation");
+   return HubDirectSession.downloadBatch(health,installation,r.getString("request_id"),lease.getString("lease_id"),requestExpiry,r.getJSONObject("args"),active,()->System.currentTimeMillis()/1000,
+    child->runChild(context,health,credential,child,previews,active,false,display,progress),
+    done->{if(display!=null)display.accept("ยืนยันไฟล์ในชุด "+done+"/"+r.optJSONObject("args").optJSONArray("assets").length());});
+  }
+  HubDirectSession.Request request=HubDirectSession.parse(installation,r.getString("request_id"),lease.getString("lease_id"),operation,requestExpiry,r.getJSONObject("args"),System.currentTimeMillis()/1000);
+  return runChild(context,health,credential,request,previews,active,reconcile,display,progress);
+ }
+ private static JSONObject runChild(Context context,JSONObject health,JSONObject credential,HubDirectSession.Request request,HubPreviewContract.Cache previews,BooleanSupplier active,boolean reconcile,java.util.function.Consumer<String> display,HubDirectUploadJob.Progress progress)throws Exception{
+  if(!HubDirectSession.requestAllowed(health,request))throw new IOException("Direct capability not negotiated");
+  String installation=request.installation;
   HubDirectControlHttp control=new HubDirectControlHttp(health,credential,request,active);
   DiagnosticLog log=DiagnosticLog.get(context);
   final DiagnosticLog.Event[] currentStage={null};

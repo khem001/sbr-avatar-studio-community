@@ -7,6 +7,7 @@ import org.json.*;
 final class HubDirectSession {
  static final String PROTOCOL=HubQueueContract.DIRECT_PROTOCOL,GET="hub_to_android",PUT="android_to_hub",PNG="image/png";
  static final String RECEIPT_PROTOCOL="sbr-avatar-direct-receipt/1";
+ static final String BATCH_GET_PROTOCOL="sbr-avatar-direct-get-batch/1",BATCH_GET_OP="asset.fetch_batch";
  static final String IKI_PREVIEW_PROTOCOL="sbr-iki-preview-direct/1",IKI_PREVIEW_OP="iki.preview_upload";
  static final int MAX_JSON=4096;
  static final long MAX_SAFE_INTEGER=9007199254740991L;
@@ -39,7 +40,52 @@ final class HubDirectSession {
   return new Request(installation,request,lease,str(args,"transfer_id",ID),get?GET:PUT,str(args,"sha256",HASH),(int)integer(args,"total_bytes",1,HubDirectPngResponse.MAX_BYTES),get?null:str(args,"project_id",iki?HASH:PROJECT),get?0:integer(args,"revision",1,iki?1:Long.MAX_VALUE),requestExpiry);
  }
  static boolean uploadOperation(String op){return "draft.preview_upload".equals(op)||IKI_PREVIEW_OP.equals(op);}
- static boolean candidateOperation(String op){return "asset.fetch".equals(op)||uploadOperation(op);}
+ static boolean candidateOperation(String op){return "asset.fetch".equals(op)||BATCH_GET_OP.equals(op)||uploadOperation(op);}
+ static boolean batchGetEnabled(JSONObject health,String installation){
+  return enabled(health,installation)&&HubLocalCommands.ikiAgentSupported(health,installation)&&BATCH_GET_PROTOCOL.equals(health.optString("avatar_direct_get_batch_protocol"));
+ }
+ /** One authenticated queue lease, distinct existing transfer identities.
+  * Validate the complete manifest before any control or binary exchange. */
+ static java.util.List<Request> parseBatchGet(JSONObject health,String installation,String request,String lease,long expiry,JSONObject args,long now)throws Exception{
+  require(batchGetEnabled(health,installation));
+  HubLocalCommands.keys(args,"batch_protocol","assets");
+  require(BATCH_GET_PROTOCOL.equals(args.get("batch_protocol"))&&args.toString().getBytes(StandardCharsets.UTF_8).length<=MAX_JSON);
+  JSONArray rows=args.getJSONArray("assets");
+  require(rows.length()>=1&&rows.length()<=HubDirectTransferJob.MAX_FILES);
+  java.util.List<Request> children=new java.util.ArrayList<>();
+  java.util.Set<String> ids=new java.util.HashSet<>(),hashes=new java.util.HashSet<>();long bytes=0;
+  for(int i=0;i<rows.length();i++){
+   Request r=parse(installation,request,lease,"asset.fetch",expiry,rows.getJSONObject(i),now);
+   require(ids.add(r.id)&&hashes.add(r.hash));bytes+=r.bytes;require(bytes<=HubDirectTransferJob.MAX_BATCH_BYTES);
+   children.add(r);
+  }
+  return java.util.Collections.unmodifiableList(children);
+ }
+ interface Download{JSONObject run(Request request)throws Exception;}
+ /** A child returns only after its existing dispatcher has verified the PNG,
+  * persisted evidence and validated server completion. Never synthesize a
+  * batch ACK or retry a failed child. The Hub closes the parent only after
+  * all immutable manifest children are individually completed. */
+ static JSONObject downloadBatch(JSONObject health,String installation,String request,String lease,long expiry,JSONObject args,java.util.function.BooleanSupplier permitted,java.util.function.LongSupplier clock,Download download,java.util.function.IntConsumer progress)throws Exception{
+  require(download!=null&&clock!=null);
+  HubDirectUploadJob.check(permitted);
+  java.util.List<Request> children=parseBatchGet(health,installation,request,lease,expiry,args,clock.getAsLong());
+  JSONArray completed=new JSONArray();
+  for(Request child:children){
+   HubDirectUploadJob.check(permitted);require(clock.getAsLong()<expiry);
+   JSONObject evidence=download.run(child);
+   HubDirectUploadJob.check(permitted);
+   require(clock.getAsLong()<expiry&&evidence!=null&&evidence.length()==17);
+   same(child.binding(),evidence);
+   require("native_stored".equals(evidence.get("state"))&&"android-local".equals(evidence.get("source")));
+   integer(evidence,"permission_epoch",0,MAX_SAFE_INTEGER);integer(evidence,"module_epoch",0,MAX_SAFE_INTEGER);
+   integer(evidence,"expires_at",1,expiry);
+   completed.put(evidence.getString("transfer_id"));
+   if(progress!=null)progress.accept(completed.length());
+  }
+  HubDirectUploadJob.check(permitted);
+  return new JSONObject().put("batch_protocol",BATCH_GET_PROTOCOL).put("completed_transfers",completed).put("total",children.size());
+ }
  static boolean ikiPreviewEnabled(JSONObject health,String installation){
   return enabled(health,installation)&&HubLocalCommands.ikiAgentSupported(health,installation)&&IKI_PREVIEW_PROTOCOL.equals(health.optString("avatar_iki_preview_direct_protocol"));
  }

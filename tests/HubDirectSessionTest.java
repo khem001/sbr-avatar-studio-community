@@ -117,6 +117,38 @@ public final class HubDirectSessionTest{
   boolean[] allowed={true};
   reject(()->HubDirectSession.completeAck(s,()->{calls[0]++;allowed[0]=false;throw new java.net.SocketTimeoutException("revoked");},()->{calls[1]++;return s.evidence("completed");},()->allowed[0],()->now));
   ok(calls[0]==8&&calls[1]==3);
+  JSONObject batchHealth=new JSONObject(health.toString());
+  JSONArray directBatchAssets=new JSONArray().put(args).put(new JSONObject(args.toString()).put("transfer_id","file-2").put("sha256","b".repeat(64)));
+  JSONObject directBatchArgs=new JSONObject().put("batch_protocol",HubDirectSession.BATCH_GET_PROTOCOL).put("assets",directBatchAssets);
+  ok(!HubDirectSession.batchGetEnabled(batchHealth,"install"));
+  reject(()->HubDirectSession.parseBatchGet(batchHealth,"install","req",lease,1100,directBatchArgs,now));
+  batchHealth.put("avatar_direct_get_batch_protocol",HubDirectSession.BATCH_GET_PROTOCOL);
+  ok(HubDirectSession.batchGetEnabled(batchHealth,"install")&&!HubDirectSession.batchGetEnabled(batchHealth,"other"));
+  ok(HubDirectSession.candidateOperation(HubDirectSession.BATCH_GET_OP)&&!HubDirectSession.uploadOperation(HubDirectSession.BATCH_GET_OP));
+  java.util.List<HubDirectSession.Request> childRequests=HubDirectSession.parseBatchGet(batchHealth,"install","req",lease,1100,directBatchArgs,now);
+  ok(childRequests.size()==2&&childRequests.get(0).id.equals("file-1")&&childRequests.get(1).id.equals("file-2"));
+  ok(childRequests.stream().allMatch(child->child.request.equals("req")&&child.lease.equals(lease)&&child.direction.equals(HubDirectSession.GET)));
+  JSONObject duplicateGetId=new JSONObject(directBatchArgs.toString());duplicateGetId.getJSONArray("assets").getJSONObject(1).put("transfer_id","file-1");
+  reject(()->HubDirectSession.parseBatchGet(batchHealth,"install","req",lease,1100,duplicateGetId,now));
+  JSONObject duplicateGetHash=new JSONObject(directBatchArgs.toString());duplicateGetHash.getJSONArray("assets").getJSONObject(1).put("sha256",hash);
+  reject(()->HubDirectSession.parseBatchGet(batchHealth,"install","req",lease,1100,duplicateGetHash,now));
+  JSONObject invalidGetChild=new JSONObject(directBatchArgs.toString());invalidGetChild.getJSONArray("assets").getJSONObject(1).put("url","https://example.org");
+  reject(()->HubDirectSession.parseBatchGet(batchHealth,"install","req",lease,1100,invalidGetChild,now));
+  JSONArray fullGetBatch=new JSONArray();for(int ix=0;ix<8;ix++)fullGetBatch.put(new JSONObject().put("transfer_id","file-"+ix).put("sha256",String.format(java.util.Locale.ROOT,"%064x",ix)).put("total_bytes",HubDirectPngResponse.MAX_BYTES));
+  JSONObject fullGetArgs=new JSONObject().put("batch_protocol",HubDirectSession.BATCH_GET_PROTOCOL).put("assets",fullGetBatch);
+  ok(HubDirectSession.parseBatchGet(batchHealth,"install","req",lease,1100,fullGetArgs,now).size()==8);
+  fullGetBatch.put(new JSONObject(args.toString()).put("transfer_id","ninth"));reject(()->HubDirectSession.parseBatchGet(batchHealth,"install","req",lease,1100,fullGetArgs,now));
+  int[] batchCalls={0},batchProgress={0};
+  HubDirectSession.Download fakeDownload=child->{batchCalls[0]++;return child.binding().put("permission_epoch",2).put("module_epoch",3).put("expires_at",1080).put("state","native_stored").put("source","android-local");};
+  JSONObject batchReport=HubDirectSession.downloadBatch(batchHealth,"install","req",lease,1100,directBatchArgs,()->true,()->now,fakeDownload,n->batchProgress[0]=n);
+  ok(batchCalls[0]==2&&batchProgress[0]==2&&batchReport.getJSONArray("completed_transfers").getString(1).equals("file-2"));
+  batchCalls[0]=0;reject(()->HubDirectSession.downloadBatch(batchHealth,"install","req",lease,1100,invalidGetChild,()->true,()->now,fakeDownload,null));ok(batchCalls[0]==0);
+  reject(()->HubDirectSession.downloadBatch(batchHealth,"install","req",lease,1100,directBatchArgs,()->true,()->now,child->{batchCalls[0]++;throw new IOException("Uncertain transfer");},null));ok(batchCalls[0]==1);
+  batchCalls[0]=0;reject(()->HubDirectSession.downloadBatch(batchHealth,"install","req",lease,1100,directBatchArgs,()->true,()->now,child->fakeDownload.run(child).put("sha256","c".repeat(64)),null));ok(batchCalls[0]==1);
+  boolean[] batchAllowed={true};batchCalls[0]=0;
+  reject(()->HubDirectSession.downloadBatch(batchHealth,"install","req",lease,1100,directBatchArgs,()->batchAllowed[0],()->now,child->{JSONObject result=fakeDownload.run(child);batchAllowed[0]=false;return result;},null));ok(batchCalls[0]==1);
+  long[] batchClock={now};batchCalls[0]=0;
+  reject(()->HubDirectSession.downloadBatch(batchHealth,"install","req",lease,1100,directBatchArgs,()->true,()->batchClock[0],child->{JSONObject result=fakeDownload.run(child);batchClock[0]=1100;return result;},null));ok(batchCalls[0]==1);
   System.out.println("Direct session proposal: "+checks+" contract checks passed");
  }
 }
