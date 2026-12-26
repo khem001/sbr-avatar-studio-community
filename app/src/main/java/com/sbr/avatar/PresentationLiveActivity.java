@@ -42,7 +42,10 @@ public final class PresentationLiveActivity extends Activity {
  private TextView avatarNotice;
  private Spinner avatarSide;
  private SeekBar avatarWidth;
- private CheckBox showAvatar;
+ private CheckBox showAvatar,cameraTracking;
+ private Spinner voiceMode;
+ private AvatarService.PresentationTarget liveTarget;
+ private boolean resumed;
  private android.content.SharedPreferences prefs;
  private String model;
  private int panelPercent;
@@ -71,6 +74,9 @@ public final class PresentationLiveActivity extends Activity {
   aspect=new Spinner(this);aspect.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"16:9","3:2","เต็มพื้นที่หน้าจอ"}));setup.addView(aspect);aspect.setSelection(StreamGeometry.clamp(prefs.getInt("presentationAspect",0),0,2));
   frame=new CheckBox(this);frame.setText("แสดงกรอบสีม่วง");frame.setChecked(prefs.getBoolean("presentationFrame",true));setup.addView(frame);
   showAvatar=new CheckBox(this);showAvatar.setText("แสดงตัวละครตัวอย่าง · "+ModelLibrary.label(model));showAvatar.setEnabled(!model.isEmpty());showAvatar.setChecked(!model.isEmpty()&&prefs.getBoolean("presentationAvatar",true));setup.addView(showAvatar);
+  cameraTracking=new CheckBox(this);cameraTracking.setText("จับใบหน้าด้วยกล้องหน้าเมื่อเริ่มนำเสนอ");setup.addView(cameraTracking);
+  voiceMode=choice("เสียงระหว่างนำเสนอ",new String[]{"ไม่เปิดเสียง AI","เสียง AI · ฟังส่วนตัว","เสียง AI · อนุญาตจับเสียงสำหรับ Screen Share"});
+  setup.addView(label("เลือกเสียงจากโมเดลที่ตั้งไว้ใน Studio · ไม่ใช่ไมค์เสมือนของ Discord · หยุดไมค์ Discord หากทดสอบเสียง AI เพื่อหลีกเลี่ยงการแย่งไมค์"));
   avatarSide=new Spinner(this);avatarSide.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"ขวา","ซ้าย"}));avatarSide.setSelection(prefs.getBoolean("presentationLeft",false)?1:0);setup.addView(avatarSide);
   TextView widthLabel=label("พื้นที่ตัวละคร");setup.addView(widthLabel);avatarWidth=new SeekBar(this);avatarWidth.setMax(25);avatarWidth.setProgress(StreamGeometry.clamp(prefs.getInt("presentationPercent",20),15,40)-15);setup.addView(avatarWidth);
   widthLabel.setText("พื้นที่ตัวละคร "+(avatarWidth.getProgress()+15)+"%");avatarWidth.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int n,boolean user){widthLabel.setText("พื้นที่ตัวละคร "+(n+15)+"%");}});
@@ -88,7 +94,8 @@ public final class PresentationLiveActivity extends Activity {
   button("บันทึก Template",this::saveTemplate);button("เปิด / ลบ Template",this::chooseTemplate);
   button("จัดฉากจาก Preview (ลาก / ปรับขนาด)",()->open(true));
   Button start=new Button(this);start.setText("เปิดหน้าจอนำเสนอ");StudioStyle.button(start,true);setup.addView(start);start.setOnClickListener(v->open(false));
-  setup.addView(label("ทดลองตัวละครจาก Iki Engine · ยังไม่เปิดกล้องหรือเสียง AI · แชร์หน้าจอผ่าน Discord ด้วยตนเองหลังตรวจภาพ · กด Back เพื่อกลับ"));
+  setup.addView(label("แชร์หน้าจอผ่าน Discord ด้วยตนเอง · โหมดจัดฉากไม่เปิดกล้องหรือไมค์ · กด Back เพื่อหยุดฉาก"));
+
   StudioStyle.content(this,root,false);
  }
  private void button(String name,Runnable run){Button b=new Button(this);b.setText(name);StudioStyle.button(b,false);setup.addView(b);b.setOnClickListener(v->{if(!preparing&&!presenting)run.run();});}
@@ -149,7 +156,8 @@ public final class PresentationLiveActivity extends Activity {
  private void open(boolean preview){
   if(closed||presenting||preparing||root==null)return;
   String url=preview?null:PresentationSource.open(link.getText().toString());if(!preview&&url==null){link.setError("ใช้ลิงก์ Canva แบบ /view เท่านั้น");return;}
-  if(AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันตัวละครหรือเสียงก่อน");return;}
+  if(AvatarService.presentationInUse()||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันตัวละครหรือเสียงก่อน");return;}
+  if(!preview&&!livePermissions())return;
   if(frameUri==null&&logoUri==null){show(url,null,null);return;}
   preparing=true;setSetupEnabled(false);Uri f=frameUri,l=logoUri;
   android.util.DisplayMetrics dm=getResources().getDisplayMetrics();int target=Math.max(dm.widthPixels,dm.heightPixels);
@@ -159,10 +167,24 @@ public final class PresentationLiveActivity extends Activity {
    final Bitmap readyFrame=fb,readyLogo=lb;runOnUiThread(()->{if(closed){if(readyFrame!=null)readyFrame.recycle();if(readyLogo!=null)readyLogo.recycle();return;}preparing=false;setSetupEnabled(true);show(url,readyFrame,readyLogo);});
   });
  }
+ private boolean livePermissions(){
+  boolean camera=cameraTracking.isChecked(),voice=voiceMode.getSelectedItemPosition()!=0;
+  if(voice&&!camera){toast("เปิดจับใบหน้าก่อนใช้เสียง AI ร่วมกับตัวละคร");return false;}
+  if(camera&&(!showAvatar.isChecked()||model.isEmpty()||!ModelLibrary.ids(this).contains(model))){toast("เลือกและแสดงโมเดลตัวละครก่อนเปิดกล้อง");return false;}
+  if(camera&&checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.CAMERA},713);toast("อนุญาตกล้องแล้วกดเริ่มอีกครั้ง");return false;}
+  if(voice){
+   try{StreamVoice.resolve(getFilesDir(),prefs.getString("streamVoicePack",""));}catch(Exception e){toast("เลือกโมเดลเสียง AI ใน Studio ก่อน");return false;}
+   if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},714);toast("อนุญาตไมค์แล้วกดเริ่มอีกครั้ง");return false;}
+   if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},715);toast("อนุญาตการแจ้งเตือนแล้วกดเริ่มอีกครั้ง");return false;}
+   android.app.NotificationManager nm=getSystemService(android.app.NotificationManager.class);if(nm==null||!nm.areNotificationsEnabled()){toast("เปิดการแจ้งเตือนเพื่อหยุดเสียง AI ได้");return false;}
+   if(voiceMode.getSelectedItemPosition()==2&&!LiveVoiceEngine.shareCaptureAllowed(this)){toast("Android ไม่อนุญาตให้จับเสียง AI");return false;}
+  }
+  return true;
+ }
  private void setSetupEnabled(boolean enabled){for(int i=0;i<setup.getChildCount();i++){View v=setup.getChildAt(i);v.setEnabled(enabled);if(v==showAvatar&&model.isEmpty())v.setEnabled(false);}}
  @android.annotation.SuppressLint("SetJavaScriptEnabled")
  private void show(String url,Bitmap frameBitmap,Bitmap logoBitmap){
-  if(closed||presenting||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){if(frameBitmap!=null)frameBitmap.recycle();if(logoBitmap!=null)logoBitmap.recycle();toast("หยุดเซสชันเดิมก่อน");return;}
+  if(closed||!resumed||presenting||AvatarService.presentationInUse()||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){if(frameBitmap!=null)frameBitmap.recycle();if(logoBitmap!=null)logoBitmap.recycle();toast("หยุดเซสชันเดิมก่อน");return;}
   boolean withAvatar=showAvatar.isChecked()&&!model.isEmpty()&&ModelLibrary.ids(this).contains(model);
   panelPercent=withAvatar?avatarWidth.getProgress()+15:0;panelLeft=avatarSide.getSelectedItemPosition()==1;
   prefs.edit().putInt("presentationAspect",aspect.getSelectedItemPosition()).putBoolean("presentationFrame",frame.isChecked()).putBoolean("presentationAvatar",showAvatar.isChecked()).putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
@@ -212,7 +234,7 @@ public final class PresentationLiveActivity extends Activity {
   FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1,editing?Gravity.TOP|Gravity.CENTER_HORIZONTAL:Gravity.CENTER);root.addView(stage,lp);
   if(editing)installEditor();
   root.getChildAt(0).setVisibility(View.GONE);
-  root.addOnLayoutChangeListener(layoutListener);fit();fullscreen(true);if(browser!=null)browser.loadUrl(source);if(withAvatar)openAvatar();
+  root.addOnLayoutChangeListener(layoutListener);fit();fullscreen(true);if(browser!=null)browser.loadUrl(source);if(withAvatar){if(!editing&&cameraTracking.isChecked()){avatarPanel.addOnLayoutChangeListener(liveHostListener);startLiveWhenSized();}else openAvatar();}
  }
  private final View.OnLayoutChangeListener decorationListener=(v,l,t,r,b,ol,ot,or,ob)->{placeDecorations();if(editor!=null)editor.invalidate();};
  private void placeDecorations(){
@@ -238,6 +260,22 @@ public final class PresentationLiveActivity extends Activity {
  private void place(View v,int x,int w){
   if(v==null)return;FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)v.getLayoutParams();
   if(lp.width!=w||lp.leftMargin!=x){lp.width=w;lp.leftMargin=x;v.setLayoutParams(lp);}
+ }
+ private final View.OnLayoutChangeListener liveHostListener=(v,l,t,r,b,ol,ot,or,ob)->startLiveWhenSized();
+ private void startLiveWhenSized(){
+  if(closed||!resumed||!presenting||editing||liveTarget!=null||avatarPanel==null||!cameraTracking.isChecked()||avatarPanel.getWidth()<2||avatarPanel.getHeight()<2||!avatarPanel.isAttachedToWindow())return;
+  avatarPanel.removeOnLayoutChangeListener(liveHostListener);
+  AvatarService.PresentationTarget target=new AvatarService.PresentationTarget(model,avatarPanel,text->{if(presenting&&!closed&&liveTarget!=null){if(text==null){if(avatarNotice!=null)avatarNotice.setVisibility(View.GONE);}else avatarError(text);}},this::startLinkedVoice);
+  liveTarget=target;
+  if(!AvatarService.requestPresentation(this,target)){liveTarget=null;avatarError("เริ่มเซสชันตัวละครไม่ได้ · เปิดฉากใหม่");}
+ }
+ private void startLinkedVoice(){
+  int mode=voiceMode.getSelectedItemPosition();if(mode==0||liveTarget==null||!presenting||closed)return;
+  if(!resumed||BackgroundVoiceService.busy){toast("ยังไม่ได้เปิดเสียง AI · กลับไปเริ่มใหม่");return;}
+  String token=liveTarget.token;
+  Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START").putExtra("pack",prefs.getString("streamVoicePack","")).putExtra("pitch",StreamGeometry.clamp(prefs.getInt("streamVoicePitch",0),-12,12)).putExtra("profile",VoiceMath.profile(prefs.getInt("voiceComputeProfile",1))).putExtra("avatar_token",token).putExtra("presentation_link",true).putExtra("share_capture",mode==2);
+  BackgroundVoiceService.busy=true;BackgroundVoiceService.status="กำลังเตรียมเสียง AI";
+  try{startForegroundService(i);}catch(Exception e){BackgroundVoiceService.busy=false;HubQueueService.resourceChanged();toast("เริ่มเสียง AI ไม่ได้");}
  }
  private void openAvatar(){
   if(avatarPanel==null||!presenting)return;
@@ -364,14 +402,15 @@ public final class PresentationLiveActivity extends Activity {
   if(editing&&prefs!=null)prefs.edit().putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
   editing=false;presenting=false;source=null;root.removeOnLayoutChangeListener(layoutListener);
   if(editor!=null)editor.cancelGesture();editor=null;if(editorBar!=null)root.removeView(editorBar);editorBar=null;captionView=null;composition=null;
-  if(panels!=null)panels.removeOnLayoutChangeListener(panelListener);if(avatar!=null)avatar.removeOnLayoutChangeListener(avatarLoadListener);
+  if(panels!=null)panels.removeOnLayoutChangeListener(panelListener);if(avatarPanel!=null)avatarPanel.removeOnLayoutChangeListener(liveHostListener);if(avatar!=null)avatar.removeOnLayoutChangeListener(avatarLoadListener);
+  AvatarService.PresentationTarget session=liveTarget;liveTarget=null;AvatarService.endPresentation(this,session);
   WebView local=avatar;avatar=null;RendererHost.release(local);avatarPanel=null;avatarNotice=null;panels=null;slidePanel=null;
   WebView old=browser;browser=null;RendererHost.release(old);
   if(stage!=null){stage.removeOnLayoutChangeListener(decorationListener);root.removeView(stage);stage=null;}if(frameImage!=null)frameImage.setImageDrawable(null);if(logoImage!=null)logoImage.setImageDrawable(null);frameImage=null;logoImage=null;notice=null;
   root.getChildAt(0).setVisibility(View.VISIBLE);fullscreen(false);StudioStyle.systemBars(this,false);
  }
  @Override public void onBackPressed(){if(presenting){leave();return;}super.onBackPressed();}
- @Override protected void onPause(){if(browser!=null)browser.onPause();if(avatar!=null)avatar.onPause();super.onPause();}
- @Override protected void onResume(){super.onResume();if(browser!=null)browser.onResume();if(avatar!=null)avatar.onResume();}
+ @Override protected void onPause(){resumed=false;if(browser!=null)browser.onPause();if(avatar!=null)avatar.onPause();super.onPause();}
+ @Override protected void onResume(){super.onResume();resumed=true;if(browser!=null)browser.onResume();if(avatar!=null)avatar.onResume();startLiveWhenSized();}
  @Override protected void onDestroy(){closed=true;imageWorker.shutdownNow();if(presenting)leave();super.onDestroy();}
 }

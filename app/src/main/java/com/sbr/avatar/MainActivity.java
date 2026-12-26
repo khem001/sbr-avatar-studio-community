@@ -303,7 +303,7 @@ public class MainActivity extends Activity {
         try{startService(new Intent(this,BackgroundVoiceService.class).setAction("STOP"));}
         catch(Exception e){toast("หยุดจากแถบแจ้งเตือน");}
     }
-    private boolean discordReady(){return AvatarService.running&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&!AvatarService.overlayHidden;}
+    private boolean discordReady(){return !AvatarService.presentationInUse()&&AvatarService.running&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&!AvatarService.overlayHidden;}
     private void openDiscord(){
         if(!discordReady()){toast("เริ่มและแสดงตัวละครลอยก่อน");return;}
         if(!AvatarService.overlayLocked){
@@ -606,6 +606,7 @@ public class MainActivity extends Activity {
     private boolean notificationsAllowed(){return Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED;}
     private void startAvatar(boolean demo){if(BackgroundVoiceService.linked()){toast("หยุดเสียง AI ที่ผูกกับตัวละครก่อนเริ่มใหม่");return;}startAvatar(demo,java.util.UUID.randomUUID().toString());}
     private boolean startAvatar(boolean demo,String voiceToken){
+        if(AvatarService.presentationInUse()){toast("หยุดฉากนำเสนอก่อน");return false;}
         if(AvatarService.streamActive||AvatarService.streamFinalizing){toast("หยุด Stream ก่อน");return false;}
         if(!AvatarService.running&&!previewReady){toast("โมเดลยังไม่พร้อม · ตรวจสอบตัวอย่างก่อน");return false;}
         if(!Settings.canDrawOverlays(this)){toast("อนุญาตหน้าต่างลอยก่อน");overlayPermission();return false;}

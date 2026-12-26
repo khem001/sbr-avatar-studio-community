@@ -34,6 +34,10 @@ final class StudioVoiceLink {
   return result;
  }
 
+ // Only the exact one-time reserved Activity session may claim the live host.
+ static boolean presentationClaim(String request,String reservation,boolean cancelled,boolean running,boolean finalizing){
+  return !cancelled&&!running&&!finalizing&&request!=null&&!request.isEmpty()&&request.equals(reservation);
+ }
  static boolean matches(String expected,String active,boolean running,boolean face){
   return expected!=null&&!expected.isEmpty()&&expected.equals(active)&&running&&face;
  }

@@ -7,6 +7,13 @@ public final class StudioVoiceLinkTest {
   check(!StudioVoiceLink.matches("a","a",false,true));
   check(!StudioVoiceLink.matches("a","a",true,false));
   check(!StudioVoiceLink.matches("","",true,true));
+  check(StudioVoiceLink.presentationClaim("one","one",false,false,false));
+  check(!StudioVoiceLink.presentationClaim("old","one",false,false,false));
+  check(!StudioVoiceLink.presentationClaim("one","one",true,false,false));
+  check(!StudioVoiceLink.presentationClaim("one","one",false,true,false));
+  check(!StudioVoiceLink.presentationClaim("one","one",false,false,true));
+  check(!StudioVoiceLink.presentationClaim("","",false,false,false));
+  check(!StudioVoiceLink.presentationClaim(null,"one",false,false,false));
   StudioVoiceLink.Owner owner=new StudioVoiceLink.Owner();Object old=new Object(),next=new Object();
   check(owner.acquire(old)&&owner.owns(old)&&!owner.acquire(next));
   check(!owner.release(next)&&owner.owns(old));
