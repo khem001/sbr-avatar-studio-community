@@ -110,3 +110,14 @@ for(const p of java){
  const source=fs.readFileSync(p,'utf8');
  assert(!/\bRendererHtml\b|["'](?:avatar\.html|rig\.js|mesh\.html|mesh\.js)["']/.test(source),'retired renderer asset route: '+path.relative(root,p));
 }
+
+// Check the root-level developer tools, tests and workflow scripts as well as
+// app source so an obsolete fixture import cannot break CI after packaging cleanup.
+for(const dir of ['tools','tests','.github/workflows']){
+ const folder=path.join(__dirname,'..',dir);
+ for(const entry of fs.readdirSync(folder,{withFileTypes:true})){
+  if(!entry.isFile()||! /\.(?:js|mjs|py|ya?ml)$/.test(entry.name)||entry.name==='check-retired-code.js')continue;
+  const source=fs.readFileSync(path.join(folder,entry.name),'utf8');
+  assert(!/app\/src\/main\/assets\/(?:mesh\.js|mesh\.html|avatar\.html|rig\.js)|app\/src\/main\/java\/com\/sbr\/avatar\/RendererHtml\.java/.test(source),'obsolete fixture path: '+dir+'/'+entry.name);
+ }
+}

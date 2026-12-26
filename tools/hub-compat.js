@@ -1,6 +1,6 @@
 /* Read-only transport preflight for Hub exports, not an Android MeshPack replacement. */
 'use strict';
-const mesh=require('../app/src/main/assets/mesh.js');
+const mesh=require('../tests/fixtures/legacy-renderer/mesh.js');
 const LIMITS=Object.freeze({layerCaps:Object.freeze([0,24,24,64,64,128,128,128,128,128,128,128,198,262,320,320]),vertices:8192,pixels:8000000,pngBytes:3*1024*1024,pngPerLayer:2*1024*1024,fileBytes:4*1024*1024,maxDimension:2048});
 const kinds=new Set(['body','hairBack','neck','face','eyeL','eyeR','irisL','irisR','browL','browR','mouth','hairFront','accessory']);
 function check(v,reason){if(!v)throw Error(reason);}
