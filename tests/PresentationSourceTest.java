@@ -14,6 +14,17 @@ public final class PresentationSourceTest {
    check(PresentationSource.open(bad)==null);check(!PresentationSource.sameView(a,bad));
   }
   check(PresentationSource.open(null)==null);check(!PresentationSource.sameView(null,a));
-  System.out.println("Presentation Canva view source and navigation checks passed");
+  String web="https://example.org/path?q=test#part";
+  check(web.equals(PresentationSource.web(web)));
+  check(web.equals(PresentationSource.web(" "+web+" ")));
+  check("https://example.org:8443/".equals(PresentationSource.web("https://example.org:8443/")));
+  check(PresentationSource.navigation(true,web,"https://www.example.net/next"));
+  check(PresentationSource.navigation(false,a,a+"?page=3"));
+  check(!PresentationSource.navigation(false,a,web));
+  for(String bad:new String[]{"http://example.org","https://","https:///file","https://user:password@example.org/","https://example.org@evil.test/","https://example.org:0/","https://example.org:65536/","https://example.org:/","https://example%2eorg/","file:///a","content://a/b","intent://example.org","javascript:alert(1)","data:text/html,hello","https://example.org/a\\b","https://example.org/a\nmalformed","//example.org"}){
+   check(PresentationSource.web(bad)==null);check(!PresentationSource.navigation(true,web,bad));
+  }
+  check(PresentationSource.web(null)==null&&PresentationSource.web("https://example.org/"+"a".repeat(4096))==null);
+  System.out.println("Presentation Canva and explicit HTTPS Browser navigation checks passed");
  }
 }

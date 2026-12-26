@@ -2,9 +2,24 @@ package com.sbr.avatar;
 
 import java.net.URI;
 
-/** Explicit Canva view source only; no editor, login flow, local scheme or arbitrary browser. */
+/** Separate strict Canva view and explicit HTTPS Browser source policies. */
 final class PresentationSource {
  private PresentationSource(){}
+ // The browser stays on the device and never uses the Hub or model renderer.
+ // Explicit HTTPS only; no credentials embedded in the URL or native schemes.
+ static String web(String input){
+  if(input==null||input.length()>4096)return null;
+  try{
+   URI u=new URI(input.trim());
+   if(!"https".equalsIgnoreCase(u.getScheme())||u.getHost()==null||u.getHost().isEmpty()||
+      u.getRawUserInfo()!=null||u.getRawAuthority()==null||u.getRawAuthority().contains("%")||
+      u.getRawAuthority().endsWith(":")||u.getPort()==0||u.getPort()>65535)return null;
+   return u.toASCIIString();
+  }catch(java.net.URISyntaxException e){return null;}
+ }
+ static boolean navigation(boolean generalWeb,String initial,String requested){
+  return generalWeb?web(requested)!=null:sameView(initial,requested);
+ }
  private static URI view(String value){
   if(value==null||value.length()>4096)return null;
   try{

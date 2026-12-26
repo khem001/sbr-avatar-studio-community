@@ -417,7 +417,7 @@ public class MainActivity extends Activity {
         LinearLayout captureColumn=content,presentationColumn=content;
         if(StudioLayout.split(workspaceWidth())){LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);presentationColumn=column();captureColumn=column();LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1);left.rightMargin=dp(16);split.addView(presentationColumn,left);split.addView(captureColumn,new LinearLayout.LayoutParams(0,-2,1.25f));}
         LinearLayout presentation=card(presentationColumn);add(presentation,text("Presentation Live",18,INK,true),8);
-        add(presentation,text("Canva หรือ PDF พร้อมตัวละครและฉากของคุณ",14,MUTED,false),12);
+        add(presentation,text("เว็บไซต์, Canva หรือ PDF พร้อมตัวละคร",14,MUTED,false),12);
         action(presentation,"เปิด Presentation Live",true,()->{if(fileBusy||AvatarService.studioOccupied()||BackgroundVoiceService.busy){toast("หยุดเซสชันตัวละคร เสียง หรือการจัดการไฟล์ก่อน");return;}startActivity(new Intent(this,PresentationLiveActivity.class).putExtra("model",selectedModel()));});
         LinearLayout session=card(captureColumn);add(session,text("Game Capture",18,INK,true),8);
         streamInfo=text(AvatarService.streamStatus,14,INK,true);add(session,streamInfo,10);

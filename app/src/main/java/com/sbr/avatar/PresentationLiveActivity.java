@@ -15,7 +15,7 @@ import android.view.*;
 import android.webkit.*;
 import android.widget.*;
 
-/** First on-device presentation probe. Never captures a screen or attaches a native bridge. */
+/** Native presentation scene with an isolated web/PDF source and the existing avatar session. */
 public final class PresentationLiveActivity extends Activity {
  private FrameLayout root,stage,panels;
  private View slidePanel;
@@ -57,7 +57,12 @@ public final class PresentationLiveActivity extends Activity {
  private String model;
  private int panelPercent;
  private boolean panelLeft;
- private LinearLayout setup;
+ private LinearLayout setup,setupScreen,setupColumns,setupMain,setupDetails,urlGroup,pdfGroup;
+ private TextView sourceHint;
+ private Button pdfRemove,frameRemove,logoRemove;
+ private final IdentityHashMap<View,Boolean> setupEnabled=new IdentityHashMap<>();
+ private boolean browserMode;
+ private android.app.AlertDialog browserMenu;
  private EditText link,title;
  private Spinner aspect;
  private TextView notice;
@@ -81,43 +86,85 @@ public final class PresentationLiveActivity extends Activity {
     super.onMeasure(ws,hs);
    }
   };root.setBackgroundColor(StudioLayout.DARK_BG);
-  ScrollView scroll=new ScrollView(this);setup=new LinearLayout(this);setup.setOrientation(LinearLayout.VERTICAL);setup.setPadding(dp(20),dp(20),dp(20),dp(20));setup.setBackgroundColor(StudioLayout.BG);
-  scroll.addView(setup);root.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
-  TextView heading=label("Presentation Live");StudioStyle.title(heading);setup.addView(heading);
-  sourceChoice=choice("แหล่งสไลด์",new String[]{"Canva · View link","PDF · ในเครื่อง"});
-  setup.addView(label("Canva ใช้ลิงก์ View หรือ Embed ที่คุณมีสิทธิ์ดู · ไม่เปลี่ยนสิทธิ์แชร์งาน"));
-  link=new EditText(this);link.setSingleLine(true);link.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);link.setHint("https://www.canva.com/design/…/view");link.setSaveEnabled(false);setup.addView(link);
-  pdfLabel=label("PDF: ไม่ได้เลือก");setup.addView(pdfLabel);
-  button("เลือกไฟล์ PDF",()->pick(PICK_PDF));button("นำ PDF ออก",()->{pdfUri=null;pdfLabel.setText("PDF: ไม่ได้เลือก");});
-  setup.addView(label("PDF ใช้ไฟล์ในเครื่องที่เชื่อถือได้ · แตะซ้าย/ขวา หรือปัดเพื่อเปลี่ยนหน้า · ใช้ลูกศร / Page Up / Page Down ได้"));
-  title=new EditText(this);title.setSingleLine(true);title.setHint("ชื่อหัวข้อ (ไม่บังคับ)");title.setSaveEnabled(false);setup.addView(title);
-  aspect=new Spinner(this);aspect.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"16:9","3:2","เต็มพื้นที่หน้าจอ"}));setup.addView(aspect);aspect.setSelection(StreamGeometry.clamp(prefs.getInt("presentationAspect",0),0,2));
+  setupScreen=new LinearLayout(this);setupScreen.setOrientation(LinearLayout.VERTICAL);setupScreen.setBackgroundColor(StudioLayout.BG);root.addView(setupScreen,new FrameLayout.LayoutParams(-1,-1));
+  LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(16),dp(8),dp(16),dp(8));header.setBackgroundColor(StudioLayout.WHITE);
+  Button back=new Button(this);back.setText("กลับ");StudioStyle.button(back,false);header.addView(back,new LinearLayout.LayoutParams(-2,-2));back.setOnClickListener(x->{if(!preparing)finish();});
+  TextView heading=label("Presentation Live");StudioStyle.title(heading);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));setupScreen.addView(header);
+  ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);setup=new LinearLayout(this);setup.setOrientation(LinearLayout.VERTICAL);setup.setPadding(dp(16),dp(12),dp(16),dp(12));scroll.addView(setup);
+  setupScreen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  LinearLayout outer=setup;
+  setupColumns=new LinearLayout(this);setupColumns.setGravity(Gravity.TOP);outer.addView(setupColumns,new LinearLayout.LayoutParams(-1,-2));
+  setupMain=setupCard();setupDetails=setupCard();setupColumns.addView(setupMain);setupColumns.addView(setupDetails);layoutSetup();
+  setup=setupMain;
+  sectionTitle("แหล่งนำเสนอ");
+  sourceChoice=choice("แหล่งภาพ",new String[]{"Canva · View link","PDF · ในเครื่อง","Browser · เว็บไซต์"});
+  sourceHint=label("");setup.addView(sourceHint);
+  urlGroup=new LinearLayout(this);urlGroup.setOrientation(LinearLayout.VERTICAL);setup.addView(urlGroup);
+  link=new EditText(this);link.setSingleLine(true);link.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);link.setSaveEnabled(false);urlGroup.addView(link);
+  pdfGroup=new LinearLayout(this);pdfGroup.setOrientation(LinearLayout.VERTICAL);setup.addView(pdfGroup);
+  setup=pdfGroup;pdfLabel=label("PDF: ไม่ได้เลือก");setup.addView(pdfLabel);
+  button("เลือก PDF",()->pick(PICK_PDF));pdfRemove=button("นำ PDF ออก",()->{pdfUri=null;pdfLabel.setText("PDF: ไม่ได้เลือก");syncSource();});
+  setup=setupMain;
+  sectionTitle("ตัวละคร");
   showAvatar=new CheckBox(this);showAvatar.setText("แสดงตัวละคร · "+ModelLibrary.label(model));showAvatar.setEnabled(!model.isEmpty());showAvatar.setChecked(!model.isEmpty()&&prefs.getBoolean("presentationAvatar",true));setup.addView(showAvatar);
-  cameraTracking=new CheckBox(this);cameraTracking.setText("Live Tracking · ใช้กล้องหน้า (ปิด = Preview)");setup.addView(cameraTracking);
+  cameraTracking=new CheckBox(this);cameraTracking.setText("Live Tracking · กล้องหน้า");setup.addView(cameraTracking);
+  setup.addView(label("ไม่เปิดกล้อง = Preview"));
   voiceMode=choice("เสียงระหว่างนำเสนอ",new String[]{"ไม่เปิดเสียง AI","เสียง AI · ฟังส่วนตัว","เสียง AI · อนุญาตจับเสียงสำหรับ Screen Share"});
-  setup.addView(label("เลือกเสียงจากโมเดลที่ตั้งไว้ใน Studio · ไม่ใช่ไมค์เสมือนของ Discord · หยุดไมค์ Discord หากทดสอบเสียง AI เพื่อหลีกเลี่ยงการแย่งไมค์"));
-  avatarSide=new Spinner(this);avatarSide.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"ขวา","ซ้าย"}));avatarSide.setSelection(prefs.getBoolean("presentationLeft",false)?1:0);setup.addView(avatarSide);
-  TextView widthLabel=label("พื้นที่ตัวละคร");setup.addView(widthLabel);avatarWidth=new SeekBar(this);avatarWidth.setMax(25);avatarWidth.setProgress(StreamGeometry.clamp(prefs.getInt("presentationPercent",20),15,40)-15);setup.addView(avatarWidth);
-  widthLabel.setText("พื้นที่ตัวละคร "+(avatarWidth.getProgress()+15)+"%");avatarWidth.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int n,boolean user){widthLabel.setText("พื้นที่ตัวละคร "+(n+15)+"%");}});
+  setup.addView(label("ใช้โมเดลจาก Voice · ไม่ใช่ไมค์เสมือน Discord · หยุดไมค์ Discord หากทดสอบเสียง AI"));
+  setup=setupDetails;
+  sectionTitle("จัดฉาก");
+  aspect=choice("สัดส่วนภาพ",new String[]{"16:9","3:2","เต็มพื้นที่หน้าจอ"});aspect.setSelection(StreamGeometry.clamp(prefs.getInt("presentationAspect",0),0,2));
+  avatarSide=choice("ตำแหน่งตัวละคร",new String[]{"ขวา","ซ้าย"});avatarSide.setSelection(prefs.getBoolean("presentationLeft",false)?1:0);
+  avatarWidth=slider("พื้นที่ตัวละคร (%)",15,40,StreamGeometry.clamp(prefs.getInt("presentationPercent",20),15,40));
+  setup=setupFold(setupDetails,"กรอบและโลโก้ PNG");
   frameLabel=label("กรอบ PNG: ไม่ได้เลือก");setup.addView(frameLabel);
-  button("เลือกกรอบ PNG",()->pick(PICK_FRAME));button("นำกรอบ PNG ออก",()->{frameUri=null;assetLabels();});
+  button("เลือกกรอบ PNG",()->pick(PICK_FRAME));frameRemove=button("นำกรอบออก",()->{frameUri=null;assetLabels();});
   frameX=slider("ตำแหน่งกรอบ X (%)",0,100,50);frameY=slider("ตำแหน่งกรอบ Y (%)",0,100,50);frameSize=slider("ขนาดกรอบ (%)",50,100,100);
   logoLabel=label("โลโก้ PNG: ไม่ได้เลือก");setup.addView(logoLabel);
-  button("เลือกโลโก้ PNG",()->pick(PICK_LOGO));button("นำโลโก้ออก",()->{logoUri=null;assetLabels();});
+  button("เลือกโลโก้ PNG",()->pick(PICK_LOGO));logoRemove=button("นำโลโก้ออก",()->{logoUri=null;assetLabels();});
   logoX=slider("ตำแหน่งโลโก้ X (%)",0,100,100);logoY=slider("ตำแหน่งโลโก้ Y (%)",0,100,0);logoSize=slider("ความกว้างโลโก้ (%)",5,35,12);
   logoAbove=new CheckBox(this);logoAbove.setText("โลโก้อยู่เหนือกรอบ PNG");logoAbove.setChecked(true);setup.addView(logoAbove);
+  setup=setupFold(setupDetails,"หัวข้อ");
+  title=new EditText(this);title.setSingleLine(true);title.setHint("ชื่อหัวข้อ (ไม่บังคับ)");title.setSaveEnabled(false);setup.addView(title);
   captionPosition=choice("ตำแหน่งหัวข้อ",new String[]{"ด้านล่าง","ด้านบน"});
   captionColor=choice("สีข้อความ",new String[]{"ขาว","ครีม","ม่วงอ่อน"});
   captionSize=slider("ขนาดข้อความ",12,32,16);
+  setup=setupFold(setupDetails,"Template");
   templateName=new EditText(this);templateName.setSingleLine(true);templateName.setHint("ชื่อ Template");setup.addView(templateName);
   button("บันทึก Template",this::saveTemplate);button("เปิด / ลบ Template",this::chooseTemplate);
-  button("จัดฉากจาก Preview (ลาก / ปรับขนาด)",()->open(true));
-  Button start=new Button(this);start.setText("เปิดหน้าจอนำเสนอ");StudioStyle.button(start,true);setup.addView(start);start.setOnClickListener(v->open(false));
-  setup.addView(label("แชร์หน้าจอผ่าน Discord ด้วยตนเอง · โหมดจัดฉากไม่เปิดกล้องหรือไมค์ · กด Back เพื่อหยุดฉาก"));
-
+  setup=outer;
+  LinearLayout footer=new LinearLayout(this);footer.setOrientation(LinearLayout.VERTICAL);footer.setPadding(dp(12),dp(6),dp(12),dp(10));footer.setBackgroundColor(StudioLayout.WHITE);
+  TextView guidance=label("แชร์ผ่าน Discord ด้วยตนเอง · Browser: กด Back เพื่อเปิดเมนูเว็บ");guidance.setTextSize(12);footer.addView(guidance);
+  LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);footer.addView(actions);
+  Button preview=new Button(this);preview.setText("จัดฉาก");StudioStyle.button(preview,false);actions.addView(preview,new LinearLayout.LayoutParams(0,-2,1));preview.setOnClickListener(x->open(true));
+  Button start=new Button(this);start.setText("เริ่มนำเสนอ");StudioStyle.button(start,true);actions.addView(start,new LinearLayout.LayoutParams(0,-2,1));start.setOnClickListener(x->open(false));setupScreen.addView(footer);
+  sourceChoice.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View view,int pos,long id){syncSource();}});
+  syncSource();assetLabels();
   StudioStyle.content(this,root,false);
  }
- private void button(String name,Runnable run){Button b=new Button(this);b.setText(name);StudioStyle.button(b,false);setup.addView(b);b.setOnClickListener(v->{if(!preparing&&!presenting)run.run();});}
+ private LinearLayout setupCard(){LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(14),dp(12),dp(14),dp(12));StudioStyle.panel(card);return card;}
+ private void sectionTitle(String text){TextView t=label(text);t.setTextSize(17);t.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);t.setPadding(0,dp(8),0,dp(8));setup.addView(t);}
+ private LinearLayout setupFold(LinearLayout host,String title){
+  Button reveal=new Button(this);StudioStyle.button(reveal,false);reveal.setText(title+" +");host.addView(reveal);
+  LinearLayout group=new LinearLayout(this);group.setOrientation(LinearLayout.VERTICAL);group.setVisibility(View.GONE);host.addView(group);
+  reveal.setOnClickListener(v->{if(preparing||presenting)return;boolean open=group.getVisibility()!=View.VISIBLE;group.setVisibility(open?View.VISIBLE:View.GONE);reveal.setText(title+(open?" −":" +"));});return group;
+ }
+ private void layoutSetup(){
+  if(setupColumns==null)return;
+  boolean wide=StudioLayout.voiceSplit(getResources().getConfiguration().screenWidthDp);
+  setupColumns.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+  LinearLayout.LayoutParams left=wide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2);
+  if(wide)left.rightMargin=dp(12);else left.bottomMargin=dp(12);setupMain.setLayoutParams(left);
+  setupDetails.setLayoutParams(wide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
+ }
+ @Override public void onConfigurationChanged(android.content.res.Configuration next){super.onConfigurationChanged(next);layoutSetup();}
+ private void syncSource(){
+  int mode=sourceChoice.getSelectedItemPosition();boolean pdf=mode==1,web=mode==2;
+  urlGroup.setVisibility(pdf?View.GONE:View.VISIBLE);pdfGroup.setVisibility(pdf?View.VISIBLE:View.GONE);pdfRemove.setVisibility(pdfUri!=null?View.VISIBLE:View.GONE);
+  link.setHint(web?"https://example.com":"https://www.canva.com/design/…/view");link.setError(null);
+  sourceHint.setText(pdf?"แตะซ้าย/ขวา ปัด หรือใช้ปุ่มลูกศรเพื่อเปลี่ยนหน้า":web?"เว็บไซต์ HTTPS · กด Back ระหว่างนำเสนอเพื่อเปลี่ยนเว็บโดยไม่ปิดตัวละคร":"ใช้ลิงก์ Canva View หรือ Embed ที่มีสิทธิ์ดู");
+ }
+ private Button button(String name,Runnable run){Button b=new Button(this);b.setText(name);StudioStyle.button(b,false);setup.addView(b);b.setOnClickListener(v->{if(!preparing&&!presenting)run.run();});return b;}
  private Spinner choice(String name,String[] options){setup.addView(label(name));Spinner s=new Spinner(this);s.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,options));setup.addView(s);return s;}
  private SeekBar slider(String name,int min,int max,int initial){
   TextView l=label(name+" "+initial);setup.addView(l);SeekBar s=new SeekBar(this);s.setMax(max-min);s.setProgress(initial-min);setup.addView(s);
@@ -127,12 +174,12 @@ public final class PresentationLiveActivity extends Activity {
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);if(closed||root==null||result!=RESULT_OK||data==null||(request!=PICK_FRAME&&request!=PICK_LOGO&&request!=PICK_PDF))return;
   Uri u=data.getData();if(u==null||!"content".equals(u.getScheme()))return;
-  if(request==PICK_PDF){pdfUri=u;pdfLabel.setText("PDF: เลือกแล้ว");sourceChoice.setSelection(1);return;}
+  if(request==PICK_PDF){pdfUri=u;pdfLabel.setText("PDF: เลือกแล้ว");sourceChoice.setSelection(1);syncSource();return;}
   try{getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
   catch(SecurityException e){toast("แหล่งไฟล์นี้ไม่รองรับการเก็บสิทธิ์สำหรับ Template");return;}
   if(request==PICK_FRAME)frameUri=u;else logoUri=u;assetLabels();
  }
- private void assetLabels(){frameLabel.setText(frameUri==null?"กรอบ PNG: ไม่ได้เลือก":"กรอบ PNG: เลือกแล้ว");logoLabel.setText(logoUri==null?"โลโก้ PNG: ไม่ได้เลือก":"โลโก้ PNG: เลือกแล้ว");}
+ private void assetLabels(){frameLabel.setText(frameUri==null?"กรอบ PNG: ไม่ได้เลือก":"กรอบ PNG: เลือกแล้ว");logoLabel.setText(logoUri==null?"โลโก้ PNG: ไม่ได้เลือก":"โลโก้ PNG: เลือกแล้ว");frameRemove.setVisibility(frameUri==null?View.GONE:View.VISIBLE);logoRemove.setVisibility(logoUri==null?View.GONE:View.VISIBLE);}
  private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
  private String templateKey(String name){return TEMPLATE_PREFIX+name;}
  private void saveTemplate(){
@@ -176,19 +223,20 @@ public final class PresentationLiveActivity extends Activity {
  private void open(boolean preview){
   if(closed||presenting||preparing||root==null)return;
   boolean usePdf=sourceChoice.getSelectedItemPosition()==1;
+  final boolean generalWeb=sourceChoice.getSelectedItemPosition()==2;
   final Uri document=usePdf?pdfUri:null;
-  String url=preview||usePdf?null:PresentationSource.open(link.getText().toString());
+  String url=preview||usePdf?null:generalWeb?PresentationSource.web(link.getText().toString()):PresentationSource.open(link.getText().toString());
   if(!preview&&usePdf&&document==null){toast("เลือกไฟล์ PDF ก่อน");return;}
-  if(!preview&&!usePdf&&url==null){link.setError("ใช้ลิงก์ Canva แบบ /view เท่านั้น");return;}
+  if(!preview&&!usePdf&&url==null){link.setError(generalWeb?"ใช้ URL เว็บไซต์ HTTPS":"ใช้ลิงก์ Canva แบบ /view เท่านั้น");return;}
   if(AvatarService.studioOccupied()||BackgroundVoiceService.busy){toast("หยุดเซสชันตัวละครหรือเสียงก่อน");return;}
   if(!preview&&!livePermissions())return;
-  if(frameUri==null&&logoUri==null){show(url,document,preview,null,null);return;}
+  if(frameUri==null&&logoUri==null){show(url,document,preview,generalWeb,null,null);return;}
   preparing=true;setSetupEnabled(false);Uri f=frameUri,l=logoUri;
   android.util.DisplayMetrics dm=getResources().getDisplayMetrics();int target=Math.max(dm.widthPixels,dm.heightPixels);
   imageWorker.execute(()->{
    Bitmap fb=null,lb=null;try{fb=readAsset(f,target);lb=readAsset(l,Math.max(1,target*35/100));}
    catch(Exception|OutOfMemoryError e){if(fb!=null)fb.recycle();if(lb!=null)lb.recycle();runOnUiThread(()->{if(!closed){preparing=false;setSetupEnabled(true);toast("เปิด PNG ไม่ได้ · ตรวจไฟล์หรือเลือกใหม่");}});return;}
-   final Bitmap readyFrame=fb,readyLogo=lb;runOnUiThread(()->{if(closed){if(readyFrame!=null)readyFrame.recycle();if(readyLogo!=null)readyLogo.recycle();return;}preparing=false;setSetupEnabled(true);show(url,document,preview,readyFrame,readyLogo);});
+   final Bitmap readyFrame=fb,readyLogo=lb;runOnUiThread(()->{if(closed){if(readyFrame!=null)readyFrame.recycle();if(readyLogo!=null)readyLogo.recycle();return;}preparing=false;setSetupEnabled(true);show(url,document,preview,generalWeb,readyFrame,readyLogo);});
   });
  }
  private boolean livePermissions(){
@@ -197,7 +245,7 @@ public final class PresentationLiveActivity extends Activity {
   if(camera&&(!showAvatar.isChecked()||model.isEmpty()||!ModelLibrary.ids(this).contains(model))){toast("เลือกและแสดงโมเดลตัวละครก่อนเปิดกล้อง");return false;}
   if(camera&&checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.CAMERA},713);toast("อนุญาตกล้องแล้วกดเริ่มอีกครั้ง");return false;}
   if(voice){
-   try{StreamVoice.resolve(getFilesDir(),prefs.getString("streamVoicePack",""));}catch(Exception e){toast("เลือกโมเดลเสียง AI ใน Studio ก่อน");return false;}
+   try{StreamVoice.resolve(getFilesDir(),prefs.getString("streamVoicePack",""));}catch(Exception e){toast("เลือกโมเดลเสียง AI ใน Voice ก่อน");return false;}
    if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},714);toast("อนุญาตไมค์แล้วกดเริ่มอีกครั้ง");return false;}
    if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},715);toast("อนุญาตการแจ้งเตือนแล้วกดเริ่มอีกครั้ง");return false;}
    android.app.NotificationManager nm=getSystemService(android.app.NotificationManager.class);if(nm==null||!nm.areNotificationsEnabled()){toast("เปิดการแจ้งเตือนเพื่อหยุดเสียง AI ได้");return false;}
@@ -205,19 +253,24 @@ public final class PresentationLiveActivity extends Activity {
   }
   return true;
  }
- private void setSetupEnabled(boolean enabled){for(int i=0;i<setup.getChildCount();i++){View v=setup.getChildAt(i);v.setEnabled(enabled);if(v==showAvatar&&model.isEmpty())v.setEnabled(false);}}
+ private void disableSetup(View view){setupEnabled.put(view,view.isEnabled());view.setEnabled(false);if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)disableSetup(group.getChildAt(i));}}
+ private void setSetupEnabled(boolean enabled){
+  if(!enabled){setupEnabled.clear();disableSetup(setupScreen);}
+  else{for(Map.Entry<View,Boolean> entry:setupEnabled.entrySet())entry.getKey().setEnabled(entry.getValue());setupEnabled.clear();}
+ }
  @android.annotation.SuppressLint("SetJavaScriptEnabled")
- private void show(String url,Uri document,boolean preview,Bitmap frameBitmap,Bitmap logoBitmap){
+ private void show(String url,Uri document,boolean preview,boolean generalWeb,Bitmap frameBitmap,Bitmap logoBitmap){
   if(closed||!resumed||presenting||AvatarService.studioOccupied()||BackgroundVoiceService.busy){if(frameBitmap!=null)frameBitmap.recycle();if(logoBitmap!=null)logoBitmap.recycle();toast("หยุดเซสชันเดิมก่อน");return;}
   boolean withAvatar=showAvatar.isChecked()&&!model.isEmpty()&&ModelLibrary.ids(this).contains(model);
   panelPercent=withAvatar?avatarWidth.getProgress()+15:0;panelLeft=avatarSide.getSelectedItemPosition()==1;
   prefs.edit().putInt("presentationAspect",aspect.getSelectedItemPosition()).putBoolean("presentationAvatar",showAvatar.isChecked()).putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
-  source=url;presenting=true;editing=preview;sourceFailed=false;previewLoaded=false;previewReady=false;
+  source=url;browserMode=generalWeb&&!preview&&url!=null;presenting=true;editing=preview;sourceFailed=false;previewLoaded=false;previewReady=false;
   android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);if(ime!=null)ime.hideSoftInputFromWindow(link.getWindowToken(),0);link.clearFocus();title.clearFocus();
   // Shared host lifecycle, separate network-enabled presentation profile.
   // No JavaScript interface, local file access, mixed content or permission grants.
   if(url!=null){
   browser=RendererHost.createPresentation(this);
+  if(browserMode){WebSettings settings=browser.getSettings();settings.setSupportZoom(true);settings.setBuiltInZoomControls(true);settings.setDisplayZoomControls(false);settings.setUseWideViewPort(true);settings.setLoadWithOverviewMode(true);}
   browser.setWebChromeClient(new WebChromeClient(){
    @Override public void onPermissionRequest(PermissionRequest request){request.deny();}
    @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback cb){cb.invoke(origin,false,false);}
@@ -226,15 +279,20 @@ public final class PresentationLiveActivity extends Activity {
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){
     String requested=r.getUrl().toString();
     if(r.isForMainFrame()){
-     boolean allow=PresentationSource.sameView(source,requested);
-     if(!allow)message("ลิงก์นี้ออกจาก Canva View · กลับไปใช้ลิงก์นำเสนอที่เปิดดูได้");
+     boolean allow=PresentationSource.navigation(browserMode,source,requested);
+     if(!allow)message(browserMode?"รองรับเว็บไซต์ HTTPS เท่านั้น":"ลิงก์นี้ออกจาก Canva View · กลับไปใช้ลิงก์นำเสนอที่เปิดดูได้");
      return !allow;
     }
     return !"https".equalsIgnoreCase(r.getUrl().getScheme());
    }
-   @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())message("เปิด Canva ไม่สำเร็จ · ตรวจลิงก์และอินเทอร์เน็ต");}
-   @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(r.isForMainFrame())message("Canva ตอบกลับข้อผิดพลาด · ตรวจสิทธิ์และลิงก์");}
-   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==browser){browser=null;slidePanel=null;sourceFailed=true;stopLiveTarget();RendererHost.release(v);message("Browser หยุดทำงาน · กด Back เพื่อเปิดใหม่");}return true;}
+   @Override public void onPageStarted(WebView v,String url,Bitmap icon){
+    if(v!=browser||!browserMode)return;
+    if(PresentationSource.web(url)==null){v.stopLoading();message("รองรับเว็บไซต์ HTTPS เท่านั้น");return;}
+    if(notice!=null)notice.setVisibility(View.GONE);
+   }
+   @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(v==browser&&r.isForMainFrame())message("เปิดหน้าเว็บไม่สำเร็จ · ตรวจลิงก์และอินเทอร์เน็ต");}
+   @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(v==browser&&r.isForMainFrame())message("เว็บไซต์ตอบกลับข้อผิดพลาด · ตรวจสิทธิ์และลิงก์");}
+   @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==browser){if(browserMenu!=null)browserMenu.dismiss();browser=null;slidePanel=null;sourceFailed=true;stopLiveTarget();RendererHost.release(v);message("Browser หยุดทำงาน · กด Back เพื่อเปิดใหม่");}return true;}
   });
   }
   stage=new FrameLayout(this){
@@ -256,7 +314,7 @@ public final class PresentationLiveActivity extends Activity {
   };panels.setBackgroundColor(StudioLayout.DARK_BG);composition.addView(panels,new LinearLayout.LayoutParams(-1,0,1));
   if(browser!=null)slidePanel=browser;
   else if(document!=null){pdfView=new PresentationPdf(this,document,imageWorker,!editing,()->{if(presenting&&!editing&&cameraTracking.isChecked())startLiveWhenSized();});slidePanel=pdfView;}
-  else{TextView placeholder=new TextView(this);placeholder.setText("พื้นที่สไลด์ · Preview");placeholder.setTextColor(StudioLayout.INK);placeholder.setGravity(Gravity.CENTER);placeholder.setBackgroundColor(Color.WHITE);slidePanel=placeholder;}
+  else{TextView placeholder=new TextView(this);placeholder.setText(generalWeb?"พื้นที่เว็บไซต์ · Preview":"พื้นที่สไลด์ · Preview");placeholder.setTextColor(StudioLayout.INK);placeholder.setGravity(Gravity.CENTER);placeholder.setBackgroundColor(Color.WHITE);slidePanel=placeholder;}
   panels.addView(slidePanel,new FrameLayout.LayoutParams(1,-1));
   if(withAvatar){
    avatarPanel=new FrameLayout(this);avatarPanel.setBackgroundColor(StudioLayout.DARK_PANEL);panels.addView(avatarPanel,new FrameLayout.LayoutParams(1,-1));
@@ -430,9 +488,38 @@ public final class PresentationLiveActivity extends Activity {
    postInvalidateOnAnimation();return true;
   }
  }
+ private boolean activeBrowser(WebView view){return presenting&&browserMode&&!editing&&!closed&&view!=null&&view==browser;}
+ private boolean browserHistoryAllowed(WebView view,int delta){
+  if(!activeBrowser(view))return false;
+  WebBackForwardList history=view.copyBackForwardList();int index=history.getCurrentIndex()+delta;
+  return index>=0&&index<history.getSize()&&PresentationSource.web(history.getItemAtIndex(index).getUrl())!=null;
+ }
+ private void showBrowserMenu(){
+  WebView current=browser;if(!activeBrowser(current)||browserMenu!=null)return;
+  LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(8),dp(16),dp(8));
+  LinearLayout nav=new LinearLayout(this);body.addView(nav);
+  String[] names={"ย้อนกลับ","ถัดไป","โหลดใหม่"};
+  for(int i=0;i<names.length;i++){
+   final int action=i;Button button=new Button(this);button.setText(names[i]);StudioStyle.button(button,false);nav.addView(button,new LinearLayout.LayoutParams(0,-2,1));
+   button.setEnabled(i==2||browserHistoryAllowed(current,i==0?-1:1));
+   button.setOnClickListener(v->{if(!activeBrowser(current))return;if(browserMenu!=null)browserMenu.dismiss();
+    if(action==2){if(PresentationSource.web(current.getUrl())!=null)current.reload();}
+    else if(browserHistoryAllowed(current,action==0?-1:1))current.goBackOrForward(action==0?-1:1);
+   });
+  }
+  EditText address=new EditText(this);address.setSingleLine(true);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);address.setHint("https://…");address.setSaveEnabled(false);body.addView(address);
+  body.addView(label("เปลี่ยนเว็บโดยไม่หยุดตัวละคร · เมนูนี้จะปรากฏในการแชร์ทั้งหน้าจอ"));
+  android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("เว็บไซต์").setView(body).setPositiveButton("เปิดเว็บ",null).setNegativeButton("ปิดเมนู",null).setNeutralButton("หยุดนำเสนอ",(d,w)->leave()).create();
+  browserMenu=dialog;dialog.setOnDismissListener(d->{if(browserMenu==dialog)browserMenu=null;});dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   if(!activeBrowser(current)){dialog.dismiss();return;}
+   String next=PresentationSource.web(address.getText().toString());if(next==null){address.setError("ใช้ URL เว็บไซต์ HTTPS");return;}
+   dialog.dismiss();source=next;link.setText(next);current.loadUrl(next);
+  }));
+  dialog.show();
+ }
  private void leave(){
   if(editing&&prefs!=null)prefs.edit().putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
-  editing=false;presenting=false;source=null;
+  editing=false;presenting=false;source=null;browserMode=false;if(browserMenu!=null){browserMenu.dismiss();browserMenu=null;}
   if(editor!=null)editor.cancelGesture();editor=null;if(editorBar!=null)root.removeView(editorBar);editorBar=null;captionView=null;composition=null;
   stopLiveTarget();
   if(pdfView!=null){pdfView.dispose();pdfView=null;}
@@ -448,7 +535,7 @@ public final class PresentationLiveActivity extends Activity {
   }
   return super.dispatchKeyEvent(event);
  }
- @Override public void onBackPressed(){if(presenting){leave();return;}super.onBackPressed();}
+ @Override public void onBackPressed(){if(presenting){if(activeBrowser(browser))showBrowserMenu();else leave();return;}if(!preparing)super.onBackPressed();}
  @Override protected void onPause(){
   resumed=false;suspendPreviewProbe();
   if(liveTarget!=null&&!liveTarget.claimed){sourceFailed=true;stopLiveTarget();avatarError("ยังไม่ได้เริ่มกล้อง · กลับไปเปิดฉากใหม่");}
