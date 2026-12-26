@@ -71,6 +71,21 @@ public class StreamGeometryTest {
   check(StreamGeometry.presentationPageIndex(5,-1,20)==4);
   check(StreamGeometry.presentationPageIndex(Integer.MAX_VALUE,Integer.MAX_VALUE,20)==19);
   check(StreamGeometry.presentationPageIndex(5,1,0)==0);
+  for(int[] window:new int[][]{{3200,2136},{2136,3200},{1920,1080},{1,1},{0,0},{Integer.MAX_VALUE,Integer.MAX_VALUE}})
+   for(int mode=0;mode<3;mode++)for(int reserve:new int[]{0,64,192,Integer.MAX_VALUE}){
+    int available=Math.max(0,window[1]-Math.min(window[1],reserve));
+    int[] r=StreamGeometry.presentationStage(window[0],window[1],mode,reserve);
+    check(r[0]>=0&&r[1]>=0&&r[2]>=0&&r[0]<=window[0]&&r[1]<=available&&r[2]+r[1]<=available);
+    if(window[0]==0||available==0)check(r[0]==0&&r[1]==0);
+    else if(mode==2)check(r[0]==window[0]&&r[1]==available);
+    else if(window[0]>=4&&available>=4){
+     int[] expected=StreamGeometry.fit(mode==1?3:16,mode==1?2:9,window[0],available);
+     check(r[0]==expected[0]&&r[1]==expected[1]);
+    }
+    if(reserve==0)check(r[2]==0);else check(r[2]==(available-r[1])/2||r[0]==0);
+   }
+  check(java.util.Arrays.equals(StreamGeometry.presentationStage(1920,1080,0,0),new int[]{1920,1080,0}));
+  check(java.util.Arrays.equals(StreamGeometry.presentationStage(1920,1080,2,64),new int[]{1920,1016,0}));
   System.out.println("Stream and non-overlapping presentation geometry tests passed");
  }
 }

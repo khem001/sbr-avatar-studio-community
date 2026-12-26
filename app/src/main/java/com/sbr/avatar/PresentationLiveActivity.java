@@ -68,7 +68,16 @@ public final class PresentationLiveActivity extends Activity {
   super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;
   prefs=getSharedPreferences("avatar",MODE_PRIVATE);model=getIntent().getStringExtra("model");
   if(!ModelLibrary.iki(model)||!ModelLibrary.ids(this).contains(model))model="";
-  root=new FrameLayout(this);root.setBackgroundColor(StudioLayout.DARK_BG);
+  root=new FrameLayout(this){
+   @Override protected void onMeasure(int ws,int hs){
+    if(stage!=null&&MeasureSpec.getMode(ws)==MeasureSpec.EXACTLY&&MeasureSpec.getMode(hs)==MeasureSpec.EXACTLY){
+     int w=Math.max(0,MeasureSpec.getSize(ws)-getPaddingLeft()-getPaddingRight()),h=Math.max(0,MeasureSpec.getSize(hs)-getPaddingTop()-getPaddingBottom());
+     int[] size=StreamGeometry.presentationStage(w,h,aspect.getSelectedItemPosition(),editing?dp(64):0);
+     FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)stage.getLayoutParams();lp.width=size[0];lp.height=size[1];lp.topMargin=size[2];
+    }
+    super.onMeasure(ws,hs);
+   }
+  };root.setBackgroundColor(StudioLayout.DARK_BG);
   ScrollView scroll=new ScrollView(this);setup=new LinearLayout(this);setup.setOrientation(LinearLayout.VERTICAL);setup.setPadding(dp(20),dp(20),dp(20),dp(20));setup.setBackgroundColor(StudioLayout.BG);
   scroll.addView(setup);root.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
   TextView heading=label("Presentation Live");StudioStyle.title(heading);setup.addView(heading);
@@ -226,9 +235,23 @@ public final class PresentationLiveActivity extends Activity {
    @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(v==browser){browser=null;slidePanel=null;RendererHost.release(v);message("Browser หยุดทำงาน · กด Back เพื่อเปิดใหม่");}return true;}
   });
   }
-  stage=new FrameLayout(this);stage.setBackgroundColor(frame.isChecked()?StudioLayout.PURPLE:StudioLayout.DARK_BG);
+  stage=new FrameLayout(this){
+   @Override protected void onMeasure(int ws,int hs){
+    if(MeasureSpec.getMode(ws)==MeasureSpec.EXACTLY&&MeasureSpec.getMode(hs)==MeasureSpec.EXACTLY)measureDecorations(MeasureSpec.getSize(ws),MeasureSpec.getSize(hs));
+    super.onMeasure(ws,hs);
+   }
+   @Override protected void onLayout(boolean changed,int l,int t,int r,int b){super.onLayout(changed,l,t,r,b);if(editor!=null)editor.invalidate();}
+  };stage.setBackgroundColor(frame.isChecked()?StudioLayout.PURPLE:StudioLayout.DARK_BG);
   composition=new LinearLayout(this);composition.setOrientation(LinearLayout.VERTICAL);if(frame.isChecked())composition.setPadding(dp(6),dp(6),dp(6),dp(6));stage.addView(composition,new FrameLayout.LayoutParams(-1,-1));
-  panels=new FrameLayout(this);panels.setBackgroundColor(StudioLayout.DARK_BG);composition.addView(panels,new LinearLayout.LayoutParams(-1,0,1));
+  panels=new FrameLayout(this){
+   @Override protected void onMeasure(int ws,int hs){
+    if(MeasureSpec.getMode(ws)==MeasureSpec.EXACTLY){
+     int[] b=StreamGeometry.presentationPanels(MeasureSpec.getSize(ws),panelPercent,panelLeft);
+     measurePanel(slidePanel,b[0],b[1]);measurePanel(avatarPanel,b[2],b[3]);
+    }
+    super.onMeasure(ws,hs);
+   }
+  };panels.setBackgroundColor(StudioLayout.DARK_BG);composition.addView(panels,new LinearLayout.LayoutParams(-1,0,1));
   if(browser!=null)slidePanel=browser;
   else if(document!=null){pdfView=new PresentationPdf(this,document,imageWorker,!editing,()->{if(presenting&&!editing&&cameraTracking.isChecked())startLiveWhenSized();});slidePanel=pdfView;}
   else{TextView placeholder=new TextView(this);placeholder.setText("พื้นที่สไลด์ · Preview");placeholder.setTextColor(StudioLayout.INK);placeholder.setGravity(Gravity.CENTER);placeholder.setBackgroundColor(Color.WHITE);slidePanel=placeholder;}
@@ -237,44 +260,31 @@ public final class PresentationLiveActivity extends Activity {
    avatarPanel=new FrameLayout(this);avatarPanel.setBackgroundColor(StudioLayout.DARK_PANEL);panels.addView(avatarPanel,new FrameLayout.LayoutParams(1,-1));
    avatarNotice=new TextView(this);avatarNotice.setTextColor(Color.WHITE);avatarNotice.setGravity(Gravity.CENTER);avatarNotice.setText("กำลังโหลดตัวละคร");avatarPanel.addView(avatarNotice,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
   }
-  panels.addOnLayoutChangeListener(panelListener);
   String caption=title.getText().toString().trim();if(!caption.isEmpty()){
    TextView bar=new TextView(this);captionView=bar;bar.setText(caption);bar.setTextColor(new int[]{Color.WHITE,0xffffe7be,0xffddcaff}[captionColor.getSelectedItemPosition()]);bar.setTextSize(captionSize.getProgress()+12);bar.setGravity(Gravity.CENTER);bar.setPadding(dp(8),dp(4),dp(8),dp(4));bar.setMaxLines(1);bar.setEllipsize(android.text.TextUtils.TruncateAt.END);bar.setBackgroundColor(StudioLayout.DARK_PANEL);if(captionPosition.getSelectedItemPosition()==1)composition.addView(bar,0);else composition.addView(bar);
   }
   if(frameBitmap!=null){frameImage=new ImageView(this);frameImage.setImageBitmap(frameBitmap);frameImage.setScaleType(ImageView.ScaleType.FIT_XY);frameImage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);stage.addView(frameImage,new FrameLayout.LayoutParams(-1,-1));}
   if(logoBitmap!=null){logoImage=new ImageView(this);logoImage.setImageBitmap(logoBitmap);logoImage.setScaleType(ImageView.ScaleType.FIT_CENTER);logoImage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);stage.addView(logoImage,new FrameLayout.LayoutParams(1,1));if(frameImage!=null&&!logoAbove.isChecked())frameImage.bringToFront();}
-  stage.addOnLayoutChangeListener(decorationListener);
   notice=new TextView(this);notice.setTextColor(Color.WHITE);notice.setBackgroundColor(StudioLayout.DARK_PANEL);notice.setPadding(dp(12),dp(8),dp(12),dp(8));notice.setVisibility(View.GONE);stage.addView(notice,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
   FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1,editing?Gravity.TOP|Gravity.CENTER_HORIZONTAL:Gravity.CENTER);root.addView(stage,lp);
   if(editing)installEditor();
   root.getChildAt(0).setVisibility(View.GONE);
-  root.addOnLayoutChangeListener(layoutListener);fit();fullscreen(true);if(browser!=null)browser.loadUrl(source);if(withAvatar){if(!editing&&cameraTracking.isChecked()){avatarPanel.addOnLayoutChangeListener(liveHostListener);startLiveWhenSized();}else openAvatar();}
+  fullscreen(true);if(browser!=null)browser.loadUrl(source);if(withAvatar){if(!editing&&cameraTracking.isChecked()){avatarPanel.addOnLayoutChangeListener(liveHostListener);startLiveWhenSized();}else openAvatar();}
  }
- private final View.OnLayoutChangeListener decorationListener=(v,l,t,r,b,ol,ot,or,ob)->{placeDecorations();if(editor!=null)editor.invalidate();};
- private void placeDecorations(){
-  if(stage==null)return;
-  if(frameImage!=null)placeDecoration(frameImage,StreamGeometry.presentationFrame(stage.getWidth(),stage.getHeight(),frameSize.getProgress()+50,frameX.getProgress(),frameY.getProgress()));
-  placeLogo();
+ // Update LayoutParams before child measurement. No second layout pass or
+ // transient 1px WebView/PDF size. Absolute coordinates are independent of RTL.
+ private void measureDecorations(int w,int h){
+  if(frameImage!=null)measureDecoration(frameImage,StreamGeometry.presentationFrame(w,h,frameSize.getProgress()+50,frameX.getProgress(),frameY.getProgress()));
+  if(logoImage!=null&&logoImage.getDrawable()!=null)measureDecoration(logoImage,StreamGeometry.presentationLogo(w,h,logoImage.getDrawable().getIntrinsicWidth(),logoImage.getDrawable().getIntrinsicHeight(),logoSize.getProgress()+5,logoX.getProgress(),logoY.getProgress()));
  }
- private void placeDecoration(View v,int[] r){
-  FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)v.getLayoutParams();
-  if(lp.width!=r[2]||lp.height!=r[3]||lp.leftMargin!=r[0]||lp.topMargin!=r[1]){lp.width=r[2];lp.height=r[3];lp.leftMargin=r[0];lp.topMargin=r[1];v.setLayoutParams(lp);}
+ private void measureDecoration(View v,int[] r){
+  FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)v.getLayoutParams();lp.gravity=Gravity.TOP|Gravity.LEFT;lp.width=r[2];lp.height=r[3];lp.leftMargin=r[0];lp.topMargin=r[1];
  }
- private void placeLogo(){
-  if(logoImage==null||stage==null||logoImage.getDrawable()==null)return;
-  int[] r=StreamGeometry.presentationLogo(stage.getWidth(),stage.getHeight(),logoImage.getDrawable().getIntrinsicWidth(),logoImage.getDrawable().getIntrinsicHeight(),logoSize.getProgress()+5,logoX.getProgress(),logoY.getProgress());
-  placeDecoration(logoImage,r);
+ private void measurePanel(View v,int x,int w){
+  if(v==null)return;FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)v.getLayoutParams();lp.gravity=Gravity.TOP|Gravity.LEFT;lp.width=w;lp.leftMargin=x;
  }
- private final View.OnLayoutChangeListener panelListener=(v,l,t,r,b,ol,ot,or,ob)->placePanels();
- private void placePanels(){
-  if(panels==null||panels.getWidth()<1)return;
-  int[] bounds=StreamGeometry.presentationPanels(panels.getWidth(),panelPercent,panelLeft);
-  place(slidePanel,bounds[0],bounds[1]);place(avatarPanel,bounds[2],bounds[3]);if(editor!=null)editor.invalidate();
- }
- private void place(View v,int x,int w){
-  if(v==null)return;FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)v.getLayoutParams();
-  if(lp.width!=w||lp.leftMargin!=x){lp.width=w;lp.leftMargin=x;v.setLayoutParams(lp);}
- }
+ private void placeDecorations(){if(stage!=null)stage.requestLayout();}
+ private void placePanels(){if(panels!=null)panels.requestLayout();}
  private final View.OnLayoutChangeListener liveHostListener=(v,l,t,r,b,ol,ot,or,ob)->startLiveWhenSized();
  private void startLiveWhenSized(){
   if(closed||!resumed||!presenting||editing||(pdfView!=null&&!pdfView.ready())||liveTarget!=null||avatarPanel==null||!cameraTracking.isChecked()||avatarPanel.getWidth()<2||avatarPanel.getHeight()<2||!avatarPanel.isAttachedToWindow())return;
@@ -323,14 +333,6 @@ public final class PresentationLiveActivity extends Activity {
   });
  }
  private void avatarError(String text){if(avatarNotice!=null){avatarNotice.setText(text);avatarNotice.setVisibility(View.VISIBLE);}}
- private final View.OnLayoutChangeListener layoutListener=(v,l,t,r,b,ol,ot,or,ob)->fit();
- private void fit(){
-  if(stage==null||root.getWidth()<4||root.getHeight()<4)return;
-  int w=root.getWidth()-root.getPaddingLeft()-root.getPaddingRight(),h=root.getHeight()-root.getPaddingTop()-root.getPaddingBottom();if(w<4||h<4)return;
-  if(editing)h=Math.max(4,h-dp(64));
-  int selection=aspect.getSelectedItemPosition();int[] size=selection==2?new int[]{w,h}:StreamGeometry.fit(selection==1?3:16,selection==1?2:9,w,h);
-  FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)stage.getLayoutParams();int top=editing?(h-size[1])/2:0;if(lp.width!=size[0]||lp.height!=size[1]||lp.topMargin!=top){lp.width=size[0];lp.height=size[1];lp.topMargin=top;stage.setLayoutParams(lp);}
- }
  private void message(String text){if(notice!=null){notice.setText(text);notice.setVisibility(View.VISIBLE);}}
  private void fullscreen(boolean on){
   if(on)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -364,13 +366,14 @@ public final class PresentationLiveActivity extends Activity {
  private final class SceneEditor extends View{
   private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
   private final android.graphics.RectF box=new android.graphics.RectF(),initial=new android.graphics.RectF();
+  private final int[] targetLocation=new int[2],editorLocation=new int[2];
   private int pointer=-1,startSize,startX,startY,startW,startH;private boolean resize,startLeft;private float downX,downY;
   SceneEditor(){super(PresentationLiveActivity.this);setContentDescription("เลือกองค์ประกอบจากแถบด้านล่างแล้วลาก หรือใช้ปุ่มบวกและลบเพื่อปรับขนาด");setClickable(true);}
   private View target(){return editorMode==EDIT_LOGO?logoImage:editorMode==EDIT_FRAME?frameImage:editorMode==EDIT_AVATAR?avatarPanel:captionView;}
   private boolean bounds(){
    View target=target();if(target==null||stage==null||target.getWidth()<=0||target.getHeight()<=0){box.setEmpty();return false;}
-   int[] a=new int[2],b=new int[2];target.getLocationInWindow(a);getLocationInWindow(b);
-   box.set(a[0]-b[0],a[1]-b[1],a[0]-b[0]+target.getWidth(),a[1]-b[1]+target.getHeight());return true;
+   target.getLocationInWindow(targetLocation);getLocationInWindow(editorLocation);
+   int x=targetLocation[0]-editorLocation[0],y=targetLocation[1]-editorLocation[1];box.set(x,y,x+target.getWidth(),y+target.getHeight());return true;
   }
   private float handleX(android.graphics.RectF r){return editorMode==EDIT_AVATAR?(panelLeft?r.right:r.left):r.right;}
   private float handleY(android.graphics.RectF r){return editorMode==EDIT_AVATAR?r.centerY():r.bottom;}
@@ -414,14 +417,14 @@ public final class PresentationLiveActivity extends Activity {
  }
  private void leave(){
   if(editing&&prefs!=null)prefs.edit().putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
-  editing=false;presenting=false;source=null;root.removeOnLayoutChangeListener(layoutListener);
+  editing=false;presenting=false;source=null;
   if(editor!=null)editor.cancelGesture();editor=null;if(editorBar!=null)root.removeView(editorBar);editorBar=null;captionView=null;composition=null;
-  if(panels!=null)panels.removeOnLayoutChangeListener(panelListener);if(avatarPanel!=null)avatarPanel.removeOnLayoutChangeListener(liveHostListener);if(avatar!=null)avatar.removeOnLayoutChangeListener(avatarLoadListener);
+  if(avatarPanel!=null)avatarPanel.removeOnLayoutChangeListener(liveHostListener);if(avatar!=null)avatar.removeOnLayoutChangeListener(avatarLoadListener);
   AvatarService.PresentationTarget session=liveTarget;liveTarget=null;AvatarService.endPresentation(this,session);
   if(pdfView!=null){pdfView.dispose();pdfView=null;}
   WebView local=avatar;avatar=null;RendererHost.release(local);avatarPanel=null;avatarNotice=null;panels=null;slidePanel=null;
   WebView old=browser;browser=null;RendererHost.release(old);
-  if(stage!=null){stage.removeOnLayoutChangeListener(decorationListener);root.removeView(stage);stage=null;}if(frameImage!=null)frameImage.setImageDrawable(null);if(logoImage!=null)logoImage.setImageDrawable(null);frameImage=null;logoImage=null;notice=null;
+  if(stage!=null){root.removeView(stage);stage=null;}if(frameImage!=null)frameImage.setImageDrawable(null);if(logoImage!=null)logoImage.setImageDrawable(null);frameImage=null;logoImage=null;notice=null;
   root.getChildAt(0).setVisibility(View.VISIBLE);fullscreen(false);StudioStyle.systemBars(this,false);
  }
  @Override public boolean dispatchKeyEvent(KeyEvent event){

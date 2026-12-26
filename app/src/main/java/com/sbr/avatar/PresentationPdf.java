@@ -34,6 +34,7 @@ final class PresentationPdf extends FrameLayout {
  private PdfRenderer renderer;
  private int count,desired,wantedW,wantedH;
  private boolean pending,ready;
+ private final Runnable resizeRender=()->enqueue();
  private float touchX,touchY;
  private boolean single;
  PresentationPdf(Context c,Uri source,ExecutorService worker,boolean interactive,Runnable firstReady){
@@ -45,7 +46,16 @@ final class PresentationPdf extends FrameLayout {
   addView(message,new LayoutParams(-1,-2,Gravity.CENTER));setContentDescription("สไลด์ PDF");
  }
  boolean ready(){return ready&&!disposed;}
- @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){super.onSizeChanged(w,h,oldW,oldH);wantedW=w;wantedH=h;enqueue();}
+ @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+  super.onSizeChanged(w,h,oldW,oldH);wantedW=w;wantedH=h;requestSizeRender();
+ }
+ private void requestSizeRender(){
+  main.removeCallbacks(resizeRender);removeCallbacks(resizeRender);
+  if(disposed||wantedW<2||wantedH<2)return;
+  // Preview drag can resize on every display frame. Preserve the old page
+  // while moving, then render at the final size. Live changes coalesce on vsync.
+  if(interactive)postOnAnimation(resizeRender);else main.postDelayed(resizeRender,120);
+ }
  private void openRenderer()throws IOException{
   if(renderer!=null)return;
   ParcelFileDescriptor fd=getContext().getContentResolver().openFileDescriptor(source,"r");
@@ -81,7 +91,7 @@ final class PresentationPdf extends FrameLayout {
   if(disposed){if(result!=null)result.recycle();return;}
   if(total>0){count=total;desired=StreamGeometry.presentationPageIndex(desired,0,count);}
   if(w!=wantedW||h!=wantedH||actual!=desired&&error==null||requested!=desired&&error!=null){
-   if(result!=null)result.recycle();enqueue();return;
+   if(result!=null)result.recycle();if(w!=wantedW||h!=wantedH)requestSizeRender();else enqueue();return;
   }
   if(error!=null||result==null){message.setText(error==null?"แสดง PDF ไม่สำเร็จ":error);message.setVisibility(View.VISIBLE);return;}
   pageView.setImageBitmap(result);message.setVisibility(View.GONE);
@@ -119,7 +129,7 @@ final class PresentationPdf extends FrameLayout {
   return super.performAccessibilityAction(action,args);
  }
  void dispose(){
-  if(disposed)return;disposed=true;pageView.setImageDrawable(null);
+  if(disposed)return;disposed=true;main.removeCallbacks(resizeRender);removeCallbacks(resizeRender);pageView.setImageDrawable(null);
   worker.execute(()->{if(renderer!=null){try{renderer.close();}finally{renderer=null;}}});
  }
 }

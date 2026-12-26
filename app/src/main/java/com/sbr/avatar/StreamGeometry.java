@@ -79,5 +79,15 @@ final class StreamGeometry{
  static int presentationPageIndex(int current,int delta,int count){
   return count<=0?0:(int)Math.max(0L,Math.min((long)count-1,(long)current+delta));
  }
+ // Root content area excludes system/IME insets. Reserve editor controls
+ // only in preview; fit before measuring child views, including tiny windows.
+ static int[] presentationStage(int w,int h,int selection,int editorHeight){
+  w=Math.max(0,w);h=Math.max(0,h-Math.min(Math.max(0,h),Math.max(0,editorHeight)));
+  if(w==0||h==0)return new int[]{0,0,0};
+  int[] size=selection==2?new int[]{w,h}:presentationPdfSize(selection==1?3:16,selection==1?2:9,w,h);
+  // Retain the old even-pixel fit where there is enough room.
+  if(selection!=2&&w>=4&&h>=4){int[] old=fit(selection==1?3:16,selection==1?2:9,w,h);size[0]=Math.min(w,old[0]);size[1]=Math.min(h,old[1]);}
+  return new int[]{size[0],size[1],editorHeight>0?(h-size[1])/2:0};
+ }
  static int[] avatar(int w,int h,int pct,int corner){return scene(w,h,w,h,pct,corner,-1,-1,360,456);}
 }
