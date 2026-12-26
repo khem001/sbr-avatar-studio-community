@@ -53,5 +53,21 @@ final class StreamGeometry{
   int dw=Math.min(box,Math.max(1,(int)Math.round(iw*scale))),dh=Math.min(h,Math.max(1,(int)Math.round(ih*scale)));
   return new int[]{(int)((long)(w-dw)*clamp(nx,0,100)/100),(int)((long)(h-dh)*clamp(ny,0,100)/100),dw,dh};
  }
+ // Full-output frame keeps its canvas aspect. Old templates default to 100%.
+ static int[] presentationFrame(int w,int h,int pct,int nx,int ny){
+  if(w<=0||h<=0)return new int[]{0,0,0,0};
+  int size=clamp(pct,50,100);
+  int dw=Math.max(1,(int)((long)w*size/100)),dh=Math.max(1,(int)((long)h*size/100));
+  return new int[]{(int)((long)(w-dw)*clamp(nx,0,100)/100),(int)((long)(h-dh)*clamp(ny,0,100)/100),dw,dh};
+ }
+ // Convert pixel position into the same normalized travel used by both editors.
+ static int presentationTravel(double pixel,int travel,int fallback){
+  if(travel<=0||!Double.isFinite(pixel))return clamp(fallback,0,100);
+  return (int)Math.round(Math.max(0,Math.min(100,pixel*100/travel)));
+ }
+ static int presentationResize(int initial,double delta,int width,int lo,int hi){
+  if(width<=0||!Double.isFinite(delta))return clamp(initial,lo,hi);
+  return (int)Math.round(Math.max(lo,Math.min(hi,initial+delta*100/width)));
+ }
  static int[] avatar(int w,int h,int pct,int corner){return scene(w,h,w,h,pct,corner,-1,-1,360,456);}
 }

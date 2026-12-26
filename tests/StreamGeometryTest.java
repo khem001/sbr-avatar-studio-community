@@ -40,6 +40,22 @@ public class StreamGeometryTest {
    }
   check(java.util.Arrays.equals(StreamGeometry.presentationLogo(1920,1080,400,200,10,100,0),new int[]{1728,0,192,96}));
   check(java.util.Arrays.equals(StreamGeometry.presentationLogo(0,1080,400,200,10,100,0),new int[]{0,0,0,0}));
+  for(int[] c:new int[][]{{1920,1080},{3200,2136},{1080,1920},{1,1},{Integer.MAX_VALUE,Integer.MAX_VALUE}})for(int size:new int[]{50,75,100})for(int x:new int[]{0,50,100})for(int y:new int[]{0,50,100}){
+   int[] b=StreamGeometry.presentationFrame(c[0],c[1],size,x,y);
+   check(b[0]>=0&&b[1]>=0&&b[2]>0&&b[3]>0&&b[0]+b[2]<=c[0]&&b[1]+b[3]<=c[1]);
+   if(size==100)check(java.util.Arrays.equals(b,new int[]{0,0,c[0],c[1]}));
+   if(x==100)check(b[0]+b[2]==c[0]);if(y==100)check(b[1]+b[3]==c[1]);
+  }
+  check(StreamGeometry.presentationTravel(150,300,0)==50);
+  check(StreamGeometry.presentationTravel(-100,300,0)==0);
+  check(StreamGeometry.presentationTravel(800,300,0)==100);
+  check(StreamGeometry.presentationTravel(100,0,73)==73);
+  check(StreamGeometry.presentationTravel(Double.NaN,300,73)==73);
+  check(StreamGeometry.presentationResize(20,192,1920,15,40)==30);
+  check(StreamGeometry.presentationResize(20,-1920,1920,15,40)==15);
+  check(StreamGeometry.presentationResize(20,1920,1920,15,40)==40);
+  check(StreamGeometry.presentationResize(100,-480,1920,50,100)==75);
+  check(StreamGeometry.presentationResize(20,100,0,15,40)==20);
   System.out.println("Stream and non-overlapping presentation geometry tests passed");
  }
 }

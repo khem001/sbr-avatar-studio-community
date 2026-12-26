@@ -20,6 +20,13 @@ public final class PresentationLiveActivity extends Activity {
  private FrameLayout root,stage,panels;
  private View slidePanel;
  private ImageView frameImage,logoImage;
+ private SeekBar frameX,frameY,frameSize;
+ private LinearLayout composition,editorBar;
+ private TextView captionView;
+ private SceneEditor editor;
+ private boolean editing;
+ private int editorMode;
+ private static final int EDIT_LOGO=0,EDIT_FRAME=1,EDIT_AVATAR=2,EDIT_CAPTION=3;
  private TextView frameLabel,logoLabel;
  private Uri frameUri,logoUri;
  private SeekBar logoX,logoY,logoSize,captionSize;
@@ -69,6 +76,7 @@ public final class PresentationLiveActivity extends Activity {
   widthLabel.setText("พื้นที่ตัวละคร "+(avatarWidth.getProgress()+15)+"%");avatarWidth.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int n,boolean user){widthLabel.setText("พื้นที่ตัวละคร "+(n+15)+"%");}});
   frameLabel=label("กรอบ PNG: ไม่ได้เลือก");setup.addView(frameLabel);
   button("เลือกกรอบ PNG",()->pick(PICK_FRAME));button("นำกรอบ PNG ออก",()->{frameUri=null;assetLabels();});
+  frameX=slider("ตำแหน่งกรอบ X (%)",0,100,50);frameY=slider("ตำแหน่งกรอบ Y (%)",0,100,50);frameSize=slider("ขนาดกรอบ (%)",50,100,100);
   logoLabel=label("โลโก้ PNG: ไม่ได้เลือก");setup.addView(logoLabel);
   button("เลือกโลโก้ PNG",()->pick(PICK_LOGO));button("นำโลโก้ออก",()->{logoUri=null;assetLabels();});
   logoX=slider("ตำแหน่งโลโก้ X (%)",0,100,100);logoY=slider("ตำแหน่งโลโก้ Y (%)",0,100,0);logoSize=slider("ความกว้างโลโก้ (%)",5,35,12);
@@ -78,7 +86,7 @@ public final class PresentationLiveActivity extends Activity {
   captionSize=slider("ขนาดข้อความ",12,32,16);
   templateName=new EditText(this);templateName.setSingleLine(true);templateName.setHint("ชื่อ Template");setup.addView(templateName);
   button("บันทึก Template",this::saveTemplate);button("เปิด / ลบ Template",this::chooseTemplate);
-  button("ดูตัวอย่างฉาก (ไม่เปิด Canva)",()->open(true));
+  button("จัดฉากจาก Preview (ลาก / ปรับขนาด)",()->open(true));
   Button start=new Button(this);start.setText("เปิดหน้าจอนำเสนอ");StudioStyle.button(start,true);setup.addView(start);start.setOnClickListener(v->open(false));
   setup.addView(label("ทดลองตัวละครจาก Iki Engine · ยังไม่เปิดกล้องหรือเสียง AI · แชร์หน้าจอผ่าน Discord ด้วยตนเองหลังตรวจภาพ · กด Back เพื่อกลับ"));
   StudioStyle.content(this,root,false);
@@ -105,7 +113,7 @@ public final class PresentationLiveActivity extends Activity {
   Runnable save=()->{
    try{
     JSONObject j=new JSONObject();j.put("aspect",aspect.getSelectedItemPosition());j.put("frame",frame.isChecked());j.put("avatar",showAvatar.isChecked());j.put("side",avatarSide.getSelectedItemPosition());j.put("width",avatarWidth.getProgress());
-    j.put("frameUri",frameUri==null?"":frameUri.toString());j.put("logoUri",logoUri==null?"":logoUri.toString());j.put("x",logoX.getProgress());j.put("y",logoY.getProgress());j.put("size",logoSize.getProgress());j.put("above",logoAbove.isChecked());j.put("caption",title.getText().toString());j.put("captionSize",captionSize.getProgress());j.put("captionPosition",captionPosition.getSelectedItemPosition());j.put("captionColor",captionColor.getSelectedItemPosition());
+    j.put("frameX",frameX.getProgress());j.put("frameY",frameY.getProgress());j.put("frameSize",frameSize.getProgress());j.put("frameUri",frameUri==null?"":frameUri.toString());j.put("logoUri",logoUri==null?"":logoUri.toString());j.put("x",logoX.getProgress());j.put("y",logoY.getProgress());j.put("size",logoSize.getProgress());j.put("above",logoAbove.isChecked());j.put("caption",title.getText().toString());j.put("captionSize",captionSize.getProgress());j.put("captionPosition",captionPosition.getSelectedItemPosition());j.put("captionColor",captionColor.getSelectedItemPosition());
     prefs.edit().putString(templateKey(name),j.toString()).apply();toast("บันทึก Template แล้ว");
    }catch(org.json.JSONException e){toast("บันทึก Template ไม่สำเร็จ");}
   };
@@ -124,7 +132,7 @@ public final class PresentationLiveActivity extends Activity {
  private void loadTemplate(String name){
   try{
    JSONObject j=new JSONObject(prefs.getString(templateKey(name),"{}"));aspect.setSelection(StreamGeometry.clamp(j.optInt("aspect"),0,2));frame.setChecked(j.optBoolean("frame",true));showAvatar.setChecked(!model.isEmpty()&&j.optBoolean("avatar",true));avatarSide.setSelection(StreamGeometry.clamp(j.optInt("side"),0,1));avatarWidth.setProgress(j.optInt("width",5));
-   frameUri=assetUri(j.optString("frameUri"));logoUri=assetUri(j.optString("logoUri"));logoX.setProgress(j.optInt("x",100));logoY.setProgress(j.optInt("y",0));logoSize.setProgress(j.optInt("size",7));logoAbove.setChecked(j.optBoolean("above",true));title.setText(j.optString("caption"));captionSize.setProgress(j.optInt("captionSize",4));captionPosition.setSelection(StreamGeometry.clamp(j.optInt("captionPosition"),0,1));captionColor.setSelection(StreamGeometry.clamp(j.optInt("captionColor"),0,2));templateName.setText(name);assetLabels();
+   frameX.setProgress(j.optInt("frameX",50));frameY.setProgress(j.optInt("frameY",50));frameSize.setProgress(j.optInt("frameSize",50));frameUri=assetUri(j.optString("frameUri"));logoUri=assetUri(j.optString("logoUri"));logoX.setProgress(j.optInt("x",100));logoY.setProgress(j.optInt("y",0));logoSize.setProgress(j.optInt("size",7));logoAbove.setChecked(j.optBoolean("above",true));title.setText(j.optString("caption"));captionSize.setProgress(j.optInt("captionSize",4));captionPosition.setSelection(StreamGeometry.clamp(j.optInt("captionPosition"),0,1));captionColor.setSelection(StreamGeometry.clamp(j.optInt("captionColor"),0,2));templateName.setText(name);assetLabels();
   }catch(org.json.JSONException e){toast("อ่าน Template ไม่สำเร็จ");}
  }
  private Bitmap readAsset(Uri u,int target)throws IOException{
@@ -158,7 +166,7 @@ public final class PresentationLiveActivity extends Activity {
   boolean withAvatar=showAvatar.isChecked()&&!model.isEmpty()&&ModelLibrary.ids(this).contains(model);
   panelPercent=withAvatar?avatarWidth.getProgress()+15:0;panelLeft=avatarSide.getSelectedItemPosition()==1;
   prefs.edit().putInt("presentationAspect",aspect.getSelectedItemPosition()).putBoolean("presentationFrame",frame.isChecked()).putBoolean("presentationAvatar",showAvatar.isChecked()).putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
-  source=url;presenting=true;
+  source=url;presenting=true;editing=url==null;
   android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);if(ime!=null)ime.hideSoftInputFromWindow(link.getWindowToken(),0);link.clearFocus();title.clearFocus();
   // Shared host lifecycle, separate network-enabled presentation profile.
   // No JavaScript interface, local file access, mixed content or permission grants.
@@ -184,7 +192,7 @@ public final class PresentationLiveActivity extends Activity {
   });
   }
   stage=new FrameLayout(this);stage.setBackgroundColor(frame.isChecked()?StudioLayout.PURPLE:StudioLayout.DARK_BG);
-  LinearLayout composition=new LinearLayout(this);composition.setOrientation(LinearLayout.VERTICAL);if(frame.isChecked())composition.setPadding(dp(6),dp(6),dp(6),dp(6));stage.addView(composition,new FrameLayout.LayoutParams(-1,-1));
+  composition=new LinearLayout(this);composition.setOrientation(LinearLayout.VERTICAL);if(frame.isChecked())composition.setPadding(dp(6),dp(6),dp(6),dp(6));stage.addView(composition,new FrameLayout.LayoutParams(-1,-1));
   panels=new FrameLayout(this);panels.setBackgroundColor(StudioLayout.DARK_BG);composition.addView(panels,new LinearLayout.LayoutParams(-1,0,1));
   if(browser!=null)slidePanel=browser;
   else{TextView placeholder=new TextView(this);placeholder.setText("พื้นที่สไลด์ Canva · Preview");placeholder.setTextColor(StudioLayout.INK);placeholder.setGravity(Gravity.CENTER);placeholder.setBackgroundColor(Color.WHITE);slidePanel=placeholder;}
@@ -195,27 +203,37 @@ public final class PresentationLiveActivity extends Activity {
   }
   panels.addOnLayoutChangeListener(panelListener);
   String caption=title.getText().toString().trim();if(!caption.isEmpty()){
-   TextView bar=new TextView(this);bar.setText(caption);bar.setTextColor(new int[]{Color.WHITE,0xffffe7be,0xffddcaff}[captionColor.getSelectedItemPosition()]);bar.setTextSize(captionSize.getProgress()+12);bar.setGravity(Gravity.CENTER);bar.setPadding(dp(8),dp(4),dp(8),dp(4));bar.setMaxLines(1);bar.setEllipsize(android.text.TextUtils.TruncateAt.END);bar.setBackgroundColor(StudioLayout.DARK_PANEL);if(captionPosition.getSelectedItemPosition()==1)composition.addView(bar,0);else composition.addView(bar);
+   TextView bar=new TextView(this);captionView=bar;bar.setText(caption);bar.setTextColor(new int[]{Color.WHITE,0xffffe7be,0xffddcaff}[captionColor.getSelectedItemPosition()]);bar.setTextSize(captionSize.getProgress()+12);bar.setGravity(Gravity.CENTER);bar.setPadding(dp(8),dp(4),dp(8),dp(4));bar.setMaxLines(1);bar.setEllipsize(android.text.TextUtils.TruncateAt.END);bar.setBackgroundColor(StudioLayout.DARK_PANEL);if(captionPosition.getSelectedItemPosition()==1)composition.addView(bar,0);else composition.addView(bar);
   }
   if(frameBitmap!=null){frameImage=new ImageView(this);frameImage.setImageBitmap(frameBitmap);frameImage.setScaleType(ImageView.ScaleType.FIT_XY);frameImage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);stage.addView(frameImage,new FrameLayout.LayoutParams(-1,-1));}
   if(logoBitmap!=null){logoImage=new ImageView(this);logoImage.setImageBitmap(logoBitmap);logoImage.setScaleType(ImageView.ScaleType.FIT_CENTER);logoImage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);stage.addView(logoImage,new FrameLayout.LayoutParams(1,1));if(frameImage!=null&&!logoAbove.isChecked())frameImage.bringToFront();}
   stage.addOnLayoutChangeListener(decorationListener);
   notice=new TextView(this);notice.setTextColor(Color.WHITE);notice.setBackgroundColor(StudioLayout.DARK_PANEL);notice.setPadding(dp(12),dp(8),dp(12),dp(8));notice.setVisibility(View.GONE);stage.addView(notice,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
-  FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER);root.addView(stage,lp);
+  FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1,editing?Gravity.TOP|Gravity.CENTER_HORIZONTAL:Gravity.CENTER);root.addView(stage,lp);
+  if(editing)installEditor();
   root.getChildAt(0).setVisibility(View.GONE);
   root.addOnLayoutChangeListener(layoutListener);fit();fullscreen(true);if(browser!=null)browser.loadUrl(source);if(withAvatar)openAvatar();
  }
- private final View.OnLayoutChangeListener decorationListener=(v,l,t,r,b,ol,ot,or,ob)->placeLogo();
+ private final View.OnLayoutChangeListener decorationListener=(v,l,t,r,b,ol,ot,or,ob)->{placeDecorations();if(editor!=null)editor.invalidate();};
+ private void placeDecorations(){
+  if(stage==null)return;
+  if(frameImage!=null)placeDecoration(frameImage,StreamGeometry.presentationFrame(stage.getWidth(),stage.getHeight(),frameSize.getProgress()+50,frameX.getProgress(),frameY.getProgress()));
+  placeLogo();
+ }
+ private void placeDecoration(View v,int[] r){
+  FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)v.getLayoutParams();
+  if(lp.width!=r[2]||lp.height!=r[3]||lp.leftMargin!=r[0]||lp.topMargin!=r[1]){lp.width=r[2];lp.height=r[3];lp.leftMargin=r[0];lp.topMargin=r[1];v.setLayoutParams(lp);}
+ }
  private void placeLogo(){
   if(logoImage==null||stage==null||logoImage.getDrawable()==null)return;
   int[] r=StreamGeometry.presentationLogo(stage.getWidth(),stage.getHeight(),logoImage.getDrawable().getIntrinsicWidth(),logoImage.getDrawable().getIntrinsicHeight(),logoSize.getProgress()+5,logoX.getProgress(),logoY.getProgress());
-  FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)logoImage.getLayoutParams();if(lp.width!=r[2]||lp.height!=r[3]||lp.leftMargin!=r[0]||lp.topMargin!=r[1]){lp.width=r[2];lp.height=r[3];lp.leftMargin=r[0];lp.topMargin=r[1];logoImage.setLayoutParams(lp);}
+  placeDecoration(logoImage,r);
  }
  private final View.OnLayoutChangeListener panelListener=(v,l,t,r,b,ol,ot,or,ob)->placePanels();
  private void placePanels(){
   if(panels==null||panels.getWidth()<1)return;
   int[] bounds=StreamGeometry.presentationPanels(panels.getWidth(),panelPercent,panelLeft);
-  place(slidePanel,bounds[0],bounds[1]);place(avatarPanel,bounds[2],bounds[3]);
+  place(slidePanel,bounds[0],bounds[1]);place(avatarPanel,bounds[2],bounds[3]);if(editor!=null)editor.invalidate();
  }
  private void place(View v,int x,int w){
   if(v==null)return;FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)v.getLayoutParams();
@@ -257,8 +275,9 @@ public final class PresentationLiveActivity extends Activity {
  private void fit(){
   if(stage==null||root.getWidth()<4||root.getHeight()<4)return;
   int w=root.getWidth()-root.getPaddingLeft()-root.getPaddingRight(),h=root.getHeight()-root.getPaddingTop()-root.getPaddingBottom();if(w<4||h<4)return;
+  if(editing)h=Math.max(4,h-dp(64));
   int selection=aspect.getSelectedItemPosition();int[] size=selection==2?new int[]{w,h}:StreamGeometry.fit(selection==1?3:16,selection==1?2:9,w,h);
-  FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)stage.getLayoutParams();if(lp.width!=size[0]||lp.height!=size[1]){lp.width=size[0];lp.height=size[1];stage.setLayoutParams(lp);}
+  FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)stage.getLayoutParams();int top=editing?(h-size[1])/2:0;if(lp.width!=size[0]||lp.height!=size[1]||lp.topMargin!=top){lp.width=size[0];lp.height=size[1];lp.topMargin=top;stage.setLayoutParams(lp);}
  }
  private void message(String text){if(notice!=null){notice.setText(text);notice.setVisibility(View.VISIBLE);}}
  private void fullscreen(boolean on){
@@ -267,8 +286,84 @@ public final class PresentationLiveActivity extends Activity {
    WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(on){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else c.show(WindowInsets.Type.systemBars());}
   }else getWindow().getDecorView().setSystemUiVisibility(on?View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION:0);
  }
-  private void leave(){
-  presenting=false;source=null;root.removeOnLayoutChangeListener(layoutListener);
+ private void installEditor(){
+  editor=new SceneEditor();stage.addView(editor,new FrameLayout.LayoutParams(-1,-1));
+  editorBar=new LinearLayout(this);editorBar.setOrientation(LinearLayout.HORIZONTAL);editorBar.setGravity(Gravity.CENTER_VERTICAL);editorBar.setPadding(dp(4),0,dp(4),0);editorBar.setBackgroundColor(StudioLayout.BG);
+  Spinner selected=new Spinner(this);selected.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"โลโก้","กรอบ","ตัวละคร","หัวข้อ"}));
+  editorMode=logoImage!=null?EDIT_LOGO:frameImage!=null?EDIT_FRAME:avatarPanel!=null?EDIT_AVATAR:EDIT_CAPTION;
+  selected.setSelection(editorMode);editorBar.addView(selected,new LinearLayout.LayoutParams(0,-1,1));
+  selected.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){editorMode=pos;if(editor!=null){editor.cancelGesture();editor.invalidate();}}});
+  editorButton("−",()->resizeSelected(-5));editorButton("+",()->resizeSelected(5));editorButton("เสร็จ",this::leave);
+  root.addView(editorBar,new FrameLayout.LayoutParams(-1,dp(64),Gravity.BOTTOM));
+ }
+ private void editorButton(String label,Runnable action){Button b=new Button(this);b.setText(label);StudioStyle.button(b,false);editorBar.addView(b,new LinearLayout.LayoutParams(-2,-1));b.setOnClickListener(v->action.run());}
+ private void resizeSelected(int delta){
+  if(editorMode==EDIT_LOGO&&logoImage!=null)logoSize.setProgress(logoSize.getProgress()+delta);
+  else if(editorMode==EDIT_FRAME&&frameImage!=null)frameSize.setProgress(frameSize.getProgress()+delta);
+  else if(editorMode==EDIT_AVATAR&&avatarPanel!=null){avatarWidth.setProgress(avatarWidth.getProgress()+delta);panelPercent=avatarWidth.getProgress()+15;placePanels();}
+  else if(editorMode==EDIT_CAPTION&&captionView!=null){captionSize.setProgress(captionSize.getProgress()+(delta>0?2:-2));captionView.setTextSize(captionSize.getProgress()+12);}
+  placeDecorations();if(editor!=null)editor.postInvalidateOnAnimation();
+ }
+ private void moveCaption(boolean top){
+  if(captionView==null||composition==null)return;
+  int wanted=top?1:0;if(captionPosition.getSelectedItemPosition()==wanted)return;
+  captionPosition.setSelection(wanted);composition.removeView(captionView);if(top)composition.addView(captionView,0);else composition.addView(captionView);
+ }
+ private final class SceneEditor extends View{
+  private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+  private final android.graphics.RectF box=new android.graphics.RectF(),initial=new android.graphics.RectF();
+  private int pointer=-1,startSize,startX,startY,startW,startH;private boolean resize,startLeft;private float downX,downY;
+  SceneEditor(){super(PresentationLiveActivity.this);setContentDescription("เลือกองค์ประกอบจากแถบด้านล่างแล้วลาก หรือใช้ปุ่มบวกและลบเพื่อปรับขนาด");setClickable(true);}
+  private View target(){return editorMode==EDIT_LOGO?logoImage:editorMode==EDIT_FRAME?frameImage:editorMode==EDIT_AVATAR?avatarPanel:captionView;}
+  private boolean bounds(){
+   View target=target();if(target==null||stage==null||target.getWidth()<=0||target.getHeight()<=0){box.setEmpty();return false;}
+   int[] a=new int[2],b=new int[2];target.getLocationInWindow(a);getLocationInWindow(b);
+   box.set(a[0]-b[0],a[1]-b[1],a[0]-b[0]+target.getWidth(),a[1]-b[1]+target.getHeight());return true;
+  }
+  private float handleX(android.graphics.RectF r){return editorMode==EDIT_AVATAR?(panelLeft?r.right:r.left):r.right;}
+  private float handleY(android.graphics.RectF r){return editorMode==EDIT_AVATAR?r.centerY():r.bottom;}
+  @Override protected void onDraw(android.graphics.Canvas c){
+   super.onDraw(c);if(!bounds())return;
+   paint.setStyle(android.graphics.Paint.Style.STROKE);paint.setStrokeWidth(dp(2));paint.setColor(0xff7044c2);c.drawRect(box,paint);
+   if(editorMode!=EDIT_CAPTION){paint.setStyle(android.graphics.Paint.Style.FILL);paint.setColor(Color.WHITE);c.drawCircle(handleX(box),handleY(box),dp(10),paint);paint.setStyle(android.graphics.Paint.Style.STROKE);paint.setColor(0xff7044c2);c.drawCircle(handleX(box),handleY(box),dp(10),paint);}
+  }
+  void cancelGesture(){pointer=-1;}
+  @Override public boolean performClick(){super.performClick();return true;}
+  @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){super.onSizeChanged(w,h,oldw,oldh);cancelGesture();}
+  @Override public boolean onTouchEvent(MotionEvent e){
+   int action=e.getActionMasked();
+   if(action==MotionEvent.ACTION_DOWN){
+    if(!bounds())return true;
+    float x=e.getX(),y=e.getY(),radius=dp(24);resize=editorMode!=EDIT_CAPTION&&Math.abs(x-handleX(box))<=radius&&Math.abs(y-handleY(box))<=radius;
+    if(!resize&&!box.contains(x,y))return true;
+    initial.set(box);downX=x;downY=y;pointer=e.getPointerId(0);startW=getWidth();startH=getHeight();startLeft=panelLeft;
+    startSize=editorMode==EDIT_LOGO?logoSize.getProgress()+5:editorMode==EDIT_FRAME?frameSize.getProgress()+50:panelPercent;
+    startX=editorMode==EDIT_LOGO?logoX.getProgress():frameX.getProgress();startY=editorMode==EDIT_LOGO?logoY.getProgress():frameY.getProgress();return true;
+   }
+   if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP){cancelGesture();return true;}
+   if(action==MotionEvent.ACTION_UP){cancelGesture();performClick();return true;}
+   if(action!=MotionEvent.ACTION_MOVE||pointer<0)return true;
+   int idx=e.findPointerIndex(pointer);if(idx<0||getWidth()!=startW||getHeight()!=startH){cancelGesture();return true;}
+   float dx=e.getX(idx)-downX,dy=e.getY(idx)-downY;
+   if(editorMode==EDIT_AVATAR&&avatarPanel!=null){
+    if(resize){int width=panels.getWidth();int next=StreamGeometry.presentationResize(startSize,startLeft?dx:-dx,width,15,40);avatarWidth.setProgress(next-15);panelPercent=next;}
+    else{panelLeft=initial.centerX()+dx<getWidth()/2f;avatarSide.setSelection(panelLeft?1:0);}
+    placePanels();
+   }else if(editorMode==EDIT_CAPTION){moveCaption(initial.centerY()+dy<getHeight()/2f);}
+   else if(editorMode==EDIT_LOGO||editorMode==EDIT_FRAME){
+    boolean logo=editorMode==EDIT_LOGO;ImageView image=logo?logoImage:frameImage;if(image==null||image.getDrawable()==null)return true;
+    int pct=resize?StreamGeometry.presentationResize(startSize,dx,startW,logo?5:50,logo?35:100):startSize;
+    SeekBar sz=logo?logoSize:frameSize,x=logo?logoX:frameX,y=logo?logoY:frameY;sz.setProgress(pct-(logo?5:50));
+    int[] r=logo?StreamGeometry.presentationLogo(startW,startH,image.getDrawable().getIntrinsicWidth(),image.getDrawable().getIntrinsicHeight(),pct,0,0):StreamGeometry.presentationFrame(startW,startH,pct,0,0);
+    x.setProgress(StreamGeometry.presentationTravel(initial.left+(resize?0:dx),startW-r[2],startX));y.setProgress(StreamGeometry.presentationTravel(initial.top+(resize?0:dy),startH-r[3],startY));placeDecorations();
+   }
+   postInvalidateOnAnimation();return true;
+  }
+ }
+ private void leave(){
+  if(editing&&prefs!=null)prefs.edit().putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
+  editing=false;presenting=false;source=null;root.removeOnLayoutChangeListener(layoutListener);
+  if(editor!=null)editor.cancelGesture();editor=null;if(editorBar!=null)root.removeView(editorBar);editorBar=null;captionView=null;composition=null;
   if(panels!=null)panels.removeOnLayoutChangeListener(panelListener);if(avatar!=null)avatar.removeOnLayoutChangeListener(avatarLoadListener);
   WebView local=avatar;avatar=null;RendererHost.release(local);avatarPanel=null;avatarNotice=null;panels=null;slidePanel=null;
   WebView old=browser;browser=null;RendererHost.release(old);
