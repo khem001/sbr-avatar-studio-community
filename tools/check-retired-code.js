@@ -36,6 +36,8 @@ for(const [file,kind] of [['AnimeMaskInference.java','BACKGROUND'],['InpaintInfe
 for(const p of samAllowed)assert(!/\b(?:HttpsURLConnection|HttpURLConnection|DownloadManager)\b/.test(fs.readFileSync(p,'utf8')),'unexpected automatic image model downloader');
 for(const p of java){
  const source=fs.readFileSync(p,'utf8'),name=path.basename(p);
+ assert(!/\bframeSprite\s*\(/.test(source),'retired PNGTuber framing helper: '+name);
+ assert(!/\bLargeRuntimeRenderer\s*\.\s*load\s*\(/.test(source),'retired V2 runtime entry: '+name);
  if(name!=='RendererHost.java'){
   assert(!/\bnew\s+(?:android\.webkit\.)?WebView\s*\(/.test(source),'use RendererHost.create: '+name);
   assert(!/\.loadDataWithBaseURL\s*\(/.test(source),'use RendererHost.load: '+name);

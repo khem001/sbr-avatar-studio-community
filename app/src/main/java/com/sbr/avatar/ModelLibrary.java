@@ -275,11 +275,6 @@ final class ModelLibrary {
         String svg=validate(read(new FileInputStream(modelFile(c,id)),MAX));
         try(OutputStream out=c.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("สร้างไฟล์ไม่ได้");out.write(svg.getBytes(StandardCharsets.UTF_8));}
     }
-    private static String frameSprite(String html,String options){
-        // All script here is app-owned; imported ZIP contains PNG bytes only.
-        String js="<script>(function(){const p=new URLSearchParams(location.search),a=document.getElementById('stage');if(!a)return;const outer=document.createElement('div');outer.style.cssText='position:absolute;inset:0;transform-origin:50% 8%';a.parentNode.insertBefore(outer,a);outer.appendChild(a);window.sbrSetView=function(z,x,y,f){const q=p.get('stream')==='1'?1:({full:1,waist:1.45,bust:1.9,face:2.6}[f]||1);outer.style.transform='translate('+x+'%,'+y+'%) scale('+(q*z/100)+')';};window.sbrSetView(Number(p.get('zoom')||100),Number(p.get('x')||0),Number(p.get('y')||0),p.get('frame')||'full');window.sbrState='loading';Promise.all(Array.from(a.querySelectorAll('img'),img=>img.decode())).then(()=>requestAnimationFrame(()=>{window.sbrState='loaded';})).catch(()=>{window.sbrState='error';});})();</script>";
-        return html.replace("</body>",js+"</body>");
-    }
     private static String meshPage(Context c,String validatedModel)throws IOException{return RendererHtml.mesh(asset(c,"mesh.html"),asset(c,"mesh.js"),validatedModel);}
     static String draftMonitorHtml(Context c,String model)throws Exception{return meshPage(c,MeshPack.validateDraft(model));}
     static String splitDraftMonitorHtml(Context c,RendererTexturePage page)throws IOException{return RendererHtml.splitMesh(asset(c,"mesh.html"),asset(c,"mesh.js"),page.model);}
