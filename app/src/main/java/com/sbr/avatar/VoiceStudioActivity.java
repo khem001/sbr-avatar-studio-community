@@ -26,8 +26,8 @@ public final class VoiceStudioActivity extends Activity{
   Button b=new Button(this);b.setText(title+" +");StudioStyle.button(b,false);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);root.addView(b,p);root.addView(group,new LinearLayout.LayoutParams(-1,-2));
   b.setOnClickListener(view->{boolean open=group.getVisibility()!=View.VISIBLE;group.setVisibility(open?View.VISIBLE:View.GONE);b.setText(title+(open?" −":" +"));});return group;
  }
- private boolean idle(){if(busy||BackgroundVoiceService.busy||AvatarService.running||AvatarService.streamFinalizing){msg("หยุดเซสชันอื่นและงานที่กำลังทำก่อน");return false;}return true;}
- @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;if(AvatarService.running||AvatarService.streamFinalizing){finish();return;}bank=new File(getFilesDir(),"voicePacks");work=new File(getFilesDir(),"voiceWork");bank.mkdirs();work.mkdirs();if(state!=null)pending=state.getString("pending","");
+ private boolean idle(){if(busy||BackgroundVoiceService.busy||AvatarService.studioOccupied()){msg("หยุดเซสชันอื่นและงานที่กำลังทำก่อน");return false;}return true;}
+ @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;if(AvatarService.studioOccupied()){finish();return;}bank=new File(getFilesDir(),"voicePacks");work=new File(getFilesDir(),"voiceWork");bank.mkdirs();work.mkdirs();if(state!=null)pending=state.getString("pending","");
   ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(12),dp(18),dp(18));root.setBackgroundColor(StudioLayout.BG);scroll.setFillViewport(true);scroll.addView(root);StudioStyle.content(this,scroll,false);
   TextView title=text("Voice Studio");StudioStyle.title(title);root.addView(title);root.addView(text("แปลงเสียงในเครื่อง"));
   status=text("เลือกแพ็กเสียง");StudioStyle.status(status);root.addView(status);
@@ -252,7 +252,7 @@ public final class VoiceStudioActivity extends Activity{
   if(!idle()||!visible||selected==null){msg("เลือกแพ็กเสียงและหยุดงานอื่นก่อน");return;}
   if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},83);return;}
   stopPlayer();busy=true;
-  LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!closed&&visible&&!AvatarService.running&&!AvatarService.streamFinalizing&&!BackgroundVoiceService.busy,this::msg,()->{live=null;busy=false;});
+  LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!closed&&visible&&!AvatarService.studioOccupied()&&!BackgroundVoiceService.busy,this::msg,()->{live=null;busy=false;});
   LiveVoiceEngine.LiveSession session=engine.new LiveSession(selected,pitch.getProgress()-12,VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)),shareCapture);
   live=session;msg("Live Voice · กำลังโหลดโมเดล");
   worker.execute(session::run);
@@ -265,9 +265,8 @@ public final class VoiceStudioActivity extends Activity{
   if(nm==null||!nm.areNotificationsEnabled()){msg("เปิดการแจ้งเตือนของแอปก่อน");return;}
   stopPlayer();
   Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START").putExtra("share_capture",shareCapture).putExtra("pack",selected.getName()).putExtra("pitch",pitch.getProgress()-12).putExtra("profile",VoiceMath.profile(getSharedPreferences("avatar",MODE_PRIVATE).getInt("voiceComputeProfile",1)));
-  BackgroundVoiceService.busy=true;
-  try{startForegroundService(i);msg(shareCapture?"เริ่มเสียงเบื้องหลังสำหรับแชร์ · ให้ผู้รับยืนยันผล":"เริ่มเสียงเบื้องหลังส่วนตัว · ดูแถบแจ้งเตือน");}
-  catch(Exception e){BackgroundVoiceService.busy=false;msg("เริ่มบริการไม่ได้: "+e.getMessage());}
+  if(BackgroundVoiceService.start(this,i))msg(shareCapture?"เริ่มเสียงเบื้องหลังสำหรับแชร์ · ให้ผู้รับยืนยันผล":"เริ่มเสียงเบื้องหลังส่วนตัว · ดูแถบแจ้งเตือน");
+  else msg("เริ่มบริการเสียงเบื้องหลังไม่ได้");
  }
  private void stopLive(){LiveVoiceEngine.LiveSession s=live;if(s!=null){s.cancelled=true;msg("กำลังหยุด Live Voice · รอการประมวลผลช่วงปัจจุบัน");}}
  private void play(File f){play(f,false);}

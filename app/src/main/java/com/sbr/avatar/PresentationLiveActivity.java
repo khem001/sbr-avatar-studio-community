@@ -182,7 +182,7 @@ public final class PresentationLiveActivity extends Activity {
   String url=preview||usePdf?null:PresentationSource.open(link.getText().toString());
   if(!preview&&usePdf&&document==null){toast("เลือกไฟล์ PDF ก่อน");return;}
   if(!preview&&!usePdf&&url==null){link.setError("ใช้ลิงก์ Canva แบบ /view เท่านั้น");return;}
-  if(AvatarService.presentationInUse()||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){toast("หยุดเซสชันตัวละครหรือเสียงก่อน");return;}
+  if(AvatarService.studioOccupied()||BackgroundVoiceService.busy){toast("หยุดเซสชันตัวละครหรือเสียงก่อน");return;}
   if(!preview&&!livePermissions())return;
   if(frameUri==null&&logoUri==null){show(url,document,preview,null,null);return;}
   preparing=true;setSetupEnabled(false);Uri f=frameUri,l=logoUri;
@@ -210,7 +210,7 @@ public final class PresentationLiveActivity extends Activity {
  private void setSetupEnabled(boolean enabled){for(int i=0;i<setup.getChildCount();i++){View v=setup.getChildAt(i);v.setEnabled(enabled);if(v==showAvatar&&model.isEmpty())v.setEnabled(false);}}
  @android.annotation.SuppressLint("SetJavaScriptEnabled")
  private void show(String url,Uri document,boolean preview,Bitmap frameBitmap,Bitmap logoBitmap){
-  if(closed||!resumed||presenting||AvatarService.presentationInUse()||AvatarService.running||AvatarService.streamFinalizing||BackgroundVoiceService.busy){if(frameBitmap!=null)frameBitmap.recycle();if(logoBitmap!=null)logoBitmap.recycle();toast("หยุดเซสชันเดิมก่อน");return;}
+  if(closed||!resumed||presenting||AvatarService.studioOccupied()||BackgroundVoiceService.busy){if(frameBitmap!=null)frameBitmap.recycle();if(logoBitmap!=null)logoBitmap.recycle();toast("หยุดเซสชันเดิมก่อน");return;}
   boolean withAvatar=showAvatar.isChecked()&&!model.isEmpty()&&ModelLibrary.ids(this).contains(model);
   panelPercent=withAvatar?avatarWidth.getProgress()+15:0;panelLeft=avatarSide.getSelectedItemPosition()==1;
   prefs.edit().putInt("presentationAspect",aspect.getSelectedItemPosition()).putBoolean("presentationFrame",frame.isChecked()).putBoolean("presentationAvatar",showAvatar.isChecked()).putBoolean("presentationLeft",panelLeft).putInt("presentationPercent",avatarWidth.getProgress()+15).apply();
@@ -306,8 +306,7 @@ public final class PresentationLiveActivity extends Activity {
   if(!resumed||BackgroundVoiceService.busy){toast("ยังไม่ได้เปิดเสียง AI · กลับไปเริ่มใหม่");return;}
   String token=liveTarget.token;
   Intent i=new Intent(this,BackgroundVoiceService.class).setAction("START").putExtra("pack",prefs.getString("streamVoicePack","")).putExtra("pitch",StreamGeometry.clamp(prefs.getInt("streamVoicePitch",0),-12,12)).putExtra("profile",VoiceMath.profile(prefs.getInt("voiceComputeProfile",1))).putExtra("avatar_token",token).putExtra("presentation_link",true).putExtra("share_capture",mode==2);
-  BackgroundVoiceService.busy=true;BackgroundVoiceService.status="กำลังเตรียมเสียง AI";
-  try{startForegroundService(i);}catch(Exception e){BackgroundVoiceService.busy=false;HubQueueService.resourceChanged();toast("เริ่มเสียง AI ไม่ได้");}
+  if(!BackgroundVoiceService.start(this,i))toast("เริ่มเสียง AI ไม่ได้");
  }
  private void openAvatar(){
   if(avatarPanel==null||!presenting)return;

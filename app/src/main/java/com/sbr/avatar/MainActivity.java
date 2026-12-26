@@ -180,7 +180,7 @@ public class MainActivity extends Activity {
         action(connection,"จัดการเสียง AI",false,this::openVoiceStudio);
     }
     private void studio(){
-        studioWithOverlay=AvatarService.running||AvatarService.presentationInUse();previewReleased=false;
+        studioWithOverlay=AvatarService.studioOccupied();previewReleased=false;
         heading(content,"Studio","");
 
         LinearLayout stage=content,controls=content;
@@ -259,7 +259,7 @@ public class MainActivity extends Activity {
         try{StreamVoice.resolve(getFilesDir(),prefs.getString("streamVoicePack",""));return true;}catch(Exception e){return false;}
     }
     private boolean gamingVoiceReady(boolean withAvatar){
-        if(!resumed||closed||fileBusy||BackgroundVoiceService.busy||AvatarService.presentationInUse()||AvatarService.streamActive||AvatarService.streamFinalizing){toast("หยุดงานหรือเซสชันอื่นก่อน");return false;}
+        if(!resumed||closed||fileBusy||BackgroundVoiceService.busy||AvatarService.presentationInUse()||AvatarService.cameraRetiring()||AvatarService.streamActive||AvatarService.streamFinalizing){toast("หยุดงานหรือเซสชันอื่นก่อน");return false;}
         if(!voicePackSelected()){toast("เลือกหรือนำเข้าโมเดลเสียงก่อน");return false;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},88);toast("อนุญาตไมค์แล้วกดเริ่มใหม่");return false;}
         if(!notificationsAllowed()){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},89);toast("อนุญาตการแจ้งเตือนแล้วกดเริ่มใหม่");return false;}
@@ -292,10 +292,7 @@ public class MainActivity extends Activity {
             .putExtra("pitch",Math.max(-12,Math.min(12,prefs.getInt("streamVoicePitch",0))))
             .putExtra("profile",VoiceMath.profile(prefs.getInt("voiceComputeProfile",1)))
             .putExtra("avatar_token",token).putExtra("share_capture",share);
-        BackgroundVoiceService.busy=true;
-        BackgroundVoiceService.status="กำลังเตรียมเสียง AI";
-        try{startForegroundService(i);}
-        catch(Exception e){BackgroundVoiceService.busy=false;HubQueueService.resourceChanged();BackgroundVoiceService.status="เริ่มไม่ได้: "+e.getMessage();if(newAvatar)stopService(new Intent(this,AvatarService.class));toast("เริ่มเสียง AI ไม่ได้");}
+        if(!BackgroundVoiceService.start(this,i)){if(newAvatar)stopService(new Intent(this,AvatarService.class));toast("เริ่มเสียง AI ไม่ได้");}
         updateStatus();
     }
     private void stopGamingVoice(){
@@ -319,7 +316,7 @@ public class MainActivity extends Activity {
     }
     private void refreshPreview(){
         if(previewHost==null)return;disposePreview();previewHost.removeAllViews();if(previewTools!=null&&previewTools!=previewHost)previewTools.removeAllViews();previewStatus=null;test=null;expressionButtons.clear();
-        studioWithOverlay=AvatarService.running||AvatarService.presentationInUse();previewReleased=false;LinearLayout scene=previewHost;
+        studioWithOverlay=AvatarService.studioOccupied();previewReleased=false;LinearLayout scene=previewHost;
         if(!studioWithOverlay&&selectedModel().isEmpty()){add(scene,text("ยังไม่มีโมเดล SBR Mesh V3",15,INK,true),8);action(scene,"สร้างโมเดล",true,this::openIkiCreator);action(scene,"เปิดคลังโมเดล",false,()->showTab(1));return;}
         if(studioWithOverlay){add(scene,text(AvatarService.presentationInUse()?"กำลังใช้ฉากนำเสนอ":"กำลังใช้ตัวละครลอย",15,INK,true),8);add(scene,text("หยุดตัวละครเพื่อจัดเฟรม",13,MUTED,false),8);}else{
         previewStatus=text("กำลังโหลดโมเดล…",13,MUTED,false);add(scene,previewStatus,6);
@@ -605,7 +602,7 @@ public class MainActivity extends Activity {
     private boolean notificationsAllowed(){return Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED;}
     private void startAvatar(boolean demo){if(BackgroundVoiceService.linked()){toast("หยุดเสียง AI ที่ผูกกับตัวละครก่อนเริ่มใหม่");return;}startAvatar(demo,java.util.UUID.randomUUID().toString());}
     private boolean startAvatar(boolean demo,String voiceToken){
-        if(AvatarService.presentationInUse()){toast("หยุดฉากนำเสนอก่อน");return false;}
+        if(AvatarService.presentationInUse()||AvatarService.cameraRetiring()){toast("หยุดฉากนำเสนอหรือรอคืนกล้องก่อน");return false;}
         if(AvatarService.streamActive||AvatarService.streamFinalizing){toast("หยุด Stream ก่อน");return false;}
         if(!AvatarService.running&&!previewReady){toast("โมเดลยังไม่พร้อม · ตรวจสอบตัวอย่างก่อน");return false;}
         if(!Settings.canDrawOverlays(this)){toast("อนุญาตหน้าต่างลอยก่อน");overlayPermission();return false;}
@@ -624,7 +621,7 @@ public class MainActivity extends Activity {
         if(streamToggle!=null){String next=AvatarService.streamFinalizing?"กำลังบันทึกไฟล์":AvatarService.streamActive?"หยุดและบันทึก":"เริ่มบันทึก";if(!next.contentEquals(streamToggle.getText()))streamToggle.setText(next);streamToggle.setEnabled(!AvatarService.streamFinalizing);}
         if(streamInfo!=null)updateText(streamInfo,AvatarService.streamStatus+(AvatarService.streamFinalizing?" · กำลังปิดไฟล์":"")+(AvatarService.streamActive&&AvatarService.faceSession?String.format(Locale.US,"\nTracking %.1f FPS · ปาก %.0f%%",AvatarService.actualFps,AvatarService.mouthOutput*100):"")+(AvatarService.calibrationStatus.isEmpty()?"":"\n"+AvatarService.calibrationStatus));
 
-        if(tab==0&&previewHost!=null&&studioWithOverlay!=(AvatarService.running||AvatarService.presentationInUse())){refreshPreview();}
+        if(tab==0&&previewHost!=null&&studioWithOverlay!=(AvatarService.studioOccupied())){refreshPreview();}
         if(state!=null){String statusValue=AvatarService.status+(AvatarService.calibrationStatus.isEmpty()?"":"\n"+AvatarService.calibrationStatus)+(AvatarService.overlayHidden?(AvatarService.faceSession?"\nซ่อนตัวละคร · กล้องยังเปิด แต่พักการวิเคราะห์":"\nซ่อนตัวละคร · โหมดไม่ใช้กล้อง"):"")+(AvatarService.running&&AvatarService.actualFps>0?String.format(Locale.US,"\nTracking %.1f FPS · %.0f ms/เฟรม%s",AvatarService.actualFps,AvatarService.inferenceMs,AvatarService.heatLimited?" · จำกัดความร้อน":""):"")+(AvatarService.running&&!selectedModel().equals(AvatarService.activeModel)?"\nโมเดลที่เลือกเปลี่ยนแล้ว · กดเริ่มใหม่":"");if(AvatarService.running)statusValue+=("\n"+(AvatarService.renderFps<0?"Render: ยังไม่มีค่าที่วัดได้":String.format(Locale.US,"Render: %.1f updates/s",AvatarService.renderFps))+" · เพดาน "+AvatarService.renderCap+" FPS\nRAM กระบวนการหลัก "+AvatarService.appPssMb+" MB · Thermal "+AvatarService.thermalState+"\n"+(AvatarService.overlayHidden?"ซ่อน · พักการวิเคราะห์":"Renderer หลัก 1 ชุด"));updateText(state,statusValue);state.setTextColor(AvatarService.running?PURPLE:MUTED);}
         if(permissions!=null)updateText(permissions,"หน้าต่างลอย: "+(Settings.canDrawOverlays(this)?"อนุญาต":"ยังไม่อนุญาต")+"  ·  กล้อง: "+(cameraAllowed()?"อนุญาต":"ยังไม่อนุญาต")+"\nแจ้งเตือน: "+(notificationsAllowed()?"อนุญาต":"ยังไม่อนุญาต"));
         if(start!=null){start.setEnabled(!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(AvatarService.running||previewReady));updateText(start,AvatarService.running?(BackgroundVoiceService.linked()?"หยุดตัวละคร + เสียง AI":"หยุดตัวละคร / ปิดกล้อง"):"เริ่มตัวละครลอย + กล้อง");}
@@ -650,7 +647,7 @@ public class MainActivity extends Activity {
         if(req==66){showTab(1);return;}if(req==67){return;}
         if(req==63||req==65){if(tab==0)showTab(0);return;}
         if(req==64){boolean published=false;if(result==RESULT_OK&&data!=null){String id=data.getStringExtra("model");if(id!=null&&ModelLibrary.ids(this).contains(id)){prefs.edit().putString("model",id).apply();published=true;}}showTab(published?1:tab);return;}
-        if(req==CAPTURE_REQUEST){if(AvatarService.presentationInUse()){toast("หยุดฉากนำเสนอก่อนบันทึก");return;}if(BackgroundVoiceService.busy){toast("หยุดเสียง AI เบื้องหลังก่อนบันทึก");return;}if(result==RESULT_OK&&data!=null&&!AvatarService.running&&!AvatarService.streamFinalizing){Intent i=new Intent(this,AvatarService.class).setAction("START_STREAM").putExtra("projectionData",data).putExtra("projectionResult",result).putExtra("model",selectedModel()).putExtra("demo",prefs.getBoolean("streamDemo",false)).putExtra("streamCorner",prefs.getInt("streamCorner",0)).putExtra("streamSize",prefs.getInt("streamSize",20)).putExtra("streamQuality",prefs.getInt("streamQuality",0)).putExtra("streamAspect",prefs.getInt("streamAspect",0)).putExtra("streamFrame",prefs.getInt("streamFrame",1)).putExtra("streamKey",prefs.getInt("streamKey",0)).putExtra("streamX",prefs.getInt("streamX",-1)).putExtra("streamY",prefs.getInt("streamY",-1)).putExtra("streamAudioMode",prefs.getInt("streamAudioMode",0)).putExtra("streamVoicePack",prefs.getInt("streamAudioMode",0)==2?prefs.getString("streamVoicePack",""):"").putExtra("streamVoicePitch",prefs.getInt("streamVoicePitch",0)).putExtra("streamMicGain",prefs.getInt("streamMicGain",100)).putExtra("streamNoise",prefs.getBoolean("streamNoise",true)).putExtra("lipGain",prefs.getInt("lipSensitivity",200)/100f).putExtra("interval",new int[]{67,45,33}[StreamGeometry.clamp(prefs.getInt("streamTracking",1),0,2)]);try{startForegroundService(i);}catch(Exception e){toast("เริ่ม Stream ไม่ได้: "+e.getMessage());}}return;}
+        if(req==CAPTURE_REQUEST){if(AvatarService.presentationInUse()){toast("หยุดฉากนำเสนอก่อนบันทึก");return;}if(BackgroundVoiceService.busy){toast("หยุดเสียง AI เบื้องหลังก่อนบันทึก");return;}if(result==RESULT_OK&&data!=null&&!AvatarService.studioOccupied()){Intent i=new Intent(this,AvatarService.class).setAction("START_STREAM").putExtra("projectionData",data).putExtra("projectionResult",result).putExtra("model",selectedModel()).putExtra("demo",prefs.getBoolean("streamDemo",false)).putExtra("streamCorner",prefs.getInt("streamCorner",0)).putExtra("streamSize",prefs.getInt("streamSize",20)).putExtra("streamQuality",prefs.getInt("streamQuality",0)).putExtra("streamAspect",prefs.getInt("streamAspect",0)).putExtra("streamFrame",prefs.getInt("streamFrame",1)).putExtra("streamKey",prefs.getInt("streamKey",0)).putExtra("streamX",prefs.getInt("streamX",-1)).putExtra("streamY",prefs.getInt("streamY",-1)).putExtra("streamAudioMode",prefs.getInt("streamAudioMode",0)).putExtra("streamVoicePack",prefs.getInt("streamAudioMode",0)==2?prefs.getString("streamVoicePack",""):"").putExtra("streamVoicePitch",prefs.getInt("streamVoicePitch",0)).putExtra("streamMicGain",prefs.getInt("streamMicGain",100)).putExtra("streamNoise",prefs.getBoolean("streamNoise",true)).putExtra("lipGain",prefs.getInt("lipSensitivity",200)/100f).putExtra("interval",new int[]{67,45,33}[StreamGeometry.clamp(prefs.getInt("streamTracking",1),0,2)]);try{startForegroundService(i);}catch(Exception e){toast("เริ่ม Stream ไม่ได้: "+e.getMessage());}}return;}
         if(req==EXPORT_STREAM){if(result==RESULT_OK&&data!=null&&data.getData()!=null){java.io.File src=lastStream();Uri dest=data.getData();if(src!=null)files.execute(()->{String message="ส่งออก MP4 สำเร็จ";try(java.io.InputStream in=new java.io.FileInputStream(src);java.io.OutputStream out=getContentResolver().openOutputStream(dest,"w")){if(out==null)throw new java.io.IOException();byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}catch(Exception e){message="ส่งออกไม่สำเร็จ";}final String resultText=message;runOnUiThread(()->{if(!closed)toast(resultText);});});}return;}
         if(result!=RESULT_OK||data==null||data.getData()==null||(req!=43&&req!=47)||fileBusy)return;Uri uri=data.getData();String exporting=selectedModel();fileBusy=true;toast("กำลังอ่านไฟล์");
         final String declaration=pendingRights;pendingRights="";
@@ -661,7 +658,7 @@ public class MainActivity extends Activity {
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private void disposePreview(){ui.removeCallbacks(animation);previewProbePending=false;previewReady=false;demoPose=false;previewBusy=false;renderedPose=null;if(preview!=null){WebView old=preview;preview=null;RendererHost.release(old);}}
     @Override protected void onSaveInstanceState(Bundle b){b.putInt("tab",tab);b.putString("pendingRights",pendingRights);b.putString("libraryQuery",catalog!=null?catalog.query():libraryQuery);b.putInt("libraryFilter",catalog!=null?catalog.selectedFilter():libraryFilter);b.putInt("librarySort",catalog!=null?catalog.selectedSort():librarySort);super.onSaveInstanceState(b);}
-    @Override protected void onResume(){super.onResume();if(recoveryScreen)return;if(SbrApplication.recoveryBlocked()){showRecovery();return;}DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_RESUME,DiagnosticLog.Outcome.OK);resumed=true;if(catalog!=null)catalog.resume();if(tab==0&&previewHost!=null&&(previewReleased||studioWithOverlay!=(AvatarService.running||AvatarService.presentationInUse())))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
+    @Override protected void onResume(){super.onResume();if(recoveryScreen)return;if(SbrApplication.recoveryBlocked()){showRecovery();return;}DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_RESUME,DiagnosticLog.Outcome.OK);resumed=true;if(catalog!=null)catalog.resume();if(tab==0&&previewHost!=null&&(previewReleased||studioWithOverlay!=(AvatarService.studioOccupied())))refreshPreview();if(preview!=null)preview.onResume();ui.removeCallbacks(refresh);ui.post(refresh);if(previewReady){ui.removeCallbacks(animation);ui.post(animation);}else if(preview!=null)pollPreview(preview);}
     @Override protected void onPause(){if(recoveryScreen){super.onPause();return;}DiagnosticLog.get(this).event(DiagnosticLog.Event.WORKSPACE_PAUSE,DiagnosticLog.Outcome.OK);resumed=false;if(catalog!=null)catalog.pause();if(preview!=null){disposePreview();previewReleased=true;}ui.removeCallbacks(refresh);ui.removeCallbacks(animation);super.onPause();}
     @Override protected void onStop(){if(catalog!=null)catalog.suspendThumbnails();super.onStop();}
     @Override protected void onDestroy(){closed=true;if(catalog!=null){catalog.close();catalog=null;}ui.removeCallbacksAndMessages(null);disposePreview();files.shutdown();super.onDestroy();}

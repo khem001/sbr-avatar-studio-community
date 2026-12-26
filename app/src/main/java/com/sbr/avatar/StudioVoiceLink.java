@@ -5,10 +5,21 @@ final class StudioVoiceLink {
  static final class Owner {
   private Object active;
   synchronized boolean acquire(Object candidate){if(candidate==null||active!=null)return false;active=candidate;return true;}
+  synchronized boolean occupied(){return active!=null;}
   synchronized boolean owns(Object candidate){return candidate!=null&&active==candidate;}
   synchronized boolean release(Object candidate){if(!owns(candidate))return false;active=null;return true;}
  }
 
+ /** Main-thread pending foreground request. Cancel without dropping its identity
+  * before Android delivers START, so that a late START cannot open the mic. */
+ static final class PendingStart {
+  final String id,link;private boolean cancelled;
+  PendingStart(String id,String link){this.id=id;this.link=link==null?"":link;}
+  boolean matches(String request){return id.equals(request);}
+  boolean cancelLinked(String token){if(token==null||token.isEmpty()||!link.equals(token))return false;cancelled=true;return true;}
+  void cancel(){cancelled=true;}
+  boolean cancelled(){return cancelled;}
+ }
  /** Atomic token + played level + timestamp; NaN means camera owns mouth. */
  static final class Playback {
   private String token="";

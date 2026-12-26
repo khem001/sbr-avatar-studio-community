@@ -9,6 +9,21 @@ import java.io.File;
 /** Explicit user-started continuous microphone session; never restarts automatically. */
 public final class BackgroundVoiceService extends Service{
  static volatile boolean busy=false;
+ private static StudioVoiceLink.PendingStart pending;
+ private static BackgroundVoiceService activeService;
+ private String requestId="";
+ // All foreground starts and cancellation are serialized on Android's main thread.
+ static boolean start(Context context,Intent intent){
+  if(busy||pending!=null||OWNER.occupied())return false;
+  String id=java.util.UUID.randomUUID().toString();StudioVoiceLink.PendingStart request=new StudioVoiceLink.PendingStart(id,intent.getStringExtra("avatar_token"));
+  pending=request;busy=true;status="กำลังเตรียมเสียง AI";
+  try{context.startForegroundService(intent.putExtra("voice_request",id));return true;}
+  catch(Exception e){if(pending==request){pending=null;busy=false;status="เริ่มเสียง AI ไม่ได้";HubQueueService.resourceChanged();}return false;}
+ }
+ static void stopLinked(String token){
+  if(pending!=null)pending.cancelLinked(token);
+  BackgroundVoiceService service=activeService;if(service!=null&&linkedTo(token))service.stopSession();
+ }
  private static final StudioVoiceLink.Owner OWNER=new StudioVoiceLink.Owner();
  private static final StudioVoiceLink.Playback PLAYBACK=new StudioVoiceLink.Playback();
  // Registration, delivery and release are main-thread only. Audio publishes
@@ -37,7 +52,7 @@ public final class BackgroundVoiceService extends Service{
  private NotificationManager manager;
  @Override public IBinder onBind(Intent i){return null;}
  private Notification notification(String text){
-  PendingIntent stop=PendingIntent.getService(this,23,new Intent(this,BackgroundVoiceService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
+  PendingIntent stop=PendingIntent.getService(this,23,new Intent(this,BackgroundVoiceService.class).setAction("STOP").setData(android.net.Uri.parse("sbr-voice:"+requestId)).putExtra("voice_request",requestId),PendingIntent.FLAG_IMMUTABLE);
   PendingIntent open=PendingIntent.getActivity(this,24,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
   return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("SBR · เสียง AI").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"หยุดเสียง AI",stop).build()).build();
  }
@@ -47,14 +62,20 @@ public final class BackgroundVoiceService extends Service{
  }
  private void stopSession(){
   if(session!=null){session.cancelled=true;report("กำลังหยุด · รอ AI คืนทรัพยากร");}
-  else{if(OWNER.release(this)){clearLink();busy=false;HubQueueService.resourceChanged();}stopSelf();}
+  else{if(pending!=null){pending.cancel();return;}releaseOwner();stopSelf();}
  }
  @Override public int onStartCommand(Intent intent,int flags,int startId){
-  if(SbrApplication.recoveryBlocked()){stopSession();return START_NOT_STICKY;}
-  if(intent==null||"STOP".equals(intent.getAction())){stopSession();return START_NOT_STICKY;}
+  if(intent==null||"STOP".equals(intent.getAction())){
+   String expected=intent==null?null:intent.getStringExtra("voice_request");
+   if(expected==null||expected.equals(requestId)||(pending!=null&&pending.matches(expected)))stopSession();
+   else if(session==null&&pending==null&&!OWNER.owns(this))stopSelf();
+   return START_NOT_STICKY;
+  }
   if(session!=null)return START_NOT_STICKY;
+  StudioVoiceLink.PendingStart request=pending;
+  if(request==null||!request.matches(intent.getStringExtra("voice_request"))){if(!OWNER.owns(this)&&pending==null)stopSelf();return START_NOT_STICKY;}
   if(!OWNER.acquire(this)){stopSelf();return START_NOT_STICKY;}
-  busy=true;
+  pending=null;requestId=request.id;activeService=this;busy=true;
   try{
    if(!"START".equals(intent.getAction()))throw new IllegalArgumentException("คำสั่งไม่ถูกต้อง");
    if(AvatarService.streamActive||AvatarService.streamFinalizing)throw new IllegalStateException("หยุด Recording Studio ก่อน");
@@ -65,6 +86,7 @@ public final class BackgroundVoiceService extends Service{
    NotificationChannel channel=manager.getNotificationChannel(CHANNEL);
    if(channel==null||channel.getImportance()==NotificationManager.IMPORTANCE_NONE)throw new SecurityException("เปิดช่องแจ้งเตือนเสียง AI ก่อน");
    startForeground(NOTIFICATION,notification("กำลังเตรียมโมเดล · กดหยุดได้"),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE|ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+   if(request.cancelled()||SbrApplication.recoveryBlocked()){status="หยุดเสียง AI ก่อนเปิดไมค์";releaseOwner();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY;}
    File pack=StreamVoice.resolve(getFilesDir(),intent.getStringExtra("pack"));
    String token=intent.getStringExtra("avatar_token");final String link=token==null?"":token;
    if(!link.isEmpty()&&!link.matches("[0-9a-f-]{36}"))throw new IllegalArgumentException("เซสชันตัวละครไม่ถูกต้อง");
@@ -73,11 +95,10 @@ public final class BackgroundVoiceService extends Service{
    clearLink();PLAYBACK.begin(link);if(!link.isEmpty())notifyPose();
    boolean share=intent.getBooleanExtra("share_capture",false);
    if(share)LiveVoiceEngine.requireShareCapture(this);
-   LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(link.isEmpty()||StudioVoiceLink.matches(link,AvatarService.overlayVoiceToken,AvatarService.running,AvatarService.faceSession)),this::report,()->main.post(this::complete),link.isEmpty()?null:value->{if(OWNER.owns(this)&&!destroyed)meter(link,value);});
+   LiveVoiceEngine engine=new LiveVoiceEngine(this,()->!destroyed&&!AvatarService.streamActive&&!AvatarService.streamFinalizing&&(link.isEmpty()||StudioVoiceLink.matches(link,AvatarService.overlayVoiceToken,AvatarService.running,AvatarService.faceSession)),this::report,()->{},link.isEmpty()?null:value->{if(OWNER.owns(this)&&!destroyed)meter(link,value);});
    session=engine.new LiveSession(pack,Math.max(-12,Math.min(12,intent.getIntExtra("pitch",0))),VoiceMath.profile(intent.getIntExtra("profile",0)),share);
    LiveVoiceEngine.LiveSession local=session;
    worker=new Thread(()->{
-    boolean ran=false;
     try{
      if(!link.isEmpty()){
       report("รอกล้องและตัวละครพร้อม · ยังไม่เปิดไมค์");
@@ -92,18 +113,22 @@ public final class BackgroundVoiceService extends Service{
       if(!AvatarService.linkedVoiceReady(link)){report("ตัวละครหรือกล้องไม่พร้อม · ยังไม่ได้เปิดไมค์");return;}
      }
      report(share?"กำลังโหลดโมเดลเสียง · อนุญาตให้จับเสียง · ให้ผู้รับยืนยันผล":"กำลังโหลดโมเดลเสียง · ฟังส่วนตัว · ใช้ต่อเนื่องจนกดหยุด");
-     ran=true;local.run();
+     if(local.active())local.run();
     }catch(InterruptedException e){Thread.currentThread().interrupt();report("หยุดการเตรียมเสียง AI");}
-    finally{if(!ran)main.post(this::complete);}
+    catch(Exception|LinkageError|OutOfMemoryError e){report("หยุดเสียง AI · เตรียมระบบไม่สำเร็จ");}
+    finally{main.post(this::complete);}
    },"SBR-BackgroundVoice");
    worker.start();
-  }catch(Exception|LinkageError|OutOfMemoryError e){status=e instanceof OutOfMemoryError?"เริ่มเสียงเบื้องหลังไม่ได้ · RAM ไม่พอ":"เริ่มเสียงเบื้องหลังไม่ได้: "+e.getMessage();session=null;worker=null;if(OWNER.release(this)){clearLink();busy=false;HubQueueService.resourceChanged();}stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
+  }catch(Exception|LinkageError|OutOfMemoryError e){status=e instanceof OutOfMemoryError?"เริ่มเสียงเบื้องหลังไม่ได้ · RAM ไม่พอ":"เริ่มเสียงเบื้องหลังไม่ได้: "+e.getMessage();session=null;worker=null;releaseOwner();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
   return START_NOT_STICKY;
  }
+ private void releaseOwner(){
+  if(OWNER.release(this)){if(activeService==this)activeService=null;try{clearLink();}finally{busy=pending!=null;HubQueueService.resourceChanged();}}
+ }
  private void complete(){
-  session=null;worker=null;if(OWNER.release(this)){clearLink();busy=false;HubQueueService.resourceChanged();}
+  session=null;worker=null;releaseOwner();
   if(!destroyed){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
  }
  @Override public void onTaskRemoved(Intent rootIntent){stopSession();super.onTaskRemoved(rootIntent);}
- @Override public void onDestroy(){destroyed=true;if(OWNER.owns(this)){clearLink();if(session!=null)session.cancelled=true;else if(OWNER.release(this)){busy=false;HubQueueService.resourceChanged();}}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){destroyed=true;if(OWNER.owns(this)){clearLink();if(session!=null)session.cancelled=true;else releaseOwner();}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }
