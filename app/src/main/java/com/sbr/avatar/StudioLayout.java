@@ -4,7 +4,9 @@ final class StudioLayout {
  static final int BG=0xfff7f6fa, INK=0xff1d1927, MUTED=0xff696474, WHITE=0xffffffff, PURPLE=0xff7044c2, PALE=0xfff1ecfa, LINE=0xffe6e1ed, RAIL=0xff211b2c;
  static final int HOME=4;
  static int tab(int value){return Math.max(0,Math.min(value,HOME));}
- static int mobileNavWidth(int w){return Math.max(48,(w-40)/6);}
+ static final int NAV_COUNT=7;
+ // Keep usable touch targets on phones; the existing horizontal scroller handles overflow.
+ static int mobileNavWidth(int w){return Math.max(56,(w-16-4*NAV_COUNT)/NAV_COUNT);}
  static int activeNav(int tab,boolean recording){return tab==HOME?10:tab==0?(recording?7:0):tab==1?1:tab==3?2:3;}
  static boolean rail(int w,int h){return w>=840&&h>=360&&w>h;}
  static int railWidth(boolean collapsed){return collapsed?68:168;}

@@ -34,7 +34,6 @@ public class MainActivity extends Activity {
     private TextView state, modelTitle, permissions, streamInfo;private Button streamToggle;private static final int CAPTURE_REQUEST=61, EXPORT_STREAM=62;
     private Button start, stop, test, calibration, lockControl, hideControl, discordOpen, voiceStart, voiceStop, startBoth;
     private TextView gamingVoiceStatus;
-    private Spinner gamingVoicePack;
     private WebView preview;private boolean studioWithOverlay=false,previewReleased=false;private LinearLayout previewHost;private TextView previewStatus;private long previewStarted;
     private final ArrayList<Button> expressionButtons=new ArrayList<>();private boolean demoPose=false, previewReady=false, resumed=false, previewBusy=false, previewProbePending=false; private float[] renderedPose=null;
     private int tab=StudioLayout.HOME;
@@ -104,7 +103,7 @@ public class MainActivity extends Activity {
         StudioStyle.content(this,root,false);showTab(tab);
     }
     private void showTab(int index){
-        tab=StudioLayout.tab(index);homeSession=null;homeConnection=null;homeVoice=null;if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();expressionButtons.clear();previewHost=null;previewTools=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;streamToggle=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;gamingVoiceStatus=null;gamingVoicePack=null;nav.removeAllViews();
+        tab=StudioLayout.tab(index);homeSession=null;homeConnection=null;homeVoice=null;if(catalog!=null){libraryQuery=catalog.query();libraryFilter=catalog.selectedFilter();librarySort=catalog.selectedSort();catalog.close();catalog=null;}disposePreview();expressionButtons.clear();previewHost=null;previewTools=null;previewStatus=null;content.removeAllViews();studioTask=null;state=null;streamInfo=null;streamToggle=null;modelTitle=null;permissions=null;start=null;stop=null;test=null;calibration=null;lockControl=null;hideControl=null;discordOpen=null;voiceStart=null;voiceStop=null;startBoth=null;gamingVoiceStatus=null;nav.removeAllViews();
         fixedStudio=wideRail&&tab==0&&!prefs.getBoolean("studioStream",false);
         if(fixedStudio&&content.getParent()!=pageHost){pageScroll.removeView(content);pageHost.removeView(pageScroll);pageHost.addView(content,new FrameLayout.LayoutParams(-1,-1));}
         else if(!fixedStudio&&content.getParent()!=pageScroll){pageHost.removeView(content);pageScroll.addView(content,new ScrollView.LayoutParams(-1,-2));pageHost.addView(pageScroll,new FrameLayout.LayoutParams(-1,-1));}
@@ -121,8 +120,8 @@ public class MainActivity extends Activity {
             railToggle=button(railCollapsed?"»":"«  ยุบเมนู",false,()->{railCollapsed=!railCollapsed;prefs.edit().putBoolean("studioRailCollapsed",railCollapsed).apply();railScroll.setLayoutParams(new LinearLayout.LayoutParams(dp(StudioLayout.railWidth(railCollapsed)),-1));renderNavigation();if(catalog!=null)catalog.resize(workspaceWidth());});
             StudioStyle.darkButton(railToggle,false);railToggle.setContentDescription(railCollapsed?"ขยายเมนู":"ยุบเมนู");add(nav,railToggle,10);
         }
-        String[] names={"Home","Studio","Library","Creator","Record","ตั้งค่า"};
-        int[] ids={10,0,1,2,7,3};
+        String[] names={wideRail?"Dashboard":"Home","Studio","Library","Creator","Voice","Record","ตั้งค่า"};
+        int[] ids={10,0,1,2,8,7,3};
         for(int i=0;i<names.length;i++){
             final int kind=ids[i];boolean active=kind==StudioLayout.activeNav(tab,prefs.getBoolean("studioStream",false));
             Button b=button(wideRail&&railCollapsed?"":names[i],active,()->navigate(kind));
@@ -155,7 +154,7 @@ public class MainActivity extends Activity {
     }
     private String selectedModel(){String id=prefs.getString("model","");return ModelLibrary.ids(this).contains(id)?id:"";}
     private void home(){
-        heading(content,"พื้นที่ทำงาน","");
+        heading(content,"Dashboard","");
         LinearLayout left=content,right=content;
         if(StudioLayout.split(workspaceWidth())){
             LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);left=column();right=column();
@@ -167,17 +166,14 @@ public class MainActivity extends Activity {
         homeSession=text("",14,0xffe4dfee,false);add(hero,homeSession,16);
         action(hero,"เปิด Studio",true,()->switchStudio(false));
         Button choose=button("เลือกตัวละคร",false,()->showTab(1));StudioStyle.darkButton(choose,false);add(hero,choose,0);
-        LinearLayout create=card(left);add(create,text("Creator",20,INK,true),6);
-        add(create,text("เตรียมภาพ สร้าง Rig และปรับการเคลื่อนไหว",14,MUTED,false),12);
-        action(create,"เปิด Creator",true,()->showTab(3));
-        LinearLayout recording=card(right);add(recording,text("Recording",20,INK,true),6);
-        add(recording,text("บันทึกเกมพร้อมตัวละคร และส่งออก MP4",14,MUTED,false),12);
-        action(recording,"เปิด Recording",false,()->switchStudio(true));
-        LinearLayout connection=card(right);add(connection,text("ระบบพร้อมใช้งาน",18,INK,true),8);
+        LinearLayout connection=card(right);add(connection,text("สถานะระบบ",18,INK,true),10);
         homeVoice=text("",14,MUTED,false);add(connection,homeVoice,8);
-        homeConnection=text("",14,MUTED,false);add(connection,homeConnection,12);
-        if(HubBootstrap.enabled())action(connection,"Connect Hub",false,this::openHub);
-        action(connection,"จัดการเสียง AI",false,this::openVoiceStudio);
+        homeConnection=text("",14,MUTED,false);add(connection,homeConnection,0);
+        if(HubBootstrap.enabled()){
+            LinearLayout task=card(right);add(task,text("งานจาก Hub",18,INK,true),8);
+            studioTask=text("",14,MUTED,false);add(task,studioTask,10);
+            action(task,"ดูรายละเอียดงาน",false,()->openHub(true));
+        }
     }
     private void studio(){
         studioWithOverlay=AvatarService.studioOccupied();previewReleased=false;
@@ -206,11 +202,6 @@ public class MainActivity extends Activity {
         action(detail,"คืนตำแหน่งตัวละคร",false,()->sendControl("RESET_POSITION"));
         action(detail,"ทดลองหน้าต่างลอย (ไม่เปิดกล้อง)",false,()->startAvatar(true));
         gamingVoiceCard(controls);
-        // Model authoring and saved visual history belong to Creator/Library,
-        // not the everyday live session controls.
-        LinearLayout properties=advanced(controls,"รายละเอียดโมเดล");
-        add(properties,text("แก้ Layer, Keyform และ Physics ของ Iki ใน Creator",13,MUTED,false),8);
-        action(properties,"เปิด Creator",false,()->showTab(3));
         LinearLayout setup=advanced(controls,"สิทธิ์และความเป็นส่วนตัว");permissions=text("",13,MUTED,false);add(setup,permissions,8);
         action(setup,"อนุญาตหน้าต่างลอย",false,this::overlayPermission);action(setup,"อนุญาตกล้อง",false,()->requestPermissions(new String[]{Manifest.permission.CAMERA},11));
         if(Build.VERSION.SDK_INT>=33)action(setup,"อนุญาตการแจ้งเตือน",false,()->requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},12));
@@ -223,37 +214,16 @@ public class MainActivity extends Activity {
     private void gamingVoiceCard(LinearLayout host){
         LinearLayout panel=card(host);add(panel,text("เสียง AI ของตัวละคร",17,INK,true),6);
         gamingVoiceStatus=text(BackgroundVoiceService.status,13,MUTED,false);add(panel,gamingVoiceStatus,8);
-        java.io.File[] packs=StreamVoice.list(getFilesDir());
-        String[] names=new String[packs.length+1];names[0]="ไม่เลือกโมเดลเสียง";
-        String chosen=prefs.getString("streamVoicePack","");int selected=0;
-        for(int j=0;j<packs.length;j++){names[j+1]=VoicePack.label(packs[j]);if(chosen.equals(packs[j].getName()))selected=j+1;}
-        gamingVoicePack=new Spinner(this);
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);gamingVoicePack.setAdapter(adapter);
-        gamingVoicePack.setSelection(selected);
-        gamingVoicePack.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            public void onNothingSelected(AdapterView<?> v){}
-            public void onItemSelected(AdapterView<?> v,View child,int n,long id){
-                if(v!=gamingVoicePack||n!=gamingVoicePack.getSelectedItemPosition()||BackgroundVoiceService.busy)return;
-                prefs.edit().putString("streamVoicePack",n>0&&n<=packs.length?packs[n-1].getName():"").apply();updateStatus();
-            }
-        });
-        add(panel,gamingVoicePack,8);
-        LinearLayout voiceOptions=advanced(panel,"ปรับเสียงและประสิทธิภาพ");
-        slider(voiceOptions,"Pitch สำหรับครั้งถัดไป","streamVoicePitch",-12,12,0,-12," semitones");
-        selector(voiceOptions,"โปรไฟล์ AI สำหรับครั้งถัดไป","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · 3 threads","เร็ว · 4 threads"},1,false);
-        toggle(voiceOptions,"ลด Padding เสียงสด · 200 ms",VoiceMath.SHORT_CONTEXT,true);
-        toggle(voiceOptions,"ลดเสียงย้อนเข้าไมค์ (AEC)",VoiceMath.ECHO_CANCEL,false);
-        toggle(voiceOptions,"ลดเสียงรบกวน (NS)",VoiceMath.NOISE_SUPPRESS,false);
-        toggle(voiceOptions,"หยุดเมื่อ AI ตามไม่ทัน 5 ช่วง",VoiceMath.STOP_ON_PRESSURE,false);
-        toggle(voiceOptions,"หยุดเมื่อเครื่องร้อนระดับ Severe",VoiceMath.STOP_ON_HEAT,false);
-        add(voiceOptions,text("ค่าเริ่มต้นแจ้งเตือนและข้ามเสียงเก่า · ใช้ค่าเมื่อเริ่มเสียงใหม่",12,MUTED,false),0);
-        add(panel,text("เสียงออกตาม Android · ลำโพงอาจเกิดเสียงย้อน · Bluetooth อาจหน่วง",13,MUTED,false),8);
+        add(panel,text(voicePackSummary(),14,INK,false),8);
+        action(panel,"ตั้งค่าเสียง",false,this::openVoiceStudio);
         startBoth=button("เริ่มตัวละคร + เสียง AI",true,()->startGamingVoice(true));add(panel,startBoth,8);
         voiceStop=button("หยุดเฉพาะเสียง AI",false,this::stopGamingVoice);add(panel,voiceStop,8);
-        LinearLayout standalone=advanced(panel,"เสียงอย่างเดียว / จัดการเสียง");
-        action(standalone,"คลังเสียงและทดสอบประสิทธิภาพ",false,this::openVoiceStudio);
+        LinearLayout standalone=advanced(panel,"เสียงอย่างเดียว");
         voiceStart=button("เริ่มเสียง AI อย่างเดียว",false,()->startGamingVoice(false));add(standalone,voiceStart,8);
         add(standalone,text("ฟังส่วนตัวเป็นค่าเริ่มต้น · การแชร์เสียงต้องยืนยัน · ไม่ใช่ไมโครโฟนเสมือน Discord",12,MUTED,false),0);
+    }
+    private String voicePackSummary(){
+        try{return VoicePack.name(StreamVoice.resolve(getFilesDir(),prefs.getString("streamVoicePack","")));}catch(Exception e){return "ยังไม่ได้เลือกโมเดลเสียง";}
     }
     private boolean voicePackSelected(){
         try{StreamVoice.resolve(getFilesDir(),prefs.getString("streamVoicePack",""));return true;}catch(Exception e){return false;}
@@ -444,16 +414,19 @@ public class MainActivity extends Activity {
     }
     private void streamPage(){
         heading(content,"Recording","");
-        LinearLayout presentation=card(content);add(presentation,text("Presentation Live · ทดลอง",18,INK,true),8);
-        action(presentation,"เปิด Canva Presentation",true,()->{if(fileBusy||AvatarService.studioOccupied()||BackgroundVoiceService.busy){toast("หยุดเซสชันตัวละคร เสียง หรือการจัดการไฟล์ก่อน");return;}startActivity(new Intent(this,PresentationLiveActivity.class).putExtra("model",selectedModel()));});
-        LinearLayout session=card(content);add(session,text("การบันทึก",18,INK,true),8);
+        LinearLayout captureColumn=content,presentationColumn=content;
+        if(StudioLayout.split(workspaceWidth())){LinearLayout split=row();split.setGravity(Gravity.TOP);add(content,split,0);presentationColumn=column();captureColumn=column();LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1);left.rightMargin=dp(16);split.addView(presentationColumn,left);split.addView(captureColumn,new LinearLayout.LayoutParams(0,-2,1.25f));}
+        LinearLayout presentation=card(presentationColumn);add(presentation,text("Presentation Live",18,INK,true),8);
+        add(presentation,text("Canva หรือ PDF พร้อมตัวละครและฉากของคุณ",14,MUTED,false),12);
+        action(presentation,"เปิด Presentation Live",true,()->{if(fileBusy||AvatarService.studioOccupied()||BackgroundVoiceService.busy){toast("หยุดเซสชันตัวละคร เสียง หรือการจัดการไฟล์ก่อน");return;}startActivity(new Intent(this,PresentationLiveActivity.class).putExtra("model",selectedModel()));});
+        LinearLayout session=card(captureColumn);add(session,text("Game Capture",18,INK,true),8);
         streamInfo=text(AvatarService.streamStatus,14,INK,true);add(session,streamInfo,10);
         streamToggle=button("เริ่มบันทึก",true,()->{if(AvatarService.streamActive)sendControl("STOP");else requestStream();});add(session,streamToggle,10);
         action(session,"ส่งออก MP4 ล่าสุด",false,this::exportStream);
         LinearLayout sessionMore=advanced(session,"เครื่องมือระหว่างบันทึก");
         action(sessionMore,"สีหน้าระหว่างบันทึก",false,this::liveExpressionDialog);
         action(sessionMore,"ปรับเทียบใบหน้า",false,()->{if(AvatarService.streamActive&&AvatarService.faceSession)sendControl("CALIBRATE");else toast("เริ่มบันทึกพร้อมกล้องก่อน");});
-        LinearLayout scene=card(content);add(scene,text("Game Capture + Avatar",17,INK,true),10);
+        LinearLayout scene=card(captureColumn);add(scene,text("ฉากและตัวละคร",17,INK,true),10);
         add(scene,text("โมเดล: "+ModelLibrary.label(selectedModel()),15,INK,false),8);
         action(scene,"เลือกตัวละคร",false,()->showTab(1));
         add(scene,text("MP4 · H.264 · เป้าหมาย 30 FPS",14,MUTED,false),12);
@@ -469,15 +442,9 @@ public class MainActivity extends Activity {
         action(video,"คืนตำแหน่งตามมุมที่เลือก",false,()->{prefs.edit().remove("streamX").remove("streamY").apply();toast("คืนตำแหน่งแล้ว");});
         toggle(video,"ทดสอบแบบไม่เปิดกล้อง","streamDemo",false);
         selector(scene,"เสียงในวิดีโอ","streamAudioMode",new String[]{"ไม่มีเสียง","เสียงไมโครโฟน","เสียง AI · แปลงหลังบันทึก"},0,false);
-        LinearLayout sound=advanced(scene,"ตั้งค่าเสียงและโมเดล AI");
-        java.io.File[] packs=StreamVoice.list(getFilesDir());String[] voices=new String[packs.length+1];voices[0]="ยังไม่ได้เลือก";
-        for(int n=0;n<packs.length;n++)voices[n+1]=VoicePack.label(packs[n]);
-        add(sound,text("โมเดลเสียง AI",14,INK,true),4);Spinner voiceSelect=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,voices);voiceSelect.setAdapter(adapter);
-        int choice=0;for(int n=0;n<packs.length;n++)if(packs[n].getName().equals(prefs.getString("streamVoicePack","")))choice=n+1;voiceSelect.setSelection(choice);
-        voiceSelect.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){}public void onItemSelected(AdapterView<?> v,View child,int index,long id){prefs.edit().putString("streamVoicePack",index>0&&index<=packs.length?packs[index-1].getName():"").apply();}});add(sound,voiceSelect,8);
-        selector(sound,"การประมวลผล AI","voiceComputeProfile",new String[]{"ประหยัด RAM · 1 thread","สมดุล · สูงสุด 3 threads","เร็ว · สูงสุด 4 threads"},1,false);
-        slider(sound,"Pitch เสียง AI","streamVoicePitch",-12,12,0,-12," semitones");
-        action(sound,"จัดการและทดสอบโมเดลเสียง",false,this::openVoiceStudio);
+        LinearLayout sound=advanced(scene,"เสียงสำหรับบันทึก");
+        add(sound,text(voicePackSummary(),14,INK,false),8);
+        action(sound,"ตั้งค่าเสียง AI",false,this::openVoiceStudio);
         slider(sound,"ระดับเสียงไมค์ (เมื่อเปิดไมค์)","streamMicGain",0,200,100,0,"%");toggle(sound,"ลดเสียงรบกวน (หากเครื่องรองรับ)","streamNoise",true);
         add(sound,text("แปลง AI หลังหยุดบันทึก · หากไม่สำเร็จ เก็บวิดีโอไม่มีเสียง · ไม่บันทึกเสียงเกม",13,MUTED,false),8);
         LinearLayout notes=advanced(scene,"ข้อมูลและข้อจำกัด");
@@ -518,7 +485,6 @@ public class MainActivity extends Activity {
         toggle(track,"ค้างท่าเมื่อไม่พบใบหน้า",TrackingContinuity.KEY,true);
         LinearLayout categories=card(sections);add(categories,text("ตั้งค่าเพิ่มเติม",18,INK,true),10);
         if(HubBootstrap.enabled())action(categories,"Connect Hub · อุปกรณ์และสิทธิ์",false,this::openHub);
-        action(categories,"คลังเสียง AI",false,this::openVoiceStudio);
         LinearLayout trackingAdvanced=advanced(categories,"การจับใบหน้าและประสิทธิภาพ");
         toggle(trackingAdvanced,"ปรับ FPS / Tracking อัตโนมัติ",PerformanceBudget.ADAPTIVE_KEY,false);
         add(trackingAdvanced,text("ลด FPS / Tracking เมื่อเครื่องทำงานหนัก · เปิดหรือปิดได้ขณะใช้งาน มีผลในรอบตรวจถัดไป",13,MUTED,false),8);
@@ -615,7 +581,8 @@ public class MainActivity extends Activity {
         
         if(homeSession!=null)updateText(homeSession,AvatarService.streamFinalizing?"กำลังปิดไฟล์วิดีโอ":AvatarService.streamActive?"กำลังบันทึก":AvatarService.running?"กำลังใช้งานตัวละคร":"พร้อมเลือกงาน");
         if(homeConnection!=null)updateText(homeConnection,HubBootstrap.enabled()?(HubQueueService.running?"Connect · เปิดอยู่":"Connect · ปิดอยู่"):"ทำงานออฟไลน์ในเครื่อง");
-        if(homeVoice!=null)updateText(homeVoice,BackgroundVoiceService.busy?"เสียง AI · กำลังทำงาน":voicePackSelected()?"เสียง AI · เลือกโมเดลแล้ว":"เสียง AI · ยังไม่ได้เลือกโมเดล");
+        boolean voiceReady=(homeVoice!=null||voiceStart!=null||startBoth!=null)&&voicePackSelected();
+        if(homeVoice!=null)updateText(homeVoice,BackgroundVoiceService.busy?"เสียง AI · กำลังทำงาน":voiceReady?"เสียง AI · เลือกโมเดลแล้ว":"เสียง AI · ยังไม่ได้เลือกโมเดล");
         if(hubBadge!=null){String status=HubBootstrap.enabled()?(HubQueueService.running?"Connect เปิดอยู่":"Connect ปิดอยู่"):"Local workspace";if(!status.contentEquals(hubBadge.getText()))hubBadge.setText(status);}
         if(studioTask!=null){String value="ยังไม่มีคำสั่งในเซสชันนี้";if(HubBootstrap.enabled()&&new HubCredentials(this).readGranted()){LiveCreatorJournal.Snapshot journal=HubQueueService.monitorSnapshot();if(!journal.operation.isEmpty())value=journal.operation+"\n"+LiveCreatorPanel.label(journal.phase);else if(HubQueueService.running)value="รอคำสั่งจาก Hub";}if(!value.contentEquals(studioTask.getText()))studioTask.setText(value);}
         if(streamToggle!=null){String next=AvatarService.streamFinalizing?"กำลังบันทึกไฟล์":AvatarService.streamActive?"หยุดและบันทึก":"เริ่มบันทึก";if(!next.contentEquals(streamToggle.getText()))streamToggle.setText(next);streamToggle.setEnabled(!AvatarService.streamFinalizing);}
@@ -629,14 +596,13 @@ public class MainActivity extends Activity {
         if(discordOpen!=null)discordOpen.setEnabled(discordReady());
         boolean voiceBusy=BackgroundVoiceService.busy, recording=AvatarService.streamActive||AvatarService.streamFinalizing;
         if(gamingVoiceStatus!=null){String value=BackgroundVoiceService.status;if(!value.contentEquals(gamingVoiceStatus.getText()))gamingVoiceStatus.setText(value);}
-        if(gamingVoicePack!=null)gamingVoicePack.setEnabled(!voiceBusy&&!recording);
-        if(voiceStart!=null)voiceStart.setEnabled(!voiceBusy&&!recording&&!fileBusy&&voicePackSelected());
-        if(voiceStop!=null)voiceStop.setEnabled(voiceBusy);
-        if(startBoth!=null){startBoth.setEnabled(!voiceBusy&&!recording&&!fileBusy&&voicePackSelected()&&(AvatarService.running?AvatarService.faceSession&&!AvatarService.overlayHidden:previewReady));updateText(startBoth,AvatarService.running?"เปิดเสียง AI ให้ตัวละคร":"เริ่มตัวละคร + เสียง AI");}
+        if(voiceStart!=null){voiceStart.setVisibility(voiceBusy?View.GONE:View.VISIBLE);voiceStart.setEnabled(!voiceBusy&&!recording&&!fileBusy&&voiceReady);}
+        if(voiceStop!=null){voiceStop.setVisibility(voiceBusy?View.VISIBLE:View.GONE);voiceStop.setEnabled(voiceBusy);}
+        if(startBoth!=null){startBoth.setVisibility(voiceBusy?View.GONE:View.VISIBLE);startBoth.setEnabled(!voiceBusy&&!recording&&!fileBusy&&voiceReady&&(AvatarService.running?AvatarService.faceSession&&!AvatarService.overlayHidden:previewReady));updateText(startBoth,AvatarService.running?"เปิดเสียง AI ให้ตัวละคร":"เริ่มตัวละคร + เสียง AI");}
         if(test!=null)test.setEnabled(!AvatarService.running&&previewReady);for(Button b:expressionButtons)b.setEnabled(!AvatarService.running&&previewReady);
         if(calibration!=null)calibration.setEnabled(AvatarService.running&&AvatarService.faceSession);
-        if(lockControl!=null){lockControl.setEnabled(AvatarService.running);updateText(lockControl,AvatarService.overlayLocked?"ปลดล็อกตัวละคร":"ล็อกตัวละคร");}
-        if(hideControl!=null){hideControl.setEnabled(AvatarService.running);updateText(hideControl,AvatarService.overlayHidden?"แสดงตัวละคร":AvatarService.faceSession?"ซ่อนตัวละคร (กล้องยังเปิด)":"ซ่อนตัวละคร");}
+        if(lockControl!=null){lockControl.setVisibility(AvatarService.running?View.VISIBLE:View.GONE);lockControl.setEnabled(AvatarService.running);updateText(lockControl,AvatarService.overlayLocked?"ปลดล็อกตัวละคร":"ล็อกตัวละคร");}
+        if(hideControl!=null){hideControl.setVisibility(AvatarService.running?View.VISIBLE:View.GONE);hideControl.setEnabled(AvatarService.running);updateText(hideControl,AvatarService.overlayHidden?"แสดงตัวละคร":AvatarService.faceSession?"ซ่อนตัวละคร (กล้องยังเปิด)":"ซ่อนตัวละคร");}
     }
     private void confirmDelete(String id){
         if(AvatarService.running&&id.equals(AvatarService.activeModel)){toast("หยุดตัวละครก่อนลบโมเดลที่กำลังใช้งาน");return;}
@@ -645,7 +611,8 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);if(recoveryScreen||SbrApplication.recoveryBlocked())return;
         if(req==66){showTab(1);return;}if(req==67){return;}
-        if(req==63||req==65){if(tab==0)showTab(0);return;}
+        if(req==63){if(tab==0)showTab(0);return;}
+        if(req==65){if(tab==0||tab==StudioLayout.HOME)showTab(tab);return;}
         if(req==64){boolean published=false;if(result==RESULT_OK&&data!=null){String id=data.getStringExtra("model");if(id!=null&&ModelLibrary.ids(this).contains(id)){prefs.edit().putString("model",id).apply();published=true;}}showTab(published?1:tab);return;}
         if(req==CAPTURE_REQUEST){if(AvatarService.presentationInUse()){toast("หยุดฉากนำเสนอก่อนบันทึก");return;}if(BackgroundVoiceService.busy){toast("หยุดเสียง AI เบื้องหลังก่อนบันทึก");return;}if(result==RESULT_OK&&data!=null&&!AvatarService.studioOccupied()){Intent i=new Intent(this,AvatarService.class).setAction("START_STREAM").putExtra("projectionData",data).putExtra("projectionResult",result).putExtra("model",selectedModel()).putExtra("demo",prefs.getBoolean("streamDemo",false)).putExtra("streamCorner",prefs.getInt("streamCorner",0)).putExtra("streamSize",prefs.getInt("streamSize",20)).putExtra("streamQuality",prefs.getInt("streamQuality",0)).putExtra("streamAspect",prefs.getInt("streamAspect",0)).putExtra("streamFrame",prefs.getInt("streamFrame",1)).putExtra("streamKey",prefs.getInt("streamKey",0)).putExtra("streamX",prefs.getInt("streamX",-1)).putExtra("streamY",prefs.getInt("streamY",-1)).putExtra("streamAudioMode",prefs.getInt("streamAudioMode",0)).putExtra("streamVoicePack",prefs.getInt("streamAudioMode",0)==2?prefs.getString("streamVoicePack",""):"").putExtra("streamVoicePitch",prefs.getInt("streamVoicePitch",0)).putExtra("streamMicGain",prefs.getInt("streamMicGain",100)).putExtra("streamNoise",prefs.getBoolean("streamNoise",true)).putExtra("lipGain",prefs.getInt("lipSensitivity",200)/100f).putExtra("interval",new int[]{67,45,33}[StreamGeometry.clamp(prefs.getInt("streamTracking",1),0,2)]);try{startForegroundService(i);}catch(Exception e){toast("เริ่ม Stream ไม่ได้: "+e.getMessage());}}return;}
         if(req==EXPORT_STREAM){if(result==RESULT_OK&&data!=null&&data.getData()!=null){java.io.File src=lastStream();Uri dest=data.getData();if(src!=null)files.execute(()->{String message="ส่งออก MP4 สำเร็จ";try(java.io.InputStream in=new java.io.FileInputStream(src);java.io.OutputStream out=getContentResolver().openOutputStream(dest,"w")){if(out==null)throw new java.io.IOException();byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}catch(Exception e){message="ส่งออกไม่สำเร็จ";}final String resultText=message;runOnUiThread(()->{if(!closed)toast(resultText);});});}return;}
