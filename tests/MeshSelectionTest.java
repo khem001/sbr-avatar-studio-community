@@ -11,7 +11,7 @@ public final class MeshSelectionTest{
   JSONObject model=new JSONObject(MeshPack.validate(BenchmarkFixture.model(24))).put("version",14);
   JSONObject l=model.getJSONArray("layers").getJSONObject(0);String neutral=MeshPack.validateDraft(model.toString());
   JSONArray ops=new JSONArray().put(new JSONObject().put("type","keyform.translate").put("layer_id",l.getString("id")).put("param","yaw").put("at",1).put("indices",new JSONArray().put(0).put(1)).put("radius",0).put("dx",2).put("dy",-3));
-  JSONObject edited=new JSONObject(HubDraftCommands.patch(neutral,new JSONObject(),ops)).getJSONArray("layers").getJSONObject(0);
+  JSONObject edited=new JSONObject(HistoricalDraftExecutor.patch(neutral,new JSONObject(),ops)).getJSONArray("layers").getJSONObject(0);
   float[] offsets=RigKeyforms.readOffsets(edited,"yaw",1);check(offsets[0]==2&&offsets[1]==-3&&offsets[2]==2&&offsets[3]==-3&&offsets[4]==0);
   check(RigKeyforms.readOffsets(edited,"yaw",0)[0]==0);check(RigKeyforms.vertexCount(l)==RigKeyforms.vertexCount(edited));
   System.out.println("Mesh selection: hard multi-select, smooth falloff, clamping, immutable input, shared Connect edit");

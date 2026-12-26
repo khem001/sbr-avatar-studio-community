@@ -21,14 +21,14 @@ public final class HubCompositeMathTest{
   };
   JSONObject meta=new JSONObject().put("organization",new JSONObject());
   JSONArray ops=new JSONArray().put(new JSONObject().put("type","layer.replace_asset").put("layer_id","layer0").put("sha256","a".repeat(64)));
-  String patched=HubDraftCommands.patch(mesh,meta,ops,models,()->true);
+  String patched=HistoricalDraftExecutor.patch(mesh,meta,ops,models,()->true);
   check(new JSONObject(patched).getJSONArray("layers").getJSONObject(0).getString("png").equals(old));
   JSONObject layer=new JSONObject(patched).getJSONArray("layers").getJSONObject(0);
   check(layer.getString("id").equals("layer0"));
   JSONArray fill=new JSONArray().put(new JSONObject().put("type","layer.composite_asset").put("layer_id","layer0").put("sha256","a".repeat(64)).put("points",new JSONArray().put(0).put(0).put(1).put(0).put(0).put(1)).put("feather",0));
-  check(HubDraftCommands.patch(mesh,meta,fill,models,()->true).equals(patched));
+  check(HistoricalDraftExecutor.patch(mesh,meta,fill,models,()->true).equals(patched));
   JSONArray offline=new JSONArray().put(new JSONObject().put("type","layer.inpaint").put("layer_id","layer0"));
-  denied=false;try{HubDraftCommands.patch(mesh,meta,offline,models,()->true);}catch(Exception e){denied=true;}check(denied);
+  denied=false;try{HistoricalDraftExecutor.patch(mesh,meta,offline,models,()->true);}catch(Exception e){denied=true;}check(denied);
   long now=System.currentTimeMillis()/1000;
   JSONObject request=new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","qa-offline").put("operation","draft.patch").put("expires_at",now+120).put("args",new JSONObject().put("project_id","12345678-1234-1234-1234-123456789abc").put("revision",1).put("operations",offline));
   denied=false;try{HubLocalCommands.parse(request.toString(),now);}catch(Exception e){denied=true;}check(denied);

@@ -141,3 +141,15 @@ assert(!fs.existsSync(path.join(samDir,'HistoricalDraftExecutor.java')),'histori
 for(const p of java)assert(!/\bHistoricalDraftExecutor\b|\bHubDraftCommands\s*\.\s*(?:execute|patch)\s*\(/.test(fs.readFileSync(p,'utf8')),'legacy Draft executor caller: '+path.relative(root,p));
 const draftWire=fs.readFileSync(path.join(samDir,'HubDraftCommands.java'),'utf8');
 assert(draftWire.includes('static void validateArgs(')&&! /\b(?:execute|patch|persist)\s*\(/.test(draftWire),'legacy Draft executor retained in wire parser');
+
+// Test sources must call the historical fixture, not the retired wire methods.
+function checkHistoricalDraftTestReferences(folder){
+ for(const entry of fs.readdirSync(folder,{withFileTypes:true})){
+  const p=path.join(folder,entry.name);
+  if(entry.isDirectory())checkHistoricalDraftTestReferences(p);
+  else if(entry.isFile()&&entry.name.endsWith('.java')){
+   assert(!/\bHubDraftCommands\s*\.\s*(?:execute|patch)\s*\(/.test(fs.readFileSync(p,'utf8')),'retired Draft test caller: '+path.relative(path.join(__dirname,'..'),p));
+  }
+ }
+}
+checkHistoricalDraftTestReferences(path.join(__dirname,'../tests'));
