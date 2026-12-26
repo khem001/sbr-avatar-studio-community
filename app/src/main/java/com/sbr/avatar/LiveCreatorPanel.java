@@ -22,7 +22,7 @@ final class LiveCreatorPanel extends LinearLayout {
   state=text("",14,StudioLayout.DARK_MUTED);body.addView(state);current=text("",17,StudioLayout.DARK_TEXT);current.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(current);
   summary=text("",12,StudioLayout.DARK_MUTED);body.addView(summary);
   working=new ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal);working.setIndeterminate(true);working.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffa66df7));body.addView(working,new LayoutParams(-1,dp(8)));working.setVisibility(GONE);
-  LinearLayout bar=new LinearLayout(c);String[] names={"เหตุการณ์","แผนงาน","ตรวจคุณภาพ"};for(int i=0;i<tabs.length;i++){final int index=i;Button b=new Button(c);tabs[i]=b;b.setText(names[i]);StudioStyle.darkButton(b,i==0);b.setTextSize(12);b.setPadding(dp(4),dp(4),dp(4),dp(4));b.setOnClickListener(v->{tab=index;for(int j=0;j<tabs.length;j++){StudioStyle.darkButton(tabs[j],j==tab);tabs[j].setTextSize(12);tabs[j].setPadding(dp(4),dp(4),dp(4),dp(4));}showTab();});bar.addView(b,new LayoutParams(0,-2,1));}body.addView(bar);
+  LinearLayout bar=new LinearLayout(c);String[] names={"เหตุการณ์","โมเดล","ตรวจคุณภาพ"};for(int i=0;i<tabs.length;i++){final int index=i;Button b=new Button(c);tabs[i]=b;b.setText(names[i]);StudioStyle.darkButton(b,i==0);b.setTextSize(12);b.setPadding(dp(4),dp(4),dp(4),dp(4));b.setOnClickListener(v->{tab=index;for(int j=0;j<tabs.length;j++){StudioStyle.darkButton(tabs[j],j==tab);tabs[j].setTextSize(12);tabs[j].setPadding(dp(4),dp(4),dp(4),dp(4));}showTab();});bar.addView(b,new LayoutParams(0,-2,1));}body.addView(bar);
   reportHeading=text("",12,0xffe1caff);body.addView(reportHeading);history=text("",13,0xffe9e1f7);history.setTextIsSelectable(true);
 
   body.addView(history,new LayoutParams(-1,-2));
@@ -63,7 +63,7 @@ final class LiveCreatorPanel extends LinearLayout {
    shownReview=null;shownRef=null;shownCreator=false;
    set(reportHeading,"ต้องมีสิทธิ์ Creator");planText=reviewText="ยังไม่ได้อนุญาต Creator";
   }else if(!shownCreator||shownReview!=report||shownRef!=ref){
-set(reportHeading,report.heading(ref));planText=report.plan.isEmpty()?"รอคำสั่ง draft.creator_plan จาก Hub":report.plan;reviewText=(report.quality.isEmpty()?"รอผล draft.quality_inspect":report.quality)+"\n\n"+(report.dryRun.isEmpty()?"":report.dryRun+"\n\n")+(report.preview.isEmpty()?"รอผล Pose Preview จริง":report.preview);
+set(reportHeading,report.heading(ref));planText=report.plan.isEmpty()?"รอผล iki.inspect หรือการบันทึกโมเดล":report.plan;reviewText=(report.quality.isEmpty()?"รอผล Iki Rig Review":report.quality)+"\n\n"+(report.dryRun.isEmpty()?"":report.dryRun+"\n\n")+(report.preview.isEmpty()?"รอผล Pose Preview จริง":report.preview);
    shownReview=report;shownRef=ref;shownCreator=true;
   }
   showTab();

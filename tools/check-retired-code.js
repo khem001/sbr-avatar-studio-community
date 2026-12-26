@@ -75,7 +75,7 @@ for(const p of java){
  const source=fs.readFileSync(p,'utf8');
  assert(!/\b(?:importPngTuber|importModel|expressionPngs|libraryPng|exportTemplate|svgFrom)\s*\(/.test(source),'retired model I/O entry: '+path.relative(root,p));
 }
-const exportPath=model.slice(model.indexOf('static void exportModel('),model.indexOf('private static String meshPage('));
+const exportPath=model.slice(model.indexOf('static void exportModel('),model.indexOf('static void load(Context'));
 assert(exportPath.includes('ikiFile(c,id)')&&exportPath.includes('IkiRuntimeRenderer.verify('),'Iki export verification missing');
 assert(!/\b(?:largeMesh|mesh|pngt|exportTemplate|PngTuberPack|LargeRigTexturePack)\b/.test(exportPath),'legacy model export returned');
 assert(!/\b(?:requestMeshImport|project\.rig)\b/.test(catalog),'retired catalog action');
@@ -92,3 +92,10 @@ for(const n of ['HubPosePreview.java','BenchmarkActivity.java'])assert(!fs.exist
 const replayActivity=fs.readFileSync(path.join(samDir,'ReplayActivity.java'),'utf8');
 assert(replayActivity.includes('ReplayTimeline.savedImages(store.visualRevisions(id))')&&replayActivity.includes('store.readVisual(id,revision)'),'Replay saved-image route missing');
 assert(!/\b(?:draftMonitorHtml|captureLocal|RendererHost|WebView)\b/.test(replayActivity),'legacy Replay render fallback');
+
+// Native Monitor is a projection of existing receipts only.
+for(const p of java)assert(!/\b(?:LiveRevisionWorkspace|draftMonitorHtml|splitDraftMonitorHtml|meshPage)\b/.test(fs.readFileSync(p,'utf8')),'retired monitor renderer: '+path.relative(root,p));
+assert(!fs.existsSync(path.join(samDir,'LiveRevisionWorkspace.java')),'retired monitor workspace');
+assert(queueService.includes('LiveCreatorReview.acceptIki('),'native receipt monitor missing');
+const monitor=fs.readFileSync(path.join(samDir,'LiveCreatorShell.java'),'utf8');
+assert(!/\b(?:WebView|RendererHost|CreatorProjectStore)\b/.test(monitor),'monitor must not load another model');

@@ -125,19 +125,9 @@ public final class HubQueueService extends ContextWrapper {
  private static volatile LiveCreatorJournal visibleJournal=new LiveCreatorJournal();
  static LiveCreatorJournal.Snapshot monitorSnapshot(){return visibleJournal.snapshot();}
  static void clearMonitor(){visibleJournal.clear();clearRevision();}
- private static volatile LiveRevisionRef visibleRevision;
- static LiveRevisionRef monitorRevision(){return visibleRevision;}
- static void clearRevision(){visibleRevision=null;visibleReview=LiveCreatorReview.empty();}
+ static void clearRevision(){visibleReview=LiveCreatorReview.empty();}
  private static volatile LiveCreatorReview visibleReview=LiveCreatorReview.empty();
  static LiveCreatorReview monitorReview(){return visibleReview;}
- private void trackRevision(HubLocalCommands.Request request,JSONObject result){
-  if(!LiveRevisionRef.writes(request.op)||!"ok".equals(result.optString("status")))return;
-  JSONObject body=result.optJSONObject("result");if(body==null)return;
-  java.util.List<String> layers=new java.util.ArrayList<>();org.json.JSONArray ops=request.args.optJSONArray("operations");
-  if(ops!=null)for(int i=0;i<Math.min(16,ops.length());i++){JSONObject op=ops.optJSONObject(i);if(op!=null){layers.add(op.optString("layer_id"));layers.add(op.optString("new_id"));}}
-  layers.add(request.args.optString("layer_id"));LiveRevisionRef ref=LiveRevisionRef.of(body.optString("project_id"),body.optLong("revision",0),request.op,layers);
-  if(ref!=null&&permitted()&&credentials.creatorGranted()&&active==this){if(!visibleReview.matches(ref.project,ref.revision))visibleReview=LiveCreatorReview.empty();visibleRevision=ref;}
- }
  static volatile String status="Connect ปิดอยู่";
  private HubCredentials credentials;
  private final HubPreviewContract.Cache ikiPreviewCache=new HubPreviewContract.Cache(true);
@@ -647,7 +637,7 @@ public final class HubQueueService extends ContextWrapper {
    if(!permitted())return HubWakePolicy.WAIT;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
    if(("draft.publish".equals(lease.request.op)||HubLocalCommands.ikiWritesModel(lease.request.op))&&!credentials.publishGranted()&&"ok".equals(result.optString("status")))return 2;
-   if(HubQueueContract.CREATOR.equals(scope)){trackRevision(lease.request,result);if(permitted()&&credentials.creatorGranted()&&active==this)visibleReview=LiveCreatorReview.accept(visibleReview,lease.request.op,lease.request.args,result);if(!permitted()||!credentials.creatorGranted())clearRevision();}
+   if(HubQueueContract.CREATOR.equals(scope)){if(permitted()&&credentials.creatorGranted()&&active==this)visibleReview=LiveCreatorReview.acceptIki(visibleReview,lease.request.op,lease.request.args,result);if(!permitted()||!credentials.creatorGranted())clearRevision();}
    stage=DiagnosticLog.Event.HUB_RECEIPT;
    diag(stage,DiagnosticLog.Outcome.START);
    final JSONObject completedResult=result;

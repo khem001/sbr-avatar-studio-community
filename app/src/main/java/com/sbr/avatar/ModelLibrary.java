@@ -237,10 +237,6 @@ final class ModelLibrary {
             byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)out.write(b,0,n);
         }
     }
-    private static String meshPage(Context c,String validatedModel)throws IOException{return RendererHtml.mesh(asset(c,"mesh.html"),asset(c,"mesh.js"),validatedModel);}
-    static String draftMonitorHtml(Context c,String model)throws Exception{return meshPage(c,MeshPack.validateDraft(model));}
-    static String splitDraftMonitorHtml(Context c,RendererTexturePage page)throws IOException{return RendererHtml.splitMesh(asset(c,"mesh.html"),asset(c,"mesh.js"),page.model);}
-    static String splitDraftMonitorHtml(Context c,String validatedSplitModel)throws IOException{return RendererHtml.splitMesh(asset(c,"mesh.html"),asset(c,"mesh.js"),validatedSplitModel);}
     static void load(Context c,WebView view,String id,boolean physics,boolean overlay)throws Exception{
         loadOptions(c,view,id,ModelDisplay.query(c,id,overlay,physics));
     }
