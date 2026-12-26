@@ -29,6 +29,17 @@ public final class HubDiagnosticTraceTest{
   check("iki_atlas".equals(HubDiagnosticTrace.importFailure("Atlas PNG exceeds archive budget")));
   check("iki_export_rejected".equals(HubDiagnosticTrace.ikiError("Split archive write failed")));
   check("iki_export_rejected".equals(HubDiagnosticTrace.ikiError("Split archive readback failed")));
+  String[][] previewCases={{"unknown_parameter","iki_preview_pose_unknown"},{"parameter_range","iki_preview_pose_range"},{"invalid_pose","iki_preview_pose_invalid"},{"invalid_view","iki_preview_pose_invalid"},{"empty","iki_preview_empty"},{"png","iki_preview_png"},{"render","iki_preview_render"},{"not_ready","iki_preview_not_ready"},{"private/path","iki_preview_render"}};
+  for(String[] row:previewCases)check(row[1].equals(HubDiagnosticTrace.ikiError(HubDiagnosticTrace.previewMessage(row[0]))));
+  check("iki_model_budget".equals(HubDiagnosticTrace.ikiError("Texture budget exceeds current device profile")));
+  check("iki_model_archive".equals(HubDiagnosticTrace.ikiError("Iki model archive invalid")));
+  check("iki_model_rights".equals(HubDiagnosticTrace.ikiError("Missing model rights")));
+  check("iki_model_revision".equals(HubDiagnosticTrace.ikiError("Iki revision conflict")));
+  check("iki_preview_capability".equals(HubDiagnosticTrace.ikiError("Review view not negotiated")));
+  check("iki_preview_permission".equals(HubDiagnosticTrace.ikiError("Iki preview permission")));
+  check("iki_preview_missing".equals(HubDiagnosticTrace.ikiError("Preview missing or expired")));
+  check("iki_preview_render".equals(HubDiagnosticTrace.ikiError(HubDiagnosticTrace.previewMessage(null))));
+  check(HubDiagnosticTrace.ikiError("private/path")==null);
   HubDiagnosticTrace.bind("abc",rows::add);int before=rows.size();
   HubDiagnosticTrace.nativeImportStage("IKI_LAYER_MEASURE",true,false,0);
   HubDiagnosticTrace.nativeImportStage("IKI_LAYER_MEASURE",false,false,123);

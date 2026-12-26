@@ -131,8 +131,14 @@ final class IkiRemoteEditor {
   boolean high=(allowSplitRead||splitOutput)&&IkiCreatorActivity.highResources(context);
   if(!create&&IkiSplitModel.isArchive(input)){
    if(!allowSplitRead)throw new IOException("Split model requires negotiated read capability");
-   IkiSplitModel candidate=IkiSplitModel.open(input,()->!allowed());
-   try{candidate.requireDeviceBudget(high);check();archive=candidate;}
+   IkiSplitModel candidate;
+   try(HubDiagnosticTrace.Span model=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_MODEL_OPEN)){
+    try{candidate=IkiSplitModel.open(input,()->!allowed());}
+    catch(InterruptedIOException cancelled){throw cancelled;}
+    catch(IOException invalid){throw new IOException("Iki model archive invalid",invalid);}
+    model.ok();
+   }
+   try(HubDiagnosticTrace.Span budget=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_MODEL_BUDGET)){candidate.requireDeviceBudget(high);check();archive=candidate;budget.ok();}
    catch(Exception|OutOfMemoryError error){candidate.close();throw error;}
   }
   if(archive!=null||splitOutput)home=HOME+"&storage=split"+(high?"&ramTier=high":"");
@@ -216,11 +222,22 @@ final class IkiRemoteEditor {
   if(view!=null)HubLocalCommands.validateReviewView(view);
   String input=view==null?pose.toString():new JSONObject().put("pose",pose).put("view",view).toString();
   String entry=view==null?"sbrIkiPreviewBegin":"sbrIkiFramedPreviewBegin";
-  Object size=eval("window."+entry+"?window."+entry+"(JSON.parse("+JSONObject.quote(input)+")):0");
-  if(!(size instanceof Number))throw new IOException("Iki preview unavailable");
-  byte[] png=readPreview(((Number)size).intValue());
-  if(view!=null&&(png.length<24||java.nio.ByteBuffer.wrap(png).getInt(16)!=768||java.nio.ByteBuffer.wrap(png).getInt(20)!=768))throw new IOException("Framed preview dimensions");
-  return png;
+  int count;
+  try(HubDiagnosticTrace.Span capture=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_CAPTURE)){
+   Object size=eval("window."+entry+"?window."+entry+"(JSON.parse("+JSONObject.quote(input)+")):0");
+   if(!(size instanceof Number))throw new IOException("Iki preview unavailable");
+   count=((Number)size).intValue();
+   if(count<1){
+    Object reason=eval("window.sbrIkiPreviewStatus?window.sbrIkiPreviewStatus():null");
+    throw new IOException(HubDiagnosticTrace.previewMessage(reason));
+   }
+   capture.ok();
+  }
+  try(HubDiagnosticTrace.Span read=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_READBACK)){
+   byte[] png=readPreview(count);
+   if(view!=null&&(png.length<24||java.nio.ByteBuffer.wrap(png).getInt(16)!=768||java.nio.ByteBuffer.wrap(png).getInt(20)!=768))throw new IOException("Framed preview dimensions");
+   read.bytes(png.length);read.ok();return png;
+  }
  }
  private byte[] readPreview(int n)throws Exception{
   if(n<1||n>2*1024*1024)throw new IOException("Iki preview budget");

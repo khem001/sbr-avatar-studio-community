@@ -484,18 +484,35 @@ public final class HubQueueService extends ContextWrapper {
          .put("motion_evidence",report).put("physics_simulated",true).put("visual_review","required").put("active_model_changed",false);
       }
       if("iki.preview".equals(op)||"iki.preview_read".equals(op)){
-       if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");
-       String model=args.getString("model_id"),hash=args.getString("sha256");File file=ModelLibrary.ikiFile(HubQueueService.this,model);if(IkiSplitModel.isArchive(file)&&!agent)throw new IOException("Split model requires negotiated agent protocol");
-       if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Iki revision conflict");
-       String key=MeshRevision.hash(model+"\\n"+hash);long now=System.currentTimeMillis()/1000;
-       if("iki.preview_read".equals(op))return ikiPreviewCache.read(key,1,args.getString("preview_sha256"),args.getInt("offset"),now).put("model_id",model).put("model_sha256",hash);
-       JSONObject view=args.optJSONObject("view");
-       if(view!=null&&!HubLocalCommands.ikiReviewViewSupported(directHealth,id))throw new IOException("Review view not negotiated");
+       String model=args.getString("model_id"),hash=args.getString("sha256");File file;JSONObject view=args.optJSONObject("view");
+       try(HubDiagnosticTrace.Span capability=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_CAPABILITY)){
+        if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");
+        if(view!=null&&!HubLocalCommands.ikiReviewViewSupported(directHealth,id))throw new IOException("Review view not negotiated");capability.ok();
+       }
+       try(HubDiagnosticTrace.Span identity=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_IDENTITY)){
+        if(!allow.getAsBoolean())throw new IOException("Iki preview permission");
+        file=ModelLibrary.ikiFile(HubQueueService.this,model);
+        if(IkiSplitModel.isArchive(file)&&!agent)throw new IOException("Split model requires negotiated agent protocol");
+        if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file)))throw new IOException("Iki revision conflict");
+        if(!allow.getAsBoolean())throw new IOException("Iki preview permission");identity.ok();
+       }
+       String key=MeshRevision.hash(model+"\n"+hash);long now=System.currentTimeMillis()/1000;
+       if("iki.preview_read".equals(op)){
+        try(HubDiagnosticTrace.Span cache=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_CACHE)){
+         JSONObject result=ikiPreviewCache.read(key,1,args.getString("preview_sha256"),args.getInt("offset"),now).put("model_id",model).put("model_sha256",hash);cache.ok();return result;
+        }
+       }
        byte[] png=IkiRemoteEditor.preview(HubQueueService.this,file,args.getJSONObject("pose"),view,agent,allow);
-       if(!allow.getAsBoolean()||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file))||!allow.getAsBoolean())throw new IOException("Preview revision or permission");
-       JSONObject preview=ikiPreviewCache.put(key,1,png,System.currentTimeMillis()/1000).put("model_id",model).put("model_sha256",hash).put("pose",args.getJSONObject("pose")).put("physics_simulated",false);
-       if(view!=null)preview.put("view",view).put("review_view_protocol",HubLocalCommands.REVIEW_VIEW_PROTOCOL);
-       return preview;
+       try(HubDiagnosticTrace.Span identity=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_RECHECK)){
+        if(!allow.getAsBoolean())throw new IOException("Iki preview permission");
+        if(!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(file)))throw new IOException("Iki revision conflict");
+        if(!allow.getAsBoolean())throw new IOException("Iki preview permission");identity.ok();
+       }
+       try(HubDiagnosticTrace.Span cache=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_PREVIEW_CACHE)){
+        JSONObject preview=ikiPreviewCache.put(key,1,png,System.currentTimeMillis()/1000).put("model_id",model).put("model_sha256",hash).put("pose",args.getJSONObject("pose")).put("physics_simulated",false);
+        if(view!=null)preview.put("view",view).put("review_view_protocol",HubLocalCommands.REVIEW_VIEW_PROTOCOL);
+        cache.bytes(png.length);cache.ok();return preview;
+       }
       }
       if(HubLocalCommands.ikiWritesModel(op)){
        if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");

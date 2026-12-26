@@ -23,6 +23,7 @@ function clearLegacySnapshot(){snapshot=undefined;snapshotDoc=undefined;snapshot
 let player: IkiPlayer | null = null;
 let previewCanvas: HTMLCanvasElement | null = null;
 let previewBytes: Uint8Array | undefined;
+let previewStatus="idle";
 let paused = false;
 let readyRevision = -1;
 let nativeImportBusy = false;
@@ -276,14 +277,21 @@ if (androidHost) {
   });
   installLocalEditorCommands(()=>!paused&&!nativeImportBusy&&!snapshot&&!splitBusy(),rev=>rev===readyRevision);
   const capturePose=(input:unknown,enginePose=false,fixedView?:ReturnType<typeof reviewView>,captureSize?:{width:number;height:number}):number => {
-      previewBytes=undefined;
+      previewBytes=undefined;previewStatus="not_ready";
       const state=useEditorStore.getState(),active=player,canvas=previewCanvas;
       if(!active||!canvas||paused||nativeImportBusy||snapshot||splitBusy()||state.importing||state.capture||state.revision!==readyRevision||!state.doc.getModel().parts.length)return 0;
+      previewStatus="invalid_pose";
       if(!input||typeof input!=="object"||Array.isArray(input))return 0;
       const pose=input as Record<string,unknown>,entries=Object.entries(pose);
       if(entries.length>(enginePose?LIMITS.parameters:32))return 0;
       const parameters=active.getParameters(),byId=new Map(parameters.map(p=>[p.id,p]));
-      for(const [id,value] of entries){const p=byId.get(id);if(!p||typeof value!=="number"||!Number.isFinite(value)||value<p.min||value>p.max)return 0;}
+      for(const [id,value] of entries){
+        const p=byId.get(id);
+        if(!p){previewStatus="unknown_parameter";return 0;}
+        if(typeof value!=="number"||!Number.isFinite(value)){previewStatus="invalid_pose";return 0;}
+        if(value<p.min||value>p.max){previewStatus="parameter_range";return 0;}
+      }
+      previewStatus="render";
       let copy:HTMLCanvasElement|undefined;
       try{
         let view=fixedView;
@@ -295,12 +303,13 @@ if (androidHost) {
         copy=captureReviewCanvas(active,canvas,pose as Record<string,number>,view,captureSize);
         const ctx=copy.getContext("2d");if(!ctx)return 0;
         const rgba=ctx.getImageData(0,0,copy.width,copy.height).data;
-        if(!summarizePreviewPixels(rgba,copy.width,copy.height).visible)return 0;
+        if(!summarizePreviewPixels(rgba,copy.width,copy.height).visible){previewStatus="empty";return 0;}
+        previewStatus="png";
         const url=copy.toDataURL("image/png"),prefix="data:image/png;base64,";
         if(!url.startsWith(prefix)||url.length>prefix.length+Math.ceil(2*1024*1024/3)*4)return 0;
         previewBytes=Uint8Array.from(atob(url.slice(prefix.length)),c=>c.charCodeAt(0));
         if(previewBytes.length>2*1024*1024){previewBytes=undefined;return 0;}
-        return previewBytes.length;
+        previewStatus="ok";return previewBytes.length;
       }catch{previewBytes=undefined;return 0;}
       finally{if(copy)copy.width=copy.height=0;}
   };
@@ -359,8 +368,9 @@ if (androidHost) {
       comparison=undefined;return true;
     },
     sbrIkiPreviewBegin: (input:unknown)=>capturePose(input),
+    sbrIkiPreviewStatus:()=>previewStatus,
     sbrIkiFramedPreviewBegin:(input:unknown)=>{
-      previewBytes=undefined;
+      previewBytes=undefined;previewStatus="invalid_view";
       if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="pose,view")return 0;
       const q=input as {pose:unknown;view:ReturnType<typeof reviewView>},v=q.view;
       if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).sort().join(",")!=="height,width,x,y"||[v.x,v.y,v.width,v.height].some(n=>typeof n!=="number"||!Number.isFinite(n)||Math.abs(n)>131072)||v.width<.01||v.height<.01)return 0;

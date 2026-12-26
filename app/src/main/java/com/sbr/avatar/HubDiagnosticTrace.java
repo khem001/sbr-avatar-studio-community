@@ -6,7 +6,7 @@ import java.util.function.Consumer;
 
 /** Bounded local diagnostics only. No credentials, payloads or network. */
 final class HubDiagnosticTrace {
- enum Phase {GET_HEADERS,GET_FRAMING,GET_BODY,INBOX_WRITE,INBOX_HASH,PNG_DECODE,INBOX_COMMIT,PUT_BODY,PUT_HEADERS,PUT_FRAMING,PUT_RECEIPT,CONTROL,ACK,QUEUE_EXECUTE,QUEUE_RECEIPT,IKI_SOURCE,IKI_BEGIN,IKI_RENDERER,IKI_IMPORT,IKI_RIG,IKI_EXPORT,IKI_STORE,IKI_LAYER_READ,IKI_LAYER_PREFLIGHT,IKI_LAYER_ROLES,IKI_LAYER_MEASURE,IKI_LAYER_ALIGN,IKI_RIG_GENERATE,IKI_RIG_ATTACH,IKI_ATLAS,IKI_RIG_PHYSICS,IKI_RIG_VALIDATE,IKI_RIG_QUALITY,IKI_RIG_COMMIT}
+ enum Phase {GET_HEADERS,GET_FRAMING,GET_BODY,INBOX_WRITE,INBOX_HASH,PNG_DECODE,INBOX_COMMIT,PUT_BODY,PUT_HEADERS,PUT_FRAMING,PUT_RECEIPT,CONTROL,ACK,QUEUE_EXECUTE,QUEUE_RECEIPT,IKI_SOURCE,IKI_BEGIN,IKI_RENDERER,IKI_IMPORT,IKI_RIG,IKI_EXPORT,IKI_STORE,IKI_LAYER_READ,IKI_LAYER_PREFLIGHT,IKI_LAYER_ROLES,IKI_LAYER_MEASURE,IKI_LAYER_ALIGN,IKI_RIG_GENERATE,IKI_RIG_ATTACH,IKI_ATLAS,IKI_RIG_PHYSICS,IKI_RIG_VALIDATE,IKI_RIG_QUALITY,IKI_RIG_COMMIT,IKI_PREVIEW_IDENTITY,IKI_PREVIEW_CAPABILITY,IKI_MODEL_OPEN,IKI_MODEL_BUDGET,IKI_PREVIEW_CAPTURE,IKI_PREVIEW_READBACK,IKI_PREVIEW_RECHECK,IKI_PREVIEW_CACHE}
  static final class Record {
   final String correlation;final Phase phase;final boolean start,ok;final long millis;final int bytes,http;
   Record(String c,Phase p,boolean s,boolean o,long m,int b,int h){correlation=c;phase=p;start=s;ok=o;millis=m;bytes=b;http=h;}
@@ -52,7 +52,37 @@ final class HubDiagnosticTrace {
   String m=unwrapError(message);
   if(m.startsWith("Split refused: "))return "iki_export_rejected";
   if(m.startsWith("Iki layer import rejected: ")){String code=m.substring("Iki layer import rejected: ".length());switch(code){case "iki_input_budget":case "iki_import_payload":case "iki_import_conflict":case "iki_rig_rejected":case "iki_source_alignment":case "iki_mesh_quality":case "iki_layer_roles":case "iki_atlas":return code;default:return "iki_import_rejected";}}
-  switch(m){case "Iki private renderer unavailable":case "Private display unavailable":case "Private window unavailable":case "Iki renderer unavailable":case "Iki renderer closed":case "Iki command adapter missing":return "iki_renderer";case "Iki preview cache awaiting delivery":return "iki_preview_waiting_delivery";case "Iki renderer crashed":return "iki_renderer_crash";case "Iki renderer process killed":return "iki_renderer_killed";case "Iki renderer page load failed":return "iki_renderer_load";case "Iki renderer memory exhausted":return "iki_renderer_memory";case "Iki layer import rejected":case "Iki import refused":return "iki_import_rejected";case "Iki cancelled or timeout":return "iki_cancelled_or_timeout";case "Split staging destination":case "Split editor unavailable":case "Split editor response timeout":case "Creator not ready":case "Split lineage mismatch":case "Split archive write failed":case "Split archive readback failed":case "Split destination exists":case "Unexpected output or publication permission":return "iki_export_rejected";case "Model slot occupied or unavailable":return "iki_slot_conflict";case "Source archive unavailable or corrupt":return "iki_source_invalid";case "Mutation commit readback":case "Mutation commit permission or marker":case "Mutation render identity or permission":return "iki_commit";default:return null;}
+  switch(m){
+   case "Operation capability not negotiated":case "Iki Hub capability not negotiated":case "Split model requires negotiated agent protocol":case "Split model requires negotiated read capability":case "Review view not negotiated":return "iki_preview_capability";
+   case "Iki model unavailable":case "Iki size limit":return "iki_model_unavailable";
+   case "Missing model rights":case "Invalid model rights":return "iki_model_rights";
+   case "Iki revision conflict":case "Preview revision or permission":return "iki_model_revision";
+   case "Iki model archive invalid":return "iki_model_archive";
+   case "Texture budget exceeds current device profile":return "iki_model_budget";
+   case "Iki preview permission":return "iki_preview_permission";
+   case "Iki preview not ready":return "iki_preview_not_ready";
+   case "Iki preview unknown parameter":return "iki_preview_pose_unknown";
+   case "Iki preview parameter range":return "iki_preview_pose_range";
+   case "Iki preview invalid pose":return "iki_preview_pose_invalid";
+   case "Iki preview empty render":return "iki_preview_empty";
+   case "Iki preview render failed":case "Iki preview unavailable":return "iki_preview_render";
+   case "Iki preview PNG failed":case "Iki preview budget":case "Iki preview interrupted":case "Iki preview chunk length":case "Framed preview dimensions":return "iki_preview_png";
+   case "Preview missing or expired":return "iki_preview_missing";
+   case "Iki private renderer unavailable":case "Private display unavailable":case "Private window unavailable":case "Iki renderer unavailable":case "Iki renderer closed":case "Iki command adapter missing":return "iki_renderer";case "Iki preview cache awaiting delivery":return "iki_preview_waiting_delivery";case "Iki renderer crashed":return "iki_renderer_crash";case "Iki renderer process killed":return "iki_renderer_killed";case "Iki renderer page load failed":return "iki_renderer_load";case "Iki renderer memory exhausted":return "iki_renderer_memory";case "Iki layer import rejected":case "Iki import refused":return "iki_import_rejected";case "Iki cancelled or timeout":return "iki_cancelled_or_timeout";case "Split staging destination":case "Split editor unavailable":case "Split editor response timeout":case "Creator not ready":case "Split lineage mismatch":case "Split archive write failed":case "Split archive readback failed":case "Split destination exists":case "Unexpected output or publication permission":return "iki_export_rejected";case "Model slot occupied or unavailable":return "iki_slot_conflict";case "Source archive unavailable or corrupt":return "iki_source_invalid";case "Mutation commit readback":case "Mutation commit permission or marker":case "Mutation render identity or permission":return "iki_commit";default:return null;}
+ }
+ // Fixed bridge status only: no arbitrary JS errors, parameter names or model paths.
+ static String previewMessage(Object status){
+  if(!(status instanceof String))return "Iki preview unavailable";
+  switch((String)status){
+   case "not_ready":return "Iki preview not ready";
+   case "unknown_parameter":return "Iki preview unknown parameter";
+   case "parameter_range":return "Iki preview parameter range";
+   case "invalid_pose":case "invalid_view":return "Iki preview invalid pose";
+   case "empty":return "Iki preview empty render";
+   case "png":return "Iki preview PNG failed";
+   case "render":return "Iki preview render failed";
+   default:return "Iki preview unavailable";
+  }
  }
  static String importFailure(String message){
   if(message==null)return "iki_import_rejected";String m=unwrapError(message);

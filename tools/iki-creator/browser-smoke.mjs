@@ -1049,6 +1049,15 @@ try{
  // Replace the generated document in the SAME editor instance. Old preview
  // bytes, generated review and source provenance must not survive adoption.
  const oldRevision=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).revision);
+ // Isolate smile from other poses and verify native bridge failure categories.
+ assert.equal(await page.evaluate(()=>window.sbrIkiPreviewBegin({SBR_Unknown_Test_Parameter:1})),0);
+ assert.equal(await page.evaluate(()=>window.sbrIkiPreviewStatus()),"unknown_parameter");
+ assert.equal(await page.evaluate(()=>window.sbrIkiPreviewBegin({ParamMouthForm:100001})),0);
+ assert.equal(await page.evaluate(()=>window.sbrIkiPreviewStatus()),"parameter_range");
+ assert.ok(await page.evaluate(()=>window.sbrIkiPreviewBegin({ParamMouthForm:1}))>0);
+ assert.equal(await page.evaluate(()=>window.sbrIkiPreviewStatus()),"ok");
+ assert.ok((await page.evaluate(()=>window.sbrIkiPreviewChunk(0,24))).startsWith("iVBORw0KGgo"));
+ await page.evaluate(()=>window.sbrIkiPreviewEnd());
  assert.ok(await page.evaluate(()=>window.sbrIkiPreviewBegin({}))>0);
  assert.ok(await page.evaluate(()=>window.sbrIkiPreviewChunk(0,8)));
  assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
