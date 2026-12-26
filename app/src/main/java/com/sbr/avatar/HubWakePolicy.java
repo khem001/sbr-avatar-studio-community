@@ -11,6 +11,28 @@ final class HubWakePolicy {
   * covers missed notifications and external resource flag changes. */
  static final class ResourceWait {
   synchronized void changed(){notifyAll();}
+  interface Refresh {boolean run()throws Exception;}
+  /** Keep the already offered lease across repeated busy transitions.
+   * Refresh runs outside the wait monitor; no queue poll or deadline extension. */
+  boolean readyLease(java.util.function.BooleanSupplier permitted,java.util.function.BooleanSupplier ready,
+                     java.util.function.LongSupplier remaining,boolean refreshRequired,
+                     Refresh refresh,Runnable waiting)throws Exception{
+   while(permitted.getAsBoolean()&&remaining.getAsLong()>0){
+    if(!ready.getAsBoolean()){
+     waiting.run();
+     if(!awaitUntil(permitted,ready,remaining))return false;
+     refreshRequired=true;
+    }
+    if(!permitted.getAsBoolean()||remaining.getAsLong()<=0)return false;
+    if(refreshRequired){
+     if(!refresh.run())return false;
+     refreshRequired=false;
+     continue; // Studio can become occupied during Health.
+    }
+    if(ready.getAsBoolean())return permitted.getAsBoolean()&&remaining.getAsLong()>0;
+   }
+   return false;
+  }
   synchronized boolean await(java.util.function.BooleanSupplier permitted,java.util.function.BooleanSupplier ready)throws InterruptedException{
    return awaitUntil(permitted,ready,()->Long.MAX_VALUE);
   }

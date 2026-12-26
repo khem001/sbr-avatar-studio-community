@@ -233,22 +233,20 @@ public final class HubQueueService extends ContextWrapper {
    // A Studio/Voice start after an authenticated poll must not discard the
    // returned lease and immediately request another. Wait only within its
    // original expiry; the server remains authoritative after that deadline.
-   boolean deferred=false;
-   if("leased".equals(reply.optString("state"))&&!idle()){
+   boolean leased="leased".equals(reply.optString("state"));
+   boolean refreshLease=cachedPush&&!"empty".equals(reply.optString("state"));
+   if(leased){
     if(!HubQueueContract.CAPABILITY.equals(reply.optString("protocol"))||!id.equals(reply.optString("installation_id"))||!scope.equals(reply.optString("scope")))throw new IOException("Wrong queue binding");
-    JSONObject offered=reply.getJSONObject("request");
-    Object value=offered.get("expires_at");if(!(value instanceof Integer||value instanceof Long))throw new IOException("Expiry");
-    long expiry=((Number)value).longValue();
-    waitResources();
-    if(!RESOURCES.awaitUntil(scopePermit,this::idle,()->HubWakePolicy.leaseRemaining(expiry,System.currentTimeMillis()))){
+    Object value=reply.getJSONObject("request").get("expires_at");if(!(value instanceof Integer||value instanceof Long))throw new IOException("Expiry");
+    final long expiry=((Number)value).longValue();
+    if(!RESOURCES.readyLease(scopePermit,this::idle,()->HubWakePolicy.leaseRemaining(expiry,System.currentTimeMillis()),refreshLease,
+      ()->refreshCapabilities(credential,id,preferredScope)&&scopePermit.getAsBoolean(),this::waitResources)){
      update("Connect · Lease เดิมหมดอายุหรือสิทธิ์เปลี่ยน · รอ Hub ตรวจผล");return HubWakePolicy.WAIT;
     }
-    deferred=true;
-   }
-   // Refresh against the same lease, not a second poll which could lose it.
-   if(deferred||cachedPush&&!"empty".equals(reply.optString("state"))){
+   }else if(refreshLease){
     if(!refreshCapabilities(credential,id,preferredScope)||!scopePermit.getAsBoolean())return HubWakePolicy.WAIT;
-    if(deferred&&HubWakePolicy.leaseRemaining(reply.getJSONObject("request").getLong("expires_at"),System.currentTimeMillis())<=0){update("Connect · Lease เดิมหมดอายุ · รอ Hub ตรวจผล");return HubWakePolicy.WAIT;}
+   }
+   if(leased||refreshLease){
     if(HubQueueContract.CREATOR.equals(scope)&&!creatorSupported)return HubWakePolicy.WAIT;
     direct=HubDirectSession.directAllowed(directHealth,id,scope);
     pushReady=pushSupported&&pushReady;

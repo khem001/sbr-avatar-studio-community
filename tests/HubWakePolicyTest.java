@@ -17,6 +17,22 @@ public final class HubWakePolicyTest{
   check(!resource.awaitUntil(()->true,()->true,()->0));
   check(resource.awaitUntil(()->true,()->true,()->1));
   check(!resource.awaitUntil(()->false,()->true,()->100));
+  // Re-entry during Health must not discard an already offered lease.
+  boolean[] available={false},grant={true};long[] remaining={100};
+  int[] refreshes={0},waits={0};
+  check(resource.readyLease(()->grant[0],()->available[0],()->remaining[0],false,
+   ()->{if(++refreshes[0]==1)available[0]=false;return true;},
+   ()->{waits[0]++;available[0]=true;}));
+  check(refreshes[0]==2&&waits[0]==2);
+  check(resource.readyLease(()->true,()->true,()->100,false,
+   ()->{throw new AssertionError("Unnecessary Health");},()->{throw new AssertionError("Unnecessary wait");}));
+  check(resource.readyLease(()->true,()->true,()->100,true,()->{refreshes[0]++;return true;},()->{throw new AssertionError("Unnecessary wait");}));
+  check(refreshes[0]==3);
+  check(!resource.readyLease(()->grant[0],()->true,()->remaining[0],true,()->{grant[0]=false;return true;},()->{}));
+  grant[0]=true;
+  check(!resource.readyLease(()->true,()->true,()->remaining[0],true,()->{remaining[0]=0;return true;},()->{}));
+  check(!resource.readyLease(()->true,()->true,()->100,true,()->false,()->{}));
+  check(!resource.readyLease(()->true,()->false,()->0,true,()->{throw new AssertionError("Expired Health");},()->{throw new AssertionError("Expired wait");}));
   check(HubWakePolicy.leaseRemaining(1100,1000000)==100000);
   check(HubWakePolicy.leaseRemaining(1100,1100000)==0);
   check(HubWakePolicy.leaseRemaining(1700,1000000)==0);
