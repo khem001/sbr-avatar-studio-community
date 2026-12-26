@@ -63,7 +63,7 @@ class ContentsTests(unittest.TestCase):
             for name in ("LargeRuntimeRenderer", "HubPosePreview", "BenchmarkActivity",
                          "LiveRevisionWorkspace", "RendererHtml", "RendererTextureSource",
                          "RendererTexturePage", "RendererMetrics", "BenchmarkFixture",
-                         "LiveMeshGeometry", "LiveRigGraph", "LiveMeshDiagram"):
+                         "LiveMeshGeometry", "LiveRigGraph", "LiveMeshDiagram", "LiveRigDiagram"):
                 self.fixture(p, banned=name)
                 with self.assertRaisesRegex(ValueError, "Retired DEX class"):
                     contents.check(p)

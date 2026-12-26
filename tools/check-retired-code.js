@@ -123,7 +123,7 @@ for(const dir of ['tools','tests','.github/workflows']){
 }
 
 // Old renderer-only classes are absent from production; historic JVM tests retain their original implementations.
-const removedRendererHelpers=["RendererTextureSource","RendererMetrics","BenchmarkFixture","LiveMeshGeometry","LiveRigGraph","RendererTexturePage","LiveMeshDiagram"];
+const removedRendererHelpers=["RendererTextureSource","RendererMetrics","BenchmarkFixture","LiveMeshGeometry","LiveRigGraph","RendererTexturePage","LiveMeshDiagram","LiveRigDiagram"];
 for(const name of removedRendererHelpers){
  assert(!fs.existsSync(path.join(samDir,name+'.java')),'retired helper file '+name);
  for(const p of java)assert(!new RegExp('\\b'+name+'\\b').test(fs.readFileSync(p,'utf8')),'retired helper reference '+name+': '+path.relative(root,p));

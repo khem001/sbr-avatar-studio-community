@@ -16,7 +16,7 @@ RETIRED = (
     "LargeRuntimeRenderer", "HubPosePreview", "BenchmarkActivity",
     "LiveRevisionWorkspace", "RendererHtml",
     "RendererTextureSource", "RendererTexturePage", "RendererMetrics", "BenchmarkFixture",
-    "LiveMeshGeometry", "LiveRigGraph", "LiveMeshDiagram",
+    "LiveMeshGeometry", "LiveRigGraph", "LiveMeshDiagram", "LiveRigDiagram",
     "MeshEditorActivity", "LargeTexturePreviewActivity", "StudioInspector",
     "ExpressionGallery", "LargeMeshCanvas", "CubismLocalPack", "VoiceLabActivity",
     "AiModelCenterActivity", "AiModelBank", "AiModelFiles", "ImageAiRuntime", "InochiAssets",
