@@ -45,6 +45,12 @@ public final class HubPreviewContractTest {
   check(calls[0]==5&&all.getBoolean("complete")&&all.getInt("captured")==5);
   boolean[] allowed={true};calls[0]=0;denied=false;
   try{HubPreviewContract.batch(poses,"batch",iki,poseRow->{calls[0]++;allowed[0]=false;return png;},()->allowed[0],()->clock[0],null);}catch(java.io.InterruptedIOException cancelled){denied=true;}check(denied&&calls[0]==1);
+  JSONObject replayArgs=new JSONObject().put("model_id","Avatar.iki").put("sha256","a".repeat(64)).put("poses",poses);
+  all.put("model_id","Avatar.iki").put("model_sha256","a".repeat(64));
+  HubPreviewContract.requireBatchAvailable(replayArgs,all,"batch",iki,600);
+  denied=false;try{HubPreviewContract.requireBatchAvailable(replayArgs,all,"batch",new HubPreviewContract.Cache(true),600);}catch(java.io.IOException missing){denied=true;}check(denied);
+  denied=false;try{HubPreviewContract.requireBatchAvailable(replayArgs,all,"wrong",iki,600);}catch(java.io.IOException mismatch){denied=true;}check(denied);
+  denied=false;try{HubPreviewContract.requireBatchAvailable(replayArgs,all,"batch",iki,900);}catch(java.io.IOException expiredReplay){denied=true;}check(denied);
   iki.clear();clock[0]=600;
   JSONObject expiry=HubPreviewContract.batch(poses,"batch",iki,poseRow->{clock[0]+=100;return BenchmarkFixture.png(poseRow.getInt("test")+1);},()->true,()->clock[0],null);
   check(!expiry.getBoolean("complete")&&expiry.getJSONArray("poses").getJSONObject(0).getString("error").equals("iki_preview_missing"));

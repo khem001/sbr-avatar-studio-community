@@ -170,7 +170,31 @@ public final class HubReplayCacheTest {
    JSONObject largeReceipt=receipt(larger);largeReceipt.getJSONObject("result").put("detail","x".repeat(5000));
    compact.complete("device",scope,larger,largeReceipt);
    check(new HubReplayCache(compactRoot).checkpoint("device",scope,larger,now+1).getJSONObject("native_receipt").toString().equals(largeReceipt.toString()));
-   System.out.println("Restart-safe mutation ledger: "+checks+" checks passed");
+   // Read-only preview batch is independent of mutation begin/abort, but uses
+   // the same durable journal and exact original lease/epochs.
+   HubReplayCache previews=new HubReplayCache(new File(root,"preview-batch"));
+   JSONObject previewArgs=new JSONObject().put("model_id","Avatar.iki").put("sha256","a".repeat(64)).put("poses",new JSONArray().put(new JSONObject().put("name","neutral").put("pose",new JSONObject())));
+   HubLocalCommands.Request pr=HubLocalCommands.parse(new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","preview-batch").put("operation","iki.preview_batch").put("expires_at",now+120).put("args",previewArgs).toString(),now);
+   HubQueueContract.Lease pl=new HubQueueContract.Lease("lease_preview_abcdefghijkl",pr,scope);
+   check(previews.beginPreviewBatch("device",pl,3,0,now)==null);
+   reject(()->new HubReplayCache(new File(root,"preview-batch")).beginPreviewBatch("device",pl,3,0,now+1));
+   reject(()->previews.beginPreviewBatch("device",pl,4,0,now+1));
+   HubQueueContract.Lease wrongPreviewLease=new HubQueueContract.Lease("lease_other_abcdefghijkl",pr,scope);
+   reject(()->previews.beginPreviewBatch("device",wrongPreviewLease,3,0,now+1));
+   JSONObject savedPreview=receipt(pr);
+   savedPreview.getJSONObject("result").put("preview_batch_protocol",HubLocalCommands.PREVIEW_BATCH_PROTOCOL);
+   previews.completePreviewBatch("device",pl,3,0,savedPreview);
+   check(new HubReplayCache(new File(root,"preview-batch")).beginPreviewBatch("device",pl,3,0,now+2).toString().equals(savedPreview.toString()));
+   reject(()->previews.completePreviewBatch("device",pl,3,0,HubQueueContract.failure(pl)));
+   reject(()->previews.beginPreviewBatch("device",pl,3,1,now+3));
+   reject(()->previews.beginPreviewBatch("device",pl,3,0,now+120));
+   check(!HubReplayCache.tracked(pr.op)&&!HubReplayCache.durableOperation(pr.op));
+   HubLocalCommands.Request fr=HubLocalCommands.parse(new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","preview-failure").put("operation","iki.preview_batch").put("expires_at",now+120).put("args",previewArgs).toString(),now);
+   HubQueueContract.Lease fl=new HubQueueContract.Lease("lease_preview_failure_abcdefghijkl",fr,scope);
+   check(previews.beginPreviewBatch("device",fl,3,0,now)==null);
+   JSONObject failedPreview=HubQueueContract.failure(fl);previews.completePreviewBatch("device",fl,3,0,failedPreview);
+   check(previews.beginPreviewBatch("device",fl,3,0,now+1).toString().equals(failedPreview.toString()));
+   System.out.println("Restart-safe mutation and preview ledger: "+checks+" checks passed");
   }finally{try(java.util.stream.Stream<Path> paths=Files.walk(root.toPath())){for(Path f:paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(f);}}
  }
 }

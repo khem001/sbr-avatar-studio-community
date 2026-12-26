@@ -116,5 +116,28 @@ final class HubPreviewContract {
   HubDirectUploadJob.check(permit);
   return new JSONObject().put("preview_batch_protocol",HubLocalCommands.PREVIEW_BATCH_PROTOCOL).put("poses",rows).put("captured",captured).put("total",poses.length()).put("complete",captured==poses.length()).put("physics_simulated",false).put("active_model_changed",false);
  }
+ /** Replay only an exact receipt whose captured PNGs are still available.
+  * A persisted report is not proof that volatile pixels survived a restart. */
+ static void requireBatchAvailable(JSONObject args,JSONObject body,String project,Cache cache,long now)throws Exception{
+  if(body==null||!HubLocalCommands.PREVIEW_BATCH_PROTOCOL.equals(body.optString("preview_batch_protocol"))||
+     !args.getString("model_id").equals(body.optString("model_id"))||!args.getString("sha256").equals(body.optString("model_sha256")))throw new IOException("Preview batch identity");
+  JSONArray requested=args.getJSONArray("poses"),rows=body.getJSONArray("poses");
+  if(rows.length()!=requested.length()||body.getInt("total")!=rows.length())throw new IOException("Preview batch count");
+  int count=0;
+  for(int i=0;i<rows.length();i++){
+   JSONObject row=rows.getJSONObject(i);
+   if(!requested.getJSONObject(i).getString("name").equals(row.getString("name")))throw new IOException("Preview batch name");
+   String status=row.getString("status");
+   if("captured".equals(status)){
+    JSONObject expected=row.getJSONObject("preview");
+    JSONObject actual=cache.metadata(project,1,expected.getString("sha256"),now);
+    if(expected.length()!=actual.length())throw new IOException("Preview batch metadata");
+    for(String k:Arrays.asList("project_id","sha256","mime_type"))if(!actual.getString(k).equals(expected.getString(k)))throw new IOException("Preview batch metadata");
+    for(String k:Arrays.asList("revision","width","height","total_bytes"))if(actual.getLong(k)!=expected.getLong(k))throw new IOException("Preview batch metadata");
+    count++;
+   }else if(!"error".equals(status)&&!"not_run".equals(status))throw new IOException("Preview batch status");
+  }
+  if(body.getInt("captured")!=count||body.getBoolean("complete")!=(count==rows.length()))throw new IOException("Preview batch summary");
+ }
  private static int dimension(byte[] b,int p){return ((b[p]&255)<<24)|((b[p+1]&255)<<16)|((b[p+2]&255)<<8)|(b[p+3]&255);}
 }

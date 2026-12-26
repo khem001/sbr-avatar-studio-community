@@ -333,6 +333,9 @@ public final class HubQueueService extends ContextWrapper {
    long monitorTicket=journal.begin(lease.request.op,System.currentTimeMillis());
    long taskTicket=taskNotice.begin(lease.request.op);
    boolean freshDurableExecution=false,mutationAdmissionAttempted=false;
+   final boolean previewBatch="iki.preview_batch".equals(lease.request.op);
+   boolean freshPreviewBatch=false,previewResultPrepared=false;
+   long previewPermission=-1,previewModule=-1;
    JSONObject result;
    try{
     try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.QUEUE_EXECUTE)){
@@ -340,7 +343,20 @@ public final class HubQueueService extends ContextWrapper {
      if(!HubQueueContract.operationSupported(directHealth,id,lease.request.op))throw new IOException("Operation capability not negotiated");
      final String modelSlot=HubQueueContract.modelSlot(directHealth,id,lease);
     boolean durable=HubReplayCache.durableOperation(lease.request.op)&&HubQueueContract.mutationBeginSupported(directHealth,id);
-    if(durable){
+    if(previewBatch){
+     if(reply.has("mutation_begin_protocol")||!receiptAllowed(lease,true)||!idle())throw new IOException("Preview batch permission");
+     previewPermission=HubQueueContract.epoch(directHealth,"permission_epoch");
+     previewModule=HubQueueContract.epoch(directHealth,"module_epoch");
+     result=replay.beginPreviewBatch(id,lease,previewPermission,previewModule,System.currentTimeMillis()/1000);
+     freshPreviewBatch=result==null;
+     if(result!=null&&"ok".equals(result.optString("status"))){
+      String model=lease.request.args.getString("model_id"),hash=lease.request.args.getString("sha256");
+      File input=ModelLibrary.ikiFile(HubQueueService.this,model);
+      if(!receiptAllowed(lease,true)||!hash.equals(ModelLibrary.runtimeRightsHash(HubQueueService.this,model))||!hash.equals(MeshRevision.hashIkiFile(input)))throw new IOException("Iki revision conflict");
+      HubPreviewContract.requireBatchAvailable(lease.request.args,result.getJSONObject("result"),MeshRevision.hash(model+"\n"+hash),ikiPreviewCache,System.currentTimeMillis()/1000);
+      if(!receiptAllowed(lease,true))throw new IOException("Preview batch permission");
+     }
+    }else if(durable){
      JSONObject binding=HubQueueContract.mutationBinding(reply,directHealth,id,lease);
      java.util.function.BooleanSupplier startAllowed=()->receiptAllowed(lease,true)&&idle();
      if(!startAllowed.getAsBoolean())throw new IOException("Mutation permission");
@@ -568,13 +584,34 @@ public final class HubQueueService extends ContextWrapper {
      public IndexedMesh adaptive(String png,int cap,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.adaptive(png,cap,permit);}
      public String composite(String png,String replacement,float[] points,int feather,java.util.function.BooleanSupplier permit)throws Exception{return HubCreatorPixels.composite(png,replacement,points,feather,permit);}
     },id,HubQueueContract.CREATOR.equals(scope),()->permitted()&&credentials.creatorGranted()&&idle()&&System.currentTimeMillis()/1000<lease.request.expires);
-    replay.complete(id,scope,lease.request,result);
+    if(previewBatch){
+     previewResultPrepared=true;
+     if(!receiptAllowed(lease,true))throw new IOException("Preview batch permission");
+     replay.completePreviewBatch(id,lease,previewPermission,previewModule,result);
+    }else replay.complete(id,scope,lease.request,result);
     }
     if("ok".equals(result.optString("status")))span.ok();}
    }catch(Exception|OutOfMemoryError e){
     if(e instanceof Exception)DiagnosticLog.get(this).hubError(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,(Exception)e);
     else diag(DiagnosticLog.Event.HUB_COMMAND_EXECUTE,DiagnosticLog.Outcome.OOM);
     JSONObject verifiedFailure=null;
+    if(previewBatch){
+     // A known failed execution can record its actual error. A missing cache,
+     // old lease, uncertain write of the receipt or interrupted prior batch
+     // is not a new execution failure and must not replace existing evidence.
+     if(freshPreviewBatch&&!previewResultPrepared&&receiptAllowed(lease,false)&&!(e instanceof InterruptedIOException)&&!(e instanceof InterruptedException)){
+      try{
+       JSONObject failure=HubQueueContract.failure(lease);
+       replay.completePreviewBatch(id,lease,previewPermission,previewModule,failure);
+       verifiedFailure=failure;
+      }catch(Exception|OutOfMemoryError unverified){/* Retain pending evidence. */}
+     }
+     if(verifiedFailure==null){
+      journal.local(monitorTicket,false,System.currentTimeMillis());
+      taskNotice.finishFailed(taskTicket,"Preview รอตรวจหลักฐานเดิม · ไม่เรนเดอร์ซ้ำ");
+      update("Connect รอตรวจ Receipt / ภาพเดิม · ไม่สร้าง Preview ซ้ำ");return HubWakePolicy.WAIT;
+     }
+    }
      if(freshDurableExecution&&HubLocalCommands.ikiWritesModel(lease.request.op)&&receiptAllowed(lease,false)){
       try{verifiedFailure=replay.failBeforeCommit(id,lease,slot->{
        if(!receiptAllowed(lease,false)||!idle())return false;

@@ -42,6 +42,12 @@ final class HubReplayCache {
   JSONObject j=new JSONObject(new String(Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8));
   if(!MeshRevision.validHash(j.getString("fingerprint"))||j.getLong("expires")<=0)throw new IOException("Mutation journal invalid");
   String state=j.getString("state");
+  if(j.has("preview_binding")){
+   if(j.has("binding"))throw new IOException("Preview journal conflict");
+   HubQueueContract.validateMutationBinding(j.getJSONObject("preview_binding"),j.getString("fingerprint"));
+   if("pending".equals(state)&&j.length()==4||"done".equals(state)&&j.length()==5&&j.opt("result") instanceof JSONObject)return j;
+   throw new IOException("Preview journal invalid");
+  }
   boolean durable=j.has("binding");
   if(durable)HubQueueContract.validateMutationBinding(j.getJSONObject("binding"),j.getString("fingerprint"));
   int extra=durable?1:0;
@@ -135,6 +141,47 @@ final class HubReplayCache {
    if(j.has("binding")||!"done".equals(j.getString("state")))return report.put("state","uncertain");
    JSONObject result=j.getJSONObject("result");validateResult(r,result);
    return report.put("state","native_completed").put("native_receipt",result);
+  }
+ }
+ /** Read-only batch preview uses this same keyed journal, not the mutation
+  * begin/checkpoint protocol. Exact original lease, epochs and request only. */
+ private static JSONObject previewBinding(HubQueueContract.Lease lease,long permission,long module)throws Exception{
+  if(lease==null||!HubQueueContract.CREATOR.equals(lease.scope)||!"iki.preview_batch".equals(lease.request.op))throw new IOException("Preview journal operation");
+  String fp=fingerprint(lease.scope,lease.request);
+  JSONObject binding=new JSONObject().put("lease_id",lease.id).put("permission_epoch",permission).put("module_epoch",module).put("request_sha256",fp);
+  HubQueueContract.validateMutationBinding(binding,fp);return binding;
+ }
+ private static void checkPreviewRow(JSONObject row,JSONObject binding,long expiry)throws Exception{
+  if(!row.has("preview_binding")||row.getLong("expires")!=expiry||!binding.getString("request_sha256").equals(row.getString("fingerprint"))||!canonical(binding).equals(canonical(row.getJSONObject("preview_binding"))))throw new IOException("Preview receipt binding conflict");
+ }
+ private static void validatePreviewReceipt(HubQueueContract.Lease lease,JSONObject result)throws Exception{
+  HubQueueContract.completion("preview-validation",lease,result);
+  if(result.length()!=6||result.toString().getBytes(StandardCharsets.UTF_8).length>MAX_RECEIPT)throw new IOException("Preview receipt budget");
+  if("ok".equals(result.optString("status")))validateResult(lease.request,result);
+  else if(!"local_command_failed".equals(result.optString("error")))throw new IOException("Preview receipt error");
+ }
+ JSONObject beginPreviewBatch(String installation,HubQueueContract.Lease lease,long permission,long module,long now)throws Exception{
+  JSONObject binding=previewBinding(lease,permission,module);HubLocalCommands.Request request=lease.request;
+  if(now<0||request.expires<=now||request.expires-now>HubLocalCommands.MAX_TTL)throw new IOException("Preview request expired");
+  synchronized(HubReplayCache.class){
+   prepare();File f=path(installation,request);
+   if(!Files.notExists(f.toPath(),LinkOption.NOFOLLOW_LINKS)){
+    JSONObject row=read(f);checkPreviewRow(row,binding,request.expires);
+    if(!"done".equals(row.getString("state")))throw new Uncertain();
+    JSONObject result=row.getJSONObject("result");validatePreviewReceipt(lease,result);return result;
+   }
+   if(!Files.notExists(new File(root,f.getName()+".tmp").toPath(),LinkOption.NOFOLLOW_LINKS))throw new Uncertain();
+   admit(now);
+   write(f,new JSONObject().put("fingerprint",binding.getString("request_sha256")).put("expires",request.expires).put("preview_binding",binding).put("state","pending"));
+   return null;
+  }
+ }
+ void completePreviewBatch(String installation,HubQueueContract.Lease lease,long permission,long module,JSONObject result)throws Exception{
+  JSONObject binding=previewBinding(lease,permission,module);validatePreviewReceipt(lease,result);
+  synchronized(HubReplayCache.class){
+   File f=path(installation,lease.request);JSONObject row=read(f);checkPreviewRow(row,binding,lease.request.expires);
+   if(!"pending".equals(row.getString("state")))throw new IOException("Preview journal conflict");
+   row.put("state","done").put("result",result);write(f,row);
   }
  }
  /** Persist an authenticated offer before the server begin exchange. */
