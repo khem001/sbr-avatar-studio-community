@@ -27,7 +27,7 @@ final class AlignedRigImport {
     int[] bounds={w,h,0,0},row=new int[w];boolean transparent=false;
     for(int y=0;y<h;y++){
      if(!allowed.getAsBoolean())throw new InterruptedIOException("Cancelled");
-     full.getPixels(row,0,w,0,y,w,1);LayerAlphaReview.includeAlphaRow(bounds,y,row);
+     full.getPixels(row,0,w,0,y,w,1);AlignedRigSource.includeAlphaRow(bounds,y,row);
      if(!transparent)for(int px:row)if((px>>>24)!=255){transparent=true;break;}
     }
     int fw=bounds[2]-bounds[0],fh=bounds[3]-bounds[1];

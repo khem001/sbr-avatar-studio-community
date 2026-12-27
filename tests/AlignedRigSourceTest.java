@@ -23,6 +23,10 @@ public class AlignedRigSourceTest {
    }
   }
   try{AlignedRigSource.read(new ByteArrayInputStream(mixed.toByteArray()));throw new AssertionError("Mixed canvas accepted");}catch(IOException expected){}
+  int[] bounds={5,4,0,0};
+  AlignedRigSource.includeAlphaRow(bounds,0,new int[]{0,0x00ffffff,0,0,0});ok(Arrays.equals(bounds,new int[]{5,4,0,0}));
+  AlignedRigSource.includeAlphaRow(bounds,1,new int[]{0,0x01000000,0,0xff123456,0});ok(Arrays.equals(bounds,new int[]{1,1,4,2}));
+  AlignedRigSource.includeAlphaRow(bounds,3,new int[]{0x80000000,0,0,0,0x02000000});ok(Arrays.equals(bounds,new int[]{0,1,5,4}));
   double[] p=AlignedRigSource.place(1000,2000,100,200,900,1800);ok(Math.abs(p[0]-64)<.001&&Math.abs(p[1]-33)<.001&&Math.abs(p[2]-132)<.001&&Math.abs(p[3]-264)<.001);
   p=AlignedRigSource.place(2048,2048,2047,2047,2048,2048);ok(p[0]+p[2]<=260.001&&p[1]+p[3]<=330.001);
   try{AlignedRigSource.place(10,10,0,0,11,10);throw new AssertionError();}catch(IllegalArgumentException expected){}

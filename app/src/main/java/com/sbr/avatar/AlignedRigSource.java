@@ -26,6 +26,13 @@ final class AlignedRigSource {
   if(!out.keySet().containsAll(REQUIRED))throw new IOException("ขาด body, face, eyeL, eyeR หรือ mouth");
   return out;
  }
+ /** Tight nonzero-alpha bounds, including partially transparent edge pixels. */
+ static void includeAlphaRow(int[] bounds,int y,int[] row){
+  for(int x=0;x<row.length;x++)if((row[x]>>>24)!=0){
+   bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);
+   bounds[2]=Math.max(bounds[2],x+1);bounds[3]=Math.max(bounds[3],y+1);
+  }
+ }
  static double[] place(int width,int height,int left,int top,int right,int bottom){
   if(width<1||height<1||left<0||top<0||right>width||bottom>height||right<=left||bottom<=top)throw new IllegalArgumentException("Invalid bounds");
   double s=Math.min(260.0/width,330.0/height),w=Math.max(1,(right-left)*s),h=Math.max(1,(bottom-top)*s);
