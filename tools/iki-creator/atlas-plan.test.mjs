@@ -17,3 +17,21 @@ test("multi-page plan preserves sources and total budget",()=>{
  assert.throws(()=>planPages(sources,pack,2,10,243,2));
  assert.throws(()=>planPages(sources,pack,2,8,243));
 });
+
+test("split fitting page only when unused area would exceed total budget",()=>{
+ const sources=[{id:"wide",width:90,height:20},{id:"tall",width:20,height:90}];
+ let calls=0;
+ const pack=(rows,pad)=>{
+  calls++;let x=0;
+  const placements=rows.map(r=>{const p={...r,x,y:0};x+=r.width+pad;return p;});
+  return {pageWidth:x,pageHeight:Math.max(...rows.map(r=>r.height+pad)),padding:pad,placements};
+ };
+ const normal=planPages(sources,pack,2,128,11000,2);
+ assert.equal(normal.pages.length,1);assert.equal(calls,1);
+ const rescued=planPages(sources,pack,2,128,5000,2);
+ assert.equal(rescued.pages.length,2);assert.equal(rescued.pixels,4048);
+ assert.deepEqual(rescued.pages.flatMap(p=>p.placements.map(({id,width,height})=>({id,width,height}))).sort((a,b)=>a.id.localeCompare(b.id)),[...sources].sort((a,b)=>a.id.localeCompare(b.id)));
+ assert.deepEqual(planPages([...sources].reverse(),pack,2,128,5000,2),rescued);
+ assert.throws(()=>planPages(sources,pack,2,128,4047,2));
+ assert.throws(()=>planPages(sources,pack,2,128,5000,1));
+});

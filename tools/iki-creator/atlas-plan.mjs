@@ -15,21 +15,46 @@ export function atlasBudget(layout,side,pixels){
  return w*h;
 }
 
-/** Split only if one page cannot fit. Deterministic; no downscale or lost crop.
+/** Preserve the usual fitting layout. If aggregate padding/empty shelf area
+ * exceeds the pixel budget, try bounded beneficial splits before refusing.
  * pack is the pinned upstream packAtlas function, not a replacement packer. */
 export function planPages(sources,pack,padding,side,totalPixels,maxPages=8){
  if(!sources.length)throw Error("No atlas sources");
- const pages=[];let pixels=0;
- function visit(group){
+ const groups=[];let pixels=0;
+ function fit(group){
   const layout=pack(group,padding,side);
-  if(layout.pageWidth<=side&&layout.pageHeight<=side){
-   pixels+=atlasBudget(layout,side,totalPixels);
-   if(pages.length>=maxPages||pixels>totalPixels)throw Error("Total atlas budget exceeded");
-   pages.push(layout);return;
+  if(layout.pageWidth>side||layout.pageHeight>side)return null;
+  return {group,layout,area:atlasBudget(layout,side,side*side)};
+ }
+ function halves(group){const mid=Math.ceil(group.length/2);return [group.slice(0,mid),group.slice(mid)];}
+ function visit(group){
+  const entry=fit(group);
+  if(entry){
+   if(groups.length>=maxPages)throw Error("Total atlas budget exceeded");
+   groups.push(entry);pixels+=entry.area;return;
   }
   if(group.length===1)throw Error("Single crop exceeds atlas side: "+group[0].id);
-  const mid=Math.ceil(group.length/2);visit(group.slice(0,mid));visit(group.slice(mid));
+  for(const half of halves(group))visit(half);
  }
  visit([...sources].sort((a,b)=>b.height*b.width-a.height*a.width||a.id.localeCompare(b.id)));
- return {pages,pixels};
+ // Only plan extra layouts on budget failure, never allocate trial canvases.
+ // Each successful split consumes one existing page slot; cache unsuccessful
+ // and successful candidates to keep repeated searches bounded.
+ const candidates=new Map();
+ while(pixels>totalPixels&&groups.length<maxPages){
+  let best=null,index=-1,saving=0;
+  for(const [i,entry] of groups.entries()){
+   if(entry.group.length<2)continue;
+   if(!candidates.has(entry)){
+    const [left,right]=halves(entry.group).map(fit);
+    candidates.set(entry,left&&right&&left.area+right.area<entry.area?{left,right,saving:entry.area-left.area-right.area}:null);
+   }
+   const candidate=candidates.get(entry);
+   if(candidate&&candidate.saving>saving){best=candidate;index=i;saving=candidate.saving;}
+  }
+  if(!best)break;
+  candidates.delete(groups[index]);groups.splice(index,1,best.left,best.right);pixels-=saving;
+ }
+ if(pixels>totalPixels)throw Error("Total atlas budget exceeded");
+ return {pages:groups.map(entry=>entry.layout),pixels};
 }
