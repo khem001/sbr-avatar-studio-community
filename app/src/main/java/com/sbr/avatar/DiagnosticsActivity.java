@@ -12,31 +12,56 @@ public final class DiagnosticsActivity extends Activity {
  private final ExecutorService worker=Executors.newSingleThreadExecutor();private volatile boolean closed;private boolean busy;
  private DiagnosticLog log;private TextView status,metrics;private Switch enabled;private Button export,clear,refresh,policyButton;private int exportDays=7;private String exportFilter="all";
  private final Handler main=new Handler(Looper.getMainLooper());
+ private LinearLayout columns,overview,tools;
+ private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+ private LinearLayout panel(){LinearLayout l=column();l.setPadding(dp(14),dp(12),dp(14),dp(12));StudioStyle.panel(l);return l;}
+ private void section(LinearLayout parent,String title){TextView t=text(parent,title,17);t.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);}
+ private LinearLayout fold(LinearLayout parent,String title){
+  Button reveal=btn(parent,title+" +",()->{});LinearLayout group=column();group.setVisibility(android.view.View.GONE);parent.addView(group);
+  reveal.setOnClickListener(v->{boolean open=group.getVisibility()!=android.view.View.VISIBLE;group.setVisibility(open?android.view.View.VISIBLE:android.view.View.GONE);reveal.setText(title+(open?" −":" +"));});return group;
+ }
+ private void layoutPanels(){
+  if(columns==null)return;
+  boolean wide=StudioLayout.voiceSplit(getResources().getConfiguration().screenWidthDp);
+  columns.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+  LinearLayout.LayoutParams left=wide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2);
+  if(wide)left.rightMargin=dp(12);else left.bottomMargin=dp(12);
+  overview.setLayoutParams(left);tools.setLayoutParams(wide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
+ }
+ @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);layoutPanels();}
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private TextView text(LinearLayout l,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(StudioLayout.INK);t.setPadding(0,dp(5),0,dp(8));l.addView(t);return t;}
  private Button btn(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);StudioStyle.button(b,false);b.setOnClickListener(v->{if(!busy)r.run();});l.addView(b);return b;}
  @Override public void onCreate(Bundle b){super.onCreate(b);if(SbrApplication.redirectIfRecovery(this))return;log=DiagnosticLog.get(this);
   if(b!=null){exportDays=b.getInt("exportDays",7);exportFilter=b.getString("exportFilter","all");}
   ScrollView s=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(18),dp(12),dp(18),dp(18));l.setBackgroundColor(StudioLayout.BG);s.setFillViewport(true);s.addView(l);StudioStyle.content(this,s,false);
-  StudioStyle.title(text(l,"Diagnostics Center",24));text(l,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);
-  text(l,"Android "+Build.VERSION.RELEASE+" · API "+Build.VERSION.SDK_INT+" · Target "+getApplicationInfo().targetSdkVersion+" · Page "+(android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)/1024)+" KiB",13);text(l,"เก็บข้อมูลในเครื่อง · ไม่มีการส่งอัตโนมัติ · พื้นที่เป็นเพดาน ไม่จองล่วงหน้า",14);
-  enabled=new Switch(this);enabled.setText("เปิดบันทึกตามเหตุการณ์");enabled.setChecked(log.enabled());l.addView(enabled);
+  LinearLayout header=new LinearLayout(this);header.setGravity(android.view.Gravity.CENTER_VERTICAL);l.addView(header);
+  Button back=btn(header,"กลับ",this::finish);back.setContentDescription("กลับ");TextView title=text(header,"Diagnostics",23);StudioStyle.title(title);title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));title.setPadding(dp(12),dp(5),0,dp(8));
+  columns=new LinearLayout(this);columns.setGravity(android.view.Gravity.TOP);l.addView(columns,new LinearLayout.LayoutParams(-1,-2));
+  overview=panel();tools=panel();columns.addView(overview);columns.addView(tools);layoutPanels();
+  section(overview,"สถานะระบบ");
+  metrics=text(overview,"",15);
+  status=text(overview,"พร้อม",14);StudioStyle.status(status);
+  refresh=btn(overview,"อัปเดตสถานะและขนาด Log",this::reload);
+  LinearLayout notes=fold(overview,"ข้อมูลระบบและรายละเอียดการวัด");
+  text(notes,"APK "+BuildConfig.VERSION_NAME+" · Queue "+HubQueueContract.CAPABILITY,13);
+  text(notes,"Android "+Build.VERSION.RELEASE+" · API "+Build.VERSION.SDK_INT+" · Target "+getApplicationInfo().targetSdkVersion+" · Page "+(android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)/1024)+" KiB",13);
+  section(tools,"บันทึกและส่งออกรายงาน");
+  text(tools,"เก็บในเครื่องตามเหตุการณ์ · ไม่ส่งอัตโนมัติ",13);
+  enabled=new Switch(this);enabled.setText("เปิดบันทึก Log");enabled.setMinHeight(dp(48));enabled.setChecked(log.enabled());tools.addView(enabled);
   enabled.setOnCheckedChangeListener((v,on)->{if(!busy){log.setEnabled(on);HubQueueService.refreshConnection();status.setText(on?"เปิดบันทึกแล้ว · ไปใช้งาน Studio หรือ Creator ตามปกติ":"หยุดบันทึกใหม่ · ข้อมูลเดิมยังอยู่จนกว่าจะลบหรือหมดอายุ");}});
-  metrics=text(l,"",15);status=text(l,"พร้อม",14);StudioStyle.status(status);
-  policyButton=btn(l,"พื้นที่ / ระยะเวลา / ประเภท Log",this::policyDialog);
-  refresh=btn(l,"ตรวจขนาด Log / อัปเดต",this::reload);
-  btn(l,"ตรวจสาเหตุที่แอปปิดครั้งล่าสุด",this::exitHistory);
-  export=btn(l,"ส่งออก Diagnostic Report (.jsonl)",this::exportDialog);
-  clear=btn(l,"ลบ Log ทั้งหมด",()->new AlertDialog.Builder(this).setTitle("ลบข้อมูลวิเคราะห์ทั้งหมด?").setMessage("ไม่ลบโมเดลหรือการตั้งค่า Studio").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->run("กำลังลบ",()->{log.clear();return "ลบ Log แล้ว";})).show());
-  StudioStyle.button(export,true);
-  LinearLayout notes=new LinearLayout(this);notes.setOrientation(LinearLayout.VERTICAL);notes.setVisibility(android.view.View.GONE);
-  Button details=btn(l,"รายละเอียดการวัด +",()->{});
-  details.setOnClickListener(view->{boolean shown=notes.getVisibility()==android.view.View.VISIBLE;notes.setVisibility(shown?android.view.View.GONE:android.view.View.VISIBLE);details.setText(shown?"รายละเอียดการวัด +":"รายละเอียดการวัด −");});l.addView(notes);
+  export=btn(tools,"ส่งออก Log (.jsonl)",this::exportDialog);StudioStyle.button(export,true);
+  LinearLayout advanced=fold(tools,"จัดการ Log");
+  policyButton=btn(advanced,"พื้นที่ / ระยะเวลา / ประเภท Log",this::policyDialog);
+  text(advanced,"พื้นที่เป็นเพดาน ไม่จองล่วงหน้า",13);
+  btn(advanced,"ตรวจสาเหตุที่แอปปิดครั้งล่าสุด",this::exitHistory);
+  clear=btn(advanced,"ลบ Log ทั้งหมด",()->new AlertDialog.Builder(this).setTitle("ลบข้อมูลวิเคราะห์ทั้งหมด?").setMessage("ไม่ลบโมเดลหรือการตั้งค่า Studio").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(dd,v)->run("กำลังลบ",()->{log.clear();return "ลบ Log แล้ว";})).show());
+  StudioStyle.destructiveButton(clear);
   text(notes,"Connect: บันทึก FCM, คิว Legacy, Direct QA capability, Lease, Negotiation, Status, GET/PUT, Verify, Journal และ Native ACK พร้อมข้อผิดพลาดแบบรหัส · ไม่มี Token หรือภาพ · อ่านระยะไกลได้เมื่อ Hub รองรับและเปิดสิทธิ์แยกใน Connect",13);
   text(notes,"Render updates/s ไม่ใช่ FPS ของเกม · PSS เฉพาะโปรเซสหลัก ไม่รวม WebView renderer ทั้งหมด · CPU เทียบหนึ่งคอร์ จึงเกิน 100% ได้ · AI time เป็นเวลางานรวม ไม่ใช่ inference เพียงอย่างเดียว",13);
   text(notes,"บันทึกเมื่อเริ่มงาน เปลี่ยนสถานะ พบความผิดปกติ และจบงาน · มีสรุปสำรองเฉพาะเซสชันที่ทำงาน · RAM ใช้ตัวอย่างจาก Monitor เดิม · P95/P99 คือช่วงห่างของ draw callback ไม่ใช่เวลาแสดงผลจริง · เวลาส่งคำสั่งวาดไม่ใช่ GPU time · PSS หลังปิดเป็นเพียงค่าที่สังเกตได้ ไม่ยืนยันว่า RAM คืนหมด",13);
   text(notes,"Log ใหม่: Batch รายท่า/ไฟล์ · Voice/Camera Timeline · Model Complexity · Frame Pacing · RAM checkpoints · ส่งออกในเครื่องตามหมวดเดิม · ไม่เพิ่มสิทธิ์อ่านระยะไกล",13);
-  btn(l,"กลับ Settings",this::finish);reload();
+  reload();
  }
  /** Explicit local diagnostic only; no polling, new log files or raw exit descriptions. */
  private void exitHistory(){
