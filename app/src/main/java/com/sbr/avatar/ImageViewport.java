@@ -11,7 +11,9 @@ final class ImageViewport {
  void layout(int vw,int vh,int iw,int ih){
   viewW=vw;viewH=vh;imageW=iw;imageH=ih;
   if(vw<=0||vh<=0||iw<=0||ih<=0){scale=width=height=left=top=0;return;}
-  scale=Math.min(vw/(float)iw,vh/(float)ih)*zoom;width=iw*scale;height=ih*scale;
+  float fit=Math.min(vw/(float)iw,vh/(float)ih);
+  zoom=clamp(zoom,1,Math.max(MAX_ZOOM,2f/fit));
+  scale=fit*zoom;width=iw*scale;height=ih*scale;
   float x=Math.max(0,(width-vw)/2),y=Math.max(0,(height-vh)/2);
   panX=clamp(panX,-x,x);panY=clamp(panY,-y,y);
   left=(vw-width)/2+panX;top=(vh-height)/2+panY;
@@ -20,10 +22,17 @@ final class ImageViewport {
  void zoomAt(float factor,float x,float y){
   if(scale<=0||!Float.isFinite(factor)||factor<=0||!Float.isFinite(x)||!Float.isFinite(y))return;
   float sx=(x-left)/scale,sy=(y-top)/scale;
-  zoom=clamp(zoom*factor,1,MAX_ZOOM);
+  float fit=Math.min(viewW/(float)imageW,viewH/(float)imageH);
+  zoom=clamp(zoom*factor,1,Math.max(MAX_ZOOM,2f/fit));
   float next=Math.min(viewW/(float)imageW,viewH/(float)imageH)*zoom;
   panX=x-sx*next-(viewW-imageW*next)/2;panY=y-sy*next-(viewH-imageH*next)/2;
   layout(viewW,viewH,imageW,imageH);
+ }
+ /** Set screen pixels per source pixel, centered on the current view.
+  * Fit remains the minimum zoom; inspection never resamples the source. */
+ void pixelScale(float target){
+  if(scale<=0||!Float.isFinite(target)||target<=0)return;
+  zoomAt(target/scale,viewW/2f,viewH/2f);
  }
  boolean contains(float x,float y){return scale>0&&x>=left&&y>=top&&x<left+width&&y<top+height;}
  float imageX(float x){return clamp((x-left)/scale,0,imageW-.001f);}

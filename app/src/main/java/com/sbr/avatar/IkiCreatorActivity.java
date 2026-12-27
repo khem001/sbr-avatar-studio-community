@@ -68,8 +68,9 @@ public final class IkiCreatorActivity extends Activity {
   if(highResources(this))home=HOME+"&ramTier=high";
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(StudioLayout.BG);
   LinearLayout tools=new LinearLayout(this);tools.setPadding(StudioStyle.dp(this,6),StudioStyle.dp(this,2),StudioStyle.dp(this,6),StudioStyle.dp(this,2));tools.setBackgroundColor(StudioLayout.WHITE);root.addView(tools,new LinearLayout.LayoutParams(-1,-2));
-  button(tools,"กลับ",false,this::finish);psdButton=button(tools,"นำเข้า",false,this::pickPsd);psdButton.setContentDescription("นำเข้า PSD / Layer");moreButton=button(tools,"เพิ่มเติม",false,this::moreTools);save=button(tools,"บันทึก",true,this::confirmSave);
-  status=new TextView(this);StudioStyle.status(status);status.setText("พร้อมนำเข้า PSD / Layer");root.addView(status,new LinearLayout.LayoutParams(-1,-2));if(guidedToken!=null){psdButton.setEnabled(false);save.setEnabled(false);moreButton.setEnabled(false);}
+  Button back=button(tools,"กลับ",false,this::onBackPressed);back.setOnClickListener(v->onBackPressed());
+  psdButton=button(tools,"นำเข้า",false,this::pickPsd);psdButton.setContentDescription("นำเข้า PSD / Layer");moreButton=button(tools,"⋯",false,this::moreTools);moreButton.setContentDescription("เครื่องมือเพิ่มเติม");save=button(tools,"บันทึก",true,this::confirmSave);
+  status=new TextView(this);StudioStyle.status(status);status.setText("นำเข้า PSD / Layer · "+(home.contains("ramTier=high")?"รองรับต้นฉบับ 4K ตามงบหน่วยความจำ":"โหมดมาตรฐาน"));root.addView(status,new LinearLayout.LayoutParams(-1,-2));if(guidedToken!=null){psdButton.setEnabled(false);save.setEnabled(false);moreButton.setEnabled(false);}
   web=RendererHost.create(this);web.getSettings().setAllowContentAccess(true);web.getSettings().setBlockNetworkLoads(false);
   if(getIntent().getBooleanExtra("local_iki_handoff",false)){File handoff=new File(getCacheDir(),"iki-aligned-handoff.json");if(handoff.isFile()&&handoff.length()<=IkiPsdImport.MAX_BUNDLE)stagedBundle=handoff;}
   openModel=getIntent().getStringExtra("iki_model_id");if(openModel!=null)try{ModelLibrary.ikiFile(this,openModel);openHash=ModelLibrary.runtimeRightsHash(this,openModel);parentModel=openModel;parentHash=openHash;}catch(Exception e){openModel=null;status.setText("ไม่พบโมเดลหรือข้อมูลสิทธิ์");}
@@ -186,9 +187,13 @@ public final class IkiCreatorActivity extends Activity {
    final String error=failure;runOnUiThread(()->{if(closed)return;web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);status.setText(error==null?"บันทึก Rig Draft แล้ว · เปิดทำต่อได้จากเมนู Rig Draft":error);setSaving(false);});
   });
  }
+ @Override public void onBackPressed(){
+  if(!saving||closed||SbrApplication.recoveryBlocked()){super.onBackPressed();return;}
+  new AlertDialog.Builder(this).setTitle("หยุดงานและออกจาก Creator?").setMessage("งานที่กำลังนำเข้าหรือบันทึกอาจไม่เสร็จ · โมเดลที่บันทึกสำเร็จแล้วจะไม่ถูกลบ").setNegativeButton("ทำต่อ",null).setPositiveButton("หยุดและออก",(d,w)->{cancelled=true;finish();}).show();
+ }
  private void openSeparationGuide(){
   new AlertDialog.Builder(this).setTitle("แยกภาพและเติมส่วนที่ถูกบัง · See-through")
-   .setMessage("เปิดบริการภายนอกในเบราว์เซอร์ ไม่ส่งภาพจากแอปอัตโนมัติ\n1. เลือกภาพหน้าตรงครึ่งตัวที่มีสิทธิ์ใช้\n2. เลือก Resolution 768 และเปิด Split arms, eyes and ears into left/right layers (จำเป็นสำหรับแยกตาและผม)\n3. กด Run แล้วดาวน์โหลด layered PSD\n4. กลับมาที่ SBR Creator และกดนำเข้า PSD / Layer\n\nZeroGPU มีโควต้าและคิวของผู้ให้บริการเอง ตรวจเงื่อนไขและความเป็นส่วนตัวก่อนส่งภาพ ไม่รับประกันว่าจะได้ทุกเลเยอร์หรือใช้ได้กับทุกภาพ")
+   .setMessage("เปิดบริการภายนอกในเบราว์เซอร์ ไม่ส่งภาพจากแอปอัตโนมัติ\n1. เลือกภาพหน้าตรงครึ่งตัวที่มีสิทธิ์ใช้\n2. เลือกความละเอียดสูงสุดที่บริการรองรับและเหมาะกับงาน · เปิด Split arms, eyes and ears into left/right layers หากมีตัวเลือก\n3. กด Run แล้วดาวน์โหลด layered PSD\n4. กลับมาที่ SBR Creator และกดนำเข้า PSD / Layer\n\nZeroGPU มีโควต้าและคิวของผู้ให้บริการเอง ตรวจเงื่อนไขและความเป็นส่วนตัวก่อนส่งภาพ ตรวจภาพ ผม หมวก ขอบตา และความละเอียดจริงก่อน Rig · ไม่รับประกันว่าจะได้ทุกเลเยอร์หรือใช้ได้กับทุกภาพ")
    .setNegativeButton("ยกเลิก",null).setPositiveButton("เปิดเว็บไซต์",(d,w)->{
     try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://huggingface.co/spaces/24yearsold/see-through-demo")));}catch(Exception e){status.setText("เปิดเบราว์เซอร์ไม่ได้");}
    }).show();

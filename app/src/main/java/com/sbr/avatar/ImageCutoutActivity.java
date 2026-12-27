@@ -32,7 +32,7 @@ public final class ImageCutoutActivity extends Activity {
  private int pointMode;private Spinner pointModeSelector;private final SamEmbeddingCache samCache=new SamEmbeddingCache();private final SemanticLayerPlan.Cache semanticCache=new SemanticLayerPlan.Cache();
  private final ImageViewport viewport=new ImageViewport();
  private LinearLayout[] stages;
- private Spinner stageSelector;private TextView zoomLabel;
+ private Spinner stageSelector;private TextView zoomLabel;private Button pixelButton;private boolean pixelInspect;
  private LinearLayout common;
  private CreatorProjectStore projectStore;private String projectId,projectName;private long projectRevision;
  private TextView projectStatus;private boolean restoring;
@@ -46,38 +46,43 @@ public final class ImageCutoutActivity extends Activity {
  private void busy(boolean b,String s){busy=b;status.setText(s);setEnabledTree(controls,!b);setEnabledTree(common,!b);cancel.setEnabled(b);cancel.setVisibility(b?View.VISIBLE:View.GONE);canvas.invalidate();}
  private LinearLayout column(LinearLayout parent){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);parent.addView(l);return l;}
  private void showStage(int n){if(stages==null)return;for(int i=0;i<stages.length;i++)stages[i].setVisibility(i==n?View.VISIBLE:View.GONE);if(toolsScroll!=null)toolsScroll.scrollTo(0,0);}
- private void updateZoom(){if(zoomLabel!=null)zoomLabel.setText(String.format(Locale.US,"%.1f×",viewport.zoom));}
- private void resetZoom(){viewport.reset();updateZoom();if(canvas!=null)canvas.invalidate();}
+ private void updateZoom(){if(zoomLabel!=null){String next=source==null?"—":String.format(Locale.US,"%.0f%%",viewport.scale*100f);if(!next.contentEquals(zoomLabel.getText()))zoomLabel.setText(next);}}
+ private void resetZoom(){viewport.reset();pixelInspect=false;if(pixelButton!=null)StudioStyle.button(pixelButton,false);if(canvas!=null){canvas.layoutImage();canvas.invalidate();}updateZoom();}
  @Override public void onCreate(Bundle state){super.onCreate(state);if(SbrApplication.redirectIfRecovery(this))return;if(!AvatarService.enterEditor(this)){finish();return;}
   editorMemory=DiagnosticLog.get(this).trackMemory(DiagnosticLog.MemoryScope.IMAGE_EDITOR);
   if(editorMemory!=null)editorMemory.mark(DiagnosticStore.MemoryPhase.BEFORE);
   projectStore=new CreatorProjectStore(new File(getFilesDir(),"creator-projects-v1"));
   work=new File(getCacheDir(),"cutout-"+UUID.randomUUID());if(!work.mkdir()){finish();return;}
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(StudioLayout.BG);
-  label(root,"Image & Mask Editor",24).setTypeface(Typeface.DEFAULT,Typeface.BOLD);status=label(root,"เลือกภาพต้นฉบับ",15);
+  LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);root.addView(header);
+  Button back=new Button(this);back.setText("‹");back.setContentDescription("กลับ");StudioStyle.button(back,false);back.setOnClickListener(v->onBackPressed());header.addView(back,new LinearLayout.LayoutParams(-2,-2));
+  TextView title=label(header,"Image Editor",22);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setPadding(dp(10),dp(5),0,dp(5));title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+  status=label(root,"เลือกภาพต้นฉบับ",14);StudioStyle.status(status);
   workspacePanels=new WorkspacePanels(this,"image");
   LinearLayout workspaceBar=new LinearLayout(this);workspaceBar.setOrientation(LinearLayout.HORIZONTAL);root.addView(workspaceBar);
-  Button workspaceButton=new Button(this);workspaceButton.setText("Workspace · แผงเครื่องมือ");StudioStyle.button(workspaceButton,false);workspaceButton.setOnClickListener(v->{if(idle())workspacePanels.show(false,()->layoutWorkspace(getResources().getConfiguration()));});workspaceBar.addView(workspaceButton,new LinearLayout.LayoutParams(0,-2,1));
+  Button workspaceButton=new Button(this);workspaceButton.setText("แผงเครื่องมือ");StudioStyle.button(workspaceButton,false);workspaceButton.setOnClickListener(v->{if(idle())workspacePanels.show(false,()->layoutWorkspace(getResources().getConfiguration()));});workspaceBar.addView(workspaceButton,new LinearLayout.LayoutParams(0,-2,1));
   focusButton=new Button(this);focusButton.setText("ขยาย Canvas");StudioStyle.button(focusButton,false);focusButton.setContentDescription("ขยาย Canvas หรือคืนแผง");focusButton.setOnClickListener(v->{if(idle()){workspacePanels.toggleFocus(()->layoutWorkspace(getResources().getConfiguration()));}});workspaceBar.addView(focusButton,new LinearLayout.LayoutParams(-2,-2));
   workspace=new LinearLayout(this);root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
   canvasPane=new LinearLayout(this);canvasPane.setOrientation(LinearLayout.VERTICAL);canvasPane.setPadding(dp(4),dp(4),dp(4),dp(4));canvasPane.setBackground(StudioStyle.shape(this,StudioLayout.RAIL,12,0));workspace.addView(canvasPane);
   canvas=new CutView();canvasPane.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout zoomBar=new LinearLayout(this);zoomBar.setOrientation(LinearLayout.HORIZONTAL);canvasPane.addView(zoomBar,new LinearLayout.LayoutParams(-1,-2));
   Button zoomOut=new Button(this);zoomOut.setText("−");StudioStyle.button(zoomOut,false);zoomBar.addView(zoomOut,new LinearLayout.LayoutParams(0,dp(48),1));zoomOut.setOnClickListener(v->{if(idle())canvas.zoomBy(1/1.5f);});
-  zoomLabel=new TextView(this);zoomLabel.setGravity(Gravity.CENTER);zoomLabel.setTextColor(Color.WHITE);zoomLabel.setText("1.0×");zoomBar.addView(zoomLabel,new LinearLayout.LayoutParams(0,dp(48),1));
+  zoomLabel=new TextView(this);zoomLabel.setGravity(Gravity.CENTER);zoomLabel.setTextColor(Color.WHITE);zoomLabel.setText("—");zoomLabel.setContentDescription("ขนาดที่แสดงเทียบกับพิกเซลต้นฉบับ");zoomBar.addView(zoomLabel,new LinearLayout.LayoutParams(0,dp(48),1));
   Button zoomIn=new Button(this);zoomIn.setText("+");StudioStyle.button(zoomIn,false);zoomBar.addView(zoomIn,new LinearLayout.LayoutParams(0,dp(48),1));zoomIn.setOnClickListener(v->{if(idle())canvas.zoomBy(1.5f);});
-  Button fit=new Button(this);fit.setText("Fit");StudioStyle.button(fit,false);zoomBar.addView(fit,new LinearLayout.LayoutParams(0,dp(48),1));fit.setOnClickListener(v->{if(idle())resetZoom();});
+  Button fit=new Button(this);fit.setText("Fit");StudioStyle.button(fit,false);zoomBar.addView(fit,new LinearLayout.LayoutParams(0,dp(48),1));fit.setOnClickListener(v->{if(idle()){pixelInspect=false;StudioStyle.button(pixelButton,false);resetZoom();}});
+  pixelButton=new Button(this);pixelButton.setText("1:1");pixelButton.setContentDescription("ตรวจพิกเซลจริง 100% หรือ 200%");StudioStyle.button(pixelButton,false);zoomBar.addView(pixelButton,new LinearLayout.LayoutParams(0,dp(48),1));
+  pixelButton.setOnClickListener(v->{if(!idle()||source==null)return;canvas.layoutImage();float next=pixelInspect&&viewport.scale>=.99f&&viewport.scale<1.99f?2f:1f;pixelInspect=true;viewport.pixelScale(next);StudioStyle.button(pixelButton,true);updateZoom();canvas.invalidate();});
   toolsScroll=new ScrollView(this);toolsScroll.setFillViewport(true);workspace.addView(toolsScroll);
   page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(12),dp(8),dp(12),dp(12));StudioStyle.panel(page);toolsScroll.addView(page);
-  label(page,"เครื่องมือสร้างตัวละคร",16).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+  label(page,"เครื่องมือ",16).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
   imageUsage=label(page,"ยังไม่มีภาพ · แก้ภาพสูงสุด 4096 × 4096",12);
   cancel=new Button(this);cancel.setText("ยกเลิกงาน");StudioStyle.button(cancel,false);cancel.setEnabled(false);cancel.setVisibility(View.GONE);cancel.setOnClickListener(v->{cancelled=true;status.setText("กำลังยกเลิก");});root.addView(cancel);
   common=column(page);
-  label(common,"บีบสองนิ้วเพื่อซูม · ลากเพื่อเลื่อนเมื่อซูม · แตะเพื่อเลือกจุด",12);
+  label(common,"ซูมด้วยสองนิ้ว · 1:1 ตรวจพิกเซลจริง · Fit กลับภาพรวม",12);
   projectStatus=label(common,"โปรเจกต์: ยังไม่ได้บันทึก",14);
-  StudioStyle.button(btn(common,"บันทึกโปรเจกต์",this::saveProject),true);
+  StudioStyle.button(btn(common,"บันทึกโปรเจกต์",this::saveProject),false);
   btn(common,"ไฟล์ / โปรเจกต์",()->new AlertDialog.Builder(this).setTitle("ไฟล์และโปรเจกต์").setItems(new String[]{"นำเข้าภาพใหม่","เปิดโปรเจกต์ / กู้คืนเวอร์ชัน"},(d,n)->{if(!idle())return;if(n==0)pick();else openProjects();}).setNegativeButton("ปิด",null).show());
-  btn(common,"สลับภาพทำงาน / ผลลัพธ์",()->{if(result==null){status.setText("ยังไม่มีผลลัพธ์");return;}showResult=!showResult;canvas.invalidate();});
+  btn(common,"สลับต้นฉบับทำงาน / ผลลัพธ์",()->{if(result==null){status.setText("ยังไม่มีผลลัพธ์");return;}showResult=!showResult;canvas.invalidate();});
   StudioStyle.button(btn(common,"One Click · สร้างตัวละคร AI",this::batchWorkflow),true);
   btn(common,"โมเดล AI / คืน RAM",this::samModels);
   controls=column(page);stageSelector=new Spinner(this);
@@ -113,7 +118,7 @@ public final class ImageCutoutActivity extends Activity {
   btn(fill,"คืนภาพต้นฉบับ",this::restoreOriginal);
 
   label(output,"เลเยอร์ที่ทำมือ",18);
-  label(output,"ชุด AI ใช้เมนู One Click ด้านบน",12);
+  label(output,"ชุดทำมือแบบเดิม ≤ 2048 · งาน 4K ใช้ One Click แบบผูกภาพ หรือส่งออก PNG ต้นฉบับ",12);
   kind=new Spinner(this);kind.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,AlignedRigSource.ORDER));output.addView(kind);
   btn(output,"เก็บผลลัพธ์เป็นเลเยอร์ที่เลือก",this::saveLayer);
   btn(output,"ลบเลเยอร์ที่เลือก",this::deleteLayer);
@@ -232,7 +237,7 @@ public final class ImageCutoutActivity extends Activity {
  private boolean manualHigh(){return source!=null&&ImageMaskEngine.highResolution(source.getWidth(),source.getHeight());}
  private boolean aiSizeReady(){
   if(!manualHigh())return true;
-  status.setText("ภาพ 4K ใช้เครื่องมือแก้ภาพและ PNG ได้ · สร้างสำเนา 2048 สำหรับ AI / Rig");return false;
+  status.setText("เครื่องมือนี้ใช้ชุดเดิม ≤ 2048 · หากต้องการคง 4K ให้ใช้ One Click แบบผูกภาพ / PNG หรือ PSD ใน Creator");return false;
  }
  private void editorMemory(int w,int h,boolean restore)throws IOException{
   int pixels=ImageMaskEngine.editorCount(w,h);
@@ -395,7 +400,7 @@ public final class ImageCutoutActivity extends Activity {
   if(source!=null){
    names.add("AI สร้างแผน Layer จากใบหน้าและร่างกาย");actions.add(this::guidedPlanTools);
    names.add("AI ตรวจจุดใบหน้าจากภาพ");actions.add(this::faceHintTools);
-   if(high){names.add("สร้างสำเนา 2048");actions.add(this::aiCopy);}
+   if(high){names.add("สำเนา 2048 · สำหรับเครื่องมือเดิมเท่านั้น");actions.add(this::aiCopy);}
    names.add(high?"AnimeSeg ในเครื่อง · แผนจากต้นฉบับ 4K (ทดลอง)":"AnimeSeg ในเครื่อง · ทดลองสร้างแผน");actions.add(this::localSemantic);
    names.add("นำเข้า Semantic Map · ใบหน้า/ผม/เสื้อผ้า");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),IMPORT_SEMANTIC));
    names.add(high?"นำเข้าแผน JSON /2 ผูกภาพต้นฉบับ":"นำเข้าแผนแยก Layer (JSON)");actions.add(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_LAYER_PLAN));
@@ -1143,7 +1148,8 @@ public final class ImageCutoutActivity extends Activity {
   @Override protected void onDraw(Canvas c){super.onDraw(c);c.drawColor(StudioLayout.RAIL);Bitmap b=showResult&&result!=null?result:source;if(b==null)return;
    layoutImage();float scale=viewport.scale;
    int save=c.save();c.clipRect(area);int step=Math.max(1,dp(12));for(int y=Math.max(0,(int)area.top);y<Math.min(getHeight(),area.bottom);y+=step)for(int x=Math.max(0,(int)area.left);x<Math.min(getWidth(),area.right);x+=step){paint.setColor(((x/step+y/step)&1)==0?0xffffffff:0xffdcd9e3);c.drawRect(x,y,x+step,y+step,paint);}
-   paint.setColor(0xffffffff);c.drawBitmap(b,null,area,paint);
+   paint.setColor(0xffffffff);paint.setFilterBitmap(!pixelInspect);c.drawBitmap(b,null,area,paint);paint.setFilterBitmap(true);
+   updateZoom();
    if(pointMode==0&&!showResult&&points.size()>=2){Path path=new Path();path.moveTo(area.left+points.get(0)*scale,area.top+points.get(1)*scale);for(int i=2;i<points.size();i+=2)path.lineTo(area.left+points.get(i)*scale,area.top+points.get(i+1)*scale);if(points.size()>=6)path.close();paint.setColor(0xff8b50e5);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2));c.drawPath(path,paint);paint.setStyle(Paint.Style.FILL);for(int i=0;i<points.size();i+=2)c.drawCircle(area.left+points.get(i)*scale,area.top+points.get(i+1)*scale,dp(3),paint);}
    if(pointMode!=0&&!showResult)for(int i=0;i<legacyPromptLabels.size();i++){float x=area.left+legacyPromptPoints.get(2*i)*scale,y=area.top+legacyPromptPoints.get(2*i+1)*scale;paint.setColor(legacyPromptLabels.get(i)==1f?0xff168b60:0xffd04a52);c.drawCircle(x,y,dp(7),paint);paint.setColor(Color.WHITE);paint.setStrokeWidth(dp(2));c.drawLine(x-dp(4),y,x+dp(4),y,paint);if(legacyPromptLabels.get(i)==1f)c.drawLine(x,y-dp(4),x,y+dp(4),paint);}
    c.restoreToCount(save);
