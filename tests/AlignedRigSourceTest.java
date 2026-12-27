@@ -15,6 +15,14 @@ public class AlignedRigSourceTest {
  public static void main(String[] args)throws Exception{
   ok(AlignedRigSource.read(new ByteArrayInputStream(zip("body.png","face.png","eyeL.png","eyeR.png","mouth.png"))).size()==5);
   rejects("body.png");rejects("../body.png");rejects("other.png");rejects("body.png","face.png","eyeL.png","eyeR.png","mouth.png","script.js");
+  ByteArrayOutputStream mixed=new ByteArrayOutputStream();
+  try(ZipOutputStream z=new ZipOutputStream(mixed)){
+   for(String name:new String[]{"body","face","eyeL","eyeR","mouth"}){
+    ByteArrayOutputStream png=new ByteArrayOutputStream();ImageIO.write(new BufferedImage(name.equals("mouth")?17:16,16,BufferedImage.TYPE_INT_ARGB),"png",png);
+    z.putNextEntry(new ZipEntry(name+".png"));z.write(png.toByteArray());z.closeEntry();
+   }
+  }
+  try{AlignedRigSource.read(new ByteArrayInputStream(mixed.toByteArray()));throw new AssertionError("Mixed canvas accepted");}catch(IOException expected){}
   double[] p=AlignedRigSource.place(1000,2000,100,200,900,1800);ok(Math.abs(p[0]-64)<.001&&Math.abs(p[1]-33)<.001&&Math.abs(p[2]-132)<.001&&Math.abs(p[3]-264)<.001);
   p=AlignedRigSource.place(2048,2048,2047,2047,2048,2048);ok(p[0]+p[2]<=260.001&&p[1]+p[3]<=330.001);
   try{AlignedRigSource.place(10,10,0,0,11,10);throw new AssertionError();}catch(IllegalArgumentException expected){}

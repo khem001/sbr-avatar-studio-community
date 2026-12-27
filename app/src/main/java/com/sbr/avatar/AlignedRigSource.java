@@ -9,7 +9,7 @@ final class AlignedRigSource {
  static final int MAX_TOTAL=12*1024*1024;
  static Map<String,byte[]> read(InputStream raw)throws IOException {
   if(raw==null)throw new IOException("เปิด ZIP ไม่ได้");
-  Map<String,byte[]> out=new HashMap<>();int total=0;
+  Map<String,byte[]> out=new HashMap<>();int total=0,width=0,height=0;
   try(ZipInputStream zip=new ZipInputStream(raw)){ZipEntry e;byte[] buf=new byte[8192];
    while((e=zip.getNextEntry())!=null){
     String n=e.getName();if(e.isDirectory()||!n.endsWith(".png"))throw new IOException("ZIP ต้องมีเฉพาะ PNG ตามชื่อที่กำหนด");
@@ -17,7 +17,10 @@ final class AlignedRigSource {
     if(!Arrays.asList(ORDER).contains(kind)||out.containsKey(kind))throw new IOException("ชื่อไฟล์ไม่รองรับหรือซ้ำ: "+n);
     ByteArrayOutputStream bytes=new ByteArrayOutputStream();int count;
     while((count=zip.read(buf))!=-1){if(count>PngLayer.MAX_BYTES-bytes.size()||count>MAX_TOTAL-total)throw new IOException("ZIP เกินงบขนาดภาพ");bytes.write(buf,0,count);total+=count;}
-    byte[] png=bytes.toByteArray();PngLayer.inspect(png);out.put(kind,png);zip.closeEntry();
+    byte[] png=bytes.toByteArray();PngLayer.inspect(png);
+    java.nio.ByteBuffer header=java.nio.ByteBuffer.wrap(png);int w=header.getInt(16),h=header.getInt(20);
+    if(width==0){width=w;height=h;}else if(width!=w||height!=h)throw new IOException("Layer canvases differ");
+    out.put(kind,png);zip.closeEntry();
    }
   }
   if(!out.keySet().containsAll(REQUIRED))throw new IOException("ขาด body, face, eyeL, eyeR หรือ mouth");

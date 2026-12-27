@@ -16,12 +16,12 @@ import java.util.zip.*;
 
 /** Foreground manual selection. Source bitmap is immutable; exports are separate aligned layers. */
 public final class ImageCutoutActivity extends Activity {
- private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106,IMPORT_DEPTH=107,EXPORT_STRUCTURE=108,IMPORT_DEPTH_MODEL=109,EXPORT_FACE_HINTS=110,IMPORT_SEMANTIC=111,IMPORT_SEMANTIC_MODEL=112;
+ private static final int PICK=90,PNG=91,MASK=92,ZIP=93,IMPORT_GRAY_MASK=94,IMPORT_ALPHA_MASK=95,IMPORT_SAM_ENCODER=96,IMPORT_SAM_DECODER=97,IMPORT_ISNET=98,IMPORT_MIGAN=99,IMPORT_LAYER_PLAN=100,EXPORT_LAYER_BATCH=101,IMPORT_REPAIR_PLAN=102,EXPORT_LAYER_REVIEW=103,EXPORT_LAYER_IDENTITY=104,EXPORT_LAYER_REGISTRATION=105,GUIDED_CREATOR=106,IMPORT_DEPTH=107,EXPORT_STRUCTURE=108,IMPORT_DEPTH_MODEL=109,EXPORT_FACE_HINTS=110,IMPORT_SEMANTIC=111,IMPORT_SEMANTIC_MODEL=112,EXPORT_MANUAL_BUNDLE=113;
  private static final long INPUT_MAX=24L*1024*1024,EDITOR_INPUT_MAX=68L*1024*1024,PNG_MAX=2L*1024*1024;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private DiagnosticLog.MemoryTrack editorMemory;
  private volatile boolean closed,cancelled;private boolean busy;
- private File work,readyZip,batchReady;
+ private File work,readyZip,batchReady;private String readyBundleHash;
  private SamLayerBatch.Snapshot batchSnapshot;
  private String batchRegistration,guidedToken,guidedSource,guidedModel;
  private String guidedModelHash,structureReport;
@@ -125,8 +125,8 @@ public final class ImageCutoutActivity extends Activity {
   layerStatus=label(output,"ยังไม่มีเลเยอร์",13);
   btn(output,"ตรวจชุดเลเยอร์",this::prepareZip);
   StudioStyle.button(btn(output,"สร้างโมเดล SBR จากชุดเลเยอร์",this::openIkiEditor),true);
-  btn(output,"ส่งออกไฟล์",()->new AlertDialog.Builder(this).setTitle("รูปแบบไฟล์").setItems(new String[]{"ZIP ชุดเลเยอร์ที่ตรวจแล้ว","PNG ผลลัพธ์","PNG Mask"},(d,n)->{if(!idle())return;if(n==0){if(readyZip==null||!readyZip.isFile()){status.setText("ตรวจชุดเลเยอร์ก่อน");return;}createFile(ZIP,"application/zip","SBR-aligned-layers.zip");}else if(n==1)exportRequest(PNG,inpaintResult?"inpainted.png":"cutout.png");else exportRequest(MASK,inpaintResult?"inpaint-hole-mask.png":"mask.png");}).setNegativeButton("ปิด",null).show());
-  label(output,"ต้องมี body / face / eyeL / eyeR / mouth · บันทึกโปรเจกต์เพื่อกลับมาทำต่อ · ส่งออก ZIP เมื่อพร้อมทำ Rig",13);
+  btn(output,"ส่งออกไฟล์",()->new AlertDialog.Builder(this).setTitle("รูปแบบไฟล์").setItems(new String[]{"ชุดเลเยอร์ SBR (.sbrlayers)","ZIP แบบเดิม","PNG ผลลัพธ์","PNG Mask"},(d,n)->{if(!idle())return;if(n<=1){if(readyZip==null||!readyZip.isFile()||readyBundleHash==null){status.setText("ตรวจชุดเลเยอร์ก่อน");return;}if(n==0)createFile(EXPORT_MANUAL_BUNDLE,"application/json","SBR-manual-layers.sbrlayers");else createFile(ZIP,"application/zip","SBR-aligned-layers.zip");}else if(n==2)exportRequest(PNG,inpaintResult?"inpainted.png":"cutout.png");else exportRequest(MASK,inpaintResult?"inpaint-hole-mask.png":"mask.png");}).setNegativeButton("ปิด",null).show());
+  label(output,"ต้องมี body / face / eyeL / eyeR / mouth · neck ส่งได้แยกชิ้น · accessory ทั่วไปต้องระบุบทบาทผ่าน PSD ก่อน · ส่งออก .sbrlayers สำหรับ Creator",13);
   stageSelector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){showStage(i);}});showStage(0);
   layoutWorkspace(getResources().getConfiguration());StudioStyle.content(this,root,false);
   worker.execute(()->{try{projectStore.cleanup();}catch(Exception ignored){}});
@@ -302,7 +302,7 @@ public final class ImageCutoutActivity extends Activity {
    }finally{tmp.delete();if(decoded!=null)decoded.recycle();}
   });
  }
- private void resetSourceMasks(){faceHints=null;clearBatch();samCache.clear();semanticCache.clear();backgroundMask=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();}
+ private void resetSourceMasks(){readyZip=null;readyBundleHash=null;faceHints=null;clearBatch();samCache.clear();semanticCache.clear();backgroundMask=null;points.clear();legacyPromptPoints.clear();legacyPromptLabels.clear();invalidateResult();}
  private void adoptInpaint(){
   if(!inpaintResult||result==null){status.setText("ต้องสร้างผล Inpainting ก่อน");return;}
   new AlertDialog.Builder(this).setTitle("ใช้ผลเติมภาพเป็นภาพทำงาน?").setMessage("เปลี่ยนเฉพาะภาพทำงานโดยรักษาต้นฉบับไว้ในหน่วยความจำ · ล้าง Mask และจุดเลือกเดิม · เลเยอร์ที่เก็บไว้ไม่ถูกเปลี่ยนและต้องตรวจความสอดคล้องเอง").setNegativeButton("ยกเลิก",null).setPositiveButton("ใช้ผล",(d,v)->{
@@ -1064,38 +1064,29 @@ public final class ImageCutoutActivity extends Activity {
  });}
  private void deleteLayer(){String k=AlignedRigSource.ORDER[kind.getSelectedItemPosition()];if(!new File(work,k+".png").isFile()){status.setText("ยังไม่มี "+k);return;}new AlertDialog.Builder(this).setTitle("ลบ "+k+" จากชุดชั่วคราว?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(d,v)->job(DiagnosticLog.Event.LAYER_DELETE,"กำลังลบ",()->{Files.deleteIfExists(new File(work,k+".png").toPath());runOnUiThread(()->readyZip=null);return "ลบแล้ว";})).show();}
  private void openIkiEditor(){if(!aiSizeReady())return;
-  if(!idle()||readyZip==null||!readyZip.isFile()){status.setText("ตรวจชุดเลเยอร์ก่อนสร้าง SBR Mesh V3");return;}
-  final File sourceZip=readyZip;
-  job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังเตรียมชุดเลเยอร์ Iki",()->{
-   File target=new File(getCacheDir(),"iki-aligned-handoff.json"),temp=File.createTempFile("iki-handoff-",".tmp",getCacheDir());
-   try{
-    Map<String,byte[]> layers=AlignedRigSource.read(new FileInputStream(sourceZip));
-    org.json.JSONArray list=new org.json.JSONArray();
-    for(String kind:AlignedRigSource.ORDER){
-     check();byte[] png=layers.get(kind);if(png==null)continue;
-     // Accessory and neck cannot be auto-merged without a user decision. Reject rather than drop.
-     String role=IkiPsdRoles.role(kind);
-     if(kind.equals("neck")||kind.equals("accessory"))throw new IOException("แยก neck/accessory ไว้ใน SBR Mesh หรือรวมกับ body/hair ด้วยตนเองก่อนส่ง Iki");
-     list.put(new org.json.JSONObject().put("name",role+".png").put("png",java.util.Base64.getEncoder().encodeToString(png)));
+  if(!idle()||readyZip==null||!readyZip.isFile()||readyBundleHash==null){status.setText("ตรวจชุดเลเยอร์ก่อนสร้าง SBR Mesh V3");return;}
+  final File bundle=new File(work,"aligned.sbrlayers");final String expected=readyBundleHash;
+  job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังส่งชุดเลเยอร์ที่ตรวจแล้ว",()->{
+   check();String token=CreatorBatchHandoff.stage(getCacheDir(),bundle,expected,()->closed||cancelled);
+   runOnUiThread(()->{
+    if(closed||cancelled||isFinishing()||!expected.equals(readyBundleHash)||readyZip==null){
+     try{CreatorBatchHandoff.file(getCacheDir(),token).delete();}catch(IOException ignored){}return;
     }
-    byte[] data=new org.json.JSONObject().put("format","sbrlayers/1").put("layers",list).put("warnings",new org.json.JSONArray()).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-    if(data.length>IkiPsdImport.MAX_BUNDLE)throw new IOException("Iki layer bundle size");
-    try(FileOutputStream out=new FileOutputStream(temp)){out.write(data);out.getFD().sync();}
-    check();Files.move(temp.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
-    runOnUiThread(()->{if(closed||cancelled||isFinishing()){target.delete();return;}try{startActivity(new Intent(this,IkiCreatorActivity.class).putExtra("local_iki_handoff",true));}catch(Exception e){target.delete();status.setText("เปิด SBR Creator ไม่สำเร็จ");}});
-    return "ส่งชุดเลเยอร์ไป SBR Creator แล้ว";
-   }finally{temp.delete();}
+    guidedToken=token;guidedSource=expected;guidedModel=null;guidedModelHash=null;
+    try{startActivityForResult(new Intent(this,IkiCreatorActivity.class).putExtra(CreatorBatchHandoff.TOKEN,token).putExtra(CreatorBatchHandoff.SOURCE,expected),GUIDED_CREATOR);}
+    catch(Exception e){try{CreatorBatchHandoff.file(getCacheDir(),token).delete();}catch(IOException ignored){}guidedToken=null;guidedSource=null;status.setText("เปิด Creator ไม่สำเร็จ");}
+   });return "ส่งชุดเลเยอร์ต้นฉบับไป Creator แล้ว";
   });
  }
- private void prepareZip(){if(!aiSizeReady())return;readyZip=null;job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจชุดเลเยอร์ด้วย Creator",()->{
+ private void prepareZip(){if(!aiSizeReady())return;readyZip=null;readyBundleHash=null;job(DiagnosticLog.Event.LAYER_VALIDATE,"กำลังตรวจชุดเลเยอร์ด้วย Creator",()->{
   for(String k:AlignedRigSource.REQUIRED)if(!new File(work,k+".png").isFile())throw new IOException("ขาด "+k);
-  File zip=new File(work,"aligned.zip");boolean ready=false;
+  File zip=new File(work,"aligned.zip"),bundle=new File(work,"aligned.sbrlayers");boolean ready=false;
   try{
    try(ZipOutputStream out=new ZipOutputStream(new FileOutputStream(zip))){byte[] b=new byte[65536];for(String k:AlignedRigSource.ORDER){File f=new File(work,k+".png");if(!f.isFile())continue;check();out.putNextEntry(new ZipEntry(k+".png"));try(InputStream in=new FileInputStream(f)){int n;while((n=in.read(b))!=-1){check();out.write(b,0,n);}}out.closeEntry();}}
-   ArrayList<org.json.JSONObject> layers=new ArrayList<>();ArrayList<Bitmap> textures=new ArrayList<>();
-   try{AlignedRigImport.prepare(new FileInputStream(zip),layers,textures);}finally{for(Bitmap b:textures)b.recycle();}
-   check();ready=true;runOnUiThread(()->{if(closed)return;readyZip=zip;});return "ผ่านการตรวจ Creator/MeshPack · กดส่งออก ZIP เพื่อบันทึก";
-  }finally{if(!ready)zip.delete();}
+   AlignedRigImport.prepareIki(new FileInputStream(zip),bundle,()->!closed&&!cancelled);
+   String hash=MeshRevision.hashIkiSource(new FileInputStream(bundle));check();ready=true;
+   runOnUiThread(()->{if(closed||cancelled)return;readyZip=zip;readyBundleHash=hash;});return "ชุดเลเยอร์ผ่านการตรวจพิกัดและ PNG · พร้อมเปิด Creator / ส่งออก";
+  }finally{if(!ready){zip.delete();bundle.delete();}}
  });}
  @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(SbrApplication.recoveryBlocked()||isFinishing()||closed||!AvatarService.editorActive(this))return;
   if(req==GUIDED_CREATOR){
@@ -1123,10 +1114,10 @@ public final class ImageCutoutActivity extends Activity {
   if(req==IMPORT_LAYER_PLAN||req==IMPORT_REPAIR_PLAN){importLayerPlan(uri,req==IMPORT_REPAIR_PLAN);return;}
   if(req==EXPORT_LAYER_IDENTITY||req==EXPORT_LAYER_REGISTRATION){exportAgentJson(uri,req==EXPORT_LAYER_IDENTITY);return;}
   if(req==EXPORT_LAYER_REVIEW){final SamLayerBatch.Snapshot s=batchSnapshot;if(s==null)return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกรายงาน",()->{check();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");out.write(s.reportJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return "ส่งออกรายงาน JSON แล้ว";});return;}
-  if(req==EXPORT_LAYER_BATCH){final File file=batchReady;if(file==null||!file.isFile())return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกชุด AI",()->{try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){check();out.write(b,0,n);}}return "ส่งออกชุด AI แล้ว";});return;}
+  if(req==EXPORT_LAYER_BATCH||req==EXPORT_MANUAL_BUNDLE){final boolean manual=req==EXPORT_MANUAL_BUNDLE;final File file=manual?new File(work,"aligned.sbrlayers"):batchReady;final String expected=readyBundleHash;if(file==null||!file.isFile()||manual&&(readyZip==null||expected==null))return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออกชุดเลเยอร์",()->{if(manual)CreatorBatchHandoff.requireSource(expected,MeshRevision.hashIkiSource(new FileInputStream(file)));try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){check();out.write(b,0,n);}}return "ส่งออกชุดเลเยอร์แล้ว";});return;}
   if(req>=IMPORT_SAM_ENCODER&&req<=IMPORT_MIGAN){importPinned(uri,PinnedSamModels.Kind.values()[req-IMPORT_SAM_ENCODER]);return;}
   if(req==IMPORT_GRAY_MASK||req==IMPORT_ALPHA_MASK){importMask(uri,req==IMPORT_ALPHA_MASK);return;}
-  if(req==ZIP){final File zip=readyZip;readyZip=null;if(zip==null||!zip.isFile())return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออก ZIP",()->{try(InputStream in=new FileInputStream(zip);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){check();out.write(b,0,n);}}finally{zip.delete();}return "ส่งออก ZIP แล้ว · นำเข้าใน Creator > ZIP layers";});return;}
+  if(req==ZIP){final File zip=readyZip;if(zip==null||!zip.isFile())return;job(DiagnosticLog.Event.EXPORT_ZIP,"กำลังส่งออก ZIP",()->{try(InputStream in=new FileInputStream(zip);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("เปิดปลายทางไม่ได้");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){check();out.write(b,0,n);}}return "ส่งออก ZIP แบบเดิมแล้ว · สำหรับ Creator ปัจจุบันใช้ .sbrlayers";});return;}
   if((req==PNG||req==MASK)&&result!=null&&mask!=null){final Bitmap bitmap=result;final byte[] alpha=mask;
    job(DiagnosticLog.Event.EXPORT_PNG,"กำลังส่งออก PNG",()->{Bitmap output=bitmap;try{
     if(req==MASK){int w=bitmap.getWidth(),h=bitmap.getHeight();editorMemory(w,h,false);output=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);int[] row=new int[w];for(int y=0;y<h;y++){check();ImageMaskEngine.maskRow(row,alpha,y*w,w);output.setPixels(row,0,w,0,y,w,1);}}
