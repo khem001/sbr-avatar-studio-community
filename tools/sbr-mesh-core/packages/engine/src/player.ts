@@ -84,6 +84,9 @@ interface PartMesh {
   warpDeformer?: IkiWarpDeformer;
   /** Local-space scratch (same length as `rest`) for the per-frame warp pipeline. */
   local?: Float32Array;
+  /** Local keyforms alone, independent of ancestor grids and baked TRS. */
+  localPose?:ParameterSnapshot;
+  localPart?:IkiPart;
 }
 
 /**
@@ -554,7 +557,12 @@ export class IkiPlayer {
         );
       }
 
-      let poseCache:ParameterSnapshot|undefined;
+      let poseCache:ParameterSnapshot|undefined,localPose:ParameterSnapshot|undefined;
+      if(local){
+        const ids=new Set<string>();
+        appendPositionDrivers(part,ids,false);
+        localPose=new ParameterSnapshot(ids);
+      }
       if(dynamic){
         const ids=new Set<string>();
         appendPositionDrivers(part,ids,isWarpChild);
@@ -578,6 +586,7 @@ export class IkiPlayer {
         warp2d: part.warp2d,
         warpDeformer,
         local,
+        localPose,
         poseCache,
       });
       currentPartBuffers.length=0;
@@ -1197,7 +1206,15 @@ export class IkiPlayer {
         const grid = warpGrids!.get(warpDef.id)!;
         // 1. Apply part-local mesh keyforms only when present.
         // The grid sampler reads the input without modifying it.
-        if (pm.local) applyPartKeyforms(pm.rest, pm.warps, pm.warp2d, this.params, pm.local);
+        // An ancestor or TRS change may require a new world VBO even
+        // though this part's local keyform inputs are identical. Reuse
+        // the existing scratch, not another vertex buffer. Invalidate on
+        // temporary diagnostic part substitution just as for the VBO.
+        if(pm.local&&(pm.localPart!==part||!pm.localPose?.matches(this.params))){
+          applyPartKeyforms(pm.rest,pm.warps,pm.warp2d,this.params,pm.local);
+          pm.localPose?.record(this.params);
+          pm.localPart=part;
+        }
         // 2. live part TRS (eye/mouth open etc.), baked into the vertices.
         // Already evaluated above for this same draw.
         const trs = t;

@@ -89,6 +89,45 @@ try{
   let release,entered;
   const gate=()=>new Promise(resolve=>{entered=resolve;});
   try{
+   // Actual renderer mesh path, controlled GL. Compare every world-space
+   // result to a fresh independent local+grid computation, including tiny
+   // local changes, ancestor-only changes and diagnostic part substitution.
+   {
+    const {resolveDeformers}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/deform.ts"));
+    const {applyPartKeyforms}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/warp.ts"));
+    const {applyWarpToChild}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/warp-grid.ts"));
+    const {multiply,translate,rotate,scale}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/affine.ts"));
+    const params=["head","local","shift"].map(id=>({id,min:-1,max:1,default:0}));
+    const grid={kind:"warp",id:"grid",grid:{cols:1,rows:1,points:[-50,50,50,50,-50,-50,50,-50]},warps:[{parameter:"head",keyforms:[{value:-1,offsets:[-2,0,-2,0,-2,0,-2,0]},{value:1,offsets:[2,0,2,0,2,0,2,0]}]}]};
+    const part={id:"face",order:0,width:20,height:20,color:[1,1,1,1],transform:{x:0,y:0},deformer:"grid",mesh:{vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]},warps:[{parameter:"local",keyforms:[{value:-1,offsets:[-.1,0,0,0,0,0,0,0]},{value:1,offsets:[.1,0,0,0,0,0,0,0]}]}],bindings:[{parameter:"shift",channel:"x",from:-2,to:2}]};
+    const rig={version:1,name:"local cache",canvas:{width:100,height:100},parameters:params,parts:[part],deformers:[grid]};
+    assert.deepEqual(await player.load(rig),{failedTextures:[],superseded:false});
+    const pm=player.partMeshes.get(0),set=pm.local.set.bind(pm.local);
+    let copies=0;pm.local.set=(...args)=>{copies++;return set(...args);};
+    const draw=()=>{
+     player.frameSerial++;player.frameTransforms.length=0;player.frameMatrices.length=0;
+     const resolved=resolveDeformers(rig.deformers,player.params);
+     player.drawPart(0,scale(1,1),resolved.worlds,resolved.grids);
+     const current=player.parts[0],fresh=new Float32Array(pm.rest.length),expected=new Float32Array(pm.rest.length);
+     applyPartKeyforms(pm.rest,pm.warps,pm.warp2d,player.params,fresh);
+     const t=player.evaluate(current);
+     const affine=multiply(multiply(translate(t.x,t.y),rotate(t.rotation)),scale(current.width*t.scaleX,current.height*t.scaleY));
+     applyWarpToChild(fresh,affine,grid.grid,resolved.grids.get("grid"),expected);
+     assert.deepEqual(pm.scratch,expected);
+    };
+    draw();assert.equal(copies,1);
+    for(let i=1;i<=20;i++){player.setParameter("head",i/20);draw();}
+    assert.equal(copies,1);
+    player.setParameter("shift",.4);draw();assert.equal(copies,1);
+    player.setParameter("local",.000001);draw();assert.equal(copies,2);
+    player.setParameter("local",.5);draw();assert.equal(copies,3);
+    player.parts[0]={...part,bindings:[{parameter:"shift",channel:"x",from:-4,to:4}]};
+    draw();assert.equal(copies,4);
+    player.parts[0]=part;draw();assert.equal(copies,5);
+    draw();assert.equal(copies,5);
+    assert.deepEqual(await player.load(rig),{failedTextures:[],superseded:false});
+    assert.notEqual(player.partMeshes.get(0).local,pm.local);
+   }
    globalThis.createImageBitmap=async()=>bitmap();
    assert.deepEqual(await player.load(model([0]),resolver),{failedTextures:[],superseded:false});
    const installed=created[0];
