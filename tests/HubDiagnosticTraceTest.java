@@ -74,6 +74,12 @@ public final class HubDiagnosticTraceTest{
   String meshReport="Error: Mesh quality gate: 2 targets across 243 poses. repair=face_unresolved; part:iris_L flip triangle 12 ratio -0.1250000 @ ParamAngleX=30 ParamEyeBallX=-1 privateName=9; part:customSecret collapse triangle 3 ratio 0.02 @ ParamEyeLOpen=0.5";
   String meshSummary=HubDiagnosticTrace.meshQualitySummary(meshReport);
   check(meshSummary!=null&&meshSummary.contains("targets=2 poses=243 repair=face_unresolved")&&meshSummary.contains("part:iris_L flip triangle=12 ratio=-0.125 pose=ParamAngleX=30.0 ParamEyeBallX=-1.0")&&meshSummary.contains("part:other collapse triangle=3")&&meshSummary.contains("retained=2")&&!meshSummary.contains("privateName")&&!meshSummary.contains("customSecret"));
+  check(meshSummary.equals(HubDiagnosticTrace.verifiedQualitySummary(meshSummary)));
+  String body=HubDiagnosticTrace.meshQualitySummary("Mesh quality gate: 2 targets across 243 poses. repair=unsupported_target; deformer:bodyWarp collapse cell 2,3 ratio 0.01 @ SbrHairBackPitch=1; part:lip_upper flip triangle 3 ratio -0.1 @ ParamMouthOpenY=0.5");
+  check(body.contains("deformer:bodyWarp")&&body.contains("SbrHairBackPitch")&&body.contains("part:lip_upper")&&body.equals(HubDiagnosticTrace.verifiedQualitySummary(body)));
+  check(HubDiagnosticTrace.verifiedQualitySummary(meshSummary.replace("part:iris_L","part:privateName"))==null);
+  check(HubDiagnosticTrace.verifiedQualitySummary(meshSummary.replace("ParamAngleX","privateParam"))==null);
+  check(HubDiagnosticTrace.verifiedQualitySummary(meshSummary+" private")==null);
   check(HubDiagnosticTrace.meshQualitySummary("Error: private text")==null);
   check(HubDiagnosticTrace.meshQualitySummary("Mesh quality gate: 1 targets across 32769 poses. invalid")==null);
   check(HubDiagnosticTrace.meshQualitySummary("Mesh quality gate: 1 targets across 1 poses. part:face flip triangle 0 ratio -1 @ rest").contains("pose=rest"));

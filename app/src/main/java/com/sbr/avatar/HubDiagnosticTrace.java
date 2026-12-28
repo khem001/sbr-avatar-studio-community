@@ -85,11 +85,11 @@ final class HubDiagnosticTrace {
  private static final java.util.regex.Pattern QUALITY_FINDING=java.util.regex.Pattern.compile("^(part|deformer):([A-Za-z0-9_-]{1,100}) (flip|collapse) (?:triangle ([0-9]{1,6})|cell ([0-9]{1,4}),([0-9]{1,4})) ratio ("+QUALITY_NUMBER+") @ (.+)$");
  private static final java.util.regex.Pattern QUALITY_VALUE=java.util.regex.Pattern.compile("^([A-Za-z0-9_-]{1,100})=("+QUALITY_NUMBER+")$");
  private static boolean qualityRole(String id){
-  return id.matches("(?:body|face|neck|nose|mouth|mouth_inner|teeth|tongue|hair_front|hair_back|headDeformer|bodyDeformer|(?:eye|iris|pupil|highlight|lash|lash_lower|lash_closed|lash_smile|brow|hair_side|arm|forearm|hand|leg|ear)_[LR]|extra_(?:ear|head)_(?:animal|fox|cat|wolf|rabbit)_ear_[LR]|extra_body_tail_down(?:_[LR])?|extra_body_(?:skirt_panel|skirt_hem|coat_tail|cape_panel|cloth_flap|dress_hem)(?:_[LR])?|extra_head_(?:pin_[LR]|star_clip))");
+  return id.matches("(?:body|face|neck|nose|mouth|mouth_open|mouth_inner|mouth_teeth|mouth_tongue|lip_upper|lip_lower|teeth|tongue|hair_front|hair_back|headDeformer|bodyDeformer|bodyWarp|headWarp|(?:eye|iris|pupil|highlight|lash|lash_lower|lash_closed|lash_smile|brow|hair_side|arm|forearm|hand|leg|ear)_[LR]|extra_(?:ear|head)_(?:animal|fox|cat|wolf|rabbit)_ear_[LR]|extra_body_tail_down(?:_[LR])?|extra_body_(?:skirt_panel|skirt_hem|coat_tail|cape_panel|cloth_flap|dress_hem)(?:_[LR])?|extra_head_(?:pin_[LR]|star_clip))");
  }
  private static boolean qualityParameter(String id){
   if(id.matches("Param(?:Angle[XYZ]|BodyAngle[XYZ]|MouthOpenY|MouthForm|Eye[LR](?:Open|Smile)|EyeBall[XY]|Brow[LR](?:Y|Angle)|Breath|AmbientSway|Cheek|HairSway[XZ]|HairBackSway|Arm[LR]|Elbow[LR]|ArmPose[LR]|ArmPoseAngle[LR]|Wrist[LR])"))return true;
-  if(id.matches("Sbr(?:BodyBalance|(?:Hip|Knee|Ankle|Wrist)_[LR]|Finger_(?:thumb|index|middle|ring|little)(?:_[123])?_[LR])"))return true;
+  if(id.matches("Sbr(?:BodyBalance|HairSide[LR]|HairBackPitch|(?:Hip|Knee|Ankle|Wrist)_[LR]|Finger_(?:thumb|index|middle|ring|little)(?:_[123])?_[LR])"))return true;
   for(String prefix:new String[]{"SbrSway_","SbrClothPitch_"})if(id.startsWith(prefix)&&qualityRole(id.substring(prefix.length())))return true;
   return false;
  }
@@ -126,6 +126,31 @@ final class HubDiagnosticTrace {
    out.append(item);count++;
   }
   return out.append(" | retained=").append(count).toString();
+ }
+ // Remote readback accepts only the already sanitized canonical summary.
+ // Validate it again: stored records can be old, malformed or tampered.
+ private static final java.util.regex.Pattern SAFE_QUALITY_HEADER=java.util.regex.Pattern.compile("^targets=([1-9][0-9]{0,3}) poses=([1-9][0-9]{0,4}) repair=(unknown|incomplete_evidence|unsupported_target|unsupported_owner|neutral_defect|sway_unresolved|face_unresolved|final_unresolved)$");
+ private static final java.util.regex.Pattern SAFE_QUALITY_ITEM=java.util.regex.Pattern.compile("^(part|deformer):([A-Za-z0-9_-]{1,100}) (flip|collapse) (?:triangle=([0-9]{1,6})|cell=([0-9]{1,4}),([0-9]{1,4})) ratio=("+QUALITY_NUMBER+") pose=(.*)$");
+ static String verifiedQualitySummary(String summary){
+  if(summary==null||summary.length()>3100)return null;
+  String[] fields=summary.split(" \\| ",-1);
+  if(fields.length<2||fields.length>6)return null;
+  java.util.regex.Matcher header=SAFE_QUALITY_HEADER.matcher(fields[0]);
+  if(!header.matches()||Integer.parseInt(header.group(2))>32768||fields.length-2>Integer.parseInt(header.group(1))||!fields[fields.length-1].equals("retained="+(fields.length-2)))return null;
+  for(int i=1;i<fields.length-1;i++){
+   java.util.regex.Matcher hit=SAFE_QUALITY_ITEM.matcher(fields[i]);
+   if(!hit.matches()||(!"other".equals(hit.group(2))&&!qualityRole(hit.group(2)))||!hit.group(7).equals(qualityNumber(hit.group(7))))return null;
+   String pose=hit.group(8);
+   if("rest".equals(pose)||pose.matches(" omitted=[1-9][0-9]{0,3}"))continue;
+   int count=0;String[] tokens=pose.split(" ",-1);
+   for(int j=0;j<tokens.length;j++){
+    String token=tokens[j];
+    if(j==tokens.length-1&&token.matches("omitted=[1-9][0-9]{0,3}"))continue;
+    java.util.regex.Matcher param=QUALITY_VALUE.matcher(token);
+    if(!param.matches()||!qualityParameter(param.group(1))||!param.group(2).equals(qualityNumber(param.group(2)))||++count>24)return null;
+   }
+  }
+  return summary;
  }
  // Fixed categories, never return raw exception text, filenames, paths or JS errors.
  private static String unwrapError(String message){

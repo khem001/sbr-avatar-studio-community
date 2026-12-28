@@ -33,6 +33,22 @@ public final class HubRemoteDiagnosticsTest{
     ok(!HubRemoteDiagnostics.sanitize(wake.put("job_stop_reason",256),now-1,now,"connect","").has("job_stop_reason"));
     ok(!HubRemoteDiagnostics.sanitize(wake.put("job_stop_reason",1.5),now-1,now,"connect","").has("job_stop_reason"));
    }
+   String hash="a".repeat(64);
+   String summary=HubDiagnosticTrace.meshQualitySummary("Mesh quality gate: 1 targets across 243 poses. repair=face_unresolved; part:iris_L flip triangle 12 ratio -0.125 @ ParamAngleX=30");
+   JSONObject quality=new JSONObject(detail.toString()).put("phase","IKI_RIG_QUALITY").put("request_sha256",hash).put("rig_quality_summary",summary);
+   ok(!HubRemoteDiagnostics.sanitize(quality,now-1,now,"connect","").has("rig_quality_summary"));
+   ok(HubRemoteDiagnostics.sanitize(quality,now-1,now,"connect",hash).getString("rig_quality_summary").equals(summary));
+   ok(HubRemoteDiagnostics.sanitize(quality,now-1,now,"connect","b".repeat(64))==null);
+   for(String bad:new String[]{summary.replace("iris_L","privateName"),summary.replace("ParamAngleX","privateParam"),summary+" token=secret",summary.replace("retained=1","retained=2")}){
+    ok(!HubRemoteDiagnostics.sanitize(new JSONObject(quality.toString()).put("rig_quality_summary",bad),now-1,now,"connect",hash).has("rig_quality_summary"));
+   }
+   ok(!HubRemoteDiagnostics.sanitize(new JSONObject(quality.toString()).put("outcome","OK"),now-1,now,"connect",hash).has("rig_quality_summary"));
+   ok(!HubRemoteDiagnostics.sanitize(new JSONObject(quality.toString()).put("phase","IKI_ATLAS"),now-1,now,"connect",hash).has("rig_quality_summary"));
+   store.append(now,quality.toString());
+   reject(()->r.read(store,new JSONObject().put("request_sha256",hash),"g",now,()->false));
+   JSONObject correlated=r.read(store,new JSONObject().put("request_sha256",hash),"g",now,()->true);
+   boolean found=false;for(int i=0;i<correlated.getJSONArray("records").length();i++)if(summary.equals(correlated.getJSONArray("records").getJSONObject(i).optString("rig_quality_summary")))found=true;
+   ok(found);
    System.out.println("Remote diagnostics consent, redaction, bounded pages, cursor and capability tests passed");
   }finally{store.clear();root.delete();}
  }

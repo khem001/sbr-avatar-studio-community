@@ -45,6 +45,13 @@ final class HubRemoteDiagnostics {
   if(correlation.matches("[a-f0-9]{64}"))row.put("request_sha256",correlation);
   for(String k:new String[]{"phase","reason","error_kind"}){Object v=raw.opt(k);Set<String> allowed="phase".equals(k)?PHASES:"reason".equals(k)?REASONS:ERRORS;if(v instanceof String&&allowed.contains(v))row.put(k,v);}
   for(String k:NUMBERS){Object v=raw.opt(k);if(v instanceof Number){double n=((Number)v).doubleValue();if(Double.isFinite(n)&&n>=-1&&n<=9007199254740991d&&(!"job_stop_reason".equals(k)||n<=255&&n==Math.rint(n)))row.put(k,v);}}
+  // Only an explicitly correlated, consented read may include the
+  // bounded geometry evidence. Broad log reads retain the old schema.
+  if(!hash.isEmpty()&&hash.equals(correlation)&&correlation.matches("[a-f0-9]{64}")&&"HUB_TRACE_STAGE".equals(event)&&"ERROR".equals(outcome)&&"IKI_RIG_QUALITY".equals(row.optString("phase"))){
+   Object v=raw.opt("rig_quality_summary");
+   String summary=v instanceof String?HubDiagnosticTrace.verifiedQualitySummary((String)v):null;
+   if(summary!=null)row.put("rig_quality_summary",summary);
+  }
   return row;
  }
  private String cursor="",binding="";private long expires,from,to;private int offset,limit;private boolean truncated;
