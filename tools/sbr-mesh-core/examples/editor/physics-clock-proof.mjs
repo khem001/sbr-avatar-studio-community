@@ -278,7 +278,7 @@ try{
   const {gazeReference,gazeBindings,gazeReach}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
   const {boxOfLayer}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/layout.ts"));
   const layer=(role,x,y,w,h)=>({role,fileName:role+".png",canvasW:100,canvasH:100,bbox:{x,y,w,h},cropW:w,cropH:h});
-  const eye=layer("eye_L",55,30,30,20),iris=layer("iris_L",65,35,10,10),pupil=layer("pupil_L",81,35,3,6),highlight=layer("highlight_L",66,31,2,2),opposite=layer("iris_R",15,35,10,10);
+  const eye=layer("eye_L",55,30,30,20),iris=layer("iris_L",65,35,10,10),pupil=layer("pupil_L",80,35,3,6),highlight=layer("highlight_L",66,31,2,2),opposite=layer("iris_R",15,35,10,10);
   const box=boxOfLayer(eye),map=new Map([eye,iris,pupil,highlight,opposite].map(l=>[l.role,l])),before=JSON.stringify([...map]);
   const standard=gazeReference(map,"L",box);
   assert.equal(standard.width,10);assert.deepEqual(standard.anchor,boxOfLayer(iris));
