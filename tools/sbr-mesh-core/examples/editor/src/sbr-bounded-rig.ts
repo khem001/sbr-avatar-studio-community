@@ -871,27 +871,55 @@ export function planGeneratedDrawOrder(model:IkiModel,generated:ReadonlySet<stri
   // trusted to determine the projected side.
   if(ax*bx>=0||Math.abs(ax)<.01||Math.abs(bx)<.01||boundsOverlap(ab,bb))continue;
   const end=bx>0?driver.max:driver.min,landPair=prepareLandParts(model,[a.id,b.id]);
-  const landed=landPair({[driver.id]:end});
-  const x=landed.get(a.id)!,y=landed.get(b.id)!;
-  if(!boundsOverlap(landedBounds(x),landedBounds(y)))continue;
-  // Confirm positive triangle intersection, rather than a bbox touch.
+  const switchEnd=end/8;
+  // Include authored yaw stops of the pair and its shared ancestor
+  // deformers, including either axis of existing 2D grids. An overlap
+  // can appear and disappear between neutral and the endpoint.
+  const stops=new Set<number>([0,switchEnd,end]);
+  const collect=(node:Pick<IkiPart,"warps"|"warp2d">)=>{
+   for(const w of node.warps??[])if(w.parameter===driver.id)for(const f of w.keyforms)stops.add(f.value);
+   const grid=node.warp2d;
+   if(grid?.parameter===driver.id)for(const v of grid.valuesX)stops.add(v);
+   if(grid?.parameterY===driver.id)for(const v of grid.valuesY)stops.add(v);
+  };
+  collect(a);collect(b);
+  let parent=a.deformer;
+  const visited=new Set<string>();
+  while(parent&&!visited.has(parent)){
+   visited.add(parent);
+   const node=model.deformers?.find(d=>d.id===parent);
+   if(!node)break;
+   if(node.kind==="warp")collect(node);
+   parent=node.parent;
+  }
+  // Normalize by signed endpoint so both yaw directions use the same
+  // sequence. Bound work without dropping authored stops silently.
+  const fractions=[...stops].map(v=>v/end).filter(v=>Number.isFinite(v)&&v>=0&&v<=1).sort((x,y)=>x-y);
+  if(fractions.length>64)continue;
+  const samples=new Set<number>(fractions);
+  for(let i=1;i<fractions.length;i++)samples.add((fractions[i-1]+fractions[i])/2);
+  for(let i=0;i<=8;i++)samples.add(i/8);
+  for(let i=0;i<=4;i++)samples.add(i/32);
+  // The early interval must be clear even at off-grid authored keys.
+  // Never switch the painter order while the sampled bounds overlap.
+  if([...samples].filter(v=>v<=1/8).some(v=>{
+   const pose=landPair({[driver.id]:end*v});
+   return boundsOverlap(landedBounds(pose.get(a.id)!),landedBounds(pose.get(b.id)!));
+  }))continue;
   let overlap=false;
   const ai=a.mesh!.indices,bi=b.mesh!.indices;
-  search:for(let i=0;i<ai.length;i+=3){
-   const t=landedTriangle(x,ai,i);
-   for(let j=0;j<bi.length;j+=3){
-    if(++checks>100000)return updates;
-    if(trianglesCross(t,landedTriangle(y,bi,j))){overlap=true;break search;}
+  search:for(const v of [...samples].filter(v=>v>1/8).sort((a,b)=>b-a)){
+   const landed=landPair({[driver.id]:end*v}),x=landed.get(a.id)!,y=landed.get(b.id)!;
+   if(!boundsOverlap(landedBounds(x),landedBounds(y)))continue;
+   for(let i=0;i<ai.length;i+=3){
+    const t=landedTriangle(x,ai,i);
+    for(let j=0;j<bi.length;j+=3){
+     if(++checks>100000)return updates;
+     if(trianglesCross(t,landedTriangle(y,bi,j))){overlap=true;break search;}
+    }
    }
   }
   if(!overlap)continue;
-  // Switch early, while the pair is still spatially separated at sampled
-  // yaw values. Avoid changing the order over an already overlapping pair.
-  const switchEnd=end/8;
-  if([0,1,2,3,4].some(i=>{
-   const pose=landPair({[driver.id]:switchEnd*i/4});
-   return boundsOverlap(landedBounds(pose.get(a.id)!),landedBounds(pose.get(b.id)!));
-  }))continue;
   const gap=b.order-a.order;
   if(!Number.isFinite(gap)||gap>32768)continue;
   const track=(offset:number)=>({parameter:driver.id,stops:[{value:driver.min,offset:end<0?offset:0},{value:switchEnd,offset},{value:0,offset:0},{value:driver.max,offset:end>0?offset:0}].sort((p,q)=>p.value-q.value)});

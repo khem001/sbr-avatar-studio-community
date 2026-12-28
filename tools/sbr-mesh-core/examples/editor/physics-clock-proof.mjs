@@ -1196,6 +1196,27 @@ try{
  assert.deepEqual(planGeneratedDrawOrder(restOverlap,owned),[]);
  const early=structuredClone(model);early.parts[2].warps[0].keyforms.splice(2,0,{value:1,offsets:[-1.2,0,-1.2,0,-1.2,0,-1.2,0]});
  assert.deepEqual(planGeneratedDrawOrder(early,owned),[]);
+ // The endpoint can be separated while an authored middle key overlaps.
+ const middle=structuredClone(model);
+ middle.parts[2].warps[0].keyforms[2].offsets=Array(8).fill(0);
+ middle.parts[2].warps[0].keyforms.splice(2,0,{value:13,offsets:[-1.2,0,-1.2,0,-1.2,0,-1.2,0]});
+ assert.equal(planGeneratedDrawOrder(middle,owned).length,2);
+ // A short early overlap between fixed sampling points must refuse the switch.
+ const pulse=structuredClone(model);
+ pulse.parts[2].warps[0].keyforms.splice(2,0,
+  {value:.2,offsets:Array(8).fill(0)},
+  {value:.4,offsets:[-1.2,0,-1.2,0,-1.2,0,-1.2,0]},
+  {value:.6,offsets:Array(8).fill(0)});
+ assert.deepEqual(planGeneratedDrawOrder(pulse,owned),[]);
+ // Mirror geometry and authored yaw to exercise signed sampling.
+ const mirror=structuredClone(middle);
+ for(const p of mirror.parts){p.transform.x=-p.transform.x;for(const w of p.warps??[]){w.keyforms=w.keyforms.map(k=>({value:-k.value,offsets:k.offsets.map((v,i)=>i%2?v:-v)})).reverse();}}
+ const reverse=planGeneratedDrawOrder(mirror,owned);
+ assert.equal(reverse.length,2);
+ const reverseModel=parseIkiModel({...mirror,parts:mirror.parts.map(p=>({...p,orderTrack:reverse.find(q=>q.id===p.id)?.track}))});
+ const reverseOrder=new PoseDrawOrder(reverseModel.parts);
+ value=-13;assert.deepEqual(reverseOrder.resolve(read),[0,2,1,3]);
+ value=0;assert.deepEqual(reverseOrder.resolve(read),[0,1,2,3]);
  const masked=structuredClone(model);masked.parts[3].clip={masks:["hair_side_L"]};
  assert.deepEqual(planGeneratedDrawOrder(masked,owned),[]);
  }
