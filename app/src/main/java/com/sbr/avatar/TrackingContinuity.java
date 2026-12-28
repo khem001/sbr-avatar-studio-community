@@ -47,6 +47,26 @@ final class TrackingContinuity {
    width=w;height=h;rotation=degrees;return changed;
   }
  }
+ // Each bit is one accepted MediaPipe category. A sum/difference is
+ // evidence only when all of its contributing scores were observed.
+ private static final int[] FACE_EVIDENCE={
+  1<<0,1<<1,1<<2,(1<<3)|(1<<4),
+  (1<<5)|(1<<6)|(1<<7)|(1<<8),
+  (1<<9)|(1<<10)|(1<<11)|(1<<12),
+  (1<<13)|(1<<14)|(1<<16),(1<<13)|(1<<15)|(1<<17),
+  1<<18,1<<19
+ };
+ static void markMissingFaceChannels(float[] sample,int evidence){
+  for(int i=0;i<FACE_EVIDENCE.length;i++)if((evidence&FACE_EVIDENCE[i])!=FACE_EVIDENCE[i])sample[i+3]=Float.NaN;
+ }
+ // Same existing 450ms freshness as upper tracking; retain measured
+ // mapped targets only. An explicitly measured zero replaces old data.
+ static void retainFaceChannels(TrackingFreshness fresh,float[] sample,long now){
+  for(int i=3;i<=12;i++){
+   fresh.observe(i,sample[i],now);
+   sample[i]=fresh.value(i,now,0);
+  }
+ }
  static boolean hold(boolean enabled,boolean found){return enabled&&!found;}
  static boolean update(float[] smooth,float[] sample,boolean first,boolean hold){
   return update(smooth,sample,first,hold,REFERENCE_MS);

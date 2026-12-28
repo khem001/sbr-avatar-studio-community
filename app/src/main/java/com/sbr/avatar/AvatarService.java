@@ -150,7 +150,7 @@ public class AvatarService extends LifecycleService {
     private void clearLiveExpressions(){liveExpressionIds=new String[0];liveExpressionSession="";}
     static volatile String activeModel="";
     static volatile float[] latestPose=null;
-    private static class TrackingState { DiagnosticLog.Timeline timing;boolean firstInference=true,firstFace=true; final float[] smooth=new float[UpperTrackingMath.POSE_SIZE],sample=new float[UpperTrackingMath.POSE_SIZE]; final Matrix rotationMatrix=new Matrix(); final TrackingContinuity.CameraFrames frames=new TrackingContinuity.CameraFrames(); boolean first=true,wasHeld=false; long last=0,lastResult=0,filterAt=0; float cost=0,fps=0; final float[] neutral=new float[5]; final NeutralCalibration calibration=new NeutralCalibration(); int epoch=-1; long request=0; }
+    private static class TrackingState { DiagnosticLog.Timeline timing;boolean firstInference=true,firstFace=true; final float[] smooth=new float[UpperTrackingMath.POSE_SIZE],sample=new float[UpperTrackingMath.POSE_SIZE]; final Matrix rotationMatrix=new Matrix(); final TrackingContinuity.CameraFrames frames=new TrackingContinuity.CameraFrames(); boolean first=true,wasHeld=false; long last=0,lastResult=0,filterAt=0; float cost=0,fps=0; final float[] neutral=new float[5]; final NeutralCalibration calibration=new NeutralCalibration(); final TrackingFreshness faceChannels=new TrackingFreshness(13); int epoch=-1; long request=0; }
     private void loadLiveExpressions(){
         clearLiveExpressions();final WebView target=web;
         if(target==null||!IkiRuntimeRenderer.attached(target))return;
@@ -561,18 +561,18 @@ public class AvatarService extends LifecycleService {
     private void analyze(ImageProxy img,FaceLandmarker local,int token,TrackingState st,UpperTracking extra){Bitmap raw=null,rot=null;MPImage input=null;boolean frameReleased=false;try{long now=SystemClock.uptimeMillis();if(dead||token!=generation)return;lastFrame=now;if(hidden||!st.frames.accept(img.getImageInfo().getTimestamp()))return;int level=thermalLevel;boolean voice=!streamMode&&BackgroundVoiceService.busy,adaptiveTracking=adaptive&&!streamMode;int effective=PerformanceBudget.sharedInterval(interval,level,st.cost,adaptiveTracking,voice);boolean hot=level>=1;if(now-st.last<effective)return;st.last=now;int rotation=img.getImageInfo().getRotationDegrees();raw=img.toBitmap();int w=raw.getWidth(),h=raw.getHeight();
         // RGBA ImageProxy.toBitmap copies pixels. Release CameraX ownership
         // before synchronous face, body and hand inference on the copied image.
-        frameReleased=true;img.close();if(st.frames.geometryChanged(w,h,rotation)){extra.clearObservations();st.filterAt=0;st.wasHeld=true;}if(rotation==0)rot=raw;else{st.rotationMatrix.setRotate(rotation);rot=Bitmap.createBitmap(raw,0,0,w,h,st.rotationMatrix,true);if(rot!=raw){raw.recycle();raw=null;}}input=new BitmapImageBuilder(rot).build();var r=local.detectForVideo(input,now);if(st.firstInference){st.firstInference=false;if(st.timing!=null)st.timing.mark(DiagnosticStore.Milestone.CAMERA_FIRST_INFERENCE,DiagnosticLog.Outcome.SAMPLE);}float[] q=st.sample;java.util.Arrays.fill(q,0f);float lipGap=Float.NaN;boolean found=false;if(!r.faceLandmarks().isEmpty()&&r.faceLandmarks().get(0).size()>308){var landmarks=r.faceLandmarks().get(0);var le=landmarks.get(33);var re=landmarks.get(263);var nose=landmarks.get(1);float iw=rot.getWidth(),ih=rot.getHeight();if(landmarks.size()>308){var u=landmarks.get(13);var d=landmarks.get(14);var ml=landmarks.get(78);var mr=landmarks.get(308);float gap=(float)Math.hypot((u.x()-d.x())*iw,(u.y()-d.y())*ih);float mouth=(float)Math.hypot((ml.x()-mr.x())*iw,(ml.y()-mr.y())*ih);if(Float.isFinite(gap)&&Float.isFinite(mouth)&&mouth>=8)lipGap=LipTracking.clamp(gap/mouth,0f,1f);}found=FacePoseMath.estimate(le.x()*iw,le.y()*ih,re.x()*iw,re.y()*ih,nose.x()*iw,nose.y()*ih,q);if(r.faceBlendshapes().isPresent()&&!r.faceBlendshapes().get().isEmpty()){for(var c:r.faceBlendshapes().get().get(0)){if(!Float.isFinite(c.score())||c.score()<0||c.score()>1)continue;switch(c.categoryName()){case "eyeBlinkLeft":q[3]=c.score();break;case "eyeBlinkRight":q[4]=c.score();break;case "jawOpen":q[5]=c.score();break;case "mouthSmileLeft":case "mouthSmileRight":q[6]+=c.score()*.5f;break;
-                    case "eyeLookInLeft":case "eyeLookOutRight":q[7]+=c.score()*.5f;break;
-                    case "eyeLookOutLeft":case "eyeLookInRight":q[7]-=c.score()*.5f;break;
-                    case "eyeLookDownLeft":case "eyeLookDownRight":q[8]+=c.score()*.5f;break;
-                    case "eyeLookUpLeft":case "eyeLookUpRight":q[8]-=c.score()*.5f;break;
-                    case "browInnerUp":q[9]+=c.score()*.55f;q[10]+=c.score()*.55f;break;
-                    case "browOuterUpLeft":q[9]+=c.score()*.45f;break;
-                    case "browOuterUpRight":q[10]+=c.score()*.45f;break;
-                    case "browDownLeft":q[9]-=c.score()*.65f;break;
-                    case "browDownRight":q[10]-=c.score()*.65f;break;
-                    case "mouthPucker":q[11]=c.score();break;
-                    case "mouthFunnel":q[12]=c.score();break;}}}}if(found&&st.firstFace){st.firstFace=false;if(st.timing!=null)st.timing.mark(DiagnosticStore.Milestone.CAMERA_FIRST_FACE,DiagnosticLog.Outcome.SAMPLE);}boolean hold=TrackingContinuity.hold(stayAtPose,found);if(!hold)extra.update(input,now,rot.getWidth()/(float)rot.getHeight(),PerformanceBudget.allowUpper(adaptiveTracking,hot,voice),q);String warning=extra.warning();
+        frameReleased=true;img.close();if(st.frames.geometryChanged(w,h,rotation)){extra.clearObservations();st.faceChannels.clear();st.filterAt=0;st.wasHeld=true;}if(rotation==0)rot=raw;else{st.rotationMatrix.setRotate(rotation);rot=Bitmap.createBitmap(raw,0,0,w,h,st.rotationMatrix,true);if(rot!=raw){raw.recycle();raw=null;}}input=new BitmapImageBuilder(rot).build();var r=local.detectForVideo(input,now);if(st.firstInference){st.firstInference=false;if(st.timing!=null)st.timing.mark(DiagnosticStore.Milestone.CAMERA_FIRST_INFERENCE,DiagnosticLog.Outcome.SAMPLE);}float[] q=st.sample;java.util.Arrays.fill(q,0f);float lipGap=Float.NaN;int faceEvidence=0;boolean found=false;if(!r.faceLandmarks().isEmpty()&&r.faceLandmarks().get(0).size()>308){var landmarks=r.faceLandmarks().get(0);var le=landmarks.get(33);var re=landmarks.get(263);var nose=landmarks.get(1);float iw=rot.getWidth(),ih=rot.getHeight();if(landmarks.size()>308){var u=landmarks.get(13);var d=landmarks.get(14);var ml=landmarks.get(78);var mr=landmarks.get(308);float gap=(float)Math.hypot((u.x()-d.x())*iw,(u.y()-d.y())*ih);float mouth=(float)Math.hypot((ml.x()-mr.x())*iw,(ml.y()-mr.y())*ih);if(Float.isFinite(gap)&&Float.isFinite(mouth)&&mouth>=8)lipGap=LipTracking.clamp(gap/mouth,0f,1f);}found=FacePoseMath.estimate(le.x()*iw,le.y()*ih,re.x()*iw,re.y()*ih,nose.x()*iw,nose.y()*ih,q);if(r.faceBlendshapes().isPresent()&&!r.faceBlendshapes().get().isEmpty()){for(var c:r.faceBlendshapes().get().get(0)){if(!Float.isFinite(c.score())||c.score()<0||c.score()>1)continue;switch(c.categoryName()){case "eyeBlinkLeft":if((faceEvidence&(1<<0))==0){faceEvidence|=1<<0;q[3]=c.score();}break;case "eyeBlinkRight":if((faceEvidence&(1<<1))==0){faceEvidence|=1<<1;q[4]=c.score();}break;case "jawOpen":if((faceEvidence&(1<<2))==0){faceEvidence|=1<<2;q[5]=c.score();}break;case "mouthSmileLeft":if((faceEvidence&(1<<3))==0){faceEvidence|=1<<3;q[6]+=c.score()*.5f;}break;case "mouthSmileRight":if((faceEvidence&(1<<4))==0){faceEvidence|=1<<4;q[6]+=c.score()*.5f;}break;
+                    case "eyeLookInLeft":if((faceEvidence&(1<<5))==0){faceEvidence|=1<<5;q[7]+=c.score()*.5f;}break;case "eyeLookOutRight":if((faceEvidence&(1<<6))==0){faceEvidence|=1<<6;q[7]+=c.score()*.5f;}break;
+                    case "eyeLookOutLeft":if((faceEvidence&(1<<7))==0){faceEvidence|=1<<7;q[7]-=c.score()*.5f;}break;case "eyeLookInRight":if((faceEvidence&(1<<8))==0){faceEvidence|=1<<8;q[7]-=c.score()*.5f;}break;
+                    case "eyeLookDownLeft":if((faceEvidence&(1<<9))==0){faceEvidence|=1<<9;q[8]+=c.score()*.5f;}break;case "eyeLookDownRight":if((faceEvidence&(1<<10))==0){faceEvidence|=1<<10;q[8]+=c.score()*.5f;}break;
+                    case "eyeLookUpLeft":if((faceEvidence&(1<<11))==0){faceEvidence|=1<<11;q[8]-=c.score()*.5f;}break;case "eyeLookUpRight":if((faceEvidence&(1<<12))==0){faceEvidence|=1<<12;q[8]-=c.score()*.5f;}break;
+                    case "browInnerUp":if((faceEvidence&(1<<13))==0){faceEvidence|=1<<13;q[9]+=c.score()*.55f;q[10]+=c.score()*.55f;}break;
+                    case "browOuterUpLeft":if((faceEvidence&(1<<14))==0){faceEvidence|=1<<14;q[9]+=c.score()*.45f;}break;
+                    case "browOuterUpRight":if((faceEvidence&(1<<15))==0){faceEvidence|=1<<15;q[10]+=c.score()*.45f;}break;
+                    case "browDownLeft":if((faceEvidence&(1<<16))==0){faceEvidence|=1<<16;q[9]-=c.score()*.65f;}break;
+                    case "browDownRight":if((faceEvidence&(1<<17))==0){faceEvidence|=1<<17;q[10]-=c.score()*.65f;}break;
+                    case "mouthPucker":if((faceEvidence&(1<<18))==0){faceEvidence|=1<<18;q[11]=c.score();}break;
+                    case "mouthFunnel":if((faceEvidence&(1<<19))==0){faceEvidence|=1<<19;q[12]=c.score();}break;}}}}if(found)TrackingContinuity.markMissingFaceChannels(q,faceEvidence);if(found&&st.firstFace){st.firstFace=false;if(st.timing!=null)st.timing.mark(DiagnosticStore.Milestone.CAMERA_FIRST_FACE,DiagnosticLog.Outcome.SAMPLE);}boolean hold=TrackingContinuity.hold(stayAtPose,found);if(!hold)extra.update(input,now,rot.getWidth()/(float)rot.getHeight(),PerformanceBudget.allowUpper(adaptiveTracking,hot,voice),q);String warning=extra.warning();
         // Neutral pose is session-local, not stored as face data.
         if(st.epoch!=calibrationEpoch){st.epoch=calibrationEpoch;java.util.Arrays.fill(st.neutral,0);st.calibration.reset();st.request=0;}
         long request=calibrationRequest;
@@ -583,10 +583,16 @@ public class AvatarService extends LifecycleService {
                 if(token==generation&&calibrationRequest==request&&st.epoch==calibrationEpoch){st.calibration.copyMean(st.neutral);calibrationRequest=0;calibrationStatus="ปรับเทียบสำเร็จ";}
             }
         }
-        if(!found)java.util.Arrays.fill(q,0,13,0f);
-        if(found){for(int j=0;j<3;j++)q[j]=limit((q[j]-st.neutral[j])*headGain,j==0?-30:-25,j==0?30:25);q[7]=limit(q[7]*eyeGain,-1,1);q[8]=limit(q[8]*eyeGain,-1,1);}
-        for(int i=3;i<=12;i++)q[i]=FacePoseMath.finiteClamp(q[i],i>=7&&i<=10?-1:0,1);
-        q[5]=found?LipTracking.open(q[5],lipGap,st.neutral[3],st.neutral[4],lipGain):0f;
+        if(!found){java.util.Arrays.fill(q,0,13,0f);if(!hold)st.faceChannels.clear();}
+        if(found){
+            for(int j=0;j<3;j++)q[j]=limit((q[j]-st.neutral[j])*headGain,j==0?-30:-25,j==0?30:25);
+            q[7]=limit(q[7]*eyeGain,-1,1);q[8]=limit(q[8]*eyeGain,-1,1);
+            for(int i=3;i<=12;i++)if(Float.isFinite(q[i]))q[i]=FacePoseMath.finiteClamp(q[i],i>=7&&i<=10?-1:0,1);
+            // Either a measured jaw or measured lip gap is sufficient for
+            // the existing max-based opening map, but neither is not zero.
+            q[5]=Float.isFinite(q[5])||Float.isFinite(lipGap)?LipTracking.open(q[5],lipGap,st.neutral[3],st.neutral[4],lipGain):Float.NaN;
+            TrackingContinuity.retainFaceChannels(st.faceChannels,q,now);
+        }
         long filterElapsed=TrackingContinuity.elapsed(st.filterAt,now,st.wasHeld);
         st.first=TrackingContinuity.update(st.smooth,q,st.first,hold,filterElapsed);
         st.filterAt=now;st.wasHeld=hold;

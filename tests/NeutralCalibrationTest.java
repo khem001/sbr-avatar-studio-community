@@ -16,6 +16,11 @@ public class NeutralCalibrationTest {
   q[5]=.03f;
   for(int i=0;i<12;i++)check(!c.sample(4200+i*100,true,q,.04f));
   check(c.sample(5400,true,q,.04f));c.copyMean(mean);check(Math.abs(mean[1]-3)<.001f);
+  c.reset();q[5]=Float.NaN;
+  for(int i=0;i<20;i++)check(!c.sample(6000+i*100,true,q,.04f));
+  q[5]=0;
+  for(int i=0;i<12;i++)check(!c.sample(8000+i*100,true,q,.04f));
+  check(c.sample(9200,true,q,.04f));
   System.out.println("Neutral calibration stable window, motion, missing face, gap and open mouth passed");
  }
 }

@@ -70,6 +70,25 @@ public class TrackingContinuityTest {
     for(int i=0;i<52;i++)if(i!=5)input[i]=actual[i];
     TrackingContinuity.update(actual,input,false,false,ms);check(Arrays.equals(actual,expected));}
   }
+  // Missing and explicit zero are different. Incomplete directional
+  // groups are unknown, rather than an artificial one-sided gaze.
+  float[] partial=new float[52];partial[3]=.8f;partial[4]=.4f;partial[5]=.7f;partial[7]=.5f;partial[9]=.3f;
+  TrackingContinuity.markMissingFaceChannels(partial,(1<<0)|(1<<2)|(1<<5)|(1<<13));
+  check(partial[3]==.8f&&partial[5]==.7f&&Float.isNaN(partial[4])&&Float.isNaN(partial[7])&&Float.isNaN(partial[9]));
+  float[] full=new float[52];for(int i=3;i<=12;i++)full[i]=.25f;
+  TrackingContinuity.markMissingFaceChannels(full,(1<<20)-1);
+  for(int i=3;i<=12;i++)check(full[i]==.25f);
+  TrackingFreshness face=new TrackingFreshness(13);
+  TrackingContinuity.retainFaceChannels(face,full,100);
+  java.util.Arrays.fill(partial,3,13,Float.NaN);partial[3]=0;
+  TrackingContinuity.retainFaceChannels(face,partial,550);
+  check(partial[3]==0&&partial[4]==.25f&&partial[12]==.25f);
+  java.util.Arrays.fill(partial,3,13,Float.NaN);
+  TrackingContinuity.retainFaceChannels(face,partial,551);
+  for(int i=3;i<=12;i++)check(partial[i]==0);
+  full[4]=.8f;TrackingContinuity.retainFaceChannels(face,full,600);face.clear();
+  java.util.Arrays.fill(partial,3,13,Float.NaN);TrackingContinuity.retainFaceChannels(face,partial,601);
+  check(partial[4]==0);
   TrackingContinuity.PendingPose pending=new TrackingContinuity.PendingPose();
   float[] worker=new float[52];worker[0]=1;pending.replace(worker);worker[0]=2;pending.replace(worker);worker[0]=3;
   float[] delivered=pending.take();check(delivered[0]==2&&pending.take()==null);
