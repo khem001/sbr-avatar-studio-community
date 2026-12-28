@@ -28,7 +28,7 @@ let paused = false;
 let readyRevision = -1;
 let nativeImportBusy = false;
 const reviewViews=new WeakMap<ReturnType<typeof useEditorStore.getState>["doc"],{revision:number;view:ReturnType<typeof reviewView>}>();
-let layerImportResult:{state:"idle"|"pending"|"committed"|"rejected";error?:string}={state:"idle"};
+let layerImportResult:{state:"idle"|"pending"|"committed"|"rejected";error?:string;qualityError?:string}={state:"idle"};
 // Fixed phase names only; no layer pixels, raw paths or user data in the trace.
 type NativeImportStage=RigImportStage|"IKI_LAYER_READ";
 type NativeImportRow={phase:NativeImportStage;state:"pending"|"ok"|"error";duration_ms:number};
@@ -504,8 +504,11 @@ if (androidHost) {
           finishImportStage(true);layerImportResult={state:"committed"};
         } catch(error) {
           finishImportStage(false);
-          const message=String(error).slice(0,512);
-          layerImportResult={state:"rejected",error:message};
+          const full=String(error),message=full.slice(0,512);
+          // Only the bundled quality report, complete or absent. Native code
+          // independently sanitizes it before the existing local log writer.
+          const qualityError=full.length<=8192&&full.startsWith("Error: Mesh quality gate: ")?full:undefined;
+          layerImportResult={state:"rejected",error:message,...(qualityError?{qualityError}:{})};
           useEditorStore.getState().setGeneratorError(message);
         }
         finally { nativeImportBusy=false; }

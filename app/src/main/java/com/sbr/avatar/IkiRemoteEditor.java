@@ -118,7 +118,7 @@ final class IkiRemoteEditor {
       if(!started){HubDiagnosticTrace.nativeImportStage(phase,true,false,0);started=true;}
       if("pending".equals(outcome))break;
       if(!"ok".equals(outcome)&&!"error".equals(outcome))break;
-      HubDiagnosticTrace.nativeImportStage(phase,false,"ok".equals(outcome),duration);reported++;started=false;
+      HubDiagnosticTrace.nativeImportStage(phase,false,"ok".equals(outcome),duration,"rejected".equals(state.optString("state"))?state.optString("qualityError",null):null);reported++;started=false;
      }
     }
     if("rejected".equals(state.optString("state")))throw new IOException("Iki layer import rejected: "+HubDiagnosticTrace.importFailure(state.optString("error")));

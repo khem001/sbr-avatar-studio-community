@@ -511,27 +511,29 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
 /** Coordinate the already existing repair families without installing
  * partial results. Complete evidence is required; ownership partitions
  * must be disjoint. A full sweep must pass on the combined candidate. */
-export async function repairGeneratedRig(model:IkiModel,review:RigReview,generatedSway:ReadonlySet<string>,generatedFace:ReadonlySet<string>,status:RigStatus){
- if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
+type GeneratedRigReject="incomplete_evidence"|"unsupported_target"|"unsupported_owner"|"neutral_defect"|"sway_unresolved"|"face_unresolved"|"final_unresolved";
+export async function repairGeneratedRig(model:IkiModel,review:RigReview,generatedSway:ReadonlySet<string>,generatedFace:ReadonlySet<string>,status:RigStatus,onReject:(reason:GeneratedRigReject)=>void=()=>{}){
+ const reject=(reason:GeneratedRigReject)=>{onReject(reason);return undefined;};
+ if(!review.issues.length||review.issues.length!==review.details.length)return reject("incomplete_evidence");
  const swayIndices:number[]=[],faceIndices:number[]=[];
  for(const [i,d] of review.details.entries()){
-  if(d.target.kind!=="part"||!("triangle" in d.where))return undefined;
+  if(d.target.kind!=="part"||!("triangle" in d.where))return reject("unsupported_target");
   const id=d.target.id,inSway=generatedSway.has(id),inFace=generatedFace.has(id);
-  if(inSway===inFace)return undefined;
+  if(inSway===inFace)return reject("unsupported_owner");
   (inSway?swayIndices:faceIndices).push(i);
  }
- if(checkFolds(model,{poses:[{name:"neutral",values:{}}],...reviewFoldPolicy(model)}).offenders.length)return undefined;
+ if(checkFolds(model,{poses:[{name:"neutral",values:{}}],...reviewFoldPolicy(model)}).offenders.length)return reject("neutral_defect");
  const subset=(indices:number[]):RigReview=>({...review,issues:indices.map(i=>review.issues[i]),details:indices.map(i=>review.details[i])});
  const sway=swayIndices.length?await repairGeneratedSwayCandidate(model,subset(swayIndices),generatedSway,status,faceIndices.map(i=>review.issues[i])):undefined;
- if(swayIndices.length&&!sway)return undefined;
+ if(swayIndices.length&&!sway)return reject("sway_unresolved");
  const intermediate=sway?.candidate??model;
  // The intermediate full sweep supplies actual current evidence, not a
  // stale subset from before secondary motion was changed.
  const facialReview=sway?.review??review;
  const face=faceIndices.length?await repairGeneratedFace(intermediate,facialReview,generatedFace,status):undefined;
- if(faceIndices.length&&!face)return undefined;
+ if(faceIndices.length&&!face)return reject("face_unresolved");
  const candidate=face?.candidate??intermediate,checked=face?.review??sway?.review;
- if(!checked||checked.issues.length)return undefined;
+ if(!checked||checked.issues.length)return reject("final_unresolved");
  return {candidate,ids:[...new Set([...(sway?.ids??[]),...(face?.ids??[])])],sway,face,review:checked};
 }
 
@@ -1426,8 +1428,9 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   const review=await reviewRigQuality(candidate,status);
   let reviewedModel=candidate;
   if(review.issues.length){
-    const repaired=await repairGeneratedRig(candidate,review,generatedSway,generatedFace,status);
-    if(!repaired)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. "+review.issues.slice(0,4).join("; "));
+    let repairReason:GeneratedRigReject="final_unresolved";
+    const repaired=await repairGeneratedRig(candidate,review,generatedSway,generatedFace,status,reason=>{repairReason=reason;});
+    if(!repaired)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. repair="+repairReason+"; "+review.issues.slice(0,4).join("; "));
     // Unpublished draft only. Install only the channel objects changed by
     // the validated candidate; never replace source textures or topology.
     for(const id of repaired.ids){

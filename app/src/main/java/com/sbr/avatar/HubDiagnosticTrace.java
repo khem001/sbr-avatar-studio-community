@@ -9,9 +9,10 @@ final class HubDiagnosticTrace {
  enum Phase {GET_HEADERS,GET_FRAMING,GET_BODY,INBOX_WRITE,INBOX_HASH,PNG_DECODE,INBOX_COMMIT,PUT_BODY,PUT_HEADERS,PUT_FRAMING,PUT_RECEIPT,CONTROL,ACK,QUEUE_EXECUTE,QUEUE_RECEIPT,IKI_SOURCE,IKI_BEGIN,IKI_RENDERER,IKI_IMPORT,IKI_RIG,IKI_EXPORT,IKI_STORE,IKI_LAYER_READ,IKI_LAYER_PREFLIGHT,IKI_LAYER_ROLES,IKI_LAYER_MEASURE,IKI_LAYER_ALIGN,IKI_RIG_GENERATE,IKI_RIG_ATTACH,IKI_ATLAS,IKI_RIG_PHYSICS,IKI_RIG_VALIDATE,IKI_RIG_QUALITY,IKI_RIG_COMMIT,IKI_PREVIEW_IDENTITY,IKI_PREVIEW_CAPABILITY,IKI_MODEL_OPEN,IKI_MODEL_BUDGET,IKI_PREVIEW_CAPTURE,IKI_PREVIEW_READBACK,IKI_PREVIEW_RECHECK,IKI_PREVIEW_CACHE,IKI_PREVIEW_BATCH,DIRECT_GET_BATCH}
  static final class Record {
   final String correlation;final Phase phase;final boolean start,ok;final long millis;final int bytes,http;
-  final BatchState batchState;final int item,total,completed;final String errorKind;
+  final BatchState batchState;final int item,total,completed;final String errorKind,rigQualitySummary;
   Record(String c,Phase p,boolean s,boolean o,long m,int b,int h){this(c,p,s,o,m,b,h,null,-1,-1,-1,null);}
-  Record(String c,Phase p,boolean s,boolean o,long m,int b,int h,BatchState state,int i,int n,int done,String error){correlation=c;phase=p;start=s;ok=o;millis=m;bytes=b;http=h;batchState=state;item=i;total=n;completed=done;errorKind=error;}
+  Record(String c,Phase p,boolean s,boolean o,long m,int b,int h,BatchState state,int i,int n,int done,String error){this(c,p,s,o,m,b,h,state,i,n,done,error,null);}
+  Record(String c,Phase p,boolean s,boolean o,long m,int b,int h,BatchState state,int i,int n,int done,String error,String quality){correlation=c;phase=p;start=s;ok=o;millis=m;bytes=b;http=h;batchState=state;item=i;total=n;completed=done;errorKind=error;rigQualitySummary=quality;}
  }
  enum BatchState {VERIFIED,ERROR,NOT_RUN,CANCELLED,EXPIRED,COMPLETE,PARTIAL,ABORTED}
  /** A bounded per-operation summary, with no names, poses, or transfer IDs.
@@ -70,10 +71,61 @@ final class HubDiagnosticTrace {
  }
  static Span begin(Phase p){return new Span(capture(),p);}
  /** Accept only fixed bundled renderer phases, never arbitrary JS strings. */
- static void nativeImportStage(String phase,boolean start,boolean ok,long millis){
+ static void nativeImportStage(String phase,boolean start,boolean ok,long millis){nativeImportStage(phase,start,ok,millis,null);}
+ static void nativeImportStage(String phase,boolean start,boolean ok,long millis,String quality){
   if(phase==null||millis<0||millis>3600000)return;
   switch(phase){case "IKI_LAYER_READ":case "IKI_LAYER_PREFLIGHT":case "IKI_LAYER_ROLES":case "IKI_LAYER_MEASURE":case "IKI_LAYER_ALIGN":case "IKI_RIG_GENERATE":case "IKI_RIG_ATTACH":case "IKI_ATLAS":case "IKI_RIG_PHYSICS":case "IKI_RIG_VALIDATE":case "IKI_RIG_QUALITY":case "IKI_RIG_COMMIT":break;default:return;}
-  Context c=capture();if(c!=null)c.emit(new Record(c.correlation,Phase.valueOf(phase),start,ok,start?0:millis,-1,-1));
+  Context c=capture();if(c!=null){String summary=!start&&!ok&&"IKI_RIG_QUALITY".equals(phase)?meshQualitySummary(quality):null;
+   c.emit(new Record(c.correlation,Phase.valueOf(phase),start,ok,start?0:millis,-1,-1,null,-1,-1,-1,null,summary));}
+ }
+ // Local-only quality evidence. Rebuild from fixed semantic identifiers and
+ // bounded numeric fields; never persist raw renderer errors or custom names.
+ private static final String QUALITY_NUMBER="[-+]?(?:[0-9]{1,16}(?:\\.[0-9]{1,16})?|\\.[0-9]{1,16})(?:[eE][-+]?[0-9]{1,3})?";
+ private static final java.util.regex.Pattern QUALITY_HEADER=java.util.regex.Pattern.compile("^Mesh quality gate: ([1-9][0-9]{0,3}) targets across ([1-9][0-9]{0,4}) poses\\. (?:repair=([a-z_]+); )?(.+)$");
+ private static final java.util.regex.Pattern QUALITY_FINDING=java.util.regex.Pattern.compile("^(part|deformer):([A-Za-z0-9_-]{1,100}) (flip|collapse) (?:triangle ([0-9]{1,6})|cell ([0-9]{1,4}),([0-9]{1,4})) ratio ("+QUALITY_NUMBER+") @ (.+)$");
+ private static final java.util.regex.Pattern QUALITY_VALUE=java.util.regex.Pattern.compile("^([A-Za-z0-9_-]{1,100})=("+QUALITY_NUMBER+")$");
+ private static boolean qualityRole(String id){
+  return id.matches("(?:body|face|neck|nose|mouth|mouth_inner|teeth|tongue|hair_front|hair_back|headDeformer|bodyDeformer|(?:eye|iris|pupil|highlight|lash|lash_lower|lash_closed|lash_smile|brow|hair_side|arm|forearm|hand|leg|ear)_[LR]|extra_(?:ear|head)_(?:animal|fox|cat|wolf|rabbit)_ear_[LR]|extra_body_tail_down(?:_[LR])?|extra_body_(?:skirt_panel|skirt_hem|coat_tail|cape_panel|cloth_flap|dress_hem)(?:_[LR])?|extra_head_(?:pin_[LR]|star_clip))");
+ }
+ private static boolean qualityParameter(String id){
+  if(id.matches("Param(?:Angle[XYZ]|BodyAngle[XYZ]|MouthOpenY|MouthForm|Eye[LR](?:Open|Smile)|EyeBall[XY]|Brow[LR](?:Y|Angle)|Breath|AmbientSway|Cheek|HairSway[XZ]|HairBackSway|Arm[LR]|Elbow[LR]|ArmPose[LR]|ArmPoseAngle[LR]|Wrist[LR])"))return true;
+  if(id.matches("Sbr(?:BodyBalance|(?:Hip|Knee|Ankle|Wrist)_[LR]|Finger_(?:thumb|index|middle|ring|little)(?:_[123])?_[LR])"))return true;
+  for(String prefix:new String[]{"SbrSway_","SbrClothPitch_"})if(id.startsWith(prefix)&&qualityRole(id.substring(prefix.length())))return true;
+  return false;
+ }
+ private static String qualityNumber(String input){
+  try{double v=Double.parseDouble(input);return Double.isFinite(v)&&Math.abs(v)<=1e12?Double.toString(v):null;}catch(NumberFormatException invalid){return null;}
+ }
+ static String meshQualitySummary(String message){
+  if(message==null||message.length()>8192)return null;
+  java.util.regex.Matcher header=QUALITY_HEADER.matcher(unwrapError(message));if(!header.matches())return null;
+  int targets=Integer.parseInt(header.group(1)),poses=Integer.parseInt(header.group(2));if(poses>32768)return null;
+  String reason=header.group(3);
+  if(reason==null||!reason.matches("incomplete_evidence|unsupported_target|unsupported_owner|neutral_defect|sway_unresolved|face_unresolved|final_unresolved"))reason="unknown";
+  StringBuilder out=new StringBuilder("targets=").append(targets).append(" poses=").append(poses).append(" repair=").append(reason);
+  String[] entries=header.group(4).split("; ",5);int count=0;
+  for(String entry:entries){
+   if(count>=4||count>=targets)break;
+   java.util.regex.Matcher hit=QUALITY_FINDING.matcher(entry);if(!hit.matches())continue;
+   String ratio=qualityNumber(hit.group(7));if(ratio==null)continue;
+   StringBuilder item=new StringBuilder(" | ").append(hit.group(1)).append(':').append(qualityRole(hit.group(2))?hit.group(2):"other").append(' ').append(hit.group(3));
+   if(hit.group(4)!=null)item.append(" triangle=").append(Integer.parseInt(hit.group(4)));
+   else item.append(" cell=").append(Integer.parseInt(hit.group(5))).append(',').append(Integer.parseInt(hit.group(6)));
+   item.append(" ratio=").append(ratio).append(" pose=");
+   String pose=hit.group(8);int omitted=0,retained=0;
+   if("rest".equals(pose))item.append("rest");
+   else for(String token:pose.split(" ",-1)){
+    java.util.regex.Matcher param=QUALITY_VALUE.matcher(token);
+    if(!param.matches()||!qualityParameter(param.group(1))||retained>=24){omitted++;continue;}
+    String value=qualityNumber(param.group(2));if(value==null){omitted++;continue;}
+    if(retained++>0)item.append(' ');
+    item.append(param.group(1)).append('=').append(value);
+   }
+   if(omitted>0)item.append(" omitted=").append(omitted);
+   if(out.length()+item.length()>3072)break;
+   out.append(item);count++;
+  }
+  return out.append(" | retained=").append(count).toString();
  }
  // Fixed categories, never return raw exception text, filenames, paths or JS errors.
  private static String unwrapError(String message){

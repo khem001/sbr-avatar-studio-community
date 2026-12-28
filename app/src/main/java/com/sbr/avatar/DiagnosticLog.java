@@ -91,6 +91,7 @@ final class DiagnosticLog {
    JSONObject j=base(r.batchState==null?Event.HUB_TRACE_STAGE:Event.HUB_BATCH_METRIC,outcome).put("request_sha256",r.correlation).put("phase",r.phase.name());if(!r.start)j.put("duration_ms",r.millis);
    if(r.batchState!=null){j.put("batch_state",r.batchState.name()).put("item_index",r.item).put("batch_total",r.total);if(r.completed>=0)j.put("batch_verified",r.completed);if(r.bytes>=0)j.put("verified_bytes",r.bytes);if(r.errorKind!=null)j.put("error_kind",r.errorKind);}
    else if(r.bytes>=0)j.put("bytes",r.bytes);
+   if(r.rigQualitySummary!=null)j.put("rig_quality_summary",r.rigQualitySummary);
    if(r.http>=0)j.put("http_status",r.http);enqueue(t,j);}catch(Exception ignored){}});}
  enum Recovery {SERVER_REQUIRED,LEASE_EXPIRED,LOCAL_HOLD,DIRECT_FAILED,RECEIPT_UNAVAILABLE,RECEIPT_MISSING,DIRECT_COMPLETE,QUEUE_DRAIN}
  void recovery(Recovery reason,long delay){long t=ticket();if(t<0||(policy.groups&DiagnosticStore.Policy.CONNECT)==0)return;try{enqueue(t,base(Event.HUB_RECOVERY,Outcome.SAMPLE).put("reason",reason.name()).put("next_wake_seconds",Math.max(-1,Math.min(601,delay))));}catch(Exception ignored){}}

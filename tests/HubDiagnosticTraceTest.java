@@ -71,6 +71,22 @@ public final class HubDiagnosticTraceTest{
   HubDiagnosticTrace.clear();
   try(HubDiagnosticTrace.Batch b=HubDiagnosticTrace.batch(HubDiagnosticTrace.Phase.IKI_PREVIEW_BATCH,1)){b.item(0,HubDiagnosticTrace.BatchState.VERIFIED,System.nanoTime(),42,null);b.finish();}
   check(rows.size()==end);
+  String meshReport="Error: Mesh quality gate: 2 targets across 243 poses. repair=face_unresolved; part:iris_L flip triangle 12 ratio -0.1250000 @ ParamAngleX=30 ParamEyeBallX=-1 privateName=9; part:customSecret collapse triangle 3 ratio 0.02 @ ParamEyeLOpen=0.5";
+  String meshSummary=HubDiagnosticTrace.meshQualitySummary(meshReport);
+  check(meshSummary!=null&&meshSummary.contains("targets=2 poses=243 repair=face_unresolved")&&meshSummary.contains("part:iris_L flip triangle=12 ratio=-0.125 pose=ParamAngleX=30.0 ParamEyeBallX=-1.0")&&meshSummary.contains("part:other collapse triangle=3")&&meshSummary.contains("retained=2")&&!meshSummary.contains("privateName")&&!meshSummary.contains("customSecret"));
+  check(HubDiagnosticTrace.meshQualitySummary("Error: private text")==null);
+  check(HubDiagnosticTrace.meshQualitySummary("Mesh quality gate: 1 targets across 32769 poses. invalid")==null);
+  check(HubDiagnosticTrace.meshQualitySummary("Mesh quality gate: 1 targets across 1 poses. part:face flip triangle 0 ratio -1 @ rest").contains("pose=rest"));
+  check(!HubDiagnosticTrace.meshQualitySummary("Mesh quality gate: 1 targets across 1 poses. repair=private_name; part:face flip triangle 0 ratio -1 @ rest").contains("private_name"));
+  check(HubDiagnosticTrace.meshQualitySummary("x".repeat(8193))==null);
+  int qualityStart=rows.size();
+  HubDiagnosticTrace.bind("quality-test",rows::add);
+  HubDiagnosticTrace.nativeImportStage("IKI_RIG_QUALITY",true,false,0,meshReport);
+  HubDiagnosticTrace.nativeImportStage("IKI_RIG_QUALITY",false,true,1,meshReport);
+  HubDiagnosticTrace.nativeImportStage("IKI_ATLAS",false,false,1,meshReport);
+  HubDiagnosticTrace.nativeImportStage("IKI_RIG_QUALITY",false,false,1,meshReport);
+  HubDiagnosticTrace.clear();
+  check(rows.size()==qualityStart+4&&rows.get(qualityStart).rigQualitySummary==null&&rows.get(qualityStart+1).rigQualitySummary==null&&rows.get(qualityStart+2).rigQualitySummary==null&&meshSummary.equals(rows.get(qualityStart+3).rigQualitySummary));
   System.out.println("Diagnostic trace hash, propagated stages, errors, bounded batch summaries and closed-context rejection passed");
  }
 }
