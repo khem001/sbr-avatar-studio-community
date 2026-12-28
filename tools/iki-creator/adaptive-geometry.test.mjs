@@ -105,6 +105,11 @@ test("shared feature knots preserve base endpoints and bounded spacing",async()=
  assert.deepEqual(pairedMouthFrame(closed,open),{c:20,half:11,amp:1.2});
  assert.equal(pairedMouthFrame(closed,{...open,x0:40,x1:62}),undefined);
  assert.equal(pairedMouthFrame(closed,{...open,y0:30,y1:39}),undefined);
+ // Tall crop passes the old top-edge test but is entirely detached.
+ assert.equal(pairedMouthFrame(closed,{...open,y0:-20,y1:0}),undefined);
+ // Preserve overlapping and closely adjacent drawings.
+ assert.ok(pairedMouthFrame(closed,{...open,y0:-5,y1:4}));
+ assert.equal(pairedMouthFrame(closed,{...open,y0:-8,y1:2}),undefined);
 });
 
 test("body fallback ignores isolated split evidence and reuses one stable detector",async()=>{

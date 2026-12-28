@@ -301,6 +301,21 @@ try{
   assert.equal(gazeReference(map,"L",box).anchor,undefined);
  }
  {
+  const {motionReach}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
+  const mesh={vertices:[-.5,-.5,.5,-.5,0,0],uvs:[0,1,1,1,.5,.5],indices:[0,1,2]},box={x0:0,x1:20,y0:0,y1:10};
+  const zero=Array(6).fill(0);
+  const warp=(parameter,dx,dy)=>({parameter,keyforms:[{value:0,offsets:zero.slice()},{value:1,offsets:[0,0,0,0,dx,dy]}]});
+  const a=warp("open",.4,.4),b=warp("form",.4,.4),warps=[a,b],before=JSON.stringify(warps);
+  assert.deepEqual(motionReach(warps,mesh,box),{left:0,right:0,bottom:0,top:0});
+  const combined=motionReach(warps,mesh,box,[2,1],true);
+  assert.equal(combined.left,2);assert.equal(combined.bottom,1);
+  assert.ok(Math.abs(combined.right-8)<1e-9);assert.ok(Math.abs(combined.top-4)<1e-9);
+  const opposite=motionReach([a,warp("other",-.4,-.4)],mesh,box,[0,0],true);
+  assert.deepEqual(opposite,{left:0,right:0,bottom:0,top:0});
+  assert.deepEqual(motionReach([a],mesh,box,[0,0],true),motionReach([a],mesh,box));
+  assert.equal(JSON.stringify(warps),before);
+ }
+ {
   const {mouthSpeechShape,mouthSpeechReach}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
   const mesh={vertices:[-.5,.5,0,.5,.5,.5,-.5,-.5,0,-.5,.5,-.5],uvs:[0,0,.5,0,1,0,0,1,.5,1,1,1],indices:[0,3,1,1,3,4,1,4,2,2,4,5]};
   const box={x0:-20,x1:20,y0:-5,y1:5},inner={x0:-10,x1:10,y0:-8,y1:0},frame={c:0,half:20,amp:3};

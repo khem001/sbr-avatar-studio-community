@@ -88,6 +88,7 @@ export function motionReach(
   mesh: IkiMesh | undefined,
   box: Box,
   extra: Vec = [0, 0],
+  combined = false,
 ): Reach {
   const out: Reach = {
     left: extra[0],
@@ -97,15 +98,28 @@ export function motionReach(
   };
   if (mesh === undefined) return out;
   const pts = meshPoints(mesh, box);
+  // For coupled mouth authoring, separate warps can each stay inside
+  // the crop while their sum moves the same vertex outside it. Keep
+  // per-vertex displacement extrema, not just individual box overruns.
+  // Including zero is conservative even when a channel's rest is not zero.
+  const envelope=combined&&warps&&warps.length>1
+    ?pts.map(()=>({minX:0,maxX:0,minY:0,maxY:0})):undefined;
   for (const warp of warps ?? []) {
+    const local=envelope?pts.map(()=>({minX:0,maxX:0,minY:0,maxY:0})):undefined;
     let l = 0;
     let r = 0;
     let b = 0;
     let t = 0;
     for (const k of warp.keyforms) {
       pts.forEach(([x, y], i) => {
-        const px = x + k.offsets[2 * i] * bw(box);
-        const py = y + k.offsets[2 * i + 1] * bh(box);
+        const dx=k.offsets[2*i]*bw(box),dy=k.offsets[2*i+1]*bh(box);
+        const px = x + dx;
+        const py = y + dy;
+        if(local){
+          const q=local[i];
+          q.minX=Math.min(q.minX,dx);q.maxX=Math.max(q.maxX,dx);
+          q.minY=Math.min(q.minY,dy);q.maxY=Math.max(q.maxY,dy);
+        }
         l = Math.max(l, box.x0 - px);
         r = Math.max(r, px - box.x1);
         b = Math.max(b, box.y0 - py);
@@ -116,7 +130,18 @@ export function motionReach(
     out.right += r;
     out.bottom += b;
     out.top += t;
+    if(envelope&&local)for(let i=0;i<envelope.length;i++){
+      const e=envelope[i],q=local[i];
+      e.minX+=q.minX;e.maxX+=q.maxX;e.minY+=q.minY;e.maxY+=q.maxY;
+    }
   }
+  if(envelope)pts.forEach(([x,y],i)=>{
+    const e=envelope[i];
+    out.left=Math.max(out.left,extra[0]+box.x0-x-e.minX);
+    out.right=Math.max(out.right,extra[0]+x+e.maxX-box.x1);
+    out.bottom=Math.max(out.bottom,extra[1]+box.y0-y-e.minY);
+    out.top=Math.max(out.top,extra[1]+y+e.maxY-box.y1);
+  });
   return out;
 }
 

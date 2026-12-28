@@ -273,6 +273,11 @@ export function pairedMouthFrame(closed:{x0:number;x1:number;y0:number;y1:number
  if(![w,h,ow,oh,closed.x0,closed.y0,open.x0,open.y0].every(Number.isFinite)||Math.min(w,h,ow,oh)<=0)return undefined;
  const c=(closed.x0+closed.x1)/2,oc=(open.x0+open.x1)/2;
  if(Math.abs(c-oc)>Math.min(w,ow)*.15||Math.min(w,ow)/Math.max(w,ow)<.6||Math.abs(closed.y1-open.y1)>Math.max(h,oh)*.6)return undefined;
+ // Top-edge proximity alone can admit a completely detached open crop
+ // when that crop is tall. Require overlap or a small measured vertical
+ // gap relative to the closed stroke; otherwise keep independent art.
+ const gap=Math.max(0,closed.y0-open.y1,open.y0-closed.y1);
+ if(gap>Math.max(2,h*.25))return undefined;
  const half=Math.max(Math.abs(open.x0-c),Math.abs(open.x1-c),w/2);
  // Preserve the closed drawing's conservative lift; never increase it.
  return {c,half,amp:Math.min(.3*h,.12*2*half)};
