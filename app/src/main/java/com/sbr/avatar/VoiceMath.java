@@ -121,6 +121,13 @@ final class VoiceMath {
  static boolean stopForHeat(boolean severe,boolean requested){return severe&&requested;}
  static boolean liveMicStalled(long last,long now){return now>=last&&now-last>=3000;}
  static boolean liveMeterDue(long last,long now){return now>=last&&now-last>=20;}
+ // Align the existing blocking queue wait with the next meter deadline
+ // only while a linked envelope has audio or a nonzero tail to retire.
+ static long livePlaybackWait(boolean envelopeActive,long last,long now){
+  if(!envelopeActive)return 50;
+  if(now<last)return 20;
+  return Math.max(1,20-Math.min(20,now-last));
+ }
  static int profile(int p){return p>=0&&p<=2?p:1;}
  static int threads(int p,int available){return Math.max(1,Math.min(Math.max(1,available),new int[]{1,3,4}[profile(p)]));}
  static float shift(float f,int semitones){

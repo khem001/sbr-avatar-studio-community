@@ -83,6 +83,10 @@ public class VoiceMathTest {
   check(VoiceMath.livePressure(0,501,501,false,500)==1&&VoiceMath.livePressure(4,499,499,false,500)==0);
   check(VoiceMath.livePressure(4,900,900,false,1000)==0);
   check(VoiceMath.liveMeterDue(100,120)&&!VoiceMath.liveMeterDue(100,119)&&!VoiceMath.liveMeterDue(100,99));
+  check(VoiceMath.livePlaybackWait(false,100,110)==50);
+  check(VoiceMath.livePlaybackWait(true,100,100)==20&&VoiceMath.livePlaybackWait(true,100,119)==1);
+  check(VoiceMath.livePlaybackWait(true,100,120)==1&&VoiceMath.livePlaybackWait(true,100,99)==20);
+  for(int elapsed=0;elapsed<20;elapsed++)check(elapsed+VoiceMath.livePlaybackWait(true,100,100+elapsed)==20);
   check(!VoiceMath.liveMicStalled(0,2999)&&VoiceMath.liveMicStalled(0,3000)&&!VoiceMath.liveMicStalled(90000000,90000001));
   VoiceMath.LivePressureState pressure=new VoiceMath.LivePressureState();
   for(int n=0;n<4;n++){check(!pressure.observe(1100,1100,false,1000));check(!pressure.stop(true));}

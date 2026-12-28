@@ -218,12 +218,17 @@ final class LiveVoiceEngine {
     while(active()){
      checkRoute(track);
      checkSharePolicy(SystemClock.elapsedRealtime());
-     RenderedChunk chunk=rendered.poll(50,TimeUnit.MILLISECONDS);
+     // The 50ms queue wait used to hide the existing 20ms meter
+     // deadline while already-submitted PCM continued to play. Reuse the
+     // same blocking queue, without a separate timer or an idle fast poll.
+     if(meter.envelopeActive())sampleMouth(track);
+     long wait=VoiceMath.livePlaybackWait(meter.envelopeActive(),lastMeterAt,SystemClock.elapsedRealtime());
+     RenderedChunk chunk=rendered.poll(wait,TimeUnit.MILLISECONDS);
      if(chunk==null){underruns=continuity.sample(track.getUnderrunCount(),played>0);sampleMouth(track);continue;}
      long now=SystemClock.elapsedRealtime();checkSharePolicy(now);
      long age=now-chunk.at,pending=pendingFrames(track);
      long pendingMs=VoiceMath.livePendingMillis(pending);
-     if(!VoiceMath.liveOutputFresh(age,pending)){lateBeforePlayback++;outputDropped.incrementAndGet();continue;}
+     if(!VoiceMath.liveOutputFresh(age,pending)){lateBeforePlayback++;outputDropped.incrementAndGet();sampleMouth(track);continue;}
      RvcPreview.Audio output=chunk.audio;
      boolean gap=played>0&&!mixer.contiguous(chunk.sequence);
      underruns=continuity.sample(track.getUnderrunCount(),played>0);

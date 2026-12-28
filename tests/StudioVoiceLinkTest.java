@@ -69,14 +69,16 @@ public final class StudioVoiceLinkTest {
   check(StudioVoiceLink.composeMouth(camera,Float.NaN)==camera);
   check(StudioVoiceLink.composeMouth(new float[6],.5f)[5]==.5f);
   LiveVoiceMeter m=new LiveVoiceMeter();short[] a=new short[1920];java.util.Arrays.fill(a,960,1920,(short)12000);
-  m.append(a,0,a.length);
-  check(m.level(0,0)==0);check(m.level(960,20)==0);check(m.level(1920,40)>.5f);check(m.level(1920,200)==0);
+  check(!m.envelopeActive());m.append(a,0,a.length);
+  check(m.envelopeActive());check(m.level(0,0)==0);check(m.level(960,20)==0&&m.envelopeActive());
+  check(m.level(1920,40)>.5f&&m.envelopeActive());check(m.level(1920,160)>.5f&&m.envelopeActive());
+  check(m.level(1920,161)==0&&!m.envelopeActive());check(m.level(1920,200)==0);
   check(m.level(2000,220)==0);
   check(LiveVoiceMeter.unwrap(0xffffffffL,0)==0x100000000L);
   check(LiveVoiceMeter.unwrap(0x100000000L,960)==0x1000003c0L);
   check(LiveVoiceMeter.unwrap(100,90)==90);
   LiveVoiceMeter silent=new LiveVoiceMeter(false);
-  silent.append(a,0,a.length);check(!silent.started());
+  silent.append(a,0,a.length);check(!silent.started()&&!silent.envelopeActive());
   check(silent.pendingFrames(960)==960&&silent.started());
   check(silent.pendingFrames(959)==-1&&silent.pendingFrames(1921)==-1);
   check(silent.pendingFrames(1920)==0&&silent.level(1920,100)==0);
@@ -84,6 +86,12 @@ public final class StudioVoiceLinkTest {
   LiveVoiceMeter linked=new LiveVoiceMeter();
   linked.append(a,0,a.length);check(linked.pendingFrames(1920)==0);
   check(linked.level(1919,20)==0&&linked.level(1920,40)>.5f);
+  LiveVoiceMeter quiet=new LiveVoiceMeter();
+  quiet.append(new short[960],0,960);check(quiet.envelopeActive());
+  check(quiet.level(960,20)==0&&!quiet.envelopeActive());
+  quiet.append(a,0,a.length);check(quiet.envelopeActive());
+  check(quiet.level(2880,40)>.5f&&quiet.envelopeActive());
+  check(quiet.level(2881,60)==0&&!quiet.envelopeActive());
   // Large writes retain the newest two seconds, including physical ring wrap.
   short[] large=new short[96017];java.util.Arrays.fill(large,large.length-960,large.length,(short)12000);
   linked.append(large,0,large.length);
