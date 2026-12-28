@@ -16,6 +16,7 @@ import {
 import {
   bh,
   bw,
+  boxOfLayer,
   columnRuns,
   cx,
   cy,
@@ -499,6 +500,16 @@ export function closedLash(
  * iris centre. Symmetry is essential: zero gaze must keep the authored
  * neutral position because bindings interpolate from min to max.
  * A mask still handles the curved edge and blink; this is not a contour fit. */
+// Iris, pupil and highlight must use the same reference for each eye.
+// If the source lacks a separately painted iris, use the measured pupil
+// (then highlight) centre rather than discarding the eye-box constraint.
+// Retain the former estimated iris width in that case: a small reflection
+// is not evidence of the full iris diameter.
+export function gazeReference(byRole:ReadonlyMap<string,LayerInput>,side:"L"|"R",eye:Box):{width:number;anchor:Box|undefined}{
+ const iris=byRole.get("iris_"+side);
+ const reference=iris??byRole.get("pupil_"+side)??byRole.get("highlight_"+side);
+ return {width:iris?.cropW??.46*bw(eye),anchor:reference?boxOfLayer(reference):undefined};
+}
 function gazeTravel(irisW:number,share:number,eye?:Box,iris?:Box):Vec{
  let gx=AMPLITUDE.gazeX*irisW,gy=AMPLITUDE.gazeY*irisW;
  if(eye&&iris){

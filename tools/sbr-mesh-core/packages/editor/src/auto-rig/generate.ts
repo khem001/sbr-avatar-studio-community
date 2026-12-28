@@ -141,6 +141,7 @@ import {
   browShapeReach,
   gazeBindings,
   gazeReach,
+  gazeReference,
   hairHangWeight,
   hairSway,
   hairDetailWarp,
@@ -823,12 +824,10 @@ function buildPart(
     case "highlight_R": {
       // A highlight is a reflection: it travels half as far.
       const share = spec.role.startsWith("highlight") ? 0.5 : 1;
-      const iris = byRole.get(`iris_${side}`);
-      const irisW =
-        iris !== undefined ? iris.cropW : 0.46 * bw(box(`eye_${side}`));
-      const eyeBox=box(`eye_${side}`),irisBox=iris?box(`iris_${side}`):undefined;
-      bindings.push(...gazeBindings(irisW, share,eyeBox,irisBox));
-      extra = gazeReach(irisW, share,eyeBox,irisBox);
+      const eyeBox=box(`eye_${side}`);
+      const {width:irisW,anchor}=gazeReference(byRole,side,eyeBox);
+      bindings.push(...gazeBindings(irisW, share,eyeBox,anchor));
+      extra = gazeReach(irisW, share,eyeBox,anchor);
       break;
     }
     case "brow_L":

@@ -635,8 +635,17 @@ test("intermediate facial poses cover asymmetric gaze, partial winks and mouth f
  const ids={x:"x",y:"y",gazeX:"gx",gazeY:"gy",leftOpen:"lo",rightOpen:"ro",leftSmile:"ls",rightSmile:"rs",mouthOpen:"mo",mouthForm:"mf"};
  const parameters=[...["x","y"].map(id=>({id,min:-30,max:30,default:0})),...["gx","gy","mf"].map(id=>({id,min:-1,max:1,default:0})),...["lo","ro"].map(id=>({id,min:0,max:1,default:1})),...["ls","rs","mo"].map(id=>({id,min:0,max:1,default:0}))];
  const model={parameters},before=JSON.stringify(model),poses=facialInteractionPoses(model,ids);
- assert.equal(poses.length,32);
+ assert.equal(poses.length,40);
  assert.ok(poses.some(p=>p.x===-15&&p.y===15&&p.gx===1&&p.gy===-1));
+ const near=poses.filter(p=>[.02,.05].includes(p.lo)||[.02,.05].includes(p.ro));
+ assert.equal(near.length,8);
+ for(const p of near){
+  assert.equal(Object.hasOwn(p,"lo")!==Object.hasOwn(p,"ro"),true);
+  assert.equal(p.gx,p.x<0?1:-1);assert.equal(p.gy,p.y<0?1:-1);
+  assert.equal(p.mo,.5);assert.equal(p.mf,p.x<0?-1:1);
+  assert.equal(p.ls??p.rs,1);
+ }
+ assert.equal(facialInteractionPoses({parameters:parameters.map(p=>p.id==="lo"?{...p,default:.8}:p)},ids).length,36);
  assert.ok(poses.some(p=>p.x===15&&p.y===-15&&p.lo===.5&&p.ls===1&&p.gx===-1&&!Object.hasOwn(p,"ro")));
  assert.ok(poses.some(p=>p.mo===.5&&p.mf===-1));
  assert.equal(JSON.stringify(model),before);

@@ -137,6 +137,19 @@ export function facialInteractionPoses(model,ids){
    if(!active(eye))continue;
    const pose={...head};assign(pose,eye,"partial");assign(pose,smile,"max");
    assign(pose,ids.gazeX,sx==="min"?"max":"min");add(pose);
+   // One near-closure sample per side and head quadrant. This exercises
+   // the narrow mask aperture, lash fade and speech together without
+   // adding an all-channel Cartesian product or changing existing poses.
+   const p=byId.get(eye);
+   if(p.min===0&&p.max===1&&p.default===1){
+    const near={...head,[eye]:sx===sy?.02:.05};
+    assign(near,smile,"max");
+    assign(near,ids.gazeX,sx==="min"?"max":"min");
+    assign(near,ids.gazeY,sy==="min"?"max":"min");
+    assign(near,ids.mouthOpen,"partial");
+    assign(near,ids.mouthForm,sx);
+    add(near);
+   }
   }
   if(active(ids.mouthOpen)&&active(ids.mouthForm))for(const form of ["min","max"]){
    const pose={...head};assign(pose,ids.mouthOpen,"partial");assign(pose,ids.mouthForm,form);add(pose);

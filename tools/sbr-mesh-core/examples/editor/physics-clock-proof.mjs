@@ -275,6 +275,32 @@ try{
   }
  }
  {
+  const {gazeReference,gazeBindings,gazeReach}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
+  const {boxOfLayer}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/layout.ts"));
+  const layer=(role,x,y,w,h)=>({role,fileName:role+".png",canvasW:100,canvasH:100,bbox:{x,y,w,h},cropW:w,cropH:h});
+  const eye=layer("eye_L",55,30,30,20),iris=layer("iris_L",65,35,10,10),pupil=layer("pupil_L",81,35,3,6),highlight=layer("highlight_L",66,31,2,2),opposite=layer("iris_R",15,35,10,10);
+  const box=boxOfLayer(eye),map=new Map([eye,iris,pupil,highlight,opposite].map(l=>[l.role,l])),before=JSON.stringify([...map]);
+  const standard=gazeReference(map,"L",box);
+  assert.equal(standard.width,10);assert.deepEqual(standard.anchor,boxOfLayer(iris));
+  assert.ok(gazeReach(standard.width,1,box,standard.anchor).every(v=>v>0));
+  assert.equal(JSON.stringify([...map]),before);
+  map.delete("iris_L");
+  const fallback=gazeReference(map,"L",box);
+  assert.equal(fallback.width,.46*30);assert.deepEqual(fallback.anchor,boxOfLayer(pupil));
+  const pupilReach=gazeReach(fallback.width,1,box,fallback.anchor),reflectionReach=gazeReach(fallback.width,.5,box,fallback.anchor);
+  assert.equal(pupilReach[0],.5);assert.ok(pupilReach[1]>0);
+  assert.ok(reflectionReach.every((v,i)=>v<=pupilReach[i]));
+  const bindings=gazeBindings(fallback.width,1,box,fallback.anchor);
+  assert.deepEqual(bindings.map(b=>b.to),pupilReach);
+  assert.ok(bindings.every(b=>b.from===-b.to));
+  map.delete("pupil_L");
+  const reflection=gazeReference(map,"L",box);
+  assert.deepEqual(reflection.anchor,boxOfLayer(highlight));
+  assert.equal(gazeReach(reflection.width,.5,box,reflection.anchor)[1],0);
+  map.delete("highlight_L");
+  assert.equal(gazeReference(map,"L",box).anchor,undefined);
+ }
+ {
   const {mouthSpeechShape,mouthSpeechReach}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/auto-rig/drivers.ts"));
   const mesh={vertices:[-.5,.5,0,.5,.5,.5,-.5,-.5,0,-.5,.5,-.5],uvs:[0,0,.5,0,1,0,0,1,.5,1,1,1],indices:[0,3,1,1,3,4,1,4,2,2,4,5]};
   const box={x0:-20,x1:20,y0:-5,y1:5},inner={x0:-10,x1:10,y0:-8,y1:0},frame={c:0,half:20,amp:3};
