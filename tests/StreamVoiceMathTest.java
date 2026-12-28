@@ -112,6 +112,29 @@ public class StreamVoiceMathTest{
    check(mixer.render(4,full,rate,pcm)==core-1920);
    try{mixer.render(5,new float[(int)((long)core*rate/48000)-1],rate,pcm);throw new AssertionError("short core accepted");}catch(java.io.IOException expected){}
   }
+  // A core-only or single-sample tail cannot form a crossfade.
+  // Match the emitted boundary, taper only its difference, and keep
+  // the exact new context/core from frame 240 onward.
+  for(int core:new int[]{9600,14400,24000,48000})for(int rate:new int[]{16000,32000,40000,48000}){
+   int sourceCore=(int)((long)core*rate/48000);
+   for(int extra:new int[]{0,1}){
+    float[] first=new float[sourceCore+extra],next=new float[(int)((long)(core+1920)*rate/48000)];
+    java.util.Arrays.fill(first,-.3f);java.util.Arrays.fill(next,.5f);
+    int available=StreamVoiceMath.liveAvailable(first,rate,core);
+    if(available-core>1)continue; // at lower rates one sample covers multiple 48kHz frames
+    short[] pcm=new short[core];
+    StreamVoiceMath.LiveMixer mixer=new StreamVoiceMath.LiveMixer(core);
+    int count=mixer.render(0,first,rate,pcm);
+    short boundary=pcm[count-1];
+    check(count==core-1920&&mixer.render(1,next,rate,pcm)==core);
+    check(pcm[0]==boundary&&mixer.alignmentFrames()==0);
+    for(int k=1;k<240;k++)check(Math.abs(pcm[k]-pcm[k-1])<=112);
+    check(pcm[240]==VoiceMath.pcm(.5f)&&pcm[1920]==VoiceMath.pcm(.5f)&&pcm[core-1]==VoiceMath.pcm(.5f));
+    check(mixer.render(2,first,rate,pcm)==core);
+    check(mixer.render(3,next,rate,pcm,true)==core&&pcm[0]==0&&pcm[240]==VoiceMath.pcm(.5f));
+    check(mixer.render(5,first,rate,pcm)==core-1920&&pcm[0]==0);
+   }
+  }
   // Synthetic shifted harmonic speech-like overlap: find the known lag.
   int overlap=StreamVoiceMath.LIVE_OVERLAP;
   float[] reference=new float[overlap],shifted=new float[overlap];

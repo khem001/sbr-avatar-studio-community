@@ -110,6 +110,8 @@ final class StreamVoiceMath {
  static final class LiveMixer{
   private final float[] tail=new float[LIVE_OVERLAP],incomingOverlap=new float[LIVE_OVERLAP];
   private int tailLength=0;
+  // Last emitted PCM, not an extra retained audio segment.
+  private short lastPcm;
   private long last=-1;
   private int alignment;
   int alignmentFrames(){return alignment;}
@@ -136,6 +138,14 @@ final class StreamVoiceMath {
     for(int k=0;k<LIVE_OVERLAP;k++){
      float incoming=incomingOverlap[k];
      if(resumed){pcm[n++]=VoiceMath.pcm(incoming*Math.min(1,k/240f));continue;}
+     // A zero/one-sample tail cannot form a meaningful crossfade.
+     // Decay only the boundary difference over the existing 5ms fade.
+     // No repeated waveform, extra context, samples or time offset.
+     if(tailLength<=1&&k<240){
+      if(k==0){pcm[n++]=lastPcm;continue;}
+      float correction=lastPcm/32767f-incomingOverlap[0];
+      pcm[n++]=VoiceMath.pcm(incoming+correction*(1-k/240f));continue;
+     }
      float f=k<tailLength?Math.min(1,k/(float)Math.max(1,tailLength-1)):1;
      // Fade the correction to zero before the original core boundary.
      // At the start the old tail dominates; the clamped offset cannot read outside the overlap.
@@ -153,7 +163,7 @@ final class StreamVoiceMath {
    }
    tailLength=available-core;
    for(int k=0;k<tailLength;k++)tail[k]=interpolate(samples,samplePosition(core+k,rate,RATE));
-   last=sequence;return n;
+   lastPcm=pcm[n-1];last=sequence;return n;
   }
  }
  static float[] downsample(short[] src){
