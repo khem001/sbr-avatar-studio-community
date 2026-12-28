@@ -684,7 +684,10 @@ test("accessory contact uses visible attachment bands, keeps ambiguous legacy ch
  assert.deepEqual(accessoryContact(skirt,[["body",a]],6),{role:"body",root:.125});
  assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_shirt"),[]);
  assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_sleeve_L"),[]);
- assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_tail_down"),[]);
+ const tail=accessoryRootSamples(paint,w,h,box,"extra_body_tail_down");
+ assert.deepEqual(tail,bands);
+ assert.deepEqual(accessoryContact(tail,[["body",a]],6),{role:"body",root:.125});
+ assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_tail_up"),[]);
  const ear=accessoryRootSamples(paint,w,h,box,"extra_ear_fox_ear_L");
  assert.ok(ear[0].every(i=>Math.floor(i/w)>=h-2));
  assert.equal(accessoryContact(ear,[["face",a]]),undefined);
@@ -718,7 +721,7 @@ test("body attachment samples extend garment lock only for sustained source cont
  const w=32,h=64,box={x:0,y:0,w,h};
  const paint=new Uint8Array(w*h*4);for(let i=3;i<paint.length;i+=4)paint[i]=255;
  const parent=(rows)=>{const p=new Uint8Array(w*h*4);for(let y=0;y<rows;y++)for(let x=0;x<w;x++)p[(y*w+x)*4+3]=255;return sourceAlphaFootprint(p,w,h,128);};
- for(const role of ["extra_body_skirt_hem","extra_body_thigh_L"]){
+ for(const role of ["extra_body_skirt_hem","extra_body_thigh_L","extra_body_tail_down","extra_body_tail_down_R"]){
   assert.equal(bodyContactRole(role),true);
   const bands=accessoryRootSamples(paint,w,h,box,role);
   assert.equal(bands.length,8);
@@ -731,6 +734,8 @@ test("body attachment samples extend garment lock only for sustained source cont
  assert.deepEqual(accessoryRootSamples(paint,w,h,box,"extra_body_shirt"),[]);
  assert.equal(swayProgress("extra_body_skirt_hem",.125,.375),0);
  assert.equal(swayProgress("extra_body_skirt_hem",-.5,.375),1);
+ assert.equal(swayProgress("extra_body_tail_down",.125,.375),0);
+ assert.equal(swayProgress("extra_body_tail_down",-.5,.375),1);
 });
 
 test("local fold repair changes only the selected triangle and channel around authored neutral",async()=>{

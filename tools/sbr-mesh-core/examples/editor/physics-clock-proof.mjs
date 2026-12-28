@@ -559,6 +559,17 @@ try{
  const cloth={id:"extra_body_skirt_hem",width:20,height:20,deformer:"bodyWarp",transform:{x:39.5,y:0},mesh:{vertices:[-.5,.5,.5,.5,-.5,-.5,.5,-.5],uvs:[0,0,1,0,0,1,1,1],indices:[0,2,1,1,2,3]}};
  const lattice={deformers:[{id:"bodyWarp",kind:"warp",grid:{cols:1,rows:1,points:[-50,50,50,50,-50,-50,50,-50]}}]};
  const source=JSON.stringify(cloth),full=supplementalSwayFrames(cloth,.25);
+ {
+  const tail={...cloth,id:"extra_body_tail_down",transform:{x:0,y:0},
+   mesh:{...cloth.mesh,vertices:[-.5,.5,.5,.5,-.5,.25,.5,.25,-.5,-.5,.5,-.5]}};
+  const ear={...tail,id:"extra_head_fox_ear_L"};
+  const t=supplementalSwayFrames(tail,.375),e=supplementalSwayFrames(ear,.375);
+  assert.ok(t[2].offsets.slice(0,8).every(v=>v===0));
+  assert.ok(t[2].offsets[8]>0);
+  assert.ok(e[2].offsets.slice(8).every(v=>v===0));
+  assert.ok(e[2].offsets[0]>0);
+  for(const frames of [t,e])assert.ok(frames[1].offsets.every(v=>v===0));
+ }
  assert.equal(supplementalSwayHasRoom(lattice,cloth,full),false);
  const fitted=fitSupplementalSway(lattice,cloth,.25);
  assert.ok(fitted&&supplementalSwayHasRoom(lattice,cloth,fitted));
@@ -653,6 +664,20 @@ try{
  const hairIds=[P.HairSwayX,P.HairSwayZ,P.HairBackSway];
  const hairModel={parameters:hairIds.map(id=>({id,min:-1,max:1,default:0})),physics:hairIds.map(parameter=>({output:{parameter}}))};
  const hairPoses=secondaryMotionPoses(hairModel);
+ {
+  const left="SbrSway_extra_ear_fox_ear_L",right="SbrSway_extra_head_fox_ear_R",tail="SbrSway_extra_body_tail_down",locked="SbrSway_extra_body_tail_down_R";
+  const ids=[left,right,tail,P.AngleZ,P.BodyAngleZ];
+  const animalModel={parameters:[...hairModel.parameters,...ids.map(id=>({id,min:-1,max:1,default:0})),{id:locked,min:0,max:0,default:0}],physics:[...hairModel.physics,...[left,right,tail,locked].map(parameter=>({output:{parameter}}))]};
+  const before=JSON.stringify(animalModel),poses=secondaryMotionPoses(animalModel);
+  for(const sign of [-1,1]){
+   assert.ok(poses.some(p=>p[left]===sign&&p[right]===-sign&&p[P.AngleZ]===sign));
+   assert.ok(poses.some(p=>p[tail]===-sign&&p[P.BodyAngleZ]===sign));
+  }
+  assert.ok(poses.every(p=>!Object.hasOwn(p,locked)));
+  assert.equal(new Set(poses.map(p=>JSON.stringify(p))).size,poses.length);
+  assert.ok(poses.length<=64);
+  assert.equal(JSON.stringify(animalModel),before);
+ }
  {
   const left="SbrSway_extra_body_cape_panel_L",right="SbrSway_extra_body_cape_panel_R",pitch="SbrClothPitch_extra_body_cape_panel_L";
   const clothModel={parameters:[...hairModel.parameters,...[left,right,pitch,P.BodyAngleY,P.BodyAngleZ].map(id=>({id,min:-1,max:1,default:0})),{id:P.Breath,min:0,max:1,default:0}],physics:[...hairModel.physics,...[left,right,pitch].map(parameter=>({output:{parameter}}))]};

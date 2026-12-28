@@ -33,6 +33,9 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
   const head=[P.AngleX,P.AngleY,P.AngleZ],body=[P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ];
   const hair=new Set<string>([P.HairSwayX,P.HairSwayZ,P.HairBackSway,"SbrHairSideL","SbrHairSideR","SbrHairBackPitch"]);
   const outputs=(model.physics??[]).map(r=>r.output.parameter).filter(id=>hair.has(id)||id.startsWith("SbrSway_")||id.startsWith("SbrClothPitch_"));
+  const animalOutputs=[...new Set(outputs)].filter(id=>id.startsWith("SbrSway_")&&animalSwayKind(id.slice("SbrSway_".length))!==null&&byId.has(id)&&byId.get(id)!.min<byId.get(id)!.max);
+  const ears=animalOutputs.filter(id=>animalSwayKind(id.slice("SbrSway_".length))==="ear");
+  const tails=animalOutputs.filter(id=>animalSwayKind(id.slice("SbrSway_".length))==="tail");
   const chains=(model.physicsChains??[]).flatMap(c=>c.segments.map(s=>({id:s.output.parameter,body:c.anchorDeformer.startsWith("sbrAutoAnchor_")})));
   if(!outputs.length&&!chains.length)return [];
   const poses=new Map<string,Record<string,number>>();
@@ -59,6 +62,21 @@ export function secondaryMotionPoses(model:IkiModel):Record<string,number>[]{
         const phase={...values,[id]:p[sh==="min"?"max":"min"]};
         poses.set(JSON.stringify(phase),phase);
       }
+      // Independent animal springs can reverse at different moments.
+      // Two bounded families, not a Cartesian product of every accessory.
+      // Include both ear sides against the same head motion and tail
+      // reversal against the torso. Skip missing or locked outputs.
+      if(ears.some(id=>id.endsWith("_L"))&&ears.some(id=>id.endsWith("_R"))){
+        const split={...values};
+        for(const id of ears)addAnimal(split,id,id.endsWith("_L")?sh:sh==="min"?"max":"min");
+        poses.set(JSON.stringify(split),split);
+      }
+      if(tails.length){
+        const reverse={...values};
+        for(const id of tails)addAnimal(reverse,id,sb==="min"?"max":"min");
+        poses.set(JSON.stringify(reverse),reverse);
+      }
+      function addAnimal(pose:Record<string,number>,id:string,end:"min"|"max"){pose[id]=byId.get(id)![end];}
       // Opposite cloth / body phase and shifted stance are independent
       // sources of deformation, not just the all-positive extreme.
       const cloth=outputs.filter(id=>id.startsWith("SbrSway_")&&garmentSwayRole(id.slice("SbrSway_".length)));
@@ -1310,7 +1328,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     // Only explicit flexible head/ear roles. Preserve rest art and independent
     // spring; follow the actual authored mesh at the attachment root.
     if(kind!=="body"&&isFlexibleAccessory(part.id)){
-      const roles=kind==="ear"?["face"]:["hair_front","hair_back","face"];
+      const roles=kind==="ear"||animalSwayKind(part.id)==="ear"?["face"]:["hair_front","hair_back","face"];
       const preferred=layer.contact?.role;
       // The contact rank is a hint, not a forced new parent. Keep the
       // existing warp admission and legacy order when evidence is weak.

@@ -977,7 +977,7 @@ function buildPart(
   if (bindings.length > 0) part.bindings = bindings;
   return {
     part,
-    reach: motionReach(part.warps, mesh, b, extra, spec.role==="mouth"||spec.role==="mouth_open"||isLipRole(spec.role)||isLipInsideRole(spec.role)),
+    reach: motionReach(part.warps, mesh, b, extra, spec.role==="mouth"||spec.role==="mouth_open"||isLipRole(spec.role)||isLipInsideRole(spec.role)||/^hair_(?:front|back|side_[LR])$/.test(spec.role)),
     region,
     headStart,
   };

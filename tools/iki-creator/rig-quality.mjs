@@ -1070,7 +1070,7 @@ export function sourceAlphaFootprint(rgba,width,height,minAlpha=1){
 // Sample the visible attachment end of a flexible source layer. The
 // measured crop already includes transparency padding. Eight depth bands,
 // four rows per band and at most 48 columns: no retained source RGBA.
-export function bodyContactRole(role){return garmentSwayRole(role)||/^extra_body_thigh_[LR]$/.test(role);}
+export function bodyContactRole(role){return garmentSwayRole(role)||animalSwayKind(role)==="tail"||/^extra_body_thigh_[LR]$/.test(role);}
 export function accessoryRootSamples(rgba,width,height,bbox,role){
  const {x,y,w,h}=bbox;
  if(![width,height,x,y,w,h].every(Number.isSafeInteger)||width<1||height<1||width>4096||height>4096||x<0||y<0||w<1||h<1||x+w>width||y+h>height||rgba.length!==width*height*4)throw Error("Invalid attachment sample source");
