@@ -94,10 +94,36 @@ public final class HubReplayCacheTest {
    check(recovered.getString("state").equals("completed")&&!recovered.getBoolean("retry_authorized")&&recovered.getJSONObject("native_receipt").toString().equals(candidate.toString()));
    check(new HubReplayCache(stagedRoot).checkpointDurable("device",scope,ik,now+122,3,0).getString("state").equals("completed"));
    check(restarted.offer("device",lease,binding,now+3).toString().equals(candidate.toString()));
+   // Exact original delivery can recover a committed candidate without
+   // a separate checkpoint or second invocation of the model writer.
+   File redeliveryRoot=new File(root,"candidate-redelivery");
+   HubReplayCache redelivery=new HubReplayCache(redeliveryRoot);
+   check(redelivery.offer("device",lease,binding,now)==null);
+   redelivery.startOffered("device",lease,binding,now+1);
+   String redeliveryMarker=redelivery.stageCommit("device",scope,ik,candidate);
+   File redeliveryRow=new File(redeliveryRoot,MeshRevision.hash("device\n"+ik.id)+".json");
+   byte[] pendingBytes=Files.readAllBytes(redeliveryRow.toPath());
+   HubReplayCache resumed=new HubReplayCache(redeliveryRoot);
+   reject(()->resumed.offer("device",lease,binding,now+2,(body,m)->false));
+   check(Arrays.equals(pendingBytes,Files.readAllBytes(redeliveryRow.toPath())));
+   reject(()->resumed.offer("device",lease,binding,now+2,(body,m)->{throw new IOException("readback unavailable");}));
+   check(Arrays.equals(pendingBytes,Files.readAllBytes(redeliveryRow.toPath())));
+   reject(()->resumed.offer("device",lease,changed,now+2,(body,m)->{throw new AssertionError("wrong epoch called proof");}));
+   reject(()->resumed.offer("device",lease,binding,now+120,(body,m)->{throw new AssertionError("expired lease called proof");}));
+   HubQueueContract.Lease changedLease=new HubQueueContract.Lease("lease_changed_abcdefghijkl",ik,scope);
+   JSONObject changedBinding=new JSONObject(binding.toString()).put("lease_id",changedLease.id);
+   reject(()->resumed.offer("device",changedLease,changedBinding,now+2,(body,m)->{throw new AssertionError("wrong lease called proof");}));
+   check(Arrays.equals(pendingBytes,Files.readAllBytes(redeliveryRow.toPath())));
+   int[] reads={0};
+   JSONObject fromRedelivery=resumed.offer("device",lease,binding,now+2,(body,m)->{reads[0]++;return m.equals(redeliveryMarker)&&body.toString().equals(candidate.toString());});
+   check(reads[0]==1&&fromRedelivery.toString().equals(candidate.toString()));
+   check(resumed.offer("device",lease,binding,now+3,(body,m)->{throw new AssertionError("completed result rechecked");}).toString().equals(candidate.toString()));
+   check(new HubReplayCache(redeliveryRoot).checkpointDurable("device",scope,ik,now+121,3,0).getString("state").equals("completed"));
    File legacyPendingRoot=new File(root,"legacy-pending");
    HubReplayCache legacyPending=new HubReplayCache(legacyPendingRoot);
    check(legacyPending.offer("device",lease,binding,now)==null);
    legacyPending.startOffered("device",lease,binding,now+1);
+   reject(()->legacyPending.offer("device",lease,binding,now+2,(body,m)->{throw new AssertionError("pending without candidate called proof");}));
    check(new HubReplayCache(legacyPendingRoot).checkpointDurable("device",scope,ik,now+121,3,0,(proofResult,m)->{throw new AssertionError("legacy journal has no candidate");}).getString("state").equals("started"));
    // Scoped abort: exact expired write-ahead record plus unused slot only.
    String slot=HubModelSlot.derive("device","scoped-qa");

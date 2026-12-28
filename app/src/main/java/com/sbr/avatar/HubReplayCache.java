@@ -215,6 +215,11 @@ final class HubReplayCache {
  }
  /** Persist an authenticated offer before the server begin exchange. */
  JSONObject offer(String installation,HubQueueContract.Lease lease,JSONObject binding,long now)throws Exception{
+  return offer(installation,lease,binding,now,null);
+ }
+ /** A repeated exact lease may reconcile its own write-ahead candidate.
+  * No writer is admitted unless the original offer is still unstarted. */
+ JSONObject offer(String installation,HubQueueContract.Lease lease,JSONObject binding,long now,CommitProof proof)throws Exception{
   HubLocalCommands.Request r=lease.request;
   if(!durableOperation(r.op)||now<0||r.expires<=now||r.expires-now>HubLocalCommands.MAX_TTL)throw new IOException("Mutation expired or unsupported");
   synchronized(HubReplayCache.class){
@@ -226,6 +231,10 @@ final class HubReplayCache {
     if(!fp.equals(j.getString("fingerprint"))||!j.has("binding")||!canonical(binding).equals(canonical(j.getJSONObject("binding"))))throw new IOException("Mutation binding conflict");
     if("done".equals(j.getString("state"))){JSONObject result=j.getJSONObject("result");validateResult(r,result);return result;}
     if("failed".equals(j.getString("state"))){JSONObject result=j.getJSONObject("result");validateFailure(r,result);return result;}
+    if("pending".equals(j.getString("state"))&&j.has("candidate")){
+     JSONObject recovered=reconcileCandidate(installation,r,f,j,proof);
+     if(recovered!=null)return recovered;
+    }
     if(!"offered".equals(j.getString("state")))throw new Uncertain();
     return null;
    }
@@ -262,6 +271,16 @@ final class HubReplayCache {
    j.put("candidate",new JSONObject(candidate.toString()));write(f,j);
    return commitMarker(installation,r,j,candidate);
   }
+ }
+ /** Shared readback and ledger finalization for exact-lease delivery and
+  * checkpoint. Caller holds the existing journal lock and validates binding.
+  * Null means not proven, never permission to execute the writer. */
+ private static JSONObject reconcileCandidate(String installation,HubLocalCommands.Request r,File file,JSONObject row,CommitProof proof)throws Exception{
+  if(proof==null)return null;
+  JSONObject candidate=row.getJSONObject("candidate");validateResult(r,candidate);
+  if(!proof.verified(new JSONObject(candidate.toString()),commitMarker(installation,r,row,candidate)))return null;
+  row.remove("candidate");row.put("state","done").put("result",candidate);write(file,row);
+  return candidate;
  }
  JSONObject checkpointDurable(String installation,String scope,HubLocalCommands.Request r,long now,long permissionEpoch,long moduleEpoch)throws Exception{
   return checkpointDurable(installation,scope,r,now,permissionEpoch,moduleEpoch,null);
@@ -303,11 +322,7 @@ final class HubReplayCache {
      }
      return report.put("state","started");
     }
-    if(proof==null)return report.put("state","started");
-    JSONObject candidate=j.getJSONObject("candidate");validateResult(r,candidate);
-    if(!proof.verified(new JSONObject(candidate.toString()),commitMarker(installation,r,j,candidate)))return report.put("state","started");
-    // Finalize the ledger after readback, never execute the mutation again.
-    j.remove("candidate");j.put("state","done").put("result",candidate);write(f,j);
+    if(reconcileCandidate(installation,r,f,j,proof)==null)return report.put("state","started");
    }
    JSONObject result=j.getJSONObject("result");validateResult(r,result);
    return report.put("state","completed").put("native_receipt",result);

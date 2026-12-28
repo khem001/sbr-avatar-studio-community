@@ -368,7 +368,8 @@ public final class HubQueueService extends ContextWrapper {
      java.util.function.BooleanSupplier startAllowed=()->receiptAllowed(lease,true)&&idle()&&HubWakePolicy.leaseRemaining(admissionDeadline,System.currentTimeMillis())>0;
      if(!startAllowed.getAsBoolean())throw new IOException("Mutation permission");
      mutationAdmissionAttempted=true;
-     result=replay.offer(id,lease,binding,System.currentTimeMillis()/1000);
+     result=replay.offer(id,lease,binding,System.currentTimeMillis()/1000,
+       (candidate,marker)->verifyMutationCommit(lease.request,candidate,marker,startAllowed)&&startAllowed.getAsBoolean());
      if(result==null){
       try(HubDiagnosticTrace.Span begin=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_BEGIN)){JSONObject started=HubTransport.beginMutation(credential,lease,binding,startAllowed);
       if(!HubQueueContract.beginAcknowledged(started,id,lease,binding)||!startAllowed.getAsBoolean())throw new IOException("Mutation begin not acknowledged");
