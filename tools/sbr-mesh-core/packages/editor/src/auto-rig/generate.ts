@@ -810,6 +810,9 @@ function buildPart(
           lashShape(byRole.get(spec.role)!, b),
         ),
       );
+      // Hide the original stroke at full closure via the existing
+      // opacity binding, rather than collapsing its mesh to a line.
+      bindings.push({parameter:eyeOpen,channel:"opacity",from:0,to:1});
       bendWithSmile();
       break;
     case "iris_L":

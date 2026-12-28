@@ -125,14 +125,12 @@ export function motionReach(
  *  eye's width: the lids meet along the lower lid's curve. Less reads as a
  *  ruled line; more, with the lash mirrored onto it, as a grin. */
 const BLINK_SAG = 0.16;
-/** The drawn lash's thickness as the eye closes, of its drawn one, at each
- *  eye-open value (linear between): most of it until the eye is a tenth
- *  open, then down to nothing shut (`SHUT_BY`), where a shut lash
- *  (`shutLashFades`) is what shows. Thinner sooner, and a nearly shut eye's
- *  lash reads pale over a sliver of iris; anything left of it shut would lie
- *  on the closed line under a smiling eye's arch. */
+/** Retain positive ribbon thickness even in the last part of a blink.
+ *  The drawn upper lash fades out as the shut-lash variants fade in; do
+ *  not flatten visible mesh triangles to near zero to hide the stroke.
+ *  The authored fully open endpoint and shared closing line are unchanged. */
 const LASH_KEEP: readonly [open: number, keep: number][] = [
-  [0, 0],
+  [0, 0.25],
   [0.1, 0.6],
   [0.25, 0.85],
   [1, 1],
@@ -308,8 +306,8 @@ export function lashShape(layer: LayerInput, b: Box): LashShape {
 
 /** The upper lash comes down onto the closed line, straightened along its
  *  own middle so that it lies on the line whatever arch it was drawn with,
- *  and thins to nothing as it lands (LASH_KEEP): shut, a shut lash is what
- *  shows (`closedLash`, `smileLashFold`). */
+ *  retains a narrow ribbon as it lands (LASH_KEEP). An opacity binding
+ *  hides it when shut; the closed/smiling lashes then show instead. */
 export function lashFold(
   param: string,
   mesh: IkiMesh,
@@ -410,8 +408,8 @@ export function smileReach(warp:IkiGrid2DWarp,box:Box):number{
  * so it shows at (1 - open)^n, and one on the smile parameter that says
  * which of the two it is: the closed lash is whole at smile 0 and gone at 1
  * (`smiling` false), the smiling lash the reverse. A part's opacity bindings
- * multiply, and the drawn lash carries none, so an open eye is the same at
- * any smile; a shut eye between 0 and 1 shows both lashes, each in part, on
+ * multiply. The drawn lash fades out on EyeOpen, so a fully open eye
+ * retains its authored stroke; a shut eye between 0 and 1 shows both lashes, each in part, on
  * one line (`smileBend`).
  */
 export function shutLashFades(

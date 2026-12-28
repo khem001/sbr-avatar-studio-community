@@ -2140,6 +2140,22 @@ try{
    assert.ok(fold&&fold.keyforms.every(k=>k.offsets.length===p.mesh.vertices.length&&k.offsets.every(Number.isFinite)));
    assert.ok(fold.keyforms.find(k=>k.value===1).offsets.every(v=>v===0),id+" open pose must retain its original geometry");
    assert.ok(p.warp2d?.keyforms2d[3].offsets.some((v,i)=>i%2===1&&v>0),id+" shares open smile lift");
+   if(id==="lash_"+side){
+    const blink=p.warps.find(w=>w.parameter===key);
+    assert.ok(p.bindings.some(b=>b.parameter===key&&b.channel==="opacity"&&b.from===0&&b.to===1),"Upper lash hides through opacity at closure");
+    const open=blink.keyforms.find(k=>k.value===1);
+    assert.ok(open.offsets.every(v=>v===0),"Open source geometry is unchanged");
+    const {vertices,indices}=p.mesh;
+    const area=(v,a,b,c)=>(v[b*2]-v[a*2])*(v[c*2+1]-v[a*2+1])-(v[b*2+1]-v[a*2+1])*(v[c*2]-v[a*2]);
+    const closed=blink.keyforms[0],tenth=blink.keyforms.find(k=>k.value===.1);
+    for(const value of [0,.002,.01,.02,.05,.1]){
+     const v=vertices.map((x,i)=>x+closed.offsets[i]+value/.1*(tenth.offsets[i]-closed.offsets[i]));
+     for(let k=0;k<indices.length;k+=3){
+      const [a,b,c]=indices.slice(k,k+3);
+      assert.ok(area(v,a,b,c)/area(vertices,a,b,c)>=.249,"Upper lash ribbon must not collapse in near-closed blink");
+     }
+    }
+   }
    if(id.startsWith("lash_lower_")){
     const {vertices,indices}=p.mesh,closed=fold.keyforms.find(k=>k.value===0).offsets;
     const area=(v,a,b,c)=>(v[b*2]-v[a*2])*(v[c*2+1]-v[a*2+1])-(v[b*2+1]-v[a*2+1])*(v[c*2]-v[a*2]);
@@ -2155,7 +2171,7 @@ try{
  }
  // Capture from the actual renderer with asymmetric blink, smile, gaze and
  // head rotation together. A valid PNG is evidence of execution, not visual approval.
- for(const pose of [{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:1,ParamEyeROpen:1,ParamEyeLSmile:1,ParamEyeRSmile:1,ParamEyeBallX:1},{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:0.25,ParamEyeROpen:0.75,ParamEyeBallX:1,ParamEyeLSmile:0.5},{ParamAngleX:-15,ParamAngleY:15,ParamEyeLOpen:0,ParamEyeROpen:0,ParamEyeLSmile:1,ParamEyeRSmile:1},{ParamAngleX:30,ParamAngleZ:30,ParamEyeBallX:1,ParamAngleY:-30,ParamBodyAngleX:-10,ParamEyeBallY:-1,ParamBodyAngleZ:10,ParamMouthOpenY:1,ParamMouthForm:1,ParamEyeLOpen:.1,ParamEyeLSmile:1,ParamBrowLY:1,ParamBrowLAngle:-1,ParamBrowRY:-1},{ParamAngleX:-22.5,ParamAngleY:15,ParamMouthOpenY:.5,ParamMouthForm:-1},{ParamAngleX:-22.5,ParamAngleY:15,ParamMouthOpenY:.35,ParamMouthForm:-1},{ParamAngleX:22.5,ParamAngleY:-15,ParamMouthOpenY:.65,ParamMouthForm:1}]){
+ for(const pose of [{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:.02,ParamEyeROpen:.05,ParamEyeLSmile:1,ParamEyeBallX:1},{ParamAngleX:-15,ParamAngleY:15,ParamEyeLOpen:.05,ParamEyeROpen:.02,ParamEyeRSmile:1,ParamEyeBallY:-1},{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:1,ParamEyeROpen:1,ParamEyeLSmile:1,ParamEyeRSmile:1,ParamEyeBallX:1},{ParamAngleX:15,ParamAngleY:-15,ParamEyeLOpen:0.25,ParamEyeROpen:0.75,ParamEyeBallX:1,ParamEyeLSmile:0.5},{ParamAngleX:-15,ParamAngleY:15,ParamEyeLOpen:0,ParamEyeROpen:0,ParamEyeLSmile:1,ParamEyeRSmile:1},{ParamAngleX:30,ParamAngleZ:30,ParamEyeBallX:1,ParamAngleY:-30,ParamBodyAngleX:-10,ParamEyeBallY:-1,ParamBodyAngleZ:10,ParamMouthOpenY:1,ParamMouthForm:1,ParamEyeLOpen:.1,ParamEyeLSmile:1,ParamBrowLY:1,ParamBrowLAngle:-1,ParamBrowRY:-1},{ParamAngleX:-22.5,ParamAngleY:15,ParamMouthOpenY:.5,ParamMouthForm:-1},{ParamAngleX:-22.5,ParamAngleY:15,ParamMouthOpenY:.35,ParamMouthForm:-1},{ParamAngleX:22.5,ParamAngleY:-15,ParamMouthOpenY:.65,ParamMouthForm:1}]){
   const png=await page.evaluate(p=>{const n=window.sbrIkiPreviewBegin(p);try{return n>0?window.sbrIkiPreviewChunk(0,Math.min(n,24)):null;}finally{window.sbrIkiPreviewEnd();}},pose);
   assert.ok(png?.startsWith("iVBORw0KGgo"),"Combined facial pose must render a PNG");
  }
