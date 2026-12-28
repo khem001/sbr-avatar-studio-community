@@ -465,6 +465,9 @@ export function createLayerSetMeasurer(canvas: {
     const rowRuns: number[][] | undefined = ROW_RUN_ROLES.has(role)
       ? []
       : undefined;
+    // Only optional mask consumers need the full visible extent. Retain
+    // at most two numbers per crop row, not another image or alpha mask.
+    const visibleRowExtents:number[][]|undefined=/^(?:pupil|highlight|blush|brow)_[LR]$/.test(role)?[]:undefined;
     for (let y = 0; y < canvasH; y++) {
       // Every opaque pixel lies inside the crop, so only its rows hold runs.
       let runs: number[] | undefined;
@@ -473,9 +476,16 @@ export function createLayerSetMeasurer(canvas: {
         rowRuns.push(runs);
       }
       let inRun = false;
+      const extent=visibleRowExtents&&y>=bbox.y&&y<bbox.y+bbox.h?[] as number[]:undefined;
+      if(extent)visibleRowExtents!.push(extent);
       for (let x = 0; x < canvasW; x++) {
         const p = y * canvasW + x;
-        const on = rgba[p * 4 + 3] >= ALPHA_OPAQUE;
+        const a=rgba[p*4+3];
+        if(extent&&x>=bbox.x&&x<bbox.x+bbox.w&&a>0){
+          if(!extent.length)extent.push(x,x+1);
+          else extent[1]=x+1;
+        }
+        const on = a >= ALPHA_OPAQUE;
         if (runs !== undefined && on !== inRun) {
           runs.push(x);
           inRun = on;
@@ -498,6 +508,7 @@ export function createLayerSetMeasurer(canvas: {
       cropH: bbox.h,
     };
     if (rowRuns !== undefined) layer.rowRuns = rowRuns;
+    if(visibleRowExtents)layer.visibleRowExtents=visibleRowExtents;
     if (role === "face") {
       // The plate's painted half-width on each of its crop rows — the same
       // alpha rule and halving as the head's own span, row by row (0 for a

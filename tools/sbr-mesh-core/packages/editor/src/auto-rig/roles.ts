@@ -129,7 +129,13 @@ export const ROLE_TABLE: readonly RoleSpec[] = [
  */
 function drawnOn(layer: LayerInput, under: LayerInput): boolean {
   if (layer.rowRuns === undefined || under.rowRuns === undefined) return false;
-  return layer.rowRuns.every((runs, k) => {
+  // Measured optional consumers carry the entire visible crop extent.
+  // A soft fringe or an internal gap in the parent must not be clipped
+  // merely because the consumer's opaque core is contained. Older
+  // manually supplied measurements keep their existing opaque proof.
+  const rows=layer.visibleRowExtents??layer.rowRuns;
+  if(rows.length!==layer.bbox.h)return false;
+  return rows.every((runs, k) => {
     const on = under.rowRuns![layer.bbox.y + k - under.bbox.y] ?? [];
     for (let i = 0; i < runs.length; i += 2) {
       let inside = false;

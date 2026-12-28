@@ -910,6 +910,27 @@ try{
  for(let y=6;y<10;y++)for(let x=5;x<9;x++)rgba[(y*32+x)*4+3]=255;
  const measured=measurer.add({role:"highlight_R",fileName:"highlight_R.png",rgba});
  assert.ok(measured.rowRuns.some(r=>r[0]===5&&r[1]===9));
+ assert.ok(measured.visibleRowExtents.some(r=>r[0]===5&&r[1]===9));
+ // Measure actual decoded alpha: the opaque highlight core fits the
+ // iris, but its soft reflection reaches an internal iris gap.
+ const m=createLayerSetMeasurer({width:32,height:32});
+ const irisPixels=new Uint8ClampedArray(32*32*4),detailPixels=new Uint8ClampedArray(32*32*4);
+ for(let y=5;y<19;y++)for(let x=5;x<19;x++)if(!(y===11&&x===14))irisPixels[(y*32+x)*4+3]=255;
+ for(let y=10;y<13;y++)for(let x=10;x<13;x++)detailPixels[(y*32+x)*4+3]=255;
+ detailPixels[(11*32+13)*4+3]=90;detailPixels[(11*32+14)*4+3]=40;
+ const ir=m.add({role:"iris_L",fileName:"iris_L.png",rgba:irisPixels});
+ const hi=m.add({role:"highlight_L",fileName:"highlight_L.png",rgba:detailPixels});
+ assert.deepEqual(hi.rowRuns[11-hi.bbox.y],[10,13]);
+ assert.deepEqual(hi.visibleRowExtents[11-hi.bbox.y],[10,15]);
+ const actual=new Map([["eye_L",eye],["iris_L",ir],["highlight_L",hi]]);
+ assert.deepEqual(clipPlanOf("highlight_L",actual),{masks:["eye_L"]});
+ // Once the complete painted extent is covered, retain mask reuse.
+ irisPixels[(11*32+14)*4+3]=255;
+ const irFull=m.add({role:"iris_R",fileName:"iris_R.png",rgba:irisPixels});
+ assert.deepEqual(clipPlanOf("highlight_L",new Map([...actual,["iris_L",{...irFull,role:"iris_L"}]])),{masks:["iris_L"],nested:true});
+ const softBlush={...blush,visibleRowExtents:[[2,6],[2,6],[2,6],[2,6]]};
+ const gappedFace=structuredClone(face);gappedFace.rowRuns[2]=[0,5,6,32];
+ assert.equal(clipPlanOf("blush_L",new Map([["face",gappedFace],["blush_L",softBlush]])),undefined);
  }
  {
  const {parseIkiModel}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));

@@ -43,6 +43,10 @@ export interface LayerInput {
    *  An upper lash's give its body apart from a lid crease drawn in the same
    *  layer: the body is what closes the eye. */
   rowRuns?: number[][];
+  /** Nonzero-alpha horizontal extent per crop row for optional mask consumers.
+   * Empty rows are []; nonempty rows are [left,rightExclusive].
+   * Conservative coverage proof, not a replacement for opaque landmarks. */
+  visibleRowExtents?: number[][];
   /** A separate hand is already rigged by the host; do not deform it twice. */
   suppressWristMotion?: boolean;
   /** Optional observed joints in original canvas px, accepted only against measured alpha. */
