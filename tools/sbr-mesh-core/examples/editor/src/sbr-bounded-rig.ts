@@ -449,6 +449,10 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
     }
     ids.add(id);neutralIds.add(id);
     const allowed=new Set<string>(side?[P.EyeballX,P.EyeballY,P.AngleX,P.AngleY]:[P.AngleX,P.AngleY]);
+    // Independent generated brows have their own expression lattice.
+    // Never borrow the opposite brow, blink, or mouth channels.
+    if(id==="brow_L"){allowed.add(P.BrowLeftY);allowed.add(P.BrowLeftAngle);}
+    if(id==="brow_R"){allowed.add(P.BrowRightY);allowed.add(P.BrowRightAngle);}
     const active=(key:string)=>allowed.has(key)&&params.has(key)&&finding.pose[key]!==undefined&&finding.pose[key]!==params.get(key)!.default;
     const channels:{parameter:string;parameterY?:string}[]=[];
     // Prefer isolated gaze before head fields. A coupled grid must be
@@ -479,18 +483,33 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
         groups.push([a,b]);
       }
       for(const group of groups){
-        let draft=candidate;
-        const edits:typeof changes=[];
+        let draft=candidate,triangle=target.triangle;
+        const edits:typeof changes=[],visited=new Set<number>();
+        let passed=false;
+        // One review reports only the worst triangle per part. When a
+        // second region is revealed at the same measured pose, repair
+        // that region too. Each trial starts from the unchanged candidate.
+        // At most three distinct triangles; no repeated damping of a
+        // failed triangle and no edit to a region without fold evidence.
         try{
-          for(const channel of group){
-            const trial=localFoldRepairCandidate(draft,target.id,channel.parameter,target.triangle,strength,channel.parameterY,adjacent,target.side);
-            draft=trial.candidate;edits.push({id:target.id,...channel,vertices:trial.vertices});
+          for(let region=0;region<3;region++){
+            if(visited.has(triangle))break;
+            visited.add(triangle);
+            for(const channel of group){
+              const trial=localFoldRepairCandidate(draft,target.id,channel.parameter,triangle,strength,channel.parameterY,adjacent,target.side);
+              draft=trial.candidate;edits.push({id:target.id,...channel,vertices:trial.vertices});
+            }
+            const hit=checkFolds(draft,{poses:[{name:"repair evidence",values:target.pose}],...reviewFoldPolicy(draft)});
+            const remaining=hit.offenders.find(v=>v.target.kind==="part"&&v.target.id===target.id);
+            if(!remaining){passed=true;break;}
+            const where=remaining.worst?.where;
+            if(!where||!("triangle" in where)||visited.has(where.triangle))break;
+            triangle=where.triangle;
           }
         }catch{continue;}
-        const hit=checkFolds(draft,{poses:[{name:"repair evidence",values:target.pose}],...reviewFoldPolicy(draft)});
-        if(hit.offenders.some(v=>v.target.kind==="part"&&v.target.id===target.id))continue;
-        // Neither a partially applied pair nor an intermediate draft is
-        // installed. Neutral and the entire rig must still pass below.
+        if(!passed)continue;
+        // No intermediate draft is installed. Neutral and the entire rig
+        // must still pass the same complete review below.
         candidate=draft;changes.push(...edits);resolved++;break;
       }
       if(resolved===0||changes[changes.length-1]?.id!==target.id)break;

@@ -953,6 +953,49 @@ try{
  assert.ok(repaired.warps.slice(0,2).every(w=>w.keyforms[1].offsets.every(v=>v===0)&&w.keyforms[2].offsets[2]!==0&&w.keyforms[2].offsets[6]===0));
  assert.equal(JSON.stringify(coupled),coupledBefore);
  assert.equal(await repairGeneratedFace(coupled,combinedReview,new Set(),()=>{}),undefined);
+
+ // Independent brows may fold on their own coupled expression grid.
+ // Repair the observed side only; preserve neutral and unrelated parts.
+ const brow=piece("brow_L"),otherBrow=piece("brow_R");
+ const zeros=()=>Array(8).fill(0);
+ brow.warp2d={parameter:P.BrowLeftY,parameterY:P.BrowLeftAngle,valuesX:[0,1],valuesY:[0,1],
+   keyforms2d:[{offsets:zeros()},{offsets:zeros()},{offsets:zeros()},{offsets:[0,0,-1.4,0,0,0,0,0]}]};
+ const browModel={version:1,name:"brow repair",canvas:{width:100,height:100},parameters:[P.BrowLeftY,P.BrowLeftAngle].map(id=>({id,min:0,max:1,default:0})),parts:[brow,otherBrow]};
+ const browBefore=JSON.stringify(browModel),browReview=await reviewRigQuality(browModel,()=>{});
+ assert.equal(browReview.issues.length,1);
+ const browFixed=await repairGeneratedFace(browModel,browReview,new Set([brow.id]),()=>{});
+ assert.ok(browFixed&&browFixed.review.issues.length===0);
+ assert.equal(browFixed.changes[0].parameter,P.BrowLeftY);
+ assert.equal(browFixed.changes[0].parameterY,P.BrowLeftAngle);
+ assert.equal(browFixed.candidate.parts[1],otherBrow);
+ assert.equal(browFixed.candidate.parts[0].mesh,brow.mesh);
+ assert.deepEqual(browFixed.candidate.parts[0].warp2d.keyforms2d[0].offsets,zeros());
+ assert.equal(JSON.stringify(browModel),browBefore);
+ assert.equal(await repairGeneratedFace(browModel,browReview,new Set([otherBrow.id]),()=>{}),undefined);
+ const wrongSide=structuredClone(browModel);
+ wrongSide.parts[0].id="brow_R";wrongSide.parts.pop();
+ assert.equal(await repairGeneratedFace(wrongSide,await reviewRigQuality(wrongSide,()=>{}),new Set(["brow_R"]),()=>{}),undefined);
+ // Three isolated mesh regions: two fold, one is healthy. The full
+ // reviewer originally returns only the worst region of the same part.
+ const multiRegion=structuredClone(model);
+ const target=multiRegion.parts[2];
+ target.mesh={vertices:[-.5,-.5,-.2,-.5,-.5,-.2,0,-.5,.3,-.5,0,-.2,-.5,.1,-.2,.1,-.5,.4],
+   uvs:[0,1,.3,1,0,.7,.5,1,.8,1,.5,.7,0,.4,.3,.4,0,.1],indices:[0,1,2,3,4,5,6,7,8]};
+ const rest=Array(18).fill(0),extreme=rest.slice();
+ extreme[2]=-.42;extreme[8]=-.39;extreme[12]=extreme[14]=extreme[16]=.02;
+ target.warps=[{parameter:P.EyeballX,keyforms:[{value:-1,offsets:rest.slice()},{value:0,offsets:rest.slice()},{value:1,offsets:extreme}]}];
+ const regionBefore=JSON.stringify(multiRegion),regionReview=await reviewRigQuality(multiRegion,()=>{});
+ assert.equal(regionReview.issues.length,1);
+ const regions=await repairGeneratedFace(multiRegion,regionReview,new Set([target.id]),()=>{});
+ assert.ok(regions&&regions.review.issues.length===0);
+ assert.equal(regions.changes.length,2);
+ assert.deepEqual(new Set(regions.changes.flatMap(c=>c.vertices)),new Set([0,1,2,3,4,5]));
+ assert.deepEqual(regions.candidate.parts[2].warps[0].keyforms[2].offsets.slice(12),extreme.slice(12));
+ assert.deepEqual(regions.candidate.parts[2].warps[0].keyforms[1].offsets,rest);
+ assert.equal(regions.candidate.parts[2].mesh,target.mesh);
+ assert.equal(regions.candidate.parts[0],multiRegion.parts[0]);
+ assert.equal(regions.candidate.parts[1],multiRegion.parts[1]);
+ assert.equal(JSON.stringify(multiRegion),regionBefore);
  }
  {
  const {repairGeneratedSeams,reviewSeamMotion,reviewInstalledGeneratedRig,seamLandingGap}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
