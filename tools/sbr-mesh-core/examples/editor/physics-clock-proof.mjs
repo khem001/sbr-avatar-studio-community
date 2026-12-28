@@ -1526,6 +1526,18 @@ try{
  // No valid shelf fit: retain the host's existing split/refusal signal.
  const huge=[{id:"a",width:4000,height:4000},{id:"b",width:4000,height:4000}];
  const split=packAtlas(huge,2,4096,true);assert.ok(split.pageWidth>4096||split.pageHeight>4096);
+ // Actual pinned packer plus Creator page planner. A dedicated texture
+ // uses the full page without changing its source dimensions or UV inset.
+ const {planPages}=await vite.ssrLoadModule("/src/atlas-plan.mjs");
+ const {uvRectFor}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/atlas.ts"));
+ const edge=[{id:"full",width:4096,height:64},{id:"other",width:24,height:24}];
+ const planned=planPages(edge,(rows,pad,side)=>packAtlas(rows,pad,side,true),2,4096,4096*64+26*26,2);
+ assert.equal(planned.pages.length,2);
+ const page=planned.pages.find(p=>p.placements[0].id==="full");
+ assert.equal(page.padding,0);assert.equal(page.pageWidth,4096);assert.equal(page.pageHeight,64);
+ const uv=uvRectFor(page.placements[0],{width:page.pageWidth,height:page.pageHeight});
+ assert.equal(uv.x,.5/4096);assert.equal(uv.y,.5/64);
+ assert.equal(uv.width,4095/4096);assert.equal(uv.height,63/64);
  const fractional=[{id:"a",width:5.5,height:6},{id:"b",width:3,height:8}];
  assert.deepEqual(packAtlas(fractional,2,20,true),packAtlas(fractional,2,20));
  }

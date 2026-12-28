@@ -22,7 +22,15 @@ export function planPages(sources,pack,padding,side,totalPixels,maxPages=8){
  if(!sources.length)throw Error("No atlas sources");
  const groups=[];let pixels=0;
  function fit(group){
-  const layout=pack(group,padding,side);
+  let layout=pack(group,padding,side);
+  // A single full-resolution crop may fit the hardware limit exactly
+  // while its two-pixel atlas gutter does not. No adjacent texture can
+  // bleed on a dedicated page: the existing UV inset and CLAMP_TO_EDGE
+  // remain in effect. Do not drop padding on shared pages.
+  if((layout.pageWidth>side||layout.pageHeight>side)&&group.length===1&&padding>0){
+   const source=group[0];
+   if(source.width<=side&&source.height<=side)layout=pack(group,0,side);
+  }
   if(layout.pageWidth>side||layout.pageHeight>side)return null;
   return {group,layout,area:atlasBudget(layout,side,side*side)};
  }

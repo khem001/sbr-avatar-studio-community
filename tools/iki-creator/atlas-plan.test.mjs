@@ -35,3 +35,27 @@ test("split fitting page only when unused area would exceed total budget",()=>{
  assert.throws(()=>planPages(sources,pack,2,128,4047,2));
  assert.throws(()=>planPages(sources,pack,2,128,5000,1));
 });
+
+
+test("dedicated full-size atlas pages retain source pixels without a redundant gutter",()=>{
+ const pack=(rows,pad)=>({pageWidth:rows.reduce((n,r)=>n+r.width+pad,0),pageHeight:Math.max(...rows.map(r=>r.height+pad)),padding:pad,placements:rows.map((r,i)=>({...r,x:rows.slice(0,i).reduce((n,s)=>n+s.width+pad,0),y:0}))});
+ const full={id:"full",width:4096,height:4096},small={id:"small",width:100,height:80},wide={id:"wide",width:4096,height:32};
+ const rows=[full,small,wide],before=JSON.stringify(rows);
+ const budget=4096*4096+102*82+4096*32;
+ const result=planPages(rows,pack,2,4096,budget,3);
+ assert.equal(result.pixels,budget);assert.equal(result.pages.length,3);
+ for(const page of result.pages){
+  assert.equal(page.placements.length,1);
+  const p=page.placements[0],source=rows.find(r=>r.id===p.id);
+  assert.equal(p.width,source.width);assert.equal(p.height,source.height);
+  assert.equal(page.padding,p.id==="small"?2:0);
+  assert.equal(p.x,0);assert.equal(p.y,0);
+ }
+ assert.deepEqual(planPages([...rows].reverse(),pack,2,4096,budget,3),result);
+ assert.equal(JSON.stringify(rows),before);
+ assert.throws(()=>planPages(rows,pack,2,4096,budget-1,3),/budget/);
+ assert.throws(()=>planPages(rows,pack,2,4096,budget,2),/budget/);
+ assert.throws(()=>planPages([{...full,width:4097}],pack,2,4096,4096*4096,3),/Single crop/);
+ const padded=planPages([small],pack,2,4096,budget,3);
+ assert.equal(padded.pages[0].padding,2);
+});
