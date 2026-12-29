@@ -25,6 +25,8 @@ final class IkiRemoteEditor {
  private static final String HOME="https://iki.sbr.invalid/iki/index.html?host=android";
  private final Context context;private final File input;private final boolean create,allowSplitRead,splitOutput;private final BooleanSupplier permit;
  private volatile IkiSplitModel archive;
+ // Only for a newly authorized durable split Create.
+ private String recoverySource;private volatile String recoveryToken;
  private static final class Replacement {final String hash;final byte[] bytes;Replacement(String hash,byte[] bytes){this.hash=hash;this.bytes=bytes;}}
  private volatile Replacement replacement;
  private String home=HOME;
@@ -68,7 +70,9 @@ final class IkiRemoteEditor {
      try{
       if(!r.isForMainFrame()&&u.getQuery()==null&&p.equals(create?"/iki/local-layers":"/iki/local-model")){
        IkiSplitModel current=archive;
-       return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),current==null?new FileInputStream(input):current.descriptor());
+       Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");
+       if(create&&recoveryToken!=null){headers.put("X-SBR-Source",recoveryToken);headers.put("X-SBR-Draft-Recovery","1");}
+       return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,current==null?new FileInputStream(input):current.descriptor());
       }
       Replacement selected=replacement;
       if(!r.isForMainFrame()&&u.getQuery()==null&&selected!=null&&p.equals("/iki/local-replacement/"+selected.hash+".png")){
@@ -121,11 +125,34 @@ final class IkiRemoteEditor {
       HubDiagnosticTrace.nativeImportStage(phase,false,"ok".equals(outcome),duration,"rejected".equals(state.optString("state"))?state.optString("qualityError",null):null);reported++;started=false;
      }
     }
-    if("rejected".equals(state.optString("state")))throw new IOException("Iki layer import rejected: "+HubDiagnosticTrace.importFailure(state.optString("error")));
+    if("rejected".equals(state.optString("state"))){
+     if(traceImport&&recoveryToken!=null&&recoveryToken.equals(state.optString("recoverySource"))&&state.optString("qualityError").startsWith("Error: Mesh quality gate: "))retainRejectedDraft();
+     throw new IOException("Iki layer import rejected: "+HubDiagnosticTrace.importFailure(state.optString("error")));
+    }
    }
    if(ready)return inspected;
    Thread.sleep(250);
   }
+ }
+ private IkiDraftStore drafts(){return new IkiDraftStore(new File(context.getFilesDir(),"iki-rig-draft-v1"));}
+ private void retainRejectedDraft(){
+  File staged=null;
+  try{
+   check();
+   File sourceDir=new File(context.getFilesDir(),"iki-source-v1");
+   if(!IkiLayerBundle.verified(sourceDir,recoverySource).equals(input))return;
+   IkiDraftStore store=drafts();staged=store.stageRecovery();
+   WebView target=web;if(target==null)return;
+   IkiSplitExport.Result snapshot=IkiSplitExport.receiveDraft(target,staged,()->allowed(),home.contains("ramTier=high"),true);
+   if(!recoveryToken.equals(snapshot.source)||!snapshot.reviewRequired||snapshot.parent)throw new IOException("Recovery draft identity");
+   check();
+   if(!IkiLayerBundle.verified(sourceDir,recoverySource).equals(input))throw new IOException("Recovery source changed");
+   store.commitRecovery(staged,recoverySource,()->allowed());
+   // The enclosing failed Create disposes this editor. No success
+   // receipt or library write follows a retained draft.
+  }catch(Exception|OutOfMemoryError ignored){
+   // Optional recovery cannot mask the original quality failure.
+  }finally{if(staged!=null)staged.delete();}
  }
  private JSONObject open()throws Exception{
   check();
@@ -143,6 +170,9 @@ final class IkiRemoteEditor {
    }
    try{check();archive=candidate;}
    catch(Exception|OutOfMemoryError error){candidate.close();throw error;}
+  }
+  if(create&&splitOutput&&recoverySource!=null){
+   try{if(drafts().emptySlot())recoveryToken=UUID.randomUUID().toString();}catch(IOException ignored){}
   }
   if(archive!=null||splitOutput)home=HOME+"&storage=split"+(high?"&ramTier=high":"");
   try(HubDiagnosticTrace.Span span=HubDiagnosticTrace.begin(HubDiagnosticTrace.Phase.IKI_RENDERER)){if(!MAIN.post(this::start))throw new IOException("Iki renderer handler unavailable");await(loaded);span.ok();}
@@ -391,9 +421,14 @@ final class IkiRemoteEditor {
   render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,false,inbox,permit);
  }
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,boolean repair,HubAssetInbox inbox,BooleanSupplier permit)throws Exception{
+  render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repair,inbox,null,permit);
+ }
+ static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,boolean repair,HubAssetInbox inbox,String recoverySource,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  if(recoverySource!=null&&(!create||!splitOutput||!MeshRevision.validHash(recoverySource)))throw new IOException("Recovery source identity");
   if(repair&&!splitOutput||advanced&&!splitOutput||detailed&&!advanced||transfer&&!detailed||template&&!transfer||pose&&!template||physics&&!pose||crop&&!physics||replace&&(!crop||inbox==null)||optimize&&!replace)throw new IOException("Advanced rig requires negotiated split write");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,splitOutput,splitOutput,permit);
+  job.recoverySource=recoverySource;
   try{job.run(dest,edits,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repair,inbox);}
   finally{job.dispose();}
  }

@@ -42,6 +42,17 @@ final class IkiDraftStore {
   if(root.getUsableSpace()<RESERVE)throw new IOException("Draft storage reserve");
   return new File(root,"receive-"+UUID.randomUUID()+".tmp");
  }}
+ /** Remote recovery may claim only the existing vacant slot. */
+ File stageRecovery()throws IOException{synchronized(LOCK){
+  if(!emptySlot())throw new IOException("Recovery draft slot occupied");
+  return stage();
+ }}
+ Draft commitRecovery(File staged,String source,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
+  check(allowed);
+  File[] files=root.listFiles();
+  if(Files.isSymbolicLink(root.toPath())||files==null||files.length!=1||!files[0].equals(staged)||Files.isSymbolicLink(staged.toPath()))throw new IOException("Recovery draft slot occupied");
+  return commit(staged,source,null,null,true,allowed);
+ }}
  private static void check(BooleanSupplier allowed)throws IOException{if(!allowed.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Draft cancelled");}
  Draft commit(File staged,String source,String parent,String parentHash,BooleanSupplier allowed)throws Exception{
   return commit(staged,source,parent,parentHash,false,allowed);

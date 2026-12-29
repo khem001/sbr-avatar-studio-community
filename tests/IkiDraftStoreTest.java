@@ -15,14 +15,24 @@ final class IkiDraftStoreTest {
    File second=s.stage();Files.write(second.toPath(),new byte[]{5});reject(()->s.commit(second,hash,"../bad.iki",hash,()->true));IkiDraftStore.Draft two=s.commit(second,null,null,null,()->true);
    ok(!one.file.exists()&&s.open().file.equals(two.file)&&s.open().source==null);
    ok(!s.emptySlot());
+   reject(()->s.stageRecovery());ok(s.open().file.equals(two.file));
    File rejected=s.stage();Files.write(rejected.toPath(),new byte[]{7});reject(()->s.commit(rejected,null,null,null,true,()->true));ok(s.open().file.equals(two.file));
    reject(()->s.commit(rejected,hash,null,null,true,()->false));ok(s.open().file.equals(two.file));
    IkiDraftStore.Draft recovery=s.commit(rejected,hash,null,null,true,()->true);
    IkiDraftStore.Draft restored=new IkiDraftStore(root).open();ok(restored.reviewRequired&&restored.source.equals(hash)&&restored.parent==null&&restored.file.equals(recovery.file)&&!two.file.exists());
    Files.write(recovery.file.toPath(),new byte[]{6});reject(()->s.open());s.discard();ok(!s.exists()&&!recovery.file.exists()&&!root.exists());
+   File remote=s.stageRecovery();Files.write(remote.toPath(),new byte[]{8});
+   reject(()->s.commitRecovery(remote,hash,()->false));ok(!s.exists());
+   File manual=s.stage();Files.write(manual.toPath(),new byte[]{9});
+   IkiDraftStore.Draft manualSaved=s.commit(manual,null,null,null,()->true);
+   reject(()->s.commitRecovery(remote,hash,()->true));ok(s.open().file.equals(manualSaved.file));remote.delete();s.discard();
+   File vacant=s.stageRecovery();Files.write(vacant.toPath(),new byte[]{10});
+   IkiDraftStore.Draft remoteSaved=s.commitRecovery(vacant,hash,()->true);
+   ok(s.open().reviewRequired&&s.open().source.equals(hash)&&s.open().file.equals(remoteSaved.file));
+   reject(()->s.stageRecovery());s.discard();
    ok(root.mkdir());ok(s.emptySlot()&&!root.exists());ok(s.emptySlot());
    ok(root.mkdir());File unknown=new File(root,"unknown.txt");Files.write(unknown.toPath(),new byte[]{1});
-   ok(!s.emptySlot()&&unknown.isFile());unknown.delete();
+   ok(!s.emptySlot()&&unknown.isFile());reject(()->s.stageRecovery());ok(unknown.isFile());unknown.delete();
   }finally{for(File f:root.listFiles())f.delete();root.delete();}
   System.out.println("Iki private draft atomic replacement, lineage, restart, cancellation and corruption passed");
  }

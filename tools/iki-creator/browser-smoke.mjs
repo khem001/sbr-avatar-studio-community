@@ -759,12 +759,14 @@ try{
  let selectedBundle=structuredClone(bundle);
  selectedBundle.layers.find(l=>l.name==="iris_L.png").png=detached;
  await page.unroute("**/local-layers");
- await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken},body:JSON.stringify(selectedBundle)}));
+ await page.route("**/local-layers",route=>route.fulfill({contentType:"application/json",headers:{"X-SBR-Source":sourceToken,"X-SBR-Draft-Recovery":"1"},body:JSON.stringify(selectedBundle)}));
  assert.equal(await page.evaluate(()=>window.sbrIkiImportNativePsd()),true);
  await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state==="rejected",{},{timeout:60000});
  const rejectedReceipt=await page.evaluate(()=>window.sbrIkiNativeImportStatus());
  assert.equal(rejectedReceipt.source,sourceToken);
  assert.match(rejectedReceipt.error,/Source alignment: iris_L does not overlap eye_L/);
+ assert.equal(rejectedReceipt.recoverySource,undefined,"Preflight failures must never create recovery drafts");
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin("recovery")),false);
  await page.waitForFunction(()=>document.body.textContent.includes("Source alignment: iris_L does not overlap eye_L"),{},{timeout:60000});
  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
  assert.equal((await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision,originalState.revision);
@@ -790,6 +792,7 @@ try{
  await page.waitForFunction(rev=>{const s=window.sbrIkiLocalCommand({op:"inspect",offset:0});return s.ready&&s.revision>rev;},originalState.revision,{timeout:60000});
  assert.deepEqual(decode(await readExport()),model);
  {const {state,source,trace}=await page.evaluate(()=>window.sbrIkiNativeImportStatus());assert.deepEqual({state,source},{state:"committed",source:sourceToken});assert.equal(trace.length,12);assert.ok(trace.every(row=>row.state==="ok"));}
+ assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin("recovery")),false);
  // Tune one generated sway preset through the real Advanced rig UI.
  const swayId="extra_head_ribbon";
  await page.locator("summary").filter({hasText:"Advanced rig tools"}).click();

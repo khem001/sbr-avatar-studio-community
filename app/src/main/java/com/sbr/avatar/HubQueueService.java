@@ -586,7 +586,7 @@ public final class HubQueueService extends ContextWrapper {
        File temp=File.createTempFile("iki-remote-",".tmp",dir);
        try{
         taskNotice.phase(taskTicket,"นำเข้า Layer / สร้างและส่งออกโมเดล");
-        IkiRemoteEditor.render(HubQueueService.this,input,create,edits,temp,agentWrite,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repair,replace?new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id)):null,publish);
+        IkiRemoteEditor.render(HubQueueService.this,input,create,edits,temp,agentWrite,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repair,replace?new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id)):null,create&&durable&&agentWrite?source:null,publish);
         if(IkiSplitModel.isArchive(temp)!=agentWrite||!publish.getAsBoolean())throw new IOException("Unexpected output or publication permission");
         String hash=MeshRevision.hashIkiFile(temp);
         ModelLibrary.IkiCommitIntent intent=durable?(model,actualHash)->{
