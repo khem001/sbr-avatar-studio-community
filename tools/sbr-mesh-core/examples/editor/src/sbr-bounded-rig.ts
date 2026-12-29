@@ -710,6 +710,19 @@ function featureGridRepairPlan(model:IkiModel,finding:RigReview["details"][numbe
  * candidate for each subtree, then prove the combined model if needed.
  * Never install a partial result or infer success from a child alone. */
 export async function repairGeneratedFeatureGrid(model:IkiModel,review:RigReview,owned:ReadonlySet<string>,status:RigStatus){
+ return repairFeatureGridCandidate(model,review,owned,status);
+}
+// Deferred findings are permitted only by the unpublished coordinator.
+// Require exactly the same measured findings, not just the same count.
+function splitRigReview(review:RigReview,select:(detail:RigReview["details"][number])=>boolean):RigReview{
+ const indices=review.details.flatMap((d,i)=>select(d)?[i]:[]);
+ return {...review,issues:indices.map(i=>review.issues[i]),details:indices.map(i=>review.details[i])};
+}
+function sameRigFindings(a:RigReview,b:RigReview){
+ return a.issues.length===a.details.length&&b.issues.length===b.details.length&&
+  sameReviewedValue(a.issues,b.issues)&&sameReviewedValue(a.details,b.details);
+}
+async function repairFeatureGridCandidate(model:IkiModel,review:RigReview,owned:ReadonlySet<string>,status:RigStatus,deferred?:RigReview){
  if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
  const grids=review.details.filter(d=>d.target.kind==="deformer");
  if(!grids.length||grids.length>6||new Set(grids.map(d=>d.target.id)).size!==grids.length)return undefined;
@@ -743,20 +756,23 @@ export async function repairGeneratedFeatureGrid(model:IkiModel,review:RigReview
   if(!sameNeutral(candidate))continue;
   status("Checking generated feature grids · "+Math.round(strength*100)+"% differential retained");
   const checked=await reviewRigQuality(candidate,status);
-  if(checked.issues.length!==checked.details.length||checked.details.some(d=>owner(d)===undefined))continue;
-  const failed=new Set(checked.details.map(owner));
+  if(checked.issues.length!==checked.details.length)continue;
+  const foreign=splitRigReview(checked,d=>owner(d)===undefined);
+  if(deferred?!sameRigFindings(foreign,deferred):foreign.issues.length!==0)continue;
+  const failed=new Set(checked.details.map(owner).filter(id=>id!==undefined));
   for(const plan of plans)if(!failed.has(plan.id)&&!retained.has(plan.id))retained.set(plan.id,strength);
   if(retained.size!==plans.length)continue;
-  if(!checked.issues.length&&plans.every(p=>retained.get(p.id)===strength))
+  const resolved=(r:RigReview)=>deferred?sameRigFindings(r,deferred):!r.issues.length;
+  if(resolved(checked)&&plans.every(p=>retained.get(p.id)===strength))
    return {candidate,ids:plans.map(p=>p.id),retained:Object.fromEntries(retained),review:checked};
   const combined=trial(retained);
   if(sameNeutral(combined)){
    const final=await reviewRigQuality(combined,status);
-   if(!final.issues.length)return {candidate:combined,ids:plans.map(p=>p.id),retained:Object.fromEntries(retained),review:final};
+   if(resolved(final))return {candidate:combined,ids:plans.map(p=>p.id),retained:Object.fromEntries(retained),review:final};
   }
   // If the mixed-strength candidate cannot be proven, keep the fully
   // verified uniform alternative, not a partial repair.
-  if(!checked.issues.length)return {candidate,ids:plans.map(p=>p.id),retained:Object.fromEntries(uniform),review:checked};
+  if(resolved(checked))return {candidate,ids:plans.map(p=>p.id),retained:Object.fromEntries(uniform),review:checked};
   return undefined;
  }
  return undefined;
@@ -766,6 +782,9 @@ export async function repairGeneratedFeatureGrid(model:IkiModel,review:RigReview
  * rows and every direct matrix attachment's complete cell. No change to
  * stance translation, head/shoulder/hip transforms or mesh topology. */
 export async function repairGeneratedBodyGrid(model:IkiModel,review:RigReview,owned:ReadonlySet<string>,status:RigStatus){
+ return repairBodyGridCandidate(model,review,owned,status);
+}
+async function repairBodyGridCandidate(model:IkiModel,review:RigReview,owned:ReadonlySet<string>,status:RigStatus,deferred?:RigReview){
  if(!owned.has("bodyWarp")||!review.issues.length||review.issues.length!==review.details.length)return undefined;
  const findings=review.details.filter(d=>d.target.kind==="deformer");
  if(findings.length!==1||findings[0].target.id!=="bodyWarp"||!("row" in findings[0].where))return undefined;
@@ -835,13 +854,13 @@ export async function repairGeneratedBodyGrid(model:IkiModel,review:RigReview,ow
   if(!changed)continue;
   const candidate={...model,deformers:model.deformers!.map(d=>d.id===body.id?next:d)};
   const local=checkFolds(candidate,{poses:[{name:"body repair evidence",values:finding.pose}],...reviewFoldPolicy(candidate)});
-  if(local.offenders.length)continue;
+  if(local.offenders.some(d=>!deferred||!deferred.details.some(v=>v.target.kind===d.target.kind&&v.target.id===d.target.id)))continue;
   const neutral=landParts(candidate,{},ids);
   if(ids.some(id=>{const a=rest.get(id),b=neutral.get(id);return !a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||v!==b[i]);}))continue;
   if(!bodyWarpHasFoldMargin(next))continue;
   status("Checking body transition rows "+editable.join(", ")+" · "+Math.round(strength*100)+"% original field retained");
   const checked=await reviewRigQuality(candidate,status);
-  if(!checked.issues.length)return {candidate,ids:[body.id],retained:{[body.id]:strength},review:checked,rows:editable,channels:[...group]};
+  if(deferred?sameRigFindings(checked,deferred):!checked.issues.length)return {candidate,ids:[body.id],retained:{[body.id]:strength},review:checked,rows:editable,channels:[...group]};
   // Avoid a combinatorial number of complete model sweeps: another
   // channel at this strength is not proven by the measured pose alone.
   break;
@@ -872,6 +891,35 @@ export async function repairGeneratedRig(model:IkiModel,review:RigReview,generat
  const candidate=face?.candidate??intermediate,checked=face?.review??sway?.review;
  if(!checked||checked.issues.length)return reject("final_unresolved");
  return {candidate,ids:[...new Set([...(sway?.ids??[]),...(face?.ids??[])])],sway,face,review:checked};
+}
+
+/** Compose existing repair families on one unpublished draft. Each
+ * grid stage may defer only unchanged findings outside its direct
+ * ownership. Reuse its actual complete review as the next evidence.
+ * No repeated repair cycles or partial publication. */
+export async function repairGeneratedCombined(model:IkiModel,review:RigReview,grids:ReadonlySet<string>,sway:ReadonlySet<string>,face:ReadonlySet<string>,status:RigStatus,onReject:(reason:GeneratedRigReject)=>void=()=>{}){
+ const reject=(reason:GeneratedRigReject)=>{onReject(reason);return undefined;};
+ if(!review.issues.length||review.issues.length!==review.details.length)return reject("incomplete_evidence");
+ if(checkFolds(model,{poses:[{name:"neutral",values:{}}],...reviewFoldPolicy(model)}).offenders.length)return reject("neutral_defect");
+ let candidate=model,current=review;
+ const gridIds:string[]=[],retained:Record<string,number>={};
+ for(const family of ["body","feature"] as const){
+  const targets=new Set(current.details.filter(d=>d.target.kind==="deformer"&&(family==="body"?d.target.id==="bodyWarp":d.target.id!=="bodyWarp")).map(d=>d.target.id));
+  if(!targets.size)continue;
+  if([...targets].some(id=>!grids.has(id)))return reject("unsupported_owner");
+  const children=new Set(candidate.parts.filter(p=>p.deformer&&targets.has(p.deformer)).map(p=>p.id));
+  const belongs=(d:RigReview["details"][number])=>d.target.kind==="deformer"?targets.has(d.target.id):children.has(d.target.id);
+  const active=splitRigReview(current,belongs),deferred=splitRigReview(current,d=>!belongs(d));
+  const result=family==="body"?await repairBodyGridCandidate(candidate,active,grids,status,deferred):
+   await repairFeatureGridCandidate(candidate,active,grids,status,deferred);
+  if(!result)return reject("final_unresolved");
+  candidate=result.candidate;current=result.review;gridIds.push(...result.ids);Object.assign(retained,result.retained);
+ }
+ const parts=current.issues.length?await repairGeneratedRig(candidate,current,sway,face,status,onReject):undefined;
+ if(current.issues.length&&!parts)return undefined;
+ if(parts){candidate=parts.candidate;current=parts.review;}
+ if(current.issues.length||current.details.length)return reject("final_unresolved");
+ return {candidate,gridIds,retained,ids:parts?.ids??[],sway:parts?.sway,face:parts?.face,review:current};
 }
 
 export function meshPointPoses(model:IkiModel,partId:string){
@@ -1807,28 +1855,18 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   const review=await reviewRigQuality(candidate,status);
   let reviewedModel=candidate;
   if(review.issues.length){
-    const gridRepair=await repairGeneratedFeatureGrid(candidate,review,generatedFeatureGrids,status)
-      ??await repairGeneratedBodyGrid(candidate,review,generatedFeatureGrids,status);
-    if(gridRepair){
-      for(const id of gridRepair.ids){
-        const source=gridRepair.candidate.deformers!.find(d=>d.id===id);
-        if(!source||source.kind!=="warp")throw Error("Generated grid repair missing");
-        const target=doc.findWarpDeformer(id);
-        if(id==="bodyWarp"&&source.warps&&!source.warp2d)target.warps=structuredClone(source.warps);
-        else if(source.warp2d)target.warp2d=structuredClone(source.warp2d);
-        else throw Error("Generated grid repair missing");
-      }
-      const final=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
-      const checked=await reviewInstalledGeneratedRig(final,gridRepair.candidate,gridRepair.review,status);
-      if(checked.issues.length)throw Error("Targeted repair failed final document review");
-      reviewedModel=final;
-      status("Warp grids repaired: "+Object.entries(gridRepair.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", ")+" · visual confirmation required");
-    }else{
     let repairReason:GeneratedRigReject="final_unresolved";
-    const repaired=await repairGeneratedRig(candidate,review,generatedSway,generatedFace,status,reason=>{repairReason=reason;});
+    const repaired=await repairGeneratedCombined(candidate,review,generatedFeatureGrids,generatedSway,generatedFace,status,reason=>{repairReason=reason;});
     if(!repaired)throw Error(rigQualityFailureMessage(review,repairReason));
-    // Unpublished draft only. Install only the channel objects changed by
-    // the validated candidate; never replace source textures or topology.
+    // One unpublished installation, only after every repair family passed.
+    for(const id of repaired.gridIds){
+      const source=repaired.candidate.deformers!.find(d=>d.id===id);
+      if(!source||source.kind!=="warp")throw Error("Generated grid repair missing");
+      const target=doc.findWarpDeformer(id);
+      if(id==="bodyWarp"&&source.warps&&!source.warp2d)target.warps=structuredClone(source.warps);
+      else if(source.warp2d)target.warp2d=structuredClone(source.warp2d);
+      else throw Error("Generated grid repair missing");
+    }
     for(const id of repaired.ids){
       const before=candidate.parts.find(p=>p.id===id)!;
       const source=repaired.candidate.parts.find(p=>p.id===id)!;
@@ -1840,10 +1878,10 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     const checked=await reviewInstalledGeneratedRig(final,repaired.candidate,repaired.review,status);
     if(checked.issues.length)throw Error("Targeted repair failed final document review");
     reviewedModel=final;
+    if(repaired.gridIds.length)status("Warp grids repaired: "+Object.entries(repaired.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", ")+" · visual confirmation required");
     const {sway,face}=repaired;
     if(sway)status("Motion repaired: "+sway.ids.join(", ")+" · "+sway.mode+" offsets retained "+Object.entries(sway.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", "));
     if(face)status("Facial motion repaired: "+face.changes.map(v=>v.id+" / "+v.parameter+(v.parameterY?" + "+v.parameterY:"")).join("; ")+" · visual confirmation required");
-    }
   }
   if(generatedSeams.length){
     const seams=await repairGeneratedSeams(reviewedModel,generatedSeams,status);

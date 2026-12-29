@@ -819,6 +819,28 @@ try{
  assert.equal((await reviewRigQuality(parsedMulti,()=>{})).issues.length,0);
  assert.equal(await repairGeneratedFeatureGrid(multi,multiReview,owned,()=>{}),undefined);
  assert.equal(await repairGeneratedFeatureGrid(multi,{...multiReview,details:multiReview.details.slice(1)},owners,()=>{}),undefined);
+ // A separate facial mesh fault must no longer prevent repairing the
+ // measured sibling warp cells. Both families must pass before install.
+ const {repairGeneratedCombined}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const combined=structuredClone(multi);
+ combined.parameters.push({id:P.BrowRightY,min:-1,max:1,default:0});
+ const independent={...structuredClone(part),id:"brow_R",deformer:undefined,transform:{x:0,y:0},warps:[{parameter:P.BrowRightY,keyforms:[-1,0,1].map(value=>({value,offsets:value===1?[0,0,-1.4,0,0,0,0,0]:Array(8).fill(0)}))}]};
+ combined.parts.push(independent);
+ const combinedBefore=JSON.stringify(combined),combinedReview=await reviewRigQuality(combined,()=>{});
+ assert.ok(combinedReview.details.some(d=>d.target.id==="brow_R"));
+ assert.equal(await repairGeneratedFeatureGrid(combined,combinedReview,owners,()=>{}),undefined);
+ const allFixed=await repairGeneratedCombined(combined,combinedReview,owners,new Set(),new Set(["brow_R"]),()=>{});
+ assert.ok(allFixed&&allFixed.review.issues.length===0);
+ assert.deepEqual(new Set(allFixed.gridIds),owners);assert.deepEqual(allFixed.ids,["brow_R"]);
+ assert.equal(JSON.stringify(combined),combinedBefore);
+ const combinedDoc=new EditorDocument(parseIkiModel(combined));
+ for(const id of allFixed.gridIds)combinedDoc.findWarpDeformer(id).warp2d=structuredClone(allFixed.candidate.deformers.find(d=>d.id===id).warp2d);
+ combinedDoc.findPart("brow_R").warps=structuredClone(allFixed.candidate.parts.find(p=>p.id==="brow_R").warps);
+ const combinedInstalled=parseIkiModel(JSON.parse(combinedDoc.serialize()));
+ assert.deepEqual(combinedInstalled,parseIkiModel(JSON.parse(JSON.stringify(allFixed.candidate))));
+ assert.equal((await reviewRigQuality(combinedInstalled,()=>{})).issues.length,0);
+ assert.equal(await repairGeneratedCombined(combined,combinedReview,owners,new Set(),new Set(),()=>{}),undefined);
+ assert.equal(JSON.stringify(combined),combinedBefore);
  // A genuine interpolation-only cell fold: both adjacent authored stops
  // are valid but the signed area becomes negative at their midpoint.
  // These independent synthetic offsets do not come from reference art.
@@ -915,6 +937,20 @@ try{
  assert.equal(await repairGeneratedBodyGrid(bodyModel,review,new Set(),()=>{}),undefined);
  const pinned=structuredClone(bodyModel);pinned.deformers[1].pivot.y=10;
  assert.equal(await repairGeneratedBodyGrid(pinned,await reviewRigQuality(pinned,()=>{}),owned,()=>{}),undefined);
+ const {repairGeneratedCombined}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const combined=structuredClone(bodyModel),brow=part("brow_R",undefined,0,0);
+ combined.parameters.push({id:P.BrowRightY,min:-1,max:1,default:0});
+ brow.warps=[{parameter:P.BrowRightY,keyforms:[-1,0,1].map(value=>({value,offsets:value===1?[0,0,-1.4,0,0,0,0,0]:Array(8).fill(0)}))}];
+ combined.parts.push(brow);
+ const combinedBefore=JSON.stringify(combined),combinedReview=await reviewRigQuality(combined,()=>{});
+ assert.ok(combinedReview.details.some(d=>d.target.id==="brow_R"));
+ assert.equal(await repairGeneratedBodyGrid(combined,combinedReview,owned,()=>{}),undefined);
+ const result=await repairGeneratedCombined(combined,combinedReview,owned,new Set(),new Set(["brow_R"]),()=>{});
+ assert.ok(result&&result.review.issues.length===0);
+ assert.deepEqual(result.gridIds,["bodyWarp"]);assert.deepEqual(result.ids,["brow_R"]);
+ assert.equal(bodyWarpHasFoldMargin(result.candidate.deformers[0]),true);
+ assert.equal(JSON.stringify(combined),combinedBefore);
+ assert.equal(await repairGeneratedCombined(combined,combinedReview,owned,new Set(),new Set(),()=>{}),undefined);
  }
  {
  // Test real compensated roots in the final engine geometry, including
