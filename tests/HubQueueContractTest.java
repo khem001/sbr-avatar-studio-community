@@ -59,6 +59,16 @@ public class HubQueueContractTest{
   health.put("avatar_iki_mutation_begin_protocol",HubQueueContract.MUTATION_BEGIN).put("permission_epoch",3).put("module_epoch",0);
   offered.put("mutation_begin_protocol",HubQueueContract.MUTATION_BEGIN).put("permission_epoch",3).put("module_epoch",0).put("request_sha256",HubReplayCache.fingerprint(ml.scope,ml.request));
   JSONObject binding=HubQueueContract.mutationBinding(offered,health,id,ml);
+  String draftBinding=HubQueueContract.recoveryDraftBinding(id,ml.request,binding);
+  check(MeshRevision.validHash(draftBinding));
+  check(!draftBinding.equals(HubQueueContract.recoveryDraftBinding("other",ml.request,binding)));
+  check(!draftBinding.equals(HubQueueContract.recoveryDraftBinding(id,ml.request,new JSONObject(binding.toString()).put("permission_epoch",4))));
+  check(!draftBinding.equals(HubQueueContract.recoveryDraftBinding(id,ml.request,new JSONObject(binding.toString()).put("module_epoch",1))));
+  check(!draftBinding.equals(HubQueueContract.recoveryDraftBinding(id,ml.request,new JSONObject(binding.toString()).put("lease_id","other_abcdefghijklmnop"))));
+  JSONObject otherRequest=new JSONObject(mutation.toString()).put("request_id","qa-other");
+  HubQueueContract.Lease otherCreate=HubQueueContract.lease(new JSONObject(offered.toString()).put("request",otherRequest),id,1000,HubQueueContract.CREATOR);
+  check(!draftBinding.equals(HubQueueContract.recoveryDraftBinding(id,otherCreate.request,binding)));
+  check(!HubQueueContract.recoveryDraftSupported(health,id));
   JSONObject begin=HubQueueContract.beginBody(id,ml,binding);
   check(HubQueueContract.beginAcknowledged(new JSONObject(begin.toString()).put("state","started"),id,ml,binding));
   check(!HubQueueContract.beginAcknowledged(new JSONObject(begin.toString()).put("state","started").put("lease_id","wrong"),id,ml,binding));

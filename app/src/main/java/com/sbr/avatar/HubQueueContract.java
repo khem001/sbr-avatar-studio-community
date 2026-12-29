@@ -7,6 +7,18 @@ final class HubQueueContract {
  static final String DIRECT_PROTOCOL="sbr-avatar-direct-session/1";
  static final String MUTATION_BEGIN="sbr-iki-mutation-begin/1",CHECKPOINT_V2="sbr-iki-agent-checkpoint/2";
  static final String SCOPED_ABORT="sbr-iki-scoped-abort/2";
+ static final String RECOVERY_DRAFT="sbr-iki-recovery-draft/1";
+ static boolean recoveryDraftSupported(JSONObject health,String installation){
+  return mutationBeginSupported(health,installation)&&CHECKPOINT_V2.equals(health.optString("avatar_iki_agent_checkpoint_protocol"))&&RECOVERY_DRAFT.equals(health.optString("avatar_iki_recovery_draft_protocol"))&&HubLocalCommands.ikiAgentCheckpointSupported(health,installation);
+ }
+ static String recoveryDraftBinding(String installation,HubLocalCommands.Request original,JSONObject binding)throws Exception{
+  if(!"iki.create".equals(original.op)||installation==null||installation.isEmpty()||!MeshRevision.validHash(original.args.getString("source_sha256")))throw new IOException("Recovery Create identity");
+  String fingerprint=HubReplayCache.fingerprint(CREATOR,original);
+  validateMutationBinding(binding,fingerprint);
+  // JSON tuple avoids ambiguous delimiter concatenation. No raw identity
+  // or lease credential is added to the private draft pointer.
+  return MeshRevision.hash(new JSONArray().put(RECOVERY_DRAFT).put(installation).put(original.id).put(fingerprint).put(binding.getString("lease_id")).put(epoch(binding,"permission_epoch")).put(epoch(binding,"module_epoch")).toString());
+ }
  static final String DISK_CAPACITY="sbr-iki-disk-capacity/1",NATIVE_READINESS="sbr-iki-native-readiness/1";
  static boolean diskCapacitySupported(JSONObject health,String installation){return HubLocalCommands.ikiCapacitySupported(health,installation)&&DISK_CAPACITY.equals(health.optString("avatar_iki_disk_capacity_protocol"));}
  static boolean nativeReadinessSupported(JSONObject health,String installation){return HubLocalCommands.ikiAgentSupported(health,installation)&&NATIVE_READINESS.equals(health.optString("avatar_iki_native_readiness_protocol"));}

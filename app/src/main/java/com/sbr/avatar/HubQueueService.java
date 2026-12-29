@@ -412,6 +412,20 @@ public final class HubQueueService extends ContextWrapper {
         boolean durableCheckpoint=HubQueueContract.mutationBeginSupported(directHealth,id);
         HubQueueContract.AbortAuthorization abort=HubQueueContract.abortAuthorization(reply,directHealth,id,lease,original,System.currentTimeMillis()/1000);
         JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch"),(candidate,marker)->verifyMutationCommit(original,candidate,marker,()->allow.getAsBoolean()&&(!HubLocalCommands.ikiWritesModel(original.op)||credentials.publishGranted())),abort,abort!=null?slot->{if(!allow.getAsBoolean()||!credentials.publishGranted())return false;try{ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,slot);return allow.getAsBoolean()&&credentials.publishGranted();}catch(Exception unavailable){return false;}}:null):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
+        if(HubQueueContract.recoveryDraftSupported(directHealth,id)&&"iki.create".equals(original.op)&&report.has("binding")&&!"never_started".equals(report.optString("state"))&&!"completed".equals(report.optString("state"))){
+         // Read current disk proof only after the existing journal verified
+         // exact request, installation, epochs and retention. Never infer
+         // the original model's commit state from a private draft.
+         java.util.function.BooleanSupplier draftAllowed=()->allow.getAsBoolean()&&credentials.publishGranted();
+         try{
+          String source=original.args.getString("source_sha256"),binding=HubQueueContract.recoveryDraftBinding(id,original,report.getJSONObject("binding"));
+          IkiDraftStore.Draft draft=new IkiDraftStore(new File(getFilesDir(),"iki-rig-draft-v1")).matchingRecovery(source,binding,draftAllowed);
+          if(draft!=null){
+           IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source);
+           if(draftAllowed.getAsBoolean())report.put("recovery_draft",new JSONObject().put("protocol",HubQueueContract.RECOVERY_DRAFT).put("source_sha256",source).put("draft_sha256",draft.hash).put("bytes",draft.file.length()).put("review_required",true));
+          }
+         }catch(Exception unavailable){/* No positive proof; leave checkpoint unchanged. */}
+        }
         if(!allow.getAsBoolean()||(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted()))throw new IOException("Checkpoint permission revoked");
         return report.put("checkpoint_protocol",durableCheckpoint?HubQueueContract.CHECKPOINT_V2:HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
        }
@@ -586,7 +600,8 @@ public final class HubQueueService extends ContextWrapper {
        File temp=File.createTempFile("iki-remote-",".tmp",dir);
        try{
         taskNotice.phase(taskTicket,"นำเข้า Layer / สร้างและส่งออกโมเดล");
-        IkiRemoteEditor.render(HubQueueService.this,input,create,edits,temp,agentWrite,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repair,replace?new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id)):null,create&&durable&&agentWrite?source:null,publish);
+        String recoveryBinding=create&&durable&&agentWrite?HubQueueContract.recoveryDraftBinding(id,lease.request,HubQueueContract.mutationBinding(reply,directHealth,id,lease)):null;
+        IkiRemoteEditor.render(HubQueueService.this,input,create,edits,temp,agentWrite,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repair,replace?new HubAssetInbox(new File(getFilesDir(),"connect-assets-v1"),id,HubQueueContract.diskCapacitySupported(directHealth,id)):null,recoveryBinding!=null?source:null,recoveryBinding,publish);
         if(IkiSplitModel.isArchive(temp)!=agentWrite||!publish.getAsBoolean())throw new IOException("Unexpected output or publication permission");
         String hash=MeshRevision.hashIkiFile(temp);
         ModelLibrary.IkiCommitIntent intent=durable?(model,actualHash)->{

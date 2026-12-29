@@ -29,7 +29,19 @@ final class IkiDraftStoreTest {
    File vacant=s.stageRecovery();Files.write(vacant.toPath(),new byte[]{10});
    IkiDraftStore.Draft remoteSaved=s.commitRecovery(vacant,hash,()->true);
    ok(s.open().reviewRequired&&s.open().source.equals(hash)&&s.open().file.equals(remoteSaved.file));
-   reject(()->s.stageRecovery());s.discard();
+   reject(()->s.stageRecovery());
+   String binding="b".repeat(64);
+   ok(s.matchingRecovery(hash,binding,()->true)==null); // unbound v2
+   s.discard();
+   File exact=s.stageRecovery();Files.write(exact.toPath(),new byte[]{11});
+   IkiDraftStore.Draft bound=s.commitRecovery(exact,hash,binding,()->true);
+   ok(s.open().recoveryBinding.equals(binding)&&s.open().reviewRequired);
+   ok(new IkiDraftStore(root).matchingRecovery(hash,binding,()->true).hash.equals(bound.hash));
+   ok(s.matchingRecovery("c".repeat(64),binding,()->true)==null);
+   ok(s.matchingRecovery(hash,"c".repeat(64),()->true)==null);
+   reject(()->s.matchingRecovery(hash,binding,()->false));
+   Files.write(bound.file.toPath(),new byte[]{12});reject(()->s.matchingRecovery(hash,binding,()->true));
+   s.discard();
    ok(root.mkdir());ok(s.emptySlot()&&!root.exists());ok(s.emptySlot());
    ok(root.mkdir());File unknown=new File(root,"unknown.txt");Files.write(unknown.toPath(),new byte[]{1});
    ok(!s.emptySlot()&&unknown.isFile());reject(()->s.stageRecovery());ok(unknown.isFile());unknown.delete();

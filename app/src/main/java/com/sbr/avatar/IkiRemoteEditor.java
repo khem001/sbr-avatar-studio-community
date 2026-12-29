@@ -26,7 +26,7 @@ final class IkiRemoteEditor {
  private final Context context;private final File input;private final boolean create,allowSplitRead,splitOutput;private final BooleanSupplier permit;
  private volatile IkiSplitModel archive;
  // Only for a newly authorized durable split Create.
- private String recoverySource;private volatile String recoveryToken;
+ private String recoverySource,recoveryBinding;private volatile String recoveryToken;
  private static final class Replacement {final String hash;final byte[] bytes;Replacement(String hash,byte[] bytes){this.hash=hash;this.bytes=bytes;}}
  private volatile Replacement replacement;
  private String home=HOME;
@@ -147,7 +147,7 @@ final class IkiRemoteEditor {
    if(!recoveryToken.equals(snapshot.source)||!snapshot.reviewRequired||snapshot.parent)throw new IOException("Recovery draft identity");
    check();
    if(!IkiLayerBundle.verified(sourceDir,recoverySource).equals(input))throw new IOException("Recovery source changed");
-   store.commitRecovery(staged,recoverySource,()->allowed());
+   store.commitRecovery(staged,recoverySource,recoveryBinding,()->allowed());
    // The enclosing failed Create disposes this editor. No success
    // receipt or library write follows a retained draft.
   }catch(Exception|OutOfMemoryError ignored){
@@ -421,14 +421,14 @@ final class IkiRemoteEditor {
   render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,false,inbox,permit);
  }
  static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,boolean repair,HubAssetInbox inbox,BooleanSupplier permit)throws Exception{
-  render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repair,inbox,null,permit);
+  render(c,input,create,edits,dest,splitOutput,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repair,inbox,null,null,permit);
  }
- static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,boolean repair,HubAssetInbox inbox,String recoverySource,BooleanSupplier permit)throws Exception{
+ static void render(Context c,File input,boolean create,JSONArray edits,File dest,boolean splitOutput,boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,boolean repair,HubAssetInbox inbox,String recoverySource,String recoveryBinding,BooleanSupplier permit)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
-  if(recoverySource!=null&&(!create||!splitOutput||!MeshRevision.validHash(recoverySource)))throw new IOException("Recovery source identity");
+  if((recoverySource==null)!=(recoveryBinding==null)||recoverySource!=null&&(!create||!splitOutput||!MeshRevision.validHash(recoverySource)||!MeshRevision.validHash(recoveryBinding)))throw new IOException("Recovery source identity");
   if(repair&&!splitOutput||advanced&&!splitOutput||detailed&&!advanced||transfer&&!detailed||template&&!transfer||pose&&!template||physics&&!pose||crop&&!physics||replace&&(!crop||inbox==null)||optimize&&!replace)throw new IOException("Advanced rig requires negotiated split write");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,create,splitOutput,splitOutput,permit);
-  job.recoverySource=recoverySource;
+  job.recoverySource=recoverySource;job.recoveryBinding=recoveryBinding;
   try{job.run(dest,edits,advanced,detailed,transfer,template,pose,physics,crop,replace,optimize,repair,inbox);}
   finally{job.dispose();}
  }
