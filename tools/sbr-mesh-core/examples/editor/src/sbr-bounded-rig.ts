@@ -564,8 +564,21 @@ export function rigQualityFailureMessage(review:RigReview,reason:GeneratedRigRej
 }
 // A feature grid is a shared owner of its child meshes. Attempt a local
 // repair only with direct cell evidence, not merely a folded child.
-// Each plan is independent: one generated head-feature lattice at an
-// exact non-neutral authored stop, with no matrix descendants.
+// Match the engine's clamped bilinear support. At an exact stop only
+// that stop contributes; between stops both have positive weight.
+// A generated neutral frame is never eligible for modification.
+function contributingGridStops(stops:number[],value:number):number[]{
+ if(!Number.isFinite(value)||stops.some((v,i)=>!Number.isFinite(v)||i>0&&v<=stops[i-1]))return [];
+ const last=stops.length-1;
+ if(value<=stops[0])return [0];
+ if(value>=stops[last])return [last];
+ const exact=stops.indexOf(value);
+ if(exact>=0)return [exact];
+ const high=stops.findIndex(v=>v>value);
+ return high>0?[high-1,high]:[];
+}
+// Each plan is independent: one generated head-feature lattice with
+// direct cell evidence at a sampled pose, with no matrix descendants.
 function featureGridRepairPlan(model:IkiModel,finding:RigReview["details"][number],owned:ReadonlySet<string>){
  const id=finding.target.id;
  if(!owned.has(id)||! /^(?:eyeWarp_[LR]|browWarp_[LR]|noseWarp|mouthWarp)$/.test(id)||!("col" in finding.where))return undefined;
@@ -581,22 +594,35 @@ function featureGridRepairPlan(model:IkiModel,finding:RigReview["details"][numbe
  if(!px||!py||px.default!==0||py.default!==0)return undefined;
  const nx=w.valuesX.length,ny=w.valuesY.length,rx=w.valuesX.indexOf(0),ry=w.valuesY.indexOf(0);
  if(nx<2||nx>9||ny<2||ny>9||rx<0||ry<0||w.keyforms2d.length!==nx*ny||w.keyforms2d.some(f=>f.offsets.length!==points.length||f.offsets.some(v=>!Number.isFinite(v)))||w.keyforms2d[ry*nx+rx].offsets.some(v=>v!==0))return undefined;
- const ix=w.valuesX.indexOf(finding.pose[w.parameter]??px.default),iy=w.valuesY.indexOf(finding.pose[w.parameterY]??py.default);
- if(ix<0||iy<0||(ix===rx&&iy===ry))return undefined;
+ const vx=finding.pose[w.parameter]??px.default,vy=finding.pose[w.parameterY]??py.default;
+ if(!Number.isFinite(vx)||!Number.isFinite(vy)||vx<px.min||vx>px.max||vy<py.min||vy>py.max)return undefined;
+ const xs=contributingGridStops(w.valuesX,vx),ys=contributingGridStops(w.valuesY,vy);
+ if(!xs.length||!ys.length)return undefined;
+ const stops=ys.flatMap(y=>xs.map(x=>y*nx+x)).filter(i=>i!==ry*nx+rx);
+ if(!stops.length)return undefined;
  const {col,row}=finding.where;
  if(!Number.isInteger(col)||!Number.isInteger(row)||col<0||row<0||col>=cols||row>=rows)return undefined;
  const evidence=checkFolds(model,{poses:[{name:"grid repair evidence",values:finding.pose}],...reviewFoldPolicy(model)}).offenders.find(d=>d.target.kind==="deformer"&&d.target.id===id);
  const where=evidence?.worst?.where;
  if(!where||!("col" in where)||where.col!==col||where.row!==row)return undefined;
- const at=iy*nx+ix,first=row*(cols+1)+col,vertices=[first,first+1,first+cols+1,first+cols+2];
- const original=w.keyforms2d[at].offsets;
- // Preserve the cell's average translation; reduce only the differential
- // offsets of the four evidenced control points at this single stop.
- const mx=vertices.reduce((sum,v)=>sum+original[2*v],0)/4,my=vertices.reduce((sum,v)=>sum+original[2*v+1],0)/4;
+ const first=row*(cols+1)+col,vertices=[first,first+1,first+cols+1,first+cols+2];
+ // Preserve average translation separately at every contributing stop.
+ // Skip a stop with no differential motion; never add or move keyframes.
+ const edits=new Map<number,{mx:number;my:number}>();
+ for(const at of stops){
+  const original=w.keyforms2d[at].offsets;
+  if(vertices.every(v=>original[2*v]===original[2*first]&&original[2*v+1]===original[2*first+1]))continue;
+  edits.set(at,{mx:vertices.reduce((sum,v)=>sum+original[2*v],0)/4,my:vertices.reduce((sum,v)=>sum+original[2*v+1],0)/4});
+ }
+ if(!edits.size)return undefined;
  return {id,children:children.map(p=>p.id),replacement(strength:number){
-  const offsets=original.slice();
-  for(const v of vertices){offsets[2*v]=mx+(original[2*v]-mx)*strength;offsets[2*v+1]=my+(original[2*v+1]-my)*strength;}
-  return {...grid,warp2d:{...w,keyforms2d:w.keyforms2d.map((f,i)=>i===at?{...f,offsets}:f)}};
+  return {...grid,warp2d:{...w,keyforms2d:w.keyforms2d.map((f,i)=>{
+   const edit=edits.get(i);
+   if(!edit)return f;
+   const original=f.offsets,offsets=original.slice(),{mx,my}=edit;
+   for(const v of vertices){offsets[2*v]=mx+(original[2*v]-mx)*strength;offsets[2*v+1]=my+(original[2*v+1]-my)*strength;}
+   return {...f,offsets};
+  })}};
  }};
 }
 

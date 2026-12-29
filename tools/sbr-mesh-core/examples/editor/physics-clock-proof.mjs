@@ -819,6 +819,55 @@ try{
  assert.equal((await reviewRigQuality(parsedMulti,()=>{})).issues.length,0);
  assert.equal(await repairGeneratedFeatureGrid(multi,multiReview,owned,()=>{}),undefined);
  assert.equal(await repairGeneratedFeatureGrid(multi,{...multiReview,details:multiReview.details.slice(1)},owners,()=>{}),undefined);
+ // A genuine interpolation-only cell fold: both adjacent authored stops
+ // are valid but the signed area becomes negative at their midpoint.
+ // These independent synthetic offsets do not come from reference art.
+ const between=structuredClone(model),lattice=between.deformers[1].warp2d;
+ between.parts[0].transform={x:10,y:-10};
+ lattice.keyforms2d.forEach(f=>f.offsets.fill(0));
+ const left=[23,5,12,4,0,0,-27,12,2,11,0,0,0,0,0,0,0,0];
+ const right=[13,14,2,28,0,0,0,2,-1,24,0,0,0,0,0,0,0,0];
+ lattice.keyforms2d[7].offsets=left.slice();
+ lattice.keyforms2d[8].offsets=right.slice();
+ const betweenBefore=JSON.stringify(between);
+ const pose=(x,y)=>({name:"sample",values:{[P.AngleX]:x,[P.AngleY]:y}});
+ const gridFailures=(m,poses)=>checkFolds(m,{poses}).offenders.filter(d=>d.target.id==="noseWarp");
+ assert.equal(gridFailures(between,[pose(0,30),pose(30,30)]).length,0);
+ assert.ok(gridFailures(between,[pose(15,30)])[0].worst.ratio<0);
+ const betweenReview=await reviewRigQuality(between,()=>{});
+ const betweenHit=betweenReview.details.find(d=>d.target.id==="noseWarp");
+ assert.equal(betweenHit.pose[P.AngleX],15);assert.equal(betweenHit.pose[P.AngleY],30);
+ const betweenFixed=await repairGeneratedFeatureGrid(between,betweenReview,owned,()=>{});
+ assert.ok(betweenFixed&&betweenFixed.review.issues.length===0);
+ assert.equal(JSON.stringify(between),betweenBefore);
+ const after=betweenFixed.candidate.deformers[1].warp2d;
+ for(let i=0;i<9;i++)if(i!==7&&i!==8)assert.equal(after.keyforms2d[i],lattice.keyforms2d[i]);
+ for(const i of [7,8]){
+  const a=lattice.keyforms2d[i].offsets,b=after.keyforms2d[i].offsets;
+  assert.notDeepEqual(a,b);
+  for(let j=0;j<a.length;j++)if(![0,1,2,3,6,7,8,9].includes(j))assert.equal(b[j],a[j]);
+  for(const axis of [0,1])assert.ok(Math.abs([0,1,3,4].reduce((sum,k)=>sum+b[2*k+axis]-a[2*k+axis],0))<1e-9);
+ }
+ assert.deepEqual(landParts(betweenFixed.candidate,{},["nose"]),landParts(between,{},["nose"]));
+ assert.equal(gridFailures(betweenFixed.candidate,[pose(0,30),pose(15,30),pose(30,30)]).length,0);
+ const betweenDoc=new EditorDocument(parseIkiModel(between));
+ betweenDoc.findWarpDeformer("noseWarp").warp2d=structuredClone(after);
+ const parsedBetween=parseIkiModel(JSON.parse(betweenDoc.serialize()));
+ assert.deepEqual(parsedBetween,parseIkiModel(betweenFixed.candidate));
+ assert.equal((await reviewRigQuality(parsedBetween,()=>{})).issues.length,0);
+ // A second fixture makes both axes interpolate. Only four contributing
+ // stops may change; all other authored stops and neutral remain exact.
+ const both=structuredClone(between),bw=both.deformers[1].warp2d;
+ bw.valuesY=[-30,0,10,20,30];
+ bw.keyforms2d=Array.from({length:15},()=>({offsets:Array(18).fill(0)}));
+ for(const y of [2,3]){bw.keyforms2d[y*3+1].offsets=left.slice();bw.keyforms2d[y*3+2].offsets=right.slice();}
+ const bothReview=await reviewRigQuality(both,()=>{}),bothHit=bothReview.details.find(d=>d.target.id==="noseWarp");
+ assert.equal(bothHit.pose[P.AngleX],15);assert.equal(bothHit.pose[P.AngleY],15);
+ const bothFixed=await repairGeneratedFeatureGrid(both,bothReview,owned,()=>{});
+ assert.ok(bothFixed&&bothFixed.review.issues.length===0);
+ const bf=bothFixed.candidate.deformers[1].warp2d;
+ for(let i=0;i<15;i++)if([7,8,10,11].includes(i))assert.notDeepEqual(bf.keyforms2d[i],bw.keyforms2d[i]);else assert.equal(bf.keyforms2d[i],bw.keyforms2d[i]);
+ assert.deepEqual(landParts(bothFixed.candidate,{},["nose"]),landParts(both,{},["nose"]));
  }
  // Test only a synthetic generator-owned sway; source remains unchanged.
  const {repairGeneratedSway}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
