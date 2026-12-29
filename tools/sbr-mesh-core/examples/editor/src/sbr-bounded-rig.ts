@@ -1450,6 +1450,100 @@ export function addSupplementalSway(model:IkiModel,part:IkiPart,root=0){
   }
 }
 
+/** Verify the compensated proximal edge in the actual engine frame.
+ * Reuse this after installation, with bounded contexts drawn from the
+ * actual ancestor bindings and grid channels, not guessed joint names. */
+export function verifyGeneratedLimbRoot(model:IkiModel,id:string,deformer:string,parameter:string){
+ const part=model.parts.find(p=>p.id===id),p=model.parameters.find(p=>p.id===parameter);
+ if(!part?.mesh||!p||part.deformer!==deformer)throw Error("Missing generated limb: "+id);
+ const warp=part.warps?.find(w=>w.parameter===parameter);
+ if(!warp)return 0;
+ const stops=warp.keyforms.map(f=>f.value);
+ if(stops.length<2)throw Error("Missing limb seam stops: "+id);
+ const roots:number[]=[];
+ for(let i=0;i<part.mesh.vertices.length;i+=2)if(part.mesh.vertices[i+1]===.5)roots.push(i);
+ if(!roots.length)throw Error("Missing limb seam root: "+id);
+ const land=prepareLandParts(model,[id]);
+ let checked=0;
+ const check=(context:Record<string,number>,values:number[],tolerance:number)=>{
+  const reference=land(context).get(id)!;
+  for(const value of values)if(value!==p.default){
+   const pose=land({...context,[parameter]:value}).get(id)!;
+   if(roots.some(i=>!Number.isFinite(pose[i])||!Number.isFinite(pose[i+1])||Math.hypot(pose[i]-reference[i],pose[i+1]-reference[i+1])>tolerance))throw Error("Limb seam anchor moved: "+id+" @ "+value);
+   checked++;
+  }
+ };
+ check({},stops.flatMap((v,i)=>i?[(stops[i-1]+v)/2,v]:[v]),.05);
+ const byId=new Map(model.parameters.map(q=>[q.id,q])),ancestors=new Set<string>();
+ const visited=new Set<string>();let parentId=model.deformers?.find(d=>d.id===deformer)?.parent;
+ while(parentId&&!visited.has(parentId)){
+  visited.add(parentId);
+  const parent=model.deformers?.find(d=>d.id===parentId);
+  if(!parent)break;
+  if(parent.kind==="warp"){
+   for(const w of parent.warps??[])if(w.parameter!==parameter)ancestors.add(w.parameter);
+   if(parent.warp2d)for(const key of [parent.warp2d.parameter,parent.warp2d.parameterY])if(key!==parameter)ancestors.add(key);
+  }else for(const b of parent.bindings??[])if(b.parameter!==parameter)ancestors.add(b.parameter);
+  parentId=parent.parent;
+ }
+ const contexts=new Map<string,Record<string,number>>();
+ const add=(pose:Record<string,number>)=>{
+  const active=Object.entries(pose).filter(([key,v])=>key!==parameter&&byId.get(key)?.default!==v).sort(([a],[b])=>a.localeCompare(b));
+  if(active.length)contexts.set(JSON.stringify(active),Object.fromEntries(active));
+ };
+ // Keep the existing two roll extrema and ancestor midpoint stress,
+ // adding independent torso yaw/pitch, stance and all ancestor warps
+ // to the same two mixed contexts, not a Cartesian product.
+ const roll=byId.get(P.BodyAngleZ);
+ if(roll)for(const v of [roll.min,roll.max])add({[roll.id]:v});
+ for(const end of ["min","max"] as const){
+  const context:Record<string,number>={};
+  for(const key of ancestors){const q=byId.get(key);if(q)context[key]=(q.default+q[end])/2;}
+  if(roll)context[roll.id]=(roll.default+roll[end])/2;
+  add(context);
+ }
+ for(const key of [P.BodyAngleX,P.BodyAngleY,"SbrBodyBalance"])if(ancestors.has(key)){
+  const q=byId.get(key);
+  if(q)for(const v of [q.min,q.max])add({[key]:v});
+ }
+ const mids=[...new Set([(stops[0]+stops[1])/2,(stops[stops.length-2]+stops[stops.length-1])/2])];
+ for(const context of contexts.values())check(context,mids,.1);
+ return checked;
+}
+
+/** Generated cloth shares the actual body lattice. Verify that its
+ * measured pinned band and available grid room survive the final repair. */
+export function verifyGeneratedGarmentRoot(model:IkiModel,id:string,root:number){
+ const p=model.parts.find(p=>p.id===id),swayId="SbrSway_"+id,pitchId="SbrClothPitch_"+id;
+ if(!p?.mesh||!garmentSwayRole(id)||p.deformer!=="bodyWarp"||!Number.isFinite(root)||root<.25||root>=1)throw Error("Invalid generated garment: "+id);
+ const sway=p.warps?.find(w=>w.parameter===swayId);
+ if(!sway)return 0;
+ const pitch=p.warps?.find(w=>w.parameter===pitchId);
+ if(!supplementalSwayHasRoom(model,p,sway.keyforms))throw Error("Garment motion exceeds body grid: "+id);
+ const roots:number[]=[];
+ for(let i=0;i<p.mesh.vertices.length;i+=2)if(swayProgress(id,p.mesh.vertices[i+1],root)<=1e-8)roots.push(i);
+ for(const w of [sway,pitch])if(w&&w.keyforms.some(f=>roots.some(i=>f.offsets[i]!==0||f.offsets[i+1]!==0)))throw Error("Garment seam anchor moved: "+id);
+ if(!roots.length)return 0;
+ const land=prepareLandParts(model,[id]),body=model.deformers?.find(d=>d.id==="bodyWarp");
+ const drivers=body?.kind==="warp"?body.warps??[]:[];
+ const contexts:Record<string,number>[]=[{}];
+ for(const end of ["min","max"] as const){
+  const pose:Record<string,number>={};
+  for(const w of drivers){const q=model.parameters.find(q=>q.id===w.parameter);if(q)pose[q.id]=q[end];}
+  contexts.push(pose);
+ }
+ let checked=0;
+ for(const context of contexts){
+  const reference=land(context).get(id)!;
+  for(const value of [-1,1])for(const hem of pitch?[-1,1]:[0]){
+   const pose=land({...context,[swayId]:value,...(pitch?{[pitchId]:hem}:{})}).get(id)!;
+   if(roots.some(i=>!Number.isFinite(pose[i])||!Number.isFinite(pose[i+1])||Math.hypot(pose[i]-reference[i],pose[i+1]-reference[i+1])>.002))throw Error("Garment seam anchor moved: "+id);
+   checked++;
+  }
+ }
+ return checked;
+}
+
 export type RigImportStage="IKI_LAYER_PREFLIGHT"|"IKI_LAYER_ROLES"|"IKI_LAYER_MEASURE"|"IKI_LAYER_ALIGN"|"IKI_RIG_GENERATE"|"IKI_RIG_ATTACH"|"IKI_ATLAS"|"IKI_RIG_PHYSICS"|"IKI_RIG_VALIDATE"|"IKI_RIG_QUALITY"|"IKI_RIG_COMMIT";
 export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false,hints?:unknown,stage:(phase:RigImportStage)=>void=()=>{}) {
   stage("IKI_LAYER_PREFLIGHT");
@@ -1709,90 +1803,6 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   }
   stage("IKI_RIG_VALIDATE");
   const candidate=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
-  if(limbNodes.size){
-    status("Checking articulated limb movement…");
-    const ids=[...limbNodes.keys(),"face"],landLimbs=prepareLandParts(candidate,ids),rest=landLimbs({});
-    const delta=(a:Float32Array,b:Float32Array)=>{let max=0;for(let i=0;i<a.length;i+=2)max=Math.max(max,Math.hypot(a[i]-b[i],a[i+1]-b[i+1]));return max;};
-    for(const [id,node] of limbNodes){
-      const part=candidate.parts.find(p=>p.id===id)!,landed=rest.get(id)!;
-      const expected=Float32Array.from(part.mesh!.vertices.map((v,i)=>i%2?part.transform.y+v*part.height:part.transform.x+v*part.width));
-      if(delta(landed,expected)>.05)throw Error("Limb rest pose moved: "+id);
-      const p=candidate.parameters.find(p=>p.id===node.parameter)!;
-      const moved=landLimbs({[p.id]:p.max});
-      if(delta(landed,moved.get(id)!)<.1||delta(rest.get("face")!,moved.get("face")!)>.01)throw Error("Limb motion check: "+id);
-      // At authored nonzero stops the proximal edge stays in the parent
-      // frame; distal art must still move. A shared texture is not painted.
-      if(part.warps?.some(w=>w.parameter===p.id)){
-        const warp=part.warps.find(w=>w.parameter===p.id)!;
-        const stops=warp.keyforms.map(frame=>frame.value);
-        const samples=stops.flatMap((value,i)=>i?[(stops[i-1]+value)/2,value]:[value]);
-        const rootIndices:number[]=[];
-        for(let i=0;i<part.mesh!.vertices.length;i+=2)if(part.mesh!.vertices[i+1]===.5)rootIndices.push(i);
-        if(!rootIndices.length)throw Error("Missing limb seam root: "+id);
-        // Prove actual Engine landing, including between-stop interpolation.
-        // Check the same vertices under the same ancestor pose; comparing
-        // to global rest during body motion would be a false seam failure.
-        const landRoot=prepareLandParts(candidate,[id]);
-        const checkRoot=(context:Record<string,number>,value:number,reference:Float32Array,tolerance:number)=>{
-          const pose=landRoot({...context,[p.id]:value}).get(id)!;
-          for(const i of rootIndices)if(Math.hypot(pose[i]-reference[i],pose[i+1]-reference[i+1])>tolerance)throw Error("Limb seam anchor moved: "+id+" @ "+value);
-        };
-        for(const value of samples)if(value!==0)checkRoot({},value,landed,.05);
-        // Bounded combined stress: same parent chain, body roll extremes,
-        // and a non-authored midpoint in each active direction.
-        const roll=candidate.parameters.find(q=>q.id===P.BodyAngleZ);
-        const contexts:Record<string,number>[]=[];
-        if(roll)for(const v of [roll.min,roll.max])contexts.push({[roll.id]:v});
-        // Check the actual ancestor joint bindings, not a guessed role or
-        // a global rest reference. This covers bent fingers, hands and legs.
-        const ancestors=new Set<string>();
-        let parentId=candidate.deformers?.find(d=>d.id===node.deformer)?.parent;
-        const visited=new Set<string>();
-        while(parentId&&!visited.has(parentId)){
-          visited.add(parentId);
-          const parent=candidate.deformers?.find(d=>d.id===parentId);
-          if(!parent)break;
-          if(parent.kind!=="warp")for(const b of parent.bindings??[])if(b.parameter!==p.id)ancestors.add(b.parameter);
-          parentId=parent.parent;
-        }
-        if(ancestors.size)for(const end of ["min","max"] as const){
-          const context:Record<string,number>={};
-          for(const key of ancestors){
-            const q=candidate.parameters.find(q=>q.id===key);
-            if(q)context[key]=(q.default+q[end])/2;
-          }
-          if(roll)context[roll.id]=(roll.default+roll[end])/2;
-          if(Object.keys(context).length)contexts.push(context);
-        }
-        for(const context of contexts){
-          const reference=landRoot(context).get(id)!;
-          for(const value of [(stops[0]+stops[1])/2,(stops[stops.length-2]+stops[stops.length-1])/2])if(value!==0)checkRoot(context,value,reference,.1);
-        }
-      }
-      for(const [child,info] of limbNodes){
-        let parent=candidate.deformers?.find(d=>d.id===info.deformer)?.parent;
-        while(parent&&parent!==node.deformer)parent=candidate.deformers?.find(d=>d.id===parent)?.parent;
-        if(parent===node.deformer&&delta(rest.get(child)!,moved.get(child)!)<.1)throw Error("Limb child does not follow: "+child);
-        if(id.startsWith("extra_body_finger_")&&child!==id&&parent!==node.deformer&&delta(rest.get(child)!,moved.get(child)!)>.01)throw Error("Finger moved unrelated limb: "+id+" → "+child);
-      }
-    }
-  }
-  if(stanceShift){
-    status("Checking bilateral stance…");
-    const ids=["body","extra_body_foot_L","extra_body_foot_R"],landStance=prepareLandParts(candidate,ids),rest=landStance({});
-    const centerX=(v:Float32Array)=>{let sum=0;for(let i=0;i<v.length;i+=2)sum+=v[i];return sum/(v.length/2);};
-    for(const value of [-1,1]){
-      const moved=landStance({SbrBodyBalance:value});
-      const shift=centerX(moved.get("body")!)-centerX(rest.get("body")!);
-      if(Math.abs(shift-value*stanceShift)>.05)throw Error("Balance torso shift mismatch");
-      // Approximate distal horizontal compensation at neutral joint angles,
-      // not a promise of fixed feet when other parameters are driven.
-      for(const id of ids.slice(1)){
-        const drift=Math.abs(centerX(moved.get(id)!)-centerX(rest.get(id)!));
-        if(drift>stanceShift*.65+.05)throw Error("Balance foot drift: "+id);
-      }
-    }
-  }
   stage("IKI_RIG_QUALITY");
   const review=await reviewRigQuality(candidate,status);
   let reviewedModel=candidate;
@@ -1851,6 +1861,51 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
       status("Matching attachment seams repaired: "+seams.repaired.map(r=>r.target+" "+r.before.toFixed(3)+" → "+r.after.toFixed(3)+" px").join("; ")+" · visual confirmation required");
     }
     if(!seams.complete)status("Attachment seam review incomplete: remaining contacts require review");
+  }
+  // These checks belong to the actual accepted document, after all
+  // generated repair families. Do not rerun them on an earlier draft.
+  {
+    const candidate=reviewedModel;
+  if(limbNodes.size){
+    status("Checking articulated limb movement…");
+    const ids=[...limbNodes.keys(),"face"],landLimbs=prepareLandParts(candidate,ids),rest=landLimbs({});
+    const delta=(a:Float32Array,b:Float32Array)=>{let max=0;for(let i=0;i<a.length;i+=2)max=Math.max(max,Math.hypot(a[i]-b[i],a[i+1]-b[i+1]));return max;};
+    for(const [id,node] of limbNodes){
+      const part=candidate.parts.find(p=>p.id===id)!,landed=rest.get(id)!;
+      const expected=Float32Array.from(part.mesh!.vertices.map((v,i)=>i%2?part.transform.y+v*part.height:part.transform.x+v*part.width));
+      if(delta(landed,expected)>.05)throw Error("Limb rest pose moved: "+id);
+      const p=candidate.parameters.find(p=>p.id===node.parameter)!;
+      const moved=landLimbs({[p.id]:p.max});
+      if(delta(landed,moved.get(id)!)<.1||delta(rest.get("face")!,moved.get("face")!)>.01)throw Error("Limb motion check: "+id);
+      verifyGeneratedLimbRoot(candidate,id,node.deformer,node.parameter);
+      for(const [child,info] of limbNodes){
+        let parent=candidate.deformers?.find(d=>d.id===info.deformer)?.parent;
+        while(parent&&parent!==node.deformer)parent=candidate.deformers?.find(d=>d.id===parent)?.parent;
+        if(parent===node.deformer&&delta(rest.get(child)!,moved.get(child)!)<.1)throw Error("Limb child does not follow: "+child);
+        if(id.startsWith("extra_body_finger_")&&child!==id&&parent!==node.deformer&&delta(rest.get(child)!,moved.get(child)!)>.01)throw Error("Finger moved unrelated limb: "+id+" → "+child);
+      }
+    }
+  }
+  if(stanceShift){
+    status("Checking bilateral stance…");
+    const ids=["body","extra_body_foot_L","extra_body_foot_R"],landStance=prepareLandParts(candidate,ids),rest=landStance({});
+    const centerX=(v:Float32Array)=>{let sum=0;for(let i=0;i<v.length;i+=2)sum+=v[i];return sum/(v.length/2);};
+    for(const value of [-1,1]){
+      const moved=landStance({SbrBodyBalance:value});
+      const shift=centerX(moved.get("body")!)-centerX(rest.get("body")!);
+      if(Math.abs(shift-value*stanceShift)>.05)throw Error("Balance torso shift mismatch");
+      // Approximate distal horizontal compensation at neutral joint angles,
+      // not a promise of fixed feet when other parameters are driven.
+      for(const id of ids.slice(1)){
+        const drift=Math.abs(centerX(moved.get(id)!)-centerX(rest.get(id)!));
+        if(drift>stanceShift*.65+.05)throw Error("Balance foot drift: "+id);
+      }
+    }
+  }
+  }
+  for(const layer of measured.extras)if(generatedSway.has(layer.role)&&garmentSwayRole(layer.role)){
+    const checked=verifyGeneratedGarmentRoot(reviewedModel,layer.role,Math.max(.25,layer.contact?.root??0));
+    if(!checked)status("Garment root review requires visible contact: "+layer.role);
   }
   const orders=planGeneratedDrawOrder(reviewedModel,new Set([...generatedFace,...measured.extras.map(l=>l.role)]));
   if(orders.length){

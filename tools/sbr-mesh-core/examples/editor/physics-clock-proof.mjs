@@ -916,6 +916,38 @@ try{
  const pinned=structuredClone(bodyModel);pinned.deformers[1].pivot.y=10;
  assert.equal(await repairGeneratedBodyGrid(pinned,await reviewRigQuality(pinned,()=>{}),owned,()=>{}),undefined);
  }
+ {
+ // Test real compensated roots in the final engine geometry, including
+ // parent body grid motion and independent ancestor rotation.
+ const {verifyGeneratedLimbRoot,verifyGeneratedGarmentRoot,supplementalSwayFrames,fitGarmentPitch}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {limbSeamWarp}=await vite.ssrLoadModule("/src/rig-quality.mjs");
+ const mesh={vertices:[-.5,.5,.5,.5,-.5,.25,.5,.25,-.5,-.5,.5,-.5],uvs:[0,0,1,0,0,.25,1,.25,0,1,1,1],indices:[0,2,1,1,2,3,2,4,3,3,4,5]};
+ const points=[-50,50,50,50,-50,-50,50,-50];
+ const drivers=[P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ,"SbrBodyBalance"];
+ const parameters=drivers.map(id=>({id,min:-1,max:1,default:0}));
+ const body={kind:"warp",id:"bodyWarp",grid:{cols:1,rows:1,points},warps:drivers.map((id,j)=>({parameter:id,keyforms:[-1,0,1].map(value=>({value,offsets:points.map((_,i)=>i%2===j%2?value:0)}))}))};
+ const hip={id:"hip",parent:"bodyWarp",pivot:{x:0,y:0},bindings:[{parameter:"hipBend",channel:"rotate",from:-20,to:20}]};
+ const joint={id:"knee",parent:"hip",pivot:{x:0,y:-5},bindings:[{parameter:"kneeBend",channel:"rotate",from:0,to:30}]};
+ const knee={id:"kneeBend",min:0,max:30,default:0};
+ const leg={id:"extra_body_shin_L",deformer:"knee",width:6,height:20,order:0,transform:{x:0,y:-15},mesh:structuredClone(mesh)};
+ leg.warps=[limbSeamWarp(leg,joint.pivot,knee,1)];
+ const cloth={id:"extra_body_skirt_hem",deformer:"bodyWarp",width:20,height:20,order:1,transform:{x:0,y:0},mesh:structuredClone(mesh)};
+ const swayId="SbrSway_"+cloth.id,pitchId="SbrClothPitch_"+cloth.id;
+ const model={version:1,name:"final seam review",canvas:{width:100,height:100},parameters:[...parameters,{id:"hipBend",min:-20,max:20,default:0},knee,{id:swayId,min:-1,max:1,default:0},{id:pitchId,min:-1,max:1,default:0}],parts:[leg,cloth],deformers:[body,hip,joint]};
+ const sway=supplementalSwayFrames(cloth,.25),pitch=fitGarmentPitch(model,cloth,.25,sway);
+ assert.ok(pitch);
+ cloth.warps=[{parameter:swayId,keyforms:sway},{parameter:pitchId,keyforms:pitch}];
+ const snapshot=JSON.stringify(model);
+ assert.ok(verifyGeneratedLimbRoot(model,leg.id,joint.id,knee.id)>20);
+ assert.equal(verifyGeneratedGarmentRoot(model,cloth.id,.25),12);
+ assert.equal(JSON.stringify(model),snapshot);
+ const damaged=structuredClone(model);damaged.parts[0].warps[0].keyforms.at(-1).offsets[0]+=.1;
+ assert.throws(()=>verifyGeneratedLimbRoot(damaged,leg.id,joint.id,knee.id),/Limb seam anchor moved/);
+ const slipped=structuredClone(model);slipped.parts[1].warps[1].keyforms[2].offsets[1]=.02;
+ assert.throws(()=>verifyGeneratedGarmentRoot(slipped,cloth.id,.25),/Garment seam anchor moved/);
+ const outside=structuredClone(model);outside.parts[1].warps[0].keyforms[2].offsets[8]=4;
+ assert.throws(()=>verifyGeneratedGarmentRoot(outside,cloth.id,.25),/Garment motion exceeds body grid/);
+ }
  // Test only a synthetic generator-owned sway; source remains unchanged.
  const {repairGeneratedSway}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const swayModel=structuredClone(foldModel),swayId="extra_head_ribbon",swayParam="SbrSway_"+swayId;
