@@ -1,5 +1,5 @@
 import {reviewFoldPolicy} from "./sbr-fold-policy";
-import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION } from "@ikijs/editor";
+import { createGridMesh, EditorDocument, generateIkiFromLayerSet, EDITOR_VERSION, bodyWarpHasFoldMargin } from "@ikijs/editor";
 import { checkFolds, prepareFoldReview, foldPoses, landParts, prepareLandParts, motionTransferFrames, type FoldPose, type FoldTarget } from "@ikijs/engine";
 import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/format";
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
@@ -758,6 +758,93 @@ export async function repairGeneratedFeatureGrid(model:IkiModel,review:RigReview
   // verified uniform alternative, not a partial repair.
   if(!checked.issues.length)return {candidate,ids:plans.map(p=>p.id),retained:Object.fromEntries(uniform),review:checked};
   return undefined;
+ }
+ return undefined;
+}
+
+/** Body transition repair: retain the row-affine source field, planted
+ * rows and every direct matrix attachment's complete cell. No change to
+ * stance translation, head/shoulder/hip transforms or mesh topology. */
+export async function repairGeneratedBodyGrid(model:IkiModel,review:RigReview,owned:ReadonlySet<string>,status:RigStatus){
+ if(!owned.has("bodyWarp")||!review.issues.length||review.issues.length!==review.details.length)return undefined;
+ const findings=review.details.filter(d=>d.target.kind==="deformer");
+ if(findings.length!==1||findings[0].target.id!=="bodyWarp"||!("row" in findings[0].where))return undefined;
+ const finding=findings[0],where=finding.where;
+ if(!("row" in where))return undefined;
+ const body=model.deformers?.find(d=>d.id==="bodyWarp");
+ if(!body||body.kind!=="warp"||body.parent||body.warp2d||!body.warps?.length)return undefined;
+ const children=model.parts.filter(p=>p.deformer===body.id);
+ if(!children.some(p=>p.id==="body")||review.details.some(d=>d.target.kind==="part"&&!children.some(p=>p.id===d.target.id)))return undefined;
+ const {cols,rows,points}=body.grid,stride=cols+1;
+ if(cols<2||cols>8||rows<3||rows>32||points.length!==stride*(rows+1)*2||points.some(v=>!Number.isFinite(v)))return undefined;
+ const ys=Array.from({length:rows+1},(_,r)=>points[2*r*stride+1]);
+ if(ys.some((v,r)=>r>0&&v>=ys[r-1]))return undefined;
+ const allowed=new Set<string>([P.BodyAngleX,P.BodyAngleY,P.BodyAngleZ,P.AngleX,P.AngleZ,P.Breath,"SbrBodyBalance"]);
+ const warps=body.warps,params=new Map(model.parameters.map(p=>[p.id,p]));
+ if(new Set(warps.map(w=>w.parameter)).size!==warps.length||warps.some(w=>!allowed.has(w.parameter)||!params.has(w.parameter)||params.get(w.parameter)!.default!==0||!w.keyforms.some(f=>f.value===0)||w.keyforms.some(f=>f.offsets.length!==points.length||f.offsets.some(v=>!Number.isFinite(v)||f.value===0&&v!==0))))return undefined;
+ // The positive body-bow channel supplies the generator's measured row
+ // weight envelope. Never infer an editable row from a custom field.
+ const bow=warps.find(w=>w.parameter===P.BodyAngleY),top=bow?.keyforms.find(f=>f.value===params.get(P.BodyAngleY)?.max);
+ if(!top)return undefined;
+ const weights=ys.map((_,r)=>top.offsets[2*r*stride+1]),max=Math.max(...weights);
+ if(!(max>0)||weights.some((v,r)=>v<0||r>0&&v>weights[r-1]||Array.from({length:stride},(_,c)=>2*(r*stride+c)).some(k=>top.offsets[k]!==0||top.offsets[k+1]!==v)))return undefined;
+ const locked=new Set<number>(weights.flatMap((v,r)=>v===0||v===max?[r]:[]));
+ for(const d of model.deformers??[])if(d.parent===body.id){
+  if(d.kind==="warp"||!Number.isFinite(d.pivot.x)||!Number.isFinite(d.pivot.y))return undefined;
+  // Lock both rows of the bound cell, including both possible cells at
+  // a boundary (conservative). This preserves all descendant frames.
+  const py=Math.max(ys[rows],Math.min(ys[0],d.pivot.y));
+  for(let r=0;r<rows;r++)if(py<=ys[r]&&py>=ys[r+1]){locked.add(r);locked.add(r+1);}
+ }
+ if(!Number.isInteger(where.row)||!Number.isInteger(where.col)||where.row<0||where.row>=rows||where.col<0||where.col>=cols)return undefined;
+ const editable=[where.row,where.row+1].filter(r=>r>0&&r<rows&&!locked.has(r));
+ if(!editable.length)return undefined;
+ const policy=reviewFoldPolicy(model);
+ if(checkFolds(model,{poses:[{name:"neutral",values:{}}],...policy}).offenders.length)return undefined;
+ const hit=checkFolds(model,{poses:[{name:"body cell evidence",values:finding.pose}],...policy}).offenders.find(d=>d.target.kind==="deformer"&&d.target.id===body.id);
+ const replay=hit?.worst?.where;
+ if(!replay||!("row" in replay)||replay.row!==where.row||replay.col!==where.col)return undefined;
+ const edits=new Map<string,Set<number>>();
+ for(const w of warps){
+  if(w.parameter==="SbrBodyBalance")continue;
+  const p=params.get(w.parameter)!,value=finding.pose[w.parameter]??p.default;
+  if(value===p.default||value<p.min||value>p.max)continue;
+  const indices=contributingGridStops(w.keyforms.map(f=>f.value),value).filter(i=>w.keyforms[i].value!==0);
+  if(indices.length)edits.set(w.parameter,new Set(indices));
+ }
+ if(!edits.size)return undefined;
+ const ids=children.map(p=>p.id),rest=landParts(model,{},ids);
+ // Prefer a single active field, then the measured combined fields.
+ const groups=[...edits.keys()].map(id=>new Set([id]));
+ if(edits.size>1)groups.push(new Set(edits.keys()));
+ for(const strength of [.75,.5,.25])for(const group of groups){
+  let changed=false;
+  const next={...body,warps:warps.map(w=>!group.has(w.parameter)?w:{...w,keyforms:w.keyforms.map((f,i)=>{
+   if(!edits.get(w.parameter)?.has(i))return f;
+   const offsets=f.offsets.slice();
+   for(const r of editable){
+    const t=(ys[r-1]-ys[r])/(ys[r-1]-ys[r+1]);
+    for(let c=0;c<stride*2;c++){
+     const k=r*stride*2+c,upper=f.offsets[k-stride*2],lower=f.offsets[k+stride*2];
+     const v=f.offsets[k]*strength+(upper+(lower-upper)*t)*(1-strength);
+     if(v!==f.offsets[k]){offsets[k]=v;changed=true;}
+    }
+   }
+   return {...f,offsets};
+  })})};
+  if(!changed)continue;
+  const candidate={...model,deformers:model.deformers!.map(d=>d.id===body.id?next:d)};
+  const local=checkFolds(candidate,{poses:[{name:"body repair evidence",values:finding.pose}],...reviewFoldPolicy(candidate)});
+  if(local.offenders.length)continue;
+  const neutral=landParts(candidate,{},ids);
+  if(ids.some(id=>{const a=rest.get(id),b=neutral.get(id);return !a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||v!==b[i]);}))continue;
+  if(!bodyWarpHasFoldMargin(next))continue;
+  status("Checking body transition rows "+editable.join(", ")+" · "+Math.round(strength*100)+"% original field retained");
+  const checked=await reviewRigQuality(candidate,status);
+  if(!checked.issues.length)return {candidate,ids:[body.id],retained:{[body.id]:strength},review:checked,rows:editable,channels:[...group]};
+  // Avoid a combinatorial number of complete model sweeps: another
+  // channel at this strength is not proven by the measured pose alone.
+  break;
  }
  return undefined;
 }
@@ -1710,18 +1797,22 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   const review=await reviewRigQuality(candidate,status);
   let reviewedModel=candidate;
   if(review.issues.length){
-    const gridRepair=await repairGeneratedFeatureGrid(candidate,review,generatedFeatureGrids,status);
+    const gridRepair=await repairGeneratedFeatureGrid(candidate,review,generatedFeatureGrids,status)
+      ??await repairGeneratedBodyGrid(candidate,review,generatedFeatureGrids,status);
     if(gridRepair){
       for(const id of gridRepair.ids){
         const source=gridRepair.candidate.deformers!.find(d=>d.id===id);
-        if(!source||source.kind!=="warp"||!source.warp2d)throw Error("Generated feature grid repair missing");
-        doc.findWarpDeformer(id).warp2d=structuredClone(source.warp2d);
+        if(!source||source.kind!=="warp")throw Error("Generated grid repair missing");
+        const target=doc.findWarpDeformer(id);
+        if(id==="bodyWarp"&&source.warps&&!source.warp2d)target.warps=structuredClone(source.warps);
+        else if(source.warp2d)target.warp2d=structuredClone(source.warp2d);
+        else throw Error("Generated grid repair missing");
       }
       const final=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
       const checked=await reviewInstalledGeneratedRig(final,gridRepair.candidate,gridRepair.review,status);
       if(checked.issues.length)throw Error("Targeted repair failed final document review");
       reviewedModel=final;
-      status("Feature grids repaired: "+Object.entries(gridRepair.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", ")+" · visual confirmation required");
+      status("Warp grids repaired: "+Object.entries(gridRepair.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", ")+" · visual confirmation required");
     }else{
     let repairReason:GeneratedRigReject="final_unresolved";
     const repaired=await repairGeneratedRig(candidate,review,generatedSway,generatedFace,status,reason=>{repairReason=reason;});

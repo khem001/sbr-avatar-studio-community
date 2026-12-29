@@ -130,3 +130,5 @@ export {
   type TurnTargets,
 } from "./auto-rig";
 export { EDITOR_VERSION } from "./version";
+
+export { bodyWarpHasFoldMargin } from "./auto-rig/body";

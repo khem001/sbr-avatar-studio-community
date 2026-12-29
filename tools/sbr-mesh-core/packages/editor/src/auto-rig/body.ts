@@ -362,12 +362,7 @@ function buildBodyWarpAt(body:LayerInput,chin:Point,hh:number,pivots:Point[],anc
  * that span's moves of the triangle's two edges. Each warp's largest C / 4
  * comes off the least area at the stops.
  */
-function refuseFold(
-  body: LayerInput,
-  d: IkiWarpDeformer,
-  anchor: number,
-  pivots: Point[],
-): void {
+function firstBodyFold(d: IkiWarpDeformer) {
   const { cols, rows, points } = d.grid;
   const warps = d.warps ?? [];
   const stride = cols + 1;
@@ -385,16 +380,31 @@ function refuseFold(
       for (const [p, q, s] of corners) {
         const fold = leastArea(points, warps, p, q, s);
         if (fold.least >= FOLD_MARGIN * fold.rest) continue;
-        const lowest = roundTo(Math.min(...pivots.map((v) => v.y)), 0.01);
-        const pose = warps
-          .map((w, i) => `${w.parameter} ${w.keyforms[fold.stops[i]].value}`)
-          .join(", ");
-        throw new LayerGeometryError(
-          `auto-rig: layer "${body.fileName}": the body is too short between its hips (y ${anchor}) and the lowest of the head's and shoulders' pivots (y ${lowest}) for its motion: its body warp's cell from x ${points[tl * 2]} to ${points[tr * 2]}, y ${points[tl * 2 + 1]} to ${points[bl * 2 + 1]}, would fold at or near ${pose}`,
-        );
+        return {fold,tl,bl,tr};
       }
     }
   }
+  return undefined;
+}
+
+/** Reuse the generator's conservative continuous-area bound after a
+ * validated root-body repair. This is for additive 1D lattices only. */
+export function bodyWarpHasFoldMargin(d: IkiWarpDeformer): boolean {
+  return !d.warp2d && firstBodyFold(d) === undefined;
+}
+
+function refuseFold(body: LayerInput,d: IkiWarpDeformer,anchor: number,pivots: Point[]): void {
+  const failure=firstBodyFold(d);
+  if(!failure)return;
+  const {fold,tl,bl,tr}=failure;
+  const {points}=d.grid,warps=d.warps??[];
+  const lowest = roundTo(Math.min(...pivots.map((v) => v.y)), 0.01);
+  const pose = warps
+    .map((w, i) => `${w.parameter} ${w.keyforms[fold.stops[i]].value}`)
+    .join(", ");
+  throw new LayerGeometryError(
+    `auto-rig: layer "${body.fileName}": the body is too short between its hips (y ${anchor}) and the lowest of the head's and shoulders' pivots (y ${lowest}) for its motion: its body warp's cell from x ${points[tl * 2]} to ${points[tr * 2]}, y ${points[tl * 2 + 1]} to ${points[bl * 2 + 1]}, would fold at or near ${pose}`,
+  );
 }
 
 /**

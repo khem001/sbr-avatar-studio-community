@@ -869,6 +869,46 @@ try{
  for(let i=0;i<15;i++)if([7,8,10,11].includes(i))assert.notDeepEqual(bf.keyforms2d[i],bw.keyforms2d[i]);else assert.equal(bf.keyforms2d[i],bw.keyforms2d[i]);
  assert.deepEqual(landParts(bothFixed.candidate,{},["nose"]),landParts(both,{},["nose"]));
  }
+ {
+ // Root body has a sampled near-collapse in its transition row. The
+ // upper attachment cell and zero-weight rows must remain exact.
+ const {repairGeneratedBodyGrid}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {landParts}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
+ const {EditorDocument,bodyWarpHasFoldMargin}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/index.ts"));
+ const {parseIkiModel}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const points=[40,20,0,-20,-40].flatMap(y=>[-20,0,20].flatMap(x=>[x,y]));
+ const frame=(parameter,fn)=>({parameter,keyforms:[-10,0,10].map(value=>({value,offsets:points.map((_,i)=>fn(value,i))}))});
+ const bow=frame(P.BodyAngleY,(v,i)=>i%2?v*.1*[1,1,.5,0,0][Math.floor(i/6)]:0);
+ const turn=frame(P.BodyAngleX,(v,i)=>i%2===0&&Math.floor(i/6)===2&&v===10?-.95*points[i]:0);
+ const balance={parameter:"SbrBodyBalance",keyforms:[-1,0,1].map(value=>({value,offsets:points.map((_,i)=>i%2?0:3*value)}))};
+ const body={kind:"warp",id:"bodyWarp",grid:{cols:2,rows:4,points},warps:[turn,bow,balance]};
+ const mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
+ const part=(id,deformer,x,y)=>({id,deformer,width:10,height:10,order:0,color:[1,1,1,1],transform:{x,y},mesh:structuredClone(mesh)});
+ const bodyModel={version:1,name:"body row repair",canvas:{width:100,height:100},parameters:[P.BodyAngleX,P.BodyAngleY].map(id=>({id,min:-10,max:10,default:0})).concat([{id:"SbrBodyBalance",min:-1,max:1,default:0}]),parts:[part("body","bodyWarp",0,0),part("face","headDeformer",0,30),part("arm_L","shoulder_L",-10,30),part("extra_body_foot_L","hip_L",0,-30)],deformers:[body,{id:"headDeformer",parent:"bodyWarp",pivot:{x:0,y:30}},{id:"shoulder_L",parent:"bodyWarp",pivot:{x:-10,y:30}},{id:"hip_L",parent:"bodyWarp",pivot:{x:0,y:-30}}]};
+ const before=JSON.stringify(bodyModel),review=await reviewRigQuality(bodyModel,()=>{});
+ assert.ok(review.details.some(d=>d.target.id==="bodyWarp"&&d.kind==="collapse"));
+ assert.equal(bodyWarpHasFoldMargin(body),true);
+ const owned=new Set(["bodyWarp"]),fixed=await repairGeneratedBodyGrid(bodyModel,review,owned,()=>{});
+ assert.ok(fixed&&fixed.review.issues.length===0);
+ assert.deepEqual(fixed.rows,[2]);assert.deepEqual(fixed.channels,[P.BodyAngleX]);
+ assert.equal(JSON.stringify(bodyModel),before);
+ const out=fixed.candidate.deformers[0];
+ assert.equal(out.grid,body.grid);assert.equal(out.warps[1],bow);assert.equal(out.warps[2],balance);
+ assert.equal(out.warps[0].keyforms[0],turn.keyforms[0]);assert.equal(out.warps[0].keyforms[1],turn.keyforms[1]);
+ for(let i=0;i<points.length;i++)if(Math.floor(i/6)!==2)assert.equal(out.warps[0].keyforms[2].offsets[i],turn.keyforms[2].offsets[i]);
+ const anchored=["face","arm_L","extra_body_foot_L"];
+ for(const x of [-10,-5,0,5,10])for(const y of [-10,0,10])for(const balance of [-1,0,1]){
+  const pose={[P.BodyAngleX]:x,[P.BodyAngleY]:y,SbrBodyBalance:balance};
+  assert.deepEqual(landParts(fixed.candidate,pose,anchored),landParts(bodyModel,pose,anchored));
+ }
+ assert.equal(bodyWarpHasFoldMargin(out),true);
+ const doc=new EditorDocument(parseIkiModel(bodyModel));doc.findWarpDeformer("bodyWarp").warps=structuredClone(out.warps);
+ const installed=parseIkiModel(JSON.parse(doc.serialize()));
+ assert.deepEqual(installed,parseIkiModel(fixed.candidate));assert.equal((await reviewRigQuality(installed,()=>{})).issues.length,0);
+ assert.equal(await repairGeneratedBodyGrid(bodyModel,review,new Set(),()=>{}),undefined);
+ const pinned=structuredClone(bodyModel);pinned.deformers[1].pivot.y=10;
+ assert.equal(await repairGeneratedBodyGrid(pinned,await reviewRigQuality(pinned,()=>{}),owned,()=>{}),undefined);
+ }
  // Test only a synthetic generator-owned sway; source remains unchanged.
  const {repairGeneratedSway}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const swayModel=structuredClone(foldModel),swayId="extra_head_ribbon",swayParam="SbrSway_"+swayId;
