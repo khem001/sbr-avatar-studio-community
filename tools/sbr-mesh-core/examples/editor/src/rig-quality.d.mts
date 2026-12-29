@@ -31,7 +31,8 @@ export function mirroredBrushPoint(points:number[],point:number,other:number[]):
 export function edgeSubdivision(mesh:IkiMesh):{mesh:IkiMesh;edges:[number,number][]};
 export function transferEdgeAttributes(values:number[],n:number,edges:[number,number][]):number[];
 export function eyeRepairGroup(model:IkiModel,side:"L"|"R"):{mask:string;parts:string[]};
-export function localFoldRepairCandidate(model:IkiModel,id:string,parameter:string,triangle:number,strength:number,parameterY?:string,adjacent?:boolean,eyeSide?:"L"|"R"):{candidate:IkiModel;vertices:number[];warps:import("@ikijs/format").IkiPart["warps"];warp2d:import("@ikijs/format").IkiPart["warp2d"]};
+export function singleMouthSpeechRepair(model:IkiModel,id:string):boolean;
+export function localFoldRepairCandidate(model:IkiModel,id:string,parameter:string,triangle:number,strength:number,parameterY?:string,adjacent?:boolean,eyeSide?:"L"|"R",generatedKind?:"faceInterior"|"singleMouthSpeech"):{candidate:IkiModel;vertices:number[];warps:import("@ikijs/format").IkiPart["warps"];warp2d:import("@ikijs/format").IkiPart["warp2d"]};
 export function rectangularCoverage(mesh:IkiMesh,uv:import("@ikijs/format").IkiUvRect):boolean;
 export function agentModelReviewPlan(model:IkiModel):{counts:Record<string,number>;channels:{name:string;declared:string[]}[];cases:{name:string;pose:Record<string,number>}[]};
 

@@ -1249,6 +1249,49 @@ try{
  const wrongSide=structuredClone(browModel);
  wrongSide.parts[0].id="brow_R";wrongSide.parts.pop();
  assert.equal(await repairGeneratedFace(wrongSide,await reviewRigQuality(wrongSide,()=>{}),new Set(["brow_R"]),()=>{}),undefined);
+ // Generated independent face interior: keep all indexed island
+ // boundary vertices exactly, plus all unrelated channels and parts.
+ const face=piece("face");face.deformer="headDeformer";
+ face.mesh={vertices:[-.5,-.5,.5,-.5,.5,.5,-.5,.5,0,0],uvs:[0,1,1,1,1,0,0,0,.5,.5],indices:[0,1,4,1,2,4,2,3,4,3,0,4]};
+ face.warps=[{parameter:P.AngleX,keyforms:[{value:-1,offsets:Array(10).fill(0)},{value:0,offsets:Array(10).fill(0)},{value:1,offsets:[0,0,0,0,0,0,0,0,.8,0]}]}];
+ const faceModel={version:1,name:"face interior",canvas:{width:100,height:100},parameters:[{id:P.AngleX,min:-1,max:1,default:0}],parts:[face],deformers:[{id:"headDeformer",pivot:{x:0,y:0}}]};
+ const faceBefore=JSON.stringify(faceModel),faceReview=await reviewRigQuality(faceModel,()=>{});
+ assert.equal(faceReview.issues.length,1);
+ const faceFixed=await repairGeneratedFace(faceModel,faceReview,new Set(["face"]),()=>{});
+ assert.ok(faceFixed&&faceFixed.review.issues.length===0);
+ assert.deepEqual(new Set(faceFixed.changes.flatMap(c=>c.vertices)),new Set([4]));
+ const faceOut=faceFixed.candidate.parts[0];
+ assert.equal(faceOut.mesh,face.mesh);
+ assert.deepEqual(faceOut.warps[0].keyforms[2].offsets.slice(0,8),Array(8).fill(0));
+ assert.ok(faceOut.warps[0].keyforms[2].offsets[8]>0&&faceOut.warps[0].keyforms[2].offsets[8]<.5);
+ assert.deepEqual(faceOut.warps[0].keyforms[1].offsets,Array(10).fill(0));
+ assert.equal(JSON.stringify(faceModel),faceBefore);
+ assert.equal(await repairGeneratedFace(faceModel,faceReview,new Set(),()=>{}),undefined);
+ const neck=structuredClone(faceModel);neck.parts[0].warps.push({parameter:P.Breath,keyforms:[{value:0,offsets:Array(10).fill(0)},{value:1,offsets:Array(10).fill(0)}]});
+ neck.parameters.push({id:P.Breath,min:0,max:1,default:0});
+ assert.equal(await repairGeneratedFace(neck,await reviewRigQuality(neck,()=>{}),new Set(["face"]),()=>{}),undefined);
+ // The single mouth has a 1D form field and a separately authored
+ // horizontal speech grid on the same form driver. Repair the grid
+ // without touching the form channel, closure, visibility or neutral.
+ const mouth=piece("mouth");mouth.deformer="mouthWarp";
+ mouth.warps=[warp(P.MouthForm,.02)];
+ mouth.warp2d={parameter:P.MouthOpen,parameterY:P.MouthForm,valuesX:[0,.5,1],valuesY:[-1,0,1],keyforms2d:Array.from({length:9},()=>({offsets:Array(8).fill(0)}))};
+ mouth.warp2d.keyforms2d[8].offsets[2]=-1.4;
+ mouth.bindings=[{parameter:P.MouthOpen,channel:"scaleY",from:0,to:.3}];
+ const mouthModel={version:1,name:"single mouth speech",canvas:{width:100,height:100},parameters:[{id:P.MouthOpen,min:0,max:1,default:0},{id:P.MouthForm,min:-1,max:1,default:0}],parts:[mouth],deformers:[{id:"headDeformer",pivot:{x:0,y:0}},{kind:"warp",id:"mouthWarp",parent:"headDeformer",grid:{cols:1,rows:1,points:[-50,50,50,50,-50,-50,50,-50]}}]};
+ const mouthBefore=JSON.stringify(mouthModel),mouthReview=await reviewRigQuality(mouthModel,()=>{});
+ assert.equal(mouthReview.issues.length,1);
+ const mouthFixed=await repairGeneratedFace(mouthModel,mouthReview,new Set(["mouth"]),()=>{});
+ assert.ok(mouthFixed&&mouthFixed.review.issues.length===0);
+ const mouthOut=mouthFixed.candidate.parts[0];
+ assert.equal(mouthOut.warps,mouth.warps);assert.equal(mouthOut.bindings,mouth.bindings);assert.equal(mouthOut.mesh,mouth.mesh);
+ assert.equal(mouthFixed.changes[0].parameter,P.MouthOpen);assert.equal(mouthFixed.changes[0].parameterY,P.MouthForm);
+ for(let i=0;i<9;i++)if(i!==8)assert.deepEqual(mouthOut.warp2d.keyforms2d[i],mouth.warp2d.keyforms2d[i]);
+ assert.equal(JSON.stringify(mouthModel),mouthBefore);
+ const pairedMouth=structuredClone(mouthModel);pairedMouth.parts.push(piece("mouth_open"));
+ assert.equal(await repairGeneratedFace(pairedMouth,await reviewRigQuality(pairedMouth,()=>{}),new Set(["mouth"]),()=>{}),undefined);
+ const invalidSpeech=structuredClone(mouthModel);invalidSpeech.parts[0].warp2d.keyforms2d[8].offsets[3]=.01;
+ assert.equal(await repairGeneratedFace(invalidSpeech,await reviewRigQuality(invalidSpeech,()=>{}),new Set(["mouth"]),()=>{}),undefined);
  // Three isolated mesh regions: two fold, one is healthy. The full
  // reviewer originally returns only the worst region of the same part.
  const multiRegion=structuredClone(model);

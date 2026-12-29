@@ -831,7 +831,22 @@ export function eyeRepairGroup(model,side){
  const lashes=model.parts.filter(p=>["lash_","lash_lower_","lash_closed_","lash_smile_"].some(r=>p.id===r+side)&&p.mesh&&!p.clip&&!p.occlusion&&!users(p.id).length);
  return {mask:maskId,parts:[...consumers,...lashes].map(p=>p.id)};
 }
-export function localFoldRepairCandidate(model,id,parameter,triangle,strength,parameterY,adjacent=false,eyeSide){
+// Explicit generator-only exception: the single mouth drawing has
+// one additive 1D form field and a distinct horizontal speech lattice.
+// Do not apply this to a lip stack, paired drawing, or arbitrary shared driver.
+export function singleMouthSpeechRepair(model,id){
+ const p=model.parts.find(p=>p.id===id),g=p?.warp2d;
+ if(id!=="mouth"||!p?.mesh||p.deformer!=="mouthWarp"||!g||p.clip||p.occlusion||
+    model.parts.some(q=>q.id!==id&&/^(?:mouth(?:_|$)|lip_|teeth(?:_|$)|tongue(?:_|$))/.test(q.id)))return false;
+ if(g.parameter!=="ParamMouthOpenY"||g.parameterY!=="ParamMouthForm"||
+    g.valuesX.join(",")!=="0,0.5,1"||g.valuesY.join(",")!=="-1,0,1"||g.keyforms2d.length!==9)return false;
+ const x=model.parameters.find(v=>v.id===g.parameter),y=model.parameters.find(v=>v.id===g.parameterY);
+ if(!x||!y||x.min!==0||x.max!==1||x.default!==0||y.min!==-1||y.max!==1||y.default!==0)return false;
+ if((p.warps??[]).filter(w=>w.parameter===g.parameterY).length!==1||(p.warps??[]).some(w=>w.parameter===g.parameter))return false;
+ return g.keyforms2d.every((f,i)=>f.offsets.length===p.mesh.vertices.length&&f.offsets.every((v,k)=>Number.isFinite(v)&&(!(i%3===0||Math.floor(i/3)===1||k%2===1)||v===0)));
+}
+
+export function localFoldRepairCandidate(model,id,parameter,triangle,strength,parameterY,adjacent=false,eyeSide,generatedKind){
  const part=model.parts.find(p=>p.id===id),param=model.parameters.find(p=>p.id===parameter);
  if(!part?.mesh||!param||!Number.isFinite(strength)||strength<=0||strength>=1||typeof adjacent!=="boolean")throw Error("Invalid repair target");
  if(eyeSide!==undefined){
@@ -843,11 +858,18 @@ export function localFoldRepairCandidate(model,id,parameter,triangle,strength,pa
  }else if(part.clip||part.occlusion||model.parts.some(p=>p.clip?.masks.includes(id)||p.occlusion?.by.includes(id)))throw Error("Repair requires independent part");
  const mesh=part.mesh,n=mesh.vertices.length/2;
  if(!Number.isSafeInteger(n)||n<3||n>4096||mesh.indices.length>24576||mesh.indices.length%3||!Number.isSafeInteger(triangle)||triangle<0||triangle>=mesh.indices.length/3)throw Error("Invalid repair triangle");
+ const speech=generatedKind==="singleMouthSpeech",interior=generatedKind==="faceInterior";
+ if(generatedKind!==undefined&&!speech&&!interior||generatedKind!==undefined&&eyeSide!==undefined)throw Error("Invalid generated repair kind");
+ if(speech&&(!singleMouthSpeechRepair(model,id)||parameter!==part.warp2d.parameter||parameterY!==part.warp2d.parameterY))throw Error("Repair requires independent generated speech grid");
+ // A face plate with additional neck/breath/roll channels needs a
+ // separate seam-aware repair. Do not alter it by this interior path.
+ if(interior&&(id!=="face"||part.deformer!=="headDeformer"||parameterY!==undefined||!["ParamAngleX","ParamAngleY"].includes(parameter)||part.warp2d||
+  (part.warps??[]).some(w=>!["ParamAngleX","ParamAngleY"].includes(w.parameter))))throw Error("Repair requires independent face interior");
  const matches=(part.warps??[]).filter(w=>w.parameter===parameter);
  const two=parameterY!==undefined,grid=part.warp2d,y=two?model.parameters.find(p=>p.id===parameterY):undefined;
  let old;
  if(two){
-  if(!y||parameter===parameterY||!grid||grid.parameter!==parameter||grid.parameterY!==parameterY||(part.warps??[]).some(w=>w.parameter===parameter||w.parameter===parameterY))throw Error("Select unambiguous existing 2D channel");
+  if(!y||parameter===parameterY||!grid||grid.parameter!==parameter||grid.parameterY!==parameterY||!speech&&(part.warps??[]).some(w=>w.parameter===parameter||w.parameter===parameterY))throw Error("Select unambiguous existing 2D channel");
   old=grid;
  }else{
   if(matches.length!==1||grid&&(grid.parameter===parameter||grid.parameterY===parameter))throw Error("Select one existing 1D channel");
@@ -867,14 +889,32 @@ export function localFoldRepairCandidate(model,id,parameter,triangle,strength,pa
   }
   if(!neighbors.size||neighbors.size>61)throw Error("No bounded adjacent repair region");
  }
- const weights=Array.from({length:n},(_,i)=>seed.has(i)?1:neighbors.has(i)?.5:0);
+ const locked=new Set();
+ if(interior){
+  // Preserve the boundary of every indexed island, including the jaw
+  // and any hidden ear/neck seam. Refuse non-manifold edge topology.
+  const edges=new Map();
+  for(let k=0;k<mesh.indices.length;k+=3){
+   const t=mesh.indices.slice(k,k+3);
+   if(t.some(i=>!valid(i))||new Set(t).size!==3)throw Error("Invalid repair vertices");
+   for(let j=0;j<3;j++){
+    const a=Math.min(t[j],t[(j+1)%3]),b=Math.max(t[j],t[(j+1)%3]),key=a*n+b;
+    const count=(edges.get(key)??0)+1;
+    if(count>2)throw Error("Non-manifold face repair");
+    edges.set(key,count);
+   }
+  }
+  for(const [key,count] of edges)if(count===1){locked.add(Math.floor(key/n));locked.add(key%n);}
+ }
+ const weights=Array.from({length:n},(_,i)=>locked.has(i)?0:seed.has(i)?1:neighbors.has(i)?.5:0);
+ if(!weights.some(v=>v>0))throw Error("No editable repair vertices");
  const neutral=two?{[parameter]:param.default,[parameterY]:y.default}:{[parameter]:param.default};
  const next=partialKeyforms(old,neutral,"strength",strength,weights);
  if(JSON.stringify(old)===JSON.stringify(next))throw Error("No local motion to repair");
  const warps=two?part.warps:part.warps.map(w=>w===old?next:w);
  const warp2d=two?next:part.warp2d;
  const repaired={...part,warps,warp2d};
- return {candidate:{...model,parts:model.parts.map(p=>p===part?repaired:p)},vertices:[...ids,...[...neighbors].sort((a,b)=>a-b)],warps,warp2d};
+ return {candidate:{...model,parts:model.parts.map(p=>p===part?repaired:p)},vertices:[...ids,...[...neighbors].sort((a,b)=>a-b)].filter(i=>weights[i]>0),warps,warp2d};
 }
 // Conforming subdivision: each shared edge has one new vertex.
 export function edgeSubdivision(mesh){

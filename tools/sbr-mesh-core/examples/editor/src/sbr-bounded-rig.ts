@@ -5,7 +5,7 @@ import { StandardParameter as P, type IkiModel, type IkiPart } from "@ikijs/form
 import { measureFiles, createSharedAtlas, applySharedAtlas } from "./layer-pipeline";
 import { LIMITS,RIG_AUTHOR_LIMITS,requireChainBudget,validateGeometryEnvelope,splitTextureBudget } from "./sbr-limits.mjs";
 import { preflightNativePng } from "./sbr-import-policy";
-import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,sourceJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses,eyeRepairGroup,localFoldRepairCandidate,motionInteractionPoses,transferPartMotion,suggestInterpolatedSeamLinks,type SeamMotionLink } from "./rig-quality.mjs";
+import { headIntermediatePoses,effectiveReviewPose,facialInteractionPoses,isFlexibleAccessory,attachmentWarps,animalSwayKind,swayProgress,namedChainGroups,directionalChainLayout,sourceJointPivots,limbSeamWarp,limbMotionPoses,bodyBalancePlan,fingerRigGroups,fingerJointPivots,garmentSwayRole,handGripReviewPoses,eyeRepairGroup,localFoldRepairCandidate,singleMouthSpeechRepair,motionInteractionPoses,transferPartMotion,suggestInterpolatedSeamLinks,type SeamMotionLink } from "./rig-quality.mjs";
 import { validateSbrModel,validateSbrDocument } from "./sbr-model-import";
 import { AddHangingChain } from "./chain-author";
 import { keyTargets,keyInfo } from "./keyform-edit";
@@ -440,7 +440,9 @@ async function repairGeneratedSwayCandidate(model:IkiModel,review:RigReview,gene
 
 /** Draft-only fallback using the same local repair candidate as the editor.
  * Select only generator-owned facial channels with a measured failing pose.
- * Never attenuate blink, mouth, joints, shared masks or arbitrary user art.
+ * Never attenuate blink, lip-stack/paired mouth motion, joints, shared masks
+ * or arbitrary user art. The independent speech lattice and face interior
+ * use explicit generator-only eligibility in the local candidate.
  * Reject incomplete evidence, neutral defects and unresolved failures.
  */
 export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnType<typeof reviewRigQuality>>,generated:ReadonlySet<string>,status:(s:string)=>void){
@@ -448,14 +450,17 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
   if(checkFolds(model,{poses:[{name:"neutral",values:{}}],...reviewFoldPolicy(model)}).offenders.length)return undefined;
   const params=new Map(model.parameters.map(p=>[p.id,p]));
   const ids=new Set<string>(),neutralIds=new Set<string>();
-  const targets:{id:string;triangle:number;pose:Record<string,number>;side?:"L"|"R";channels:{parameter:string;parameterY?:string}[]}[]=[];
+  const targets:{id:string;triangle:number;pose:Record<string,number>;side?:"L"|"R";generatedKind?:"faceInterior"|"singleMouthSpeech";channels:{parameter:string;parameterY?:string}[]}[]=[];
   for(const finding of review.details){
     const id=finding.target.id;
     if(finding.target.kind!=="part"||!generated.has(id)||ids.has(id)||!("triangle" in finding.where))return undefined;
     const part=model.parts.find(p=>p.id===id);
     if(!part?.mesh)return undefined;
     const eye=/^(?:iris|pupil|highlight|lash|lash_lower|lash_closed|lash_smile)_([LR])$/.exec(id);
-    if(!eye&&!/^(?:nose|brow_[LR])$/.test(id))return undefined;
+    const generatedKind=id==="face"?"faceInterior":id==="mouth"?"singleMouthSpeech":undefined;
+    if(!eye&&!generatedKind&&!/^(?:nose|brow_[LR])$/.test(id))return undefined;
+    if(generatedKind==="singleMouthSpeech"&&!singleMouthSpeechRepair(model,id))return undefined;
+    if(generatedKind==="faceInterior"&&(part.deformer!=="headDeformer"||part.warp2d||part.warps?.some(w=>w.parameter!==P.AngleX&&w.parameter!==P.AngleY)))return undefined;
     const side=eye?.[1] as "L"|"R"|undefined;
     if(side){
       try{
@@ -465,7 +470,7 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
       }catch{return undefined;}
     }
     ids.add(id);neutralIds.add(id);
-    const allowed=new Set<string>(side?[P.EyeballX,P.EyeballY,P.AngleX,P.AngleY]:[P.AngleX,P.AngleY]);
+    const allowed=new Set<string>(generatedKind==="singleMouthSpeech"?[P.MouthOpen,P.MouthForm]:side?[P.EyeballX,P.EyeballY,P.AngleX,P.AngleY]:[P.AngleX,P.AngleY]);
     // Independent generated brows have their own expression lattice.
     // Never borrow the opposite brow, blink, or mouth channels.
     if(id==="brow_L"){allowed.add(P.BrowLeftY);allowed.add(P.BrowLeftAngle);}
@@ -474,14 +479,14 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
     const channels:{parameter:string;parameterY?:string}[]=[];
     // Prefer isolated gaze before head fields. A coupled grid must be
     // considered as one channel, not flattened to independent 1D offsets.
-    for(const w of part.warps??[])if(active(w.parameter))channels.push({parameter:w.parameter});
+    if(generatedKind!=="singleMouthSpeech")for(const w of part.warps??[])if(active(w.parameter))channels.push({parameter:w.parameter});
     const grid=part.warp2d;
     if(grid&&allowed.has(grid.parameter)&&allowed.has(grid.parameterY)&&(active(grid.parameter)||active(grid.parameterY)))channels.push({parameter:grid.parameter,parameterY:grid.parameterY});
     channels.sort((a,b)=>Number(![P.EyeballX as string,P.EyeballY as string].includes(a.parameter))-Number(![P.EyeballX as string,P.EyeballY as string].includes(b.parameter)));
     // Only the four allowed independent axes (or their coupled grid)
     // can enter this bounded search. Refuse ambiguous duplicate drivers.
     if(!channels.length||channels.length>4||new Set(channels.map(c=>c.parameter)).size!==channels.length)return undefined;
-    targets.push({id,triangle:finding.where.triangle,pose:finding.pose,side,channels});
+    targets.push({id,triangle:finding.where.triangle,pose:finding.pose,side,generatedKind,channels});
   }
   const rest=landParts(model,{},[...neutralIds]);
   for(const adjacent of [false,true])for(const strength of [.75,.5,.25]){
@@ -513,7 +518,7 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
             if(visited.has(triangle))break;
             visited.add(triangle);
             for(const channel of group){
-              const trial=localFoldRepairCandidate(draft,target.id,channel.parameter,triangle,strength,channel.parameterY,adjacent,target.side);
+              const trial=localFoldRepairCandidate(draft,target.id,channel.parameter,triangle,strength,channel.parameterY,adjacent,target.side,target.generatedKind);
               draft=trial.candidate;edits.push({id:target.id,...channel,vertices:trial.vertices});
             }
             const hit=checkFolds(draft,{poses:[{name:"repair evidence",values:target.pose}],...reviewFoldPolicy(draft)});
@@ -1503,6 +1508,9 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
         const contact=observed?{x:observed.x-w/2,y:h/2-observed.y,minX:observed.minX-w/2,maxX:observed.maxX-w/2,root:layer.contact!.root}:undefined;
         const follow=attachmentWarps(source,part,[P.AngleX,P.AngleY],true,contact);
         if(follow.length){
+          // The baked accessory motion depends on the original face field.
+          // Leave face-plate auto repair to a seam-aware family in this case.
+          if(source.id==="face")generatedFace.delete("face");
           part.warps=[...(part.warps??[]),...follow];
           if(contact)generatedSeams.push({source:source.id,target:part.id,...contact});
           break;
