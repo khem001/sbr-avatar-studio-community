@@ -11,7 +11,7 @@ import {SetKeyPoint,SetKeyPoints,keyInfo,keyTargets,type KeyTarget} from "./keyf
 import {SetChainSegment,TunePhysicsBatch} from "./chain-edit";
 import {AddHangingChain} from "./chain-author";
 import {landingParameterIds,motionInteractionPoses,maskEditState,sharedMaskGroup,moveLayerBlock,customExpressionFromPose,partialKeyforms,edgeSubdivision,transferEdgeAttributes,rectangularCoverage,agentModelReviewPlan,bakeAccessoryAttachment,isFlexibleAccessory,motionBrushWeights,mirroredBrushPoint,transferPartGridMotion,connectedMotionBrushWeights,rigResourceAudit,hairEmptyMarginPlan,localFoldRepairCandidate,eyeRepairGroup} from "./rig-quality.mjs";
-import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality,meshPointPoses,planTransferBatch,seamLandingGap,type MotionTransferJob} from "./sbr-bounded-rig";
+import {supplementalSwayFrames,supplementalSwayHasRoom,secondaryMotionPoses,reviewRigQuality,boundedRigReviewDetails,meshPointPoses,planTransferBatch,seamLandingGap,type MotionTransferJob} from "./sbr-bounded-rig";
 export {meshPointPoses,reviewSeamMotion,previewSeamRepair} from "./sbr-bounded-rig";
 export type {MotionTransferJob} from "./sbr-bounded-rig";
 const ops=["mesh.point","mesh.refine","mesh.coarsen","part.transform","part.width","part.height","part.order","deformer.transform","deformer.pivot","part.attach","deformer.parent","keyform.point","physics.segment","physics.chain"] as const;
@@ -1449,7 +1449,7 @@ export function installLocalEditorCommands(available:()=>boolean,previewReady:(r
      unchanged();
      return {ok:true,protocol:"sbr-agent-review/1",session,revision:before.revision,localOnly:true,
       geometry:result.issues.length?"issues":"passed",testedPoses:result.poses,issueCount:result.issues.length,issues:result.issues.slice(0,24).map(v=>v.slice(0,240)),
-      issueDetails:result.details,issueDetailsTruncated:result.details.length<result.issues.length,
+      ...boundedRigReviewDetails(result),
       resourceAudit:rigResourceAudit(before.doc.getModel()),visualReview:"required",deviceQA:"not_verified"};
     }finally{reviewBusy=false;}
    }catch(e){return failure(e);}

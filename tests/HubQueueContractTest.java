@@ -88,6 +88,15 @@ public class HubQueueContractTest{
   HubQueueContract.Lease wrongLease=HubQueueContract.lease(new JSONObject(offered.toString()).put("request",wrong),id,1000,HubQueueContract.CREATOR);
   boolean wrongSlot=false;try{HubQueueContract.modelSlot(health,id,wrongLease);}catch(java.io.IOException e){wrongSlot=true;}check(wrongSlot);
   JSONObject checkpoint=new JSONObject().put("original",mutation);check(HubLocalCommands.checkpointOriginal(checkpoint).id.equals("qa-iki"));
+  JSONObject recoveryArgs=new JSONObject(checkpoint.toString()).put("recovery_review_sha256","c".repeat(64));
+  check(HubLocalCommands.checkpointOriginal(recoveryArgs).id.equals("qa-iki"));
+  for(JSONObject invalid:new JSONObject[]{new JSONObject(recoveryArgs.toString()).put("abort",true),new JSONObject(recoveryArgs.toString()).put("recovery_review_sha256","bad"),new JSONObject(recoveryArgs.toString()).put("original",new JSONObject(mutation.toString()).put("operation","iki.edit"))}){
+   boolean refused=false;try{HubLocalCommands.checkpointOriginal(invalid);}catch(Exception e){refused=true;}check(refused);
+  }
+  JSONObject recoveryHealth=new JSONObject(health.toString()).put("avatar_iki_protocol","sbr-iki-editor/1").put("avatar_iki_agent_protocol",HubLocalCommands.AGENT_PROTOCOL).put("avatar_iki_agent_checkpoint_protocol",HubQueueContract.CHECKPOINT_V2).put("avatar_iki_recovery_draft_protocol",HubQueueContract.RECOVERY_DRAFT);
+  check(HubQueueContract.recoveryDraftSupported(recoveryHealth,id));check(!HubQueueContract.recoveryReviewSupported(recoveryHealth,id));
+  recoveryHealth.put("avatar_iki_recovery_review_protocol",HubQueueContract.RECOVERY_REVIEW);
+  check(HubQueueContract.recoveryReviewSupported(recoveryHealth,id));check(!HubQueueContract.recoveryReviewSupported(recoveryHealth,"other"));
   check(HubLocalCommands.checkpointOriginal(new JSONObject().put("original",slotted)).args.getString("model_slot").equals(slot));
   health.put("avatar_iki_agent_checkpoint_protocol",HubQueueContract.CHECKPOINT_V2).put("avatar_iki_scoped_abort_protocol","sbr-iki-scoped-abort/1");
   check(!HubQueueContract.scopedAbortSupported(health,id));

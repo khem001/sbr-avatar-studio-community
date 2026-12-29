@@ -1046,7 +1046,7 @@ try{
  // thirteen independently folded parts previously lost the thirteenth
  // detail and was refused before any valid repair could be attempted.
  {
-  const {repairGeneratedRig,rigQualityFailureMessage}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+  const {repairGeneratedRig,rigQualityFailureMessage,boundedRigReviewDetails}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
   const many=structuredClone(swayModel),owned=new Set([swayId]);
   for(let i=1;i<13;i++){
    const id=swayId+"_"+i,parameter="SbrSway_"+id;
@@ -1057,6 +1057,14 @@ try{
   }
   const snapshot=JSON.stringify(many),evidence=await reviewRigQuality(many,()=>{});
   assert.equal(evidence.issues.length,13);assert.equal(evidence.details.length,13);
+  const receipt=boundedRigReviewDetails(evidence);
+  assert.equal(receipt.issueDetailsTruncated,true);
+  assert.ok(receipt.issueDetails.length>0&&receipt.issueDetails.length<=12);
+  assert.deepEqual(receipt.issueDetails,evidence.details.slice(0,receipt.issueDetails.length));
+  assert.ok(new TextEncoder().encode(JSON.stringify(receipt.issueDetails)).length<=8192);
+  const huge={...evidence.details[0],pose:{...evidence.details[0].pose,["P".repeat(9000)]:1}};
+  assert.deepEqual(boundedRigReviewDetails({...evidence,details:[huge,...evidence.details.slice(1)]}),{issueDetails:[],issueDetailsTruncated:true});
+  assert.equal(evidence.details.length,13);
   assert.deepEqual(new Set(evidence.details.map(d=>d.target.id)),owned);
   for(const d of evidence.details){
    const hit=checkFolds(many,{poses:[{name:"replay",values:d.pose}]}).offenders.find(v=>v.target.id===d.target.id);

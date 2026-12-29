@@ -191,8 +191,11 @@ final class HubLocalCommands {
   Object v=args.get("offset");if(!(v instanceof Integer)||((Integer)v)<0||((Integer)v)>10000)throw new IOException("Offset");return (Integer)v;
  }
  static Request checkpointOriginal(JSONObject args)throws Exception{
-  if(args.has("abort")){keys(args,"original","abort");if(!Boolean.TRUE.equals(args.get("abort")))throw new IOException("Invalid abort intent");}else keys(args,"original");JSONObject original=args.getJSONObject("original");
+  if(args.has("abort")){keys(args,"original","abort");if(!Boolean.TRUE.equals(args.get("abort")))throw new IOException("Invalid abort intent");}
+  else if(args.has("recovery_review_sha256")){keys(args,"original","recovery_review_sha256");if(!MeshRevision.validHash(string(args,"recovery_review_sha256",64)))throw new IOException("Recovery review identity");}
+  else keys(args,"original");JSONObject original=args.getJSONObject("original");
   String op=string(original,"operation",40);
+  if(args.has("recovery_review_sha256")&&!"iki.create".equals(op))throw new IOException("Recovery review requires Create");
   if(!"iki.prepare_layers".equals(op)&&!ikiWritesModel(op))throw new IOException("Checkpoint operation");
   Object expiry=original.get("expires_at");
   if(!(expiry instanceof Integer)&&!(expiry instanceof Long))throw new IOException("Checkpoint expiry");

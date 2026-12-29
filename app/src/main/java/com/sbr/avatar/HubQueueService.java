@@ -409,6 +409,8 @@ public final class HubQueueService extends ContextWrapper {
         if(!checkpoint)throw new IOException("Agent checkpoint capability not negotiated");
         HubLocalCommands.Request original=HubLocalCommands.checkpointOriginal(args);
         if(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted())throw new IOException("Publication permission required");
+        boolean recoveryReview=args.has("recovery_review_sha256");
+        if(recoveryReview&&!HubQueueContract.recoveryReviewSupported(directHealth,id))throw new IOException("Recovery review capability not negotiated");
         boolean durableCheckpoint=HubQueueContract.mutationBeginSupported(directHealth,id);
         HubQueueContract.AbortAuthorization abort=HubQueueContract.abortAuthorization(reply,directHealth,id,lease,original,System.currentTimeMillis()/1000);
         JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch"),(candidate,marker)->verifyMutationCommit(original,candidate,marker,()->allow.getAsBoolean()&&(!HubLocalCommands.ikiWritesModel(original.op)||credentials.publishGranted())),abort,abort!=null?slot->{if(!allow.getAsBoolean()||!credentials.publishGranted())return false;try{ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,slot);return allow.getAsBoolean()&&credentials.publishGranted();}catch(Exception unavailable){return false;}}:null):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
@@ -419,13 +421,29 @@ public final class HubQueueService extends ContextWrapper {
          java.util.function.BooleanSupplier draftAllowed=()->allow.getAsBoolean()&&credentials.publishGranted();
          try{
           String source=original.args.getString("source_sha256"),binding=HubQueueContract.recoveryDraftBinding(id,original,report.getJSONObject("binding"));
-          IkiDraftStore.Draft draft=new IkiDraftStore(new File(getFilesDir(),"iki-rig-draft-v1")).matchingRecovery(source,binding,draftAllowed);
+          IkiDraftStore store=new IkiDraftStore(new File(getFilesDir(),"iki-rig-draft-v1"));
+          File sourceRoot=new File(getFilesDir(),"iki-source-v1");
+          IkiDraftStore.Draft draft=store.matchingRecovery(source,binding,draftAllowed);
           if(draft!=null){
-           IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source);
+           IkiLayerBundle.verified(sourceRoot,source);
+           if(recoveryReview){
+            if(!args.getString("recovery_review_sha256").equals(draft.hash)||!draftAllowed.getAsBoolean())throw new IOException("Recovery review revision conflict");
+            // The existing read-only split editor has no library writer.
+            // Recheck current pointer, exact bytes and source after review.
+            JSONObject review=IkiRemoteEditor.agent(HubQueueService.this,draft.file,true,draftAllowed);
+            IkiDraftStore.Draft after=store.matchingRecovery(source,binding,draftAllowed);
+            IkiLayerBundle.verified(sourceRoot,source);
+            if(after==null||!after.file.equals(draft.file)||!after.hash.equals(draft.hash)||!draftAllowed.getAsBoolean())throw new IOException("Recovery draft changed");
+            report.put("recovery_review",new JSONObject().put("protocol",HubQueueContract.RECOVERY_REVIEW).put("draft_sha256",draft.hash).put("report",review).put("read_only",true).put("review_required",true));
+           }
            if(draftAllowed.getAsBoolean())report.put("recovery_draft",new JSONObject().put("protocol",HubQueueContract.RECOVERY_DRAFT).put("source_sha256",source).put("draft_sha256",draft.hash).put("bytes",draft.file.length()).put("review_required",true));
           }
-         }catch(Exception unavailable){/* No positive proof; leave checkpoint unchanged. */}
+         }catch(Exception unavailable){
+          if(recoveryReview)throw new IOException("Recovery review unavailable",unavailable);
+          // No positive proof; leave ordinary checkpoint unchanged.
+         }
         }
+        if(recoveryReview&&!report.has("recovery_review"))throw new IOException("Matching recovery draft unavailable");
         if(!allow.getAsBoolean()||(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted()))throw new IOException("Checkpoint permission revoked");
         return report.put("checkpoint_protocol",durableCheckpoint?HubQueueContract.CHECKPOINT_V2:HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
        }

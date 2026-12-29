@@ -342,6 +342,18 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
  * Preserve user motion, source meshes, springs, neutral and pinned offsets. */
 type RigReview=Awaited<ReturnType<typeof reviewRigQuality>>;
 type RigStatus=(s:string)=>void;
+// Complete details stay in local repair. Only the existing agent report
+// crosses the bounded native bridge; omit whole findings, never poses.
+export function boundedRigReviewDetails(review:RigReview){
+ const details:RigReview["details"]=[];
+ const encoder=new TextEncoder();let bytes=2;
+ for(const d of review.details){
+  const n=encoder.encode(JSON.stringify(d)).length+(details.length?1:0);
+  if(details.length>=12||bytes+n>8192)break;
+  details.push(d);bytes+=n;
+ }
+ return {issueDetails:details,issueDetailsTruncated:details.length<review.issues.length};
+}
 
 // Parsed model values are JSON data. Compare the entire validated model,
 // not just the repaired channel or a count/hash of mesh vertices. Avoid

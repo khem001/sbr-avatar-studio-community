@@ -1138,6 +1138,12 @@ try{
   const refused=await page.evaluate(()=>window.sbrIkiSplitStatus());
   assert.equal(refused.state,"error");assert.match(refused.error,/Recovered draft requires mesh quality repair/);
   await page.evaluate(()=>window.sbrIkiSplitEnd());
+  const identity=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const report=await page.evaluate(q=>window.sbrIkiAgentReview(q),{session:identity.session,revision:identity.revision});
+  assert.ok(report.ok&&report.localOnly&&report.geometry==="issues"&&report.testedPoses>0,JSON.stringify(report));
+  assert.ok(report.issueDetails.some(d=>d.target.id==="recovery_fixture"&&d.target.kind==="part"&&Number.isInteger(d.where.triangle)&&d.pose.SbrRecoveryProof===1));
+  assert.equal(report.visualReview,"required");
+  assert.equal((await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision,identity.revision);
   assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin("draft")),true);
   await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
   const draft=await page.evaluate(()=>window.sbrIkiSplitStatus());
