@@ -324,16 +324,15 @@ export async function reviewRigQuality(model:IkiModel,status:(s:string)=>void){
     const ratio=hit&&Number.isFinite(hit.ratio)?" ratio "+hit.ratio.toPrecision(7):"";
     return key+" "+issue.kind+where+ratio+" @ "+(hit?.pose.name??"unknown");
   });
-  // Bounded structured evidence for the existing GPT review receipt.
-  // Never truncate a pose into a different pose; omit whole entries instead.
-  const details=[];let bytes=2;
+  // Internal repair evidence: one actual worst finding per existing
+  // target, not one per pose or triangle. The failures map already owns
+  // these references; do not apply a transport budget to local repair.
+  // Missing/nonfinite findings still make the evidence incomplete.
+  const details=[];
   for(const issue of ordered){
     const hit=issue.worst;
     if(!hit||!Number.isFinite(hit.ratio))continue;
-    const detail={target:issue.target,kind:issue.kind,ratio:hit.ratio,where:hit.where,rest:hit.rest,pose:hit.pose.values};
-    const size=new TextEncoder().encode(JSON.stringify(detail)).length+1;
-    if(details.length>=12||bytes+size>8192)break;
-    details.push(detail);bytes+=size;
+    details.push({target:issue.target,kind:issue.kind,ratio:hit.ratio,where:hit.where,rest:hit.rest,pose:hit.pose.values});
   }
   return {poses:poses.length,issues,details};
 }
@@ -549,6 +548,20 @@ export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnTy
  * partial results. Complete evidence is required; ownership partitions
  * must be disjoint. A full sweep must pass on the combined candidate. */
 type GeneratedRigReject="incomplete_evidence"|"unsupported_target"|"unsupported_owner"|"neutral_defect"|"sway_unresolved"|"face_unresolved"|"final_unresolved";
+// Only this failure summary crosses the private renderer bridge. Preserve
+// the original grammar, counts and four-item limit. Include the Error:
+// prefix in the existing 8192-byte/character envelope. Never cut a pose
+// into a different pose just to satisfy transport.
+export function rigQualityFailureMessage(review:RigReview,reason:GeneratedRigReject){
+ const header="Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. repair="+reason+"; ";
+ const encoder=new TextEncoder(),entries:string[]=[];
+ for(const issue of review.issues.slice(0,4)){
+  const trial=header+[...entries,issue].join("; ");
+  if(encoder.encode("Error: "+trial).length>8192)break;
+  entries.push(issue);
+ }
+ return header+(entries.length?entries.join("; "):"details unavailable");
+}
 export async function repairGeneratedRig(model:IkiModel,review:RigReview,generatedSway:ReadonlySet<string>,generatedFace:ReadonlySet<string>,status:RigStatus,onReject:(reason:GeneratedRigReject)=>void=()=>{}){
  const reject=(reason:GeneratedRigReject)=>{onReject(reason);return undefined;};
  if(!review.issues.length||review.issues.length!==review.details.length)return reject("incomplete_evidence");
@@ -1495,7 +1508,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   if(review.issues.length){
     let repairReason:GeneratedRigReject="final_unresolved";
     const repaired=await repairGeneratedRig(candidate,review,generatedSway,generatedFace,status,reason=>{repairReason=reason;});
-    if(!repaired)throw Error("Mesh quality gate: "+review.issues.length+" targets across "+review.poses+" poses. repair="+repairReason+"; "+review.issues.slice(0,4).join("; "));
+    if(!repaired)throw Error(rigQualityFailureMessage(review,repairReason));
     // Unpublished draft only. Install only the channel objects changed by
     // the validated candidate; never replace source textures or topology.
     for(const id of repaired.ids){

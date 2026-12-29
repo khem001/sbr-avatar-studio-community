@@ -815,6 +815,42 @@ try{
  assert.deepEqual(hemFixed.candidate.parts[0].mesh,hem.parts[0].mesh);
  const authored=structuredClone(hem);authored.physics[0].id="customHem";
  assert.equal(await repairGeneratedSway(authored,hemBad,new Set([hemId]),()=>{}),undefined);
+ // Local evidence is not a transport receipt. A generated rig with
+ // thirteen independently folded parts previously lost the thirteenth
+ // detail and was refused before any valid repair could be attempted.
+ {
+  const {repairGeneratedRig,rigQualityFailureMessage}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+  const many=structuredClone(swayModel),owned=new Set([swayId]);
+  for(let i=1;i<13;i++){
+   const id=swayId+"_"+i,parameter="SbrSway_"+id;
+   const p=structuredClone(swayModel.parts[0]);p.id=id;p.warps[0].parameter=parameter;
+   many.parts.push(p);many.parameters.push({...swayModel.parameters[0],id:parameter});
+   many.physics.push({...swayModel.physics[0],id:"sbrSpring_"+id,output:{...swayModel.physics[0].output,parameter}});
+   owned.add(id);
+  }
+  const snapshot=JSON.stringify(many),evidence=await reviewRigQuality(many,()=>{});
+  assert.equal(evidence.issues.length,13);assert.equal(evidence.details.length,13);
+  assert.deepEqual(new Set(evidence.details.map(d=>d.target.id)),owned);
+  for(const d of evidence.details){
+   const hit=checkFolds(many,{poses:[{name:"replay",values:d.pose}]}).offenders.find(v=>v.target.id===d.target.id);
+   assert.equal(hit.worst.ratio,d.ratio);
+  }
+  const summary=rigQualityFailureMessage(evidence,"sway_unresolved");
+  assert.equal(summary,"Mesh quality gate: 13 targets across "+evidence.poses+" poses. repair=sway_unresolved; "+evidence.issues.slice(0,4).join("; "));
+  const fixed=await repairGeneratedRig(many,evidence,owned,new Set(),()=>{});
+  assert.ok(fixed&&fixed.review.issues.length===0);
+  assert.deepEqual(new Set(fixed.ids),owned);
+  assert.equal(JSON.stringify(many),snapshot);
+  for(let i=0;i<many.parts.length;i++)assert.equal(fixed.candidate.parts[i].mesh,many.parts[i].mesh);
+  let reason;
+  assert.equal(await repairGeneratedRig(many,{...evidence,details:evidence.details.slice(0,12)},owned,new Set(),()=>{},r=>reason=r),undefined);
+  assert.equal(reason,"incomplete_evidence");
+  const oversized=evidence.issues[0]+" "+("ParamAngleX=1 ".repeat(1000));
+  const bounded=rigQualityFailureMessage({...evidence,issues:[evidence.issues[0],oversized,...evidence.issues.slice(2)]},"sway_unresolved");
+  assert.equal(bounded,"Mesh quality gate: 13 targets across "+evidence.poses+" poses. repair=sway_unresolved; "+evidence.issues[0]);
+  assert.ok(new TextEncoder().encode("Error: "+bounded).length<=8192);
+  assert.ok(rigQualityFailureMessage({...evidence,issues:[oversized,...evidence.issues.slice(1)]},"sway_unresolved").endsWith("details unavailable"));
+ }
  // Diagnostic: separate bilateral panels cross only when driven.
  const {reviewGarmentCrossings,trianglesCross,secondaryMotionPoses}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const crossing=structuredClone(swayModel);
