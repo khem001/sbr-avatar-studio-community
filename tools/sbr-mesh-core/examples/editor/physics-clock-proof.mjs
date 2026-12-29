@@ -789,6 +789,36 @@ try{
  assert.equal(await repairGeneratedFeatureGrid(model,{...evidence,details:evidence.details.filter(d=>d.target.kind==="part")},owned,()=>{}),undefined);
  const unrelated=structuredClone(model);unrelated.parts.push({...structuredClone(part),id:"unrelated",deformer:undefined,warps:[{parameter:P.AngleX,keyforms:[{value:0,offsets:Array(8).fill(0)},{value:30,offsets:[0,0,-2,0,0,0,0,0]}]}]});
  assert.equal(await repairGeneratedFeatureGrid(unrelated,await reviewRigQuality(unrelated,()=>{}),owned,()=>{}),undefined);
+ // Two sibling grids need different strengths. Preserve the strongest
+ // independently proven local candidate rather than weakening both.
+ const multi=structuredClone(model),browGrid=structuredClone(grid);
+ browGrid.id="browWarp_L";
+ browGrid.grid.points=browGrid.grid.points.map((v,i)=>i%2===0?v+40:v);
+ browGrid.warp2d.keyforms2d[5].offsets[0]=38;
+ multi.canvas.width=160;
+ multi.deformers.push(browGrid);
+ multi.parts.push({...structuredClone(part),id:"brow_L",deformer:browGrid.id,transform:{x:30,y:10}});
+ const multiBefore=JSON.stringify(multi),multiReview=await reviewRigQuality(multi,()=>{}),owners=new Set(["noseWarp","browWarp_L"]);
+ assert.deepEqual(new Set(multiReview.details.filter(d=>d.target.kind==="deformer").map(d=>d.target.id)),owners);
+ const mixed=await repairGeneratedFeatureGrid(multi,multiReview,owners,()=>{});
+ assert.ok(mixed&&mixed.review.issues.length===0);
+ assert.deepEqual(new Set(mixed.ids),owners);
+ assert.ok(mixed.retained.noseWarp>mixed.retained.browWarp_L);
+ assert.equal(JSON.stringify(multi),multiBefore);
+ assert.equal(mixed.candidate.parts,multi.parts);
+ assert.deepEqual(landParts(mixed.candidate,{},["nose","brow_L"]),landParts(multi,{},["nose","brow_L"]));
+ const multiDoc=new EditorDocument(parseIkiModel(multi));
+ for(const id of mixed.ids){
+  const d=mixed.candidate.deformers.find(d=>d.id===id);
+  const old=multi.deformers.find(d=>d.id===id);
+  for(let i=0;i<9;i++)if(i!==5)assert.equal(d.warp2d.keyforms2d[i],old.warp2d.keyforms2d[i]);
+  multiDoc.findWarpDeformer(id).warp2d=structuredClone(d.warp2d);
+ }
+ const parsedMulti=parseIkiModel(JSON.parse(multiDoc.serialize()));
+ assert.deepEqual(parsedMulti,parseIkiModel(mixed.candidate));
+ assert.equal((await reviewRigQuality(parsedMulti,()=>{})).issues.length,0);
+ assert.equal(await repairGeneratedFeatureGrid(multi,multiReview,owned,()=>{}),undefined);
+ assert.equal(await repairGeneratedFeatureGrid(multi,{...multiReview,details:multiReview.details.slice(1)},owners,()=>{}),undefined);
  }
  // Test only a synthetic generator-owned sway; source remains unchanged.
  const {repairGeneratedSway}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
