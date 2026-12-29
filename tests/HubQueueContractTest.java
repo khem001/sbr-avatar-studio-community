@@ -97,6 +97,22 @@ public class HubQueueContractTest{
   check(HubQueueContract.recoveryDraftSupported(recoveryHealth,id));check(!HubQueueContract.recoveryReviewSupported(recoveryHealth,id));
   recoveryHealth.put("avatar_iki_recovery_review_protocol",HubQueueContract.RECOVERY_REVIEW);
   check(HubQueueContract.recoveryReviewSupported(recoveryHealth,id));check(!HubQueueContract.recoveryReviewSupported(recoveryHealth,"other"));
+  JSONObject fold=new JSONObject().put("type","keyform.repair_local").put("id","recovery_fixture").put("parameter","SbrRecoveryProof");
+  JSONObject previewArgs=new JSONObject(recoveryArgs.toString()).put("recovery_repair_preview",fold);
+  check(HubLocalCommands.checkpointOriginal(previewArgs).id.equals("qa-iki"));
+  for(JSONObject invalid:new JSONObject[]{new JSONObject(previewArgs.toString()).put("abort",true),new JSONObject(previewArgs.toString()).put("recovery_repair_preview",new JSONObject(fold.toString()).put("apply",true)),new JSONObject(previewArgs.toString()).put("recovery_repair_preview",new JSONObject(fold.toString()).put("type","mesh.point")),new JSONObject(checkpoint.toString()).put("recovery_repair_preview",fold)}){
+   boolean refused=false;try{HubLocalCommands.checkpointOriginal(invalid);}catch(Exception e){refused=true;}check(refused);
+  }
+  check(!HubQueueContract.recoveryRepairPreviewSupported(recoveryHealth,id));
+  recoveryHealth.put("avatar_iki_agent_write_protocol",HubLocalCommands.AGENT_WRITE_PROTOCOL).put("avatar_iki_fold_repair_protocol",HubLocalCommands.FOLD_REPAIR_PROTOCOL).put("avatar_iki_recovery_repair_preview_protocol",HubQueueContract.RECOVERY_REPAIR_PREVIEW);
+  check(HubQueueContract.recoveryRepairPreviewSupported(recoveryHealth,id));check(!HubQueueContract.recoveryRepairPreviewSupported(recoveryHealth,"other"));
+  JSONObject editorIdentity=new JSONObject().put("session","test-session").put("revision",4);
+  JSONObject proof=new JSONObject().put("ok",true).put("localOnly",true).put("protocol","sbr-agent-review/1").put("operation","keyform.repair_local").put("session","test-session").put("revision",4).put("applied",false).put("id","recovery_fixture").put("parameter","SbrRecoveryProof").put("before",new JSONObject().put("issues",1).put("testedPoses",9)).put("after",new JSONObject().put("issues",0).put("testedPoses",9)).put("visualReview","required");
+  HubLocalCommands.validateFoldRepairReceipt(fold,editorIdentity,proof,false);
+  HubLocalCommands.validateFoldRepairReceipt(fold,editorIdentity,new JSONObject(proof.toString()).put("applied",true).put("revision",5),true);
+  for(JSONObject bad:new JSONObject[]{new JSONObject(proof.toString()).put("applied",true),new JSONObject(proof.toString()).put("applied",JSONObject.NULL),new JSONObject(proof.toString()).put("revision",5),new JSONObject(proof.toString()).put("session","different"),new JSONObject(proof.toString()).put("parameter","different"),new JSONObject(proof.toString()).put("after",new JSONObject().put("issues",1).put("testedPoses",9))}){
+   boolean refused=false;try{HubLocalCommands.validateFoldRepairReceipt(fold,editorIdentity,bad,false);}catch(Exception e){refused=true;}check(refused);
+  }
   check(HubLocalCommands.checkpointOriginal(new JSONObject().put("original",slotted)).args.getString("model_slot").equals(slot));
   health.put("avatar_iki_agent_checkpoint_protocol",HubQueueContract.CHECKPOINT_V2).put("avatar_iki_scoped_abort_protocol","sbr-iki-scoped-abort/1");
   check(!HubQueueContract.scopedAbortSupported(health,id));

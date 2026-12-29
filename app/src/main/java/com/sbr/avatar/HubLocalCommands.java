@@ -62,6 +62,17 @@ final class HubLocalCommands {
  // Independent capability, not another cumulative hair rig version.
  static final String FOLD_REPAIR_PROTOCOL="sbr-iki-fold-repair/1";
  static boolean foldRepairEdit(String type){return "keyform.repair_local".equals(type);}
+ // The same receipt proof serves an actual editor edit and a dry run.
+ // A dry run must have an explicit false applied flag and exact original revision.
+ static void validateFoldRepairReceipt(JSONObject edit,JSONObject current,JSONObject r,boolean apply)throws Exception{
+  JSONObject after=r.optJSONObject("after"),before=r.optJSONObject("before");
+  if(!r.optBoolean("ok")||!Boolean.TRUE.equals(r.opt("localOnly"))||!"sbr-agent-review/1".equals(r.optString("protocol"))||!"keyform.repair_local".equals(r.optString("operation"))||
+   !current.getString("session").equals(r.optString("session"))||!Boolean.valueOf(apply).equals(r.opt("applied"))||
+   !edit.getString("id").equals(r.optString("id"))||!edit.getString("parameter").equals(r.optString("parameter"))||
+   !edit.optString("parameterY").equals(r.optString("parameterY"))||!edit.optString("eyeSide").equals(r.optString("eyeSide"))||
+   before==null||before.optInt("issues",0)<1||before.optInt("testedPoses",0)<1||after==null||after.optInt("issues",-1)!=0||after.optInt("testedPoses",0)<1||
+   !"required".equals(r.optString("visualReview"))||r.optLong("revision",-1)!=current.getLong("revision")+(apply?1:0))throw new IOException("Repair receipt mismatch");
+ }
  static boolean ikiFoldRepairSupported(JSONObject health,String installation){return ikiAgentWriteSupported(health,installation)&&FOLD_REPAIR_PROTOCOL.equals(health.optString("avatar_iki_fold_repair_protocol"));}
  static JSONArray ikiEditTypes(boolean advanced,boolean detailed,boolean transfer,boolean template,boolean pose,boolean physics,boolean crop,boolean replace,boolean optimize,boolean repair){JSONArray out=ikiEditTypes(advanced,detailed,transfer,template,pose,physics,crop,replace,optimize);if(repair)out.put("keyform.repair_local");return out;}
  static boolean advancedEdit(String type){return foldRepairEdit(type)||ADVANCED_EDIT_TYPES.contains(type)||DETAILED_EDIT_TYPES.contains(type)||"keyform.transfer".equals(type)||templateEdit(type)||poseEdit(type)||physicsEdit(type)||hairCropEdit(type)||hairReplaceEdit(type)||hairOptimizeEdit(type);}
@@ -192,7 +203,16 @@ final class HubLocalCommands {
  }
  static Request checkpointOriginal(JSONObject args)throws Exception{
   if(args.has("abort")){keys(args,"original","abort");if(!Boolean.TRUE.equals(args.get("abort")))throw new IOException("Invalid abort intent");}
-  else if(args.has("recovery_review_sha256")){keys(args,"original","recovery_review_sha256");if(!MeshRevision.validHash(string(args,"recovery_review_sha256",64)))throw new IOException("Recovery review identity");}
+  else if(args.has("recovery_review_sha256")){
+   if(args.has("recovery_repair_preview")){
+    keys(args,"original","recovery_review_sha256","recovery_repair_preview");
+    JSONObject edit=args.getJSONObject("recovery_repair_preview");
+    String type=string(edit,"type",40);
+    if(!foldRepairEdit(type))throw new IOException("Recovery preview requires local fold repair");
+    validateAdvancedEdit(edit,type);
+   }else keys(args,"original","recovery_review_sha256");
+   if(!MeshRevision.validHash(string(args,"recovery_review_sha256",64)))throw new IOException("Recovery review identity");
+  }
   else keys(args,"original");JSONObject original=args.getJSONObject("original");
   String op=string(original,"operation",40);
   if(args.has("recovery_review_sha256")&&!"iki.create".equals(op))throw new IOException("Recovery review requires Create");

@@ -198,16 +198,7 @@ final class IkiRemoteEditor {
    String method=useAdvanced?"sbrIkiAgentApply":"sbrIkiLocalCommand";
    Object raw;
    if(HubLocalCommands.foldRepairEdit(type)){
-    JSONObject args=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision")).put("id",edit.getString("id")).put("parameter",edit.getString("parameter")).put("apply",true);
-    for(String key:Arrays.asList("parameterY","eyeSide"))if(edit.has(key))args.put(key,edit.getString(key));
-    String request="JSON.parse("+JSONObject.quote(args.toString())+")";
-    Object started=eval("(()=>{if(!window.sbrIkiLocalFoldRepair)return false;window.sbrNativeRepairResult=null;window.sbrIkiLocalFoldRepair("+request+").then(r=>{window.sbrNativeRepairResult=r},()=>{window.sbrNativeRepairResult={ok:false}});return true})()");
-    if(!Boolean.TRUE.equals(started))throw new IOException("Fold repair unavailable");
-    do{check();raw=eval("window.sbrNativeRepairResult");if(raw==null||raw==JSONObject.NULL)Thread.sleep(250);}while(raw==null||raw==JSONObject.NULL);
-    eval("delete window.sbrNativeRepairResult;true");
-    if(!(raw instanceof JSONObject))throw new IOException("Repair receipt unavailable");
-    JSONObject r=(JSONObject)raw,after=r.optJSONObject("after"),before=r.optJSONObject("before");
-    if(!r.optBoolean("applied")||!edit.getString("id").equals(r.optString("id"))||!edit.getString("parameter").equals(r.optString("parameter"))||!edit.optString("parameterY").equals(r.optString("parameterY"))||!edit.optString("eyeSide").equals(r.optString("eyeSide"))||before==null||before.optInt("issues",0)<1||after==null||after.optInt("issues",-1)!=0||after.optInt("testedPoses",0)<1||!"required".equals(r.optString("visualReview"))||r.optLong("revision",-1)!=current.getLong("revision")+1)throw new IOException("Repair receipt mismatch");
+    raw=foldRepairOpened(current,edit,true);
    }else if(HubLocalCommands.hairCropEdit(type)||HubLocalCommands.hairReplaceEdit(type)||HubLocalCommands.hairOptimizeEdit(type)){
     boolean replaceHair=HubLocalCommands.hairReplaceEdit(type),optimizeHair=HubLocalCommands.hairOptimizeEdit(type);
     JSONObject args=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision")).put("id",edit.getString("id"));
@@ -334,6 +325,34 @@ final class IkiRemoteEditor {
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
   IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,false,permit);
   try{return job.motionReport(args);}finally{job.dispose();}
+ }
+ private JSONObject foldRepairOpened(JSONObject current,JSONObject edit,boolean apply)throws Exception{
+    check();
+    JSONObject args=new JSONObject().put("session",current.getString("session")).put("revision",current.getLong("revision")).put("id",edit.getString("id")).put("parameter",edit.getString("parameter")).put("apply",apply);
+    for(String key:Arrays.asList("parameterY","eyeSide"))if(edit.has(key))args.put(key,edit.getString(key));
+    String request="JSON.parse("+JSONObject.quote(args.toString())+")";
+    Object started=eval("(()=>{if(!window.sbrIkiLocalFoldRepair)return false;window.sbrNativeRepairResult=null;window.sbrIkiLocalFoldRepair("+request+").then(r=>{window.sbrNativeRepairResult=r},()=>{window.sbrNativeRepairResult={ok:false}});return true})()");
+    if(!Boolean.TRUE.equals(started))throw new IOException("Fold repair unavailable");
+    Object raw;
+    do{check();raw=eval("window.sbrNativeRepairResult");if(raw==null||raw==JSONObject.NULL)Thread.sleep(250);}while(raw==null||raw==JSONObject.NULL);
+    eval("delete window.sbrNativeRepairResult;true");
+    if(!(raw instanceof JSONObject))throw new IOException("Repair receipt unavailable");
+    JSONObject result=(JSONObject)raw;
+    HubLocalCommands.validateFoldRepairReceipt(edit,current,result,apply);
+    check();return result;
+ }
+ static JSONObject previewFoldRepair(Context c,File input,JSONObject edit,BooleanSupplier permit)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  if(!HubLocalCommands.foldRepairEdit(edit.getString("type")))throw new IOException("Recovery preview edit type");
+  IkiRemoteEditor job=new IkiRemoteEditor(c,input,false,true,false,permit);
+  try{
+   JSONObject current=job.open(),report=job.foldRepairOpened(current,edit,false);
+   // No write, export or revision increment in this private editor.
+   JSONObject after=job.ready(-1);
+   if(!current.getString("session").equals(after.getString("session"))||current.getLong("revision")!=after.getLong("revision"))throw new IOException("Recovery preview changed document");
+   report.remove("session");report.put("editor_revision",report.getLong("revision"));report.remove("revision");
+   job.check();return report;
+  }finally{job.dispose();}
  }
  private JSONObject agent(boolean review)throws Exception{return agentOpened(review,open());}
  private JSONObject agentOpened(boolean review,JSONObject current)throws Exception{

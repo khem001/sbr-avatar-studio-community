@@ -1144,6 +1144,13 @@ try{
   assert.ok(report.issueDetails.some(d=>d.target.id==="recovery_fixture"&&d.target.kind==="part"&&Number.isInteger(d.where.triangle)&&d.pose.SbrRecoveryProof===1));
   assert.equal(report.visualReview,"required");
   assert.equal((await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision,identity.revision);
+  const q={session:identity.session,revision:identity.revision,id:"recovery_fixture",parameter:"SbrRecoveryProof",apply:false};
+  const proposal=await page.evaluate(q=>window.sbrIkiLocalFoldRepair(q),q);
+  assert.ok(proposal.ok&&proposal.applied===false&&proposal.revision===identity.revision,JSON.stringify(proposal));
+  assert.ok(proposal.before.issues>0&&proposal.after.issues===0&&proposal.after.testedPoses>0);
+  assert.equal(proposal.visualReview,"required");
+  assert.equal((await page.evaluate(q=>window.sbrIkiLocalFoldRepair({...q,parameter:"unknown"}),q)).ok,false);
+  assert.equal((await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}))).revision,identity.revision);
   assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin("draft")),true);
   await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
   const draft=await page.evaluate(()=>window.sbrIkiSplitStatus());
