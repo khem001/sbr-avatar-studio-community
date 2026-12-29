@@ -762,6 +762,7 @@ try{
  // its neighbor at one head stop. Repair only that cell/stop, not its
  // child mesh, other feature grids or shared head transform.
  const {repairGeneratedFeatureGrid,reviewInstalledGeneratedRig}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {landParts}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
  const {EditorDocument}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/index.ts"));
  const {parseIkiModel}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
  const mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
