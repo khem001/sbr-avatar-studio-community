@@ -59,15 +59,18 @@ final class IkiSplitExport {
    catch(Exception failure){throw new IOException("Split chunk receive failed",failure);}
   },()->!allowed());
  }
- static final class Result{final String token,source;final boolean parent;Result(String t,String s,boolean p){token=t;source=s;parent=p;}}
- private Result run(File dest)throws Exception{
+ static final class Result{final String token,source;final boolean parent,reviewRequired;Result(String t,String s,boolean p,boolean r){token=t;source=s;parent=p;reviewRequired=r;}}
+ private Result run(File dest,String mode)throws Exception{
   check();if(!Files.notExists(dest.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IOException("Split destination exists");
   File parent=dest.getAbsoluteFile().getParentFile();
   boolean started=false,success=false,archiveWritten=false;
   try{
-   if(!Boolean.TRUE.equals(eval("window.sbrIkiSplitBegin?window.sbrIkiSplitBegin():false")))throw new IOException("Creator not ready");
+   if(!Boolean.TRUE.equals(eval("window.sbrIkiSplitBegin?window.sbrIkiSplitBegin("+JSONObject.quote(mode)+"):false")))throw new IOException("Creator not ready");
    started=true;
    JSONObject info=status("window.sbrIkiSplitStatus()");
+   if(!mode.equals(info.optString("mode","normal")))throw new IOException("Split mode mismatch");
+   boolean reviewRequired=info.optBoolean("reviewRequired",false);
+   if(("normal".equals(mode)&&reviewRequired)||("recovery".equals(mode)&&(!reviewRequired||info.optBoolean("parent")||info.isNull("source"))))throw new IOException("Split recovery identity");
    String token=info.getString("token");
    if(!token.matches("[a-f0-9-]{36}"))throw new IOException("Split token");
    long descriptorBytes=info.getLong("descriptorBytes");
@@ -107,7 +110,7 @@ final class IkiSplitExport {
    // Writer validates every byte; re-open with the actual native descriptor reader.
    try(IkiSplitModel verified=IkiSplitModel.open(dest,()->!allowed())){check();}
    catch(IOException failure){throw new IOException("Split archive readback failed",failure);}
-   success=true;return new Result(token,info.isNull("source")?null:info.getString("source"),info.getBoolean("parent"));
+   success=true;return new Result(token,info.isNull("source")?null:info.getString("source"),info.getBoolean("parent"),reviewRequired);
   }finally{
    if(started&&!success){MAIN.post(()->{try{if(permitted.getAsBoolean())web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);}catch(RuntimeException ignored){}});}
    if(!success&&archiveWritten)dest.delete();
@@ -115,6 +118,10 @@ final class IkiSplitExport {
  }
  static Result receive(WebView web,File dest,BooleanSupplier permit,boolean high)throws Exception{
   if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Split worker required");
-  return new IkiSplitExport(web,permit,high).run(dest);
+  return new IkiSplitExport(web,permit,high).run(dest,"normal");
+ }
+ static Result receiveDraft(WebView web,File dest,BooleanSupplier permit,boolean high,boolean recovery)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Split worker required");
+  return new IkiSplitExport(web,permit,high).run(dest,recovery?"recovery":"draft");
  }
 }

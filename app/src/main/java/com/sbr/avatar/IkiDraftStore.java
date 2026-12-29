@@ -12,8 +12,8 @@ final class IkiDraftStore {
  private final File root;
  IkiDraftStore(File root){this.root=root;}
  static final class Draft{
-  final File file;final String hash,source,parent,parentHash;
-  Draft(File file,String hash,String source,String parent,String parentHash){this.file=file;this.hash=hash;this.source=source;this.parent=parent;this.parentHash=parentHash;}
+  final File file;final String hash,source,parent,parentHash;final boolean reviewRequired;
+  Draft(File file,String hash,String source,String parent,String parentHash,boolean reviewRequired){this.file=file;this.hash=hash;this.source=source;this.parent=parent;this.parentHash=parentHash;this.reviewRequired=reviewRequired;}
  }
  private File pointer(){return new File(root,"current");}
  boolean exists(){synchronized(LOCK){return pointer().isFile();}}
@@ -24,12 +24,14 @@ final class IkiDraftStore {
  private Draft metadata()throws Exception{
   File f=pointer();if(!f.isFile()||f.length()<1||f.length()>4096)throw new IOException("Draft pointer unavailable");
   try(DataInputStream in=new DataInputStream(new FileInputStream(f))){
-   if(!"sbr-iki-draft/1".equals(in.readUTF()))throw new IOException("Draft format");
+   String format=in.readUTF();boolean reviewRequired="sbr-iki-draft/2".equals(format);
+   if(!reviewRequired&&!"sbr-iki-draft/1".equals(format))throw new IOException("Draft format");
    String name=in.readUTF(),hash=in.readUTF(),source=optional(in.readUTF()),parent=optional(in.readUTF()),parentHash=optional(in.readUTF());
+   if(reviewRequired&&source==null)throw new IOException("Recovery draft source required");
    if(!name.matches("draft-[a-f0-9-]{36}\\.zip")||!MeshRevision.validHash(hash)||in.read()!=-1)throw new IOException("Draft identity");
    validate(source,parent,parentHash);File file=new File(root,name);
    if(!file.getCanonicalFile().getParentFile().equals(root.getCanonicalFile())||!file.isFile()||file.length()<1||file.length()>MAX)throw new IOException("Draft archive unavailable");
-   return new Draft(file,hash,source,parent,parentHash);
+   return new Draft(file,hash,source,parent,parentHash,reviewRequired);
   }
  }
  Draft open()throws Exception{synchronized(LOCK){
@@ -41,8 +43,11 @@ final class IkiDraftStore {
   return new File(root,"receive-"+UUID.randomUUID()+".tmp");
  }}
  private static void check(BooleanSupplier allowed)throws IOException{if(!allowed.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Draft cancelled");}
- Draft commit(File staged,String source,String parent,String parentHash,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
-  validate(source,parent,parentHash);check(allowed);
+ Draft commit(File staged,String source,String parent,String parentHash,BooleanSupplier allowed)throws Exception{
+  return commit(staged,source,parent,parentHash,false,allowed);
+ }
+ Draft commit(File staged,String source,String parent,String parentHash,boolean reviewRequired,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
+  validate(source,parent,parentHash);if(reviewRequired&&source==null)throw new IOException("Recovery draft source required");check(allowed);
   if(!staged.getCanonicalFile().getParentFile().equals(root.getCanonicalFile())||!staged.getName().matches("receive-[a-f0-9-]{36}\\.tmp")||!staged.isFile()||staged.length()<1||staged.length()>MAX||root.getUsableSpace()<RESERVE)throw new IOException("Draft storage");
   String hash=MeshRevision.hashIkiArchive(new FileInputStream(staged));
   File dest=new File(root,"draft-"+UUID.randomUUID()+".zip"),marker=File.createTempFile("pointer-",".tmp",root);
@@ -51,10 +56,10 @@ final class IkiDraftStore {
    try(RandomAccessFile sync=new RandomAccessFile(staged,"rw")){sync.getFD().sync();}
    check(allowed);Files.move(staged.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);
    try(FileOutputStream raw=new FileOutputStream(marker);DataOutputStream out=new DataOutputStream(raw)){
-    out.writeUTF("sbr-iki-draft/1");out.writeUTF(dest.getName());out.writeUTF(hash);out.writeUTF(source==null?"":source);out.writeUTF(parent==null?"":parent);out.writeUTF(parentHash==null?"":parentHash);out.flush();raw.getFD().sync();
+    out.writeUTF(reviewRequired?"sbr-iki-draft/2":"sbr-iki-draft/1");out.writeUTF(dest.getName());out.writeUTF(hash);out.writeUTF(source==null?"":source);out.writeUTF(parent==null?"":parent);out.writeUTF(parentHash==null?"":parentHash);out.flush();raw.getFD().sync();
    }
    check(allowed);Files.move(marker.toPath(),pointer().toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);committed=true;
-   prune(dest);return new Draft(dest,hash,source,parent,parentHash);
+   prune(dest);return new Draft(dest,hash,source,parent,parentHash,reviewRequired);
   }finally{marker.delete();if(!committed)dest.delete();}
  }}
  private void prune(File keep){

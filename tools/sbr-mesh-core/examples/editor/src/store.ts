@@ -213,7 +213,7 @@ interface EditorState {
    * A generation guard (importSeq) ensures a stale import never overwrites a
    * newer one when multiple imports are initiated before the first completes.
    */
-  importLayerSet: (files: File[], hints?:unknown,stage?:(phase:RigImportStage)=>void) => Promise<void>;
+  importLayerSet: (files: File[], hints?:unknown,stage?:(phase:RigImportStage)=>void,onUnresolvedQuality?:(doc:EditorDocument)=>void) => Promise<void>;
 
   /** Abandon any active capture session, restoring the ephemeral base. */
   abandonCapture: () => void;
@@ -649,7 +649,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     // Every source uses the same bounded rig transaction. PSD is an input
     // decoder only; it cannot bypass the shared atlas and pose validation.
-    importLayerSet: async (files,hints,stage) => {
+    importLayerSet: async (files,hints,stage,onUnresolvedQuality) => {
       if(get().importing) return;
       clearCapture();
       const before=get(), seq=before.importSeq+1;
@@ -664,7 +664,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
           const current=get();
           if(current.importSeq!==seq||current.doc!==before.doc||current.revision!==before.revision||current.capture)throw Error("Document changed during import");
           set({importProgress:message});
-        },new URLSearchParams(location.search).get("storage")==="split",hints,stage);
+        },new URLSearchParams(location.search).get("storage")==="split",hints,stage,onUnresolvedQuality?draft=>{
+          const current=get();
+          if(current.importSeq===seq&&current.doc===before.doc&&current.revision===before.revision&&!current.capture)onUnresolvedQuality(draft);
+        }:undefined);
         const current=get();
         if(current.importSeq!==seq||current.doc!==before.doc||current.revision!==before.revision||current.capture)
           throw Error("Document changed during import");

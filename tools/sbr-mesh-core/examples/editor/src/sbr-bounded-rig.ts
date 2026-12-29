@@ -1593,7 +1593,7 @@ export function verifyGeneratedGarmentRoot(model:IkiModel,id:string,root:number)
 }
 
 export type RigImportStage="IKI_LAYER_PREFLIGHT"|"IKI_LAYER_ROLES"|"IKI_LAYER_MEASURE"|"IKI_LAYER_ALIGN"|"IKI_RIG_GENERATE"|"IKI_RIG_ATTACH"|"IKI_ATLAS"|"IKI_RIG_PHYSICS"|"IKI_RIG_VALIDATE"|"IKI_RIG_QUALITY"|"IKI_RIG_COMMIT";
-export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false,hints?:unknown,stage:(phase:RigImportStage)=>void=()=>{}) {
+export async function createBoundedDocument(files:File[], status:(s:string)=>void,blobBacked=false,hints?:unknown,stage:(phase:RigImportStage)=>void=()=>{},onUnresolvedQuality?:(doc:EditorDocument)=>void) {
   stage("IKI_LAYER_PREFLIGHT");
   const {width:w,height:h}=await preflightNativePng(files);
   const measured=await measureFiles(files,w,h,status,stage);
@@ -1857,7 +1857,11 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   if(review.issues.length){
     let repairReason:GeneratedRigReject="final_unresolved";
     const repaired=await repairGeneratedCombined(candidate,review,generatedFeatureGrids,generatedSway,generatedFace,status,reason=>{repairReason=reason;});
-    if(!repaired)throw Error(rigQualityFailureMessage(review,repairReason));
+    if(!repaired){
+      // Structurally validated, textured, unpublished draft only.
+      onUnresolvedQuality?.(doc);
+      throw Error(rigQualityFailureMessage(review,repairReason));
+    }
     // One unpublished installation, only after every repair family passed.
     for(const id of repaired.gridIds){
       const source=repaired.candidate.deformers!.find(d=>d.id===id);

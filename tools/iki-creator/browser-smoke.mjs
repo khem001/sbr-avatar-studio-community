@@ -14,14 +14,14 @@ if(cli.length){
  privateSource=await readFile(path);
  if(privateSource.length!==info.size)throw Error("Source changed during read");
 }
-let saved;
+let saved;let recoveryDraftHeader=false;
 const separateTextures=new Map();let corruptTexture=false;
 const server=createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,"http://127.0.0.1");
   if(url.pathname==="/local-model"){
    if(!saved){res.writeHead(404).end();return;}
-   res.writeHead(200,{"Content-Type":"application/json"}).end(saved);return;
+   res.writeHead(200,{"Content-Type":"application/json",...(recoveryDraftHeader?{"X-SBR-Draft-Review":"1"}:{})}).end(saved);return;
   }
   const match=/^\/local-texture\/([a-f0-9]{64})\.png$/.exec(url.pathname);
   if(match){const bytes=separateTextures.get(match[1]);if(!bytes){res.writeHead(404).end();return;}
@@ -1116,6 +1116,45 @@ try{
  assert.equal(editedDescriptor.model.parts.find(p=>p.id==="face").transform.opacity,.9);
  assert.deepEqual(editedDescriptor.textures,actualDescriptor.textures);
  await page.evaluate(()=>window.sbrIkiSplitEnd());
+ // Restore a private flagged recovery draft with a deliberately folded
+ // synthetic independent mesh. Normal save must reject; explicit draft
+ // export preserves the review flag, bytes and original geometry.
+ {
+  const originalSaved=saved;
+  const rejected=structuredClone(actualDescriptor);
+  rejected.model.parameters.push({id:"SbrRecoveryProof",min:-1,max:1,default:0});
+  rejected.model.parts.push({id:"recovery_fixture",width:20,height:20,color:[1,1,1,1],order:100,transform:{x:0,y:0},mesh:{vertices:[-.5,-.5,.5,-.5,0,.5],uvs:[0,1,1,1,.5,0],indices:[0,1,2]},warps:[{parameter:"SbrRecoveryProof",keyforms:[-1,0,1].map(value=>({value,offsets:value===1?[0,0,-1.4,0,0,0]:Array(6).fill(0)}))}]});
+  saved=Buffer.from(JSON.stringify(rejected));recoveryDraftHeader=true;
+  assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+  await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state!=="pending");
+  assert.equal(await page.evaluate(()=>window.sbrIkiNativeImportStatus().state),"committed");
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin("recovery")),false);
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending",{},{timeout:120000});
+  const refused=await page.evaluate(()=>window.sbrIkiSplitStatus());
+  assert.equal(refused.state,"error");assert.match(refused.error,/Recovered draft requires mesh quality repair/);
+  await page.evaluate(()=>window.sbrIkiSplitEnd());
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin("draft")),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+  const draft=await page.evaluate(()=>window.sbrIkiSplitStatus());
+  assert.equal(draft.state,"ready");assert.equal(draft.mode,"draft");assert.equal(draft.reviewRequired,true);
+  assert.equal(await page.evaluate(token=>window.sbrIkiSplitMarkSaved(token),draft.token),false);
+  const archived=JSON.parse((await readSplit(-1,draft.descriptorBytes,draft)).toString("utf8"));
+  assert.deepEqual(archived.model.parts.find(p=>p.id==="recovery_fixture"),rejected.model.parts.at(-1));
+  assert.equal(await page.evaluate(token=>window.sbrIkiSplitDraftStored(token),draft.token),true);
+  // A valid flagged draft still allows an ordinary reviewed save.
+  saved=originalSaved;
+  assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+  await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state!=="pending");
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin()),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending",{},{timeout:120000});
+  const accepted=await page.evaluate(()=>window.sbrIkiSplitStatus());
+  assert.equal(accepted.state,"ready",JSON.stringify(accepted));assert.equal(accepted.reviewRequired,false);
+  await page.evaluate(()=>window.sbrIkiSplitEnd());
+  recoveryDraftHeader=false;
+ }
  // Use a free affine test part to prove reversible local refinement with authored keyforms.
  const fixture=structuredClone(actualDescriptor);
  const testPart={id:"refine_fixture",width:32,height:32,color:[1,1,1,1],order:100,transform:{x:0,y:0},mesh:{vertices:[-.5,-.5,.5,-.5,0,.5],uvs:[0,1,1,1,.5,0],indices:[0,1,2]},warps:[{parameter:fixture.model.parameters[0].id,keyforms:[{value:fixture.model.parameters[0].min,offsets:[0,0,.01,0,0,.01]},{value:fixture.model.parameters[0].max,offsets:[0,0,-.01,0,0,-.01]}]}]};

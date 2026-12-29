@@ -14,7 +14,7 @@ public final class IkiCreatorActivity extends Activity {
  private static final String ORIGIN="https://iki.sbr.invalid",HOME=ORIGIN+"/iki/index.html?host=android&storage=split";
  private static final int PICK=301,PSD=303;
  private String guidedToken,guidedSource,guidedArmHints;
- private static final String RESTORE_DRAFT="restore_iki_draft";private volatile boolean openDraft;private String recoveredSource;
+ private static final String RESTORE_DRAFT="restore_iki_draft";private volatile boolean openDraft;private String recoveredSource;private boolean recoveryAvailable;
  private String home=HOME;private WebView web;private TextView status;private ValueCallback<Uri[]> chooser;private Button save,psdButton,moreButton;
  private final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
  private DiagnosticLog.MemoryTrack editorMemory;
@@ -93,7 +93,8 @@ public final class IkiCreatorActivity extends Activity {
        candidate.requireDeviceBudget(home.contains("ramTier=high")&&highResources(IkiCreatorActivity.this));
        if(!draft.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(draft.file))))return RendererResourceGuard.blockedIki();
        synchronized(IkiCreatorActivity.this){if(closed)return RendererResourceGuard.blockedIki();if(openArchive!=null)openArchive.close();openArchive=candidate;recoveredSource=draft.source;parentModel=draft.parent;parentHash=draft.parentHash;openDraft=false;adopted=true;}
-       return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),candidate.descriptor());
+       Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");if(draft.reviewRequired)headers.put("X-SBR-Draft-Review","1");
+       return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,candidate.descriptor());
       }finally{if(!adopted)candidate.close();}
      }
      if(p.equals("/iki/local-model")&&!r.isForMainFrame()){String id=openModel,hash=openHash;if(id==null||hash==null)return RendererResourceGuard.blockedIki();File f=ModelLibrary.ikiFile(IkiCreatorActivity.this,id);if(!hash.equals(MeshRevision.hashIkiFile(f)))return RendererResourceGuard.blockedIki();InputStream stream;
@@ -104,7 +105,7 @@ public final class IkiCreatorActivity extends Activity {
       openModel=null;return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),stream);}
      String textureHash=IkiResourceRoute.textureHash(p,u.getQuery(),r.isForMainFrame());
      if(textureHash!=null){IkiSplitModel archive=openArchive;if(archive==null||closed)return RendererResourceGuard.blockedIki();return new WebResourceResponse("image/png",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),archive.texture(textureHash));}
-     if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return RendererResourceGuard.blockedIki();if(guidedToken!=null){File verified=CreatorBatchHandoff.verified(getCacheDir(),guidedToken,guidedSource);if(!verified.equals(f))return RendererResourceGuard.blockedIki();}synchronized(consumedBundles){if(closed||stagedBundle!=f||consumedBundles.size()>=4)return RendererResourceGuard.blockedIki();String token=UUID.randomUUID().toString();InputStream stream=new FileInputStream(f);consumedBundles.put(token,f);stagedBundle=null;Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-SBR-Source",token);if(guidedToken!=null&&guidedArmHints!=null)headers.put("X-SBR-Arm-Hints",guidedArmHints);return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,stream);}}
+     if(p.equals("/iki/local-layers")&&!r.isForMainFrame()){File f=stagedBundle;if(f==null||!f.isFile()||f.length()>IkiPsdImport.MAX_BUNDLE)return RendererResourceGuard.blockedIki();if(guidedToken!=null){File verified=CreatorBatchHandoff.verified(getCacheDir(),guidedToken,guidedSource);if(!verified.equals(f))return RendererResourceGuard.blockedIki();}synchronized(consumedBundles){if(closed||stagedBundle!=f||consumedBundles.size()>=4)return RendererResourceGuard.blockedIki();String token=UUID.randomUUID().toString();InputStream stream=new FileInputStream(f);consumedBundles.put(token,f);stagedBundle=null;Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-SBR-Source",token);headers.put("X-SBR-Draft-Recovery","1");if(guidedToken!=null&&guidedArmHints!=null)headers.put("X-SBR-Arm-Hints",guidedArmHints);return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,stream);}}
      String mime=IkiResourceRoute.assetMime(p,false);if(mime==null)return RendererResourceGuard.blockedIki();
      return new WebResourceResponse(mime,"UTF-8",getAssets().open(p.substring(1)));
     }catch(Exception e){return RendererResourceGuard.blockedIki();}
@@ -159,32 +160,38 @@ public final class IkiCreatorActivity extends Activity {
  private void draftTools(){
   if(saving||closed)return;
   new AlertDialog.Builder(this).setTitle("Rig Draft · ในเครื่อง")
-   .setItems(new String[]{"บันทึก Rig ที่กำลังแก้","เปิด Rig Draft ล่าสุด","ลบ Rig Draft"},(d,i)->{
+   .setItems(recoveryAvailable?new String[]{"บันทึก Rig ที่กำลังแก้","เปิด Rig Draft ล่าสุด","ลบ Rig Draft","เก็บ Rig ที่สร้างไม่ผ่าน"}:new String[]{"บันทึก Rig ที่กำลังแก้","เปิด Rig Draft ล่าสุด","ลบ Rig Draft"},(d,i)->{
     if(saving||closed)return;
     if(i==0)new AlertDialog.Builder(this).setTitle("บันทึกฉบับร่าง?").setMessage("เก็บ Mesh, Texture, Keyform และข้อมูล Rig ปัจจุบันไว้ในเครื่อง 1 ฉบับ · แทนฉบับร่างเดิมเมื่อบันทึกสำเร็จเท่านั้น · ไม่เข้าคลังโมเดลไลฟ์").setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก", (dd,v)->beginDraft()).show();
     else if(i==1){
      if(!drafts().exists()){status.setText("ยังไม่มี Rig Draft");return;}
      new AlertDialog.Builder(this).setTitle("เปิดฉบับร่างล่าสุด?").setMessage("งานที่ยังไม่ได้บันทึกในหน้าปัจจุบันจะหายไป · เปิดจากฉบับร่างที่เก็บไว้").setNegativeButton("ยกเลิก",null).setPositiveButton("เปิด",(dd,v)->{if(!saving&&!closed){startActivity(new Intent(this,IkiCreatorActivity.class).putExtra(RESTORE_DRAFT,true));finish();}}).show();
-    }else new AlertDialog.Builder(this).setTitle("ลบ Rig Draft?").setMessage("ลบเฉพาะฉบับร่าง ไม่ลบโมเดลหรือ Layer ต้นฉบับ").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(dd,v)->{try{drafts().discard();status.setText("ลบ Rig Draft แล้ว");}catch(IOException e){status.setText("ลบ Rig Draft ไม่สำเร็จ");}}).show();
+    }else if(i==3&&recoveryAvailable)new AlertDialog.Builder(this).setTitle("เก็บ Rig ที่ยังไม่ผ่าน Mesh Quality?").setMessage("เก็บในช่อง Rig Draft เดิม · แทนฉบับเดิมเมื่อบันทึกสำเร็จ · ไม่เข้าคลังโมเดล · ต้องแก้และผ่านการตรวจอีกครั้ง").setNegativeButton("ยกเลิก",null).setPositiveButton("เก็บฉบับร่าง",(dd,v)->beginDraft(true)).show();
+    else new AlertDialog.Builder(this).setTitle("ลบ Rig Draft?").setMessage("ลบเฉพาะฉบับร่าง ไม่ลบโมเดลหรือ Layer ต้นฉบับ").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ",(dd,v)->{try{drafts().discard();status.setText("ลบ Rig Draft แล้ว");}catch(IOException e){status.setText("ลบ Rig Draft ไม่สำเร็จ");}}).show();
    }).setNegativeButton("ปิด",null).show();
  }
- private void beginDraft(){
-  if(saving||closed||!AvatarService.editorActive(this))return;setSaving(true);status.setText("กำลังเก็บ Rig Draft · ไม่ลดคุณภาพ");
+ private void beginDraft(){beginDraft(false);}
+ private void beginDraft(boolean recovery){
+  if(saving||closed||!AvatarService.editorActive(this)||recovery&&!recoveryAvailable)return;setSaving(true);status.setText("กำลังเก็บ Rig Draft · ไม่ลดคุณภาพ");
   final WebView view=web;final String parent=parentModel,hash=parentHash,restored=recoveredSource;
   worker.execute(()->{
-   File dest=null;String failure=null;
+   File dest=null;String failure=null;String storedToken=null;
    try{
     IkiDraftStore store=drafts();dest=store.stage();
-    IkiSplitExport.Result snapshot=IkiSplitExport.receive(view,dest,()->!closed&&!cancelled,home.contains("ramTier=high"));
+    IkiSplitExport.Result snapshot=IkiSplitExport.receiveDraft(view,dest,()->!closed&&!cancelled,home.contains("ramTier=high"),recovery);
     String sourceHash=null;
     if(snapshot.source!=null){synchronized(consumedBundles){File bundle=consumedBundles.get(snapshot.source);if(bundle==null)throw new IOException("Source bundle lost");sourceHash=IkiLayerBundle.retain(sourceDirectory(),bundle);}}
     else if(snapshot.parent)sourceHash=restored!=null?restored:parent==null?null:ModelLibrary.ikiSourceHash(this,parent);
     if(guidedToken!=null)CreatorBatchHandoff.requireSource(guidedSource,sourceHash);
     if(sourceHash!=null)IkiLayerBundle.verified(sourceDirectory(),sourceHash);
-    store.commit(dest,sourceHash,snapshot.parent?parent:null,snapshot.parent?hash:null,()->!closed&&!cancelled);
+    store.commit(dest,sourceHash,snapshot.parent?parent:null,snapshot.parent?hash:null,snapshot.reviewRequired,()->!closed&&!cancelled);
+    storedToken=snapshot.token;
    }catch(Exception|OutOfMemoryError e){failure=e.getMessage()==null?"บันทึกฉบับร่างไม่สำเร็จ":e.getMessage();}
    finally{if(dest!=null)dest.delete();}
-   final String error=failure;runOnUiThread(()->{if(closed)return;web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);status.setText(error==null?"บันทึก Rig Draft แล้ว · เปิดทำต่อได้จากเมนู Rig Draft":error);setSaving(false);});
+   final String error=failure,token=storedToken;runOnUiThread(()->{if(closed)return;
+    if(error==null&&token!=null){web.evaluateJavascript("window.sbrIkiSplitDraftStored("+org.json.JSONObject.quote(token)+");window.sbrIkiSplitEnd()",null);if(recovery)recoveryAvailable=false;}
+    else web.evaluateJavascript("window.sbrIkiSplitEnd&&window.sbrIkiSplitEnd()",null);
+    status.setText(error==null?"บันทึก Rig Draft แล้ว · เปิดทำต่อได้จากเมนู Rig Draft":error);setSaving(false);});
   });
  }
  @Override public void onBackPressed(){
@@ -267,18 +274,20 @@ public final class IkiCreatorActivity extends Activity {
    if(state.equals("pending")){scheduleImportStatus();return;}
    if(!state.equals("committed")&&!state.equals("rejected"))throw new IOException("Import receipt unavailable");
    String keep=receipt.isNull("source")?null:receipt.getString("source");
+   String recovery=receipt.isNull("recoverySource")?null:receipt.getString("recoverySource");
    synchronized(consumedBundles){
-    if(keep!=null&&!consumedBundles.containsKey(keep))throw new IOException("Unknown source receipt");
+    if(keep!=null&&!consumedBundles.containsKey(keep)||recovery!=null&&(!state.equals("rejected")||!consumedBundles.containsKey(recovery)||recovery.equals(keep)))throw new IOException("Unknown source receipt");
+    recoveryAvailable=recovery!=null;
     Iterator<Map.Entry<String,File>> it=consumedBundles.entrySet().iterator();
     while(it.hasNext()){
      Map.Entry<String,File> entry=it.next();
-     if(!entry.getKey().equals(keep)){entry.getValue().delete();it.remove();}
+     if(!entry.getKey().equals(keep)&&!entry.getKey().equals(recovery)){entry.getValue().delete();it.remove();}
     }
    }
    if(stagedBundle!=null){stagedBundle.delete();stagedBundle=null;}
    if(state.equals("committed")&&editorMemory!=null)editorMemory.mark(DiagnosticStore.MemoryPhase.READY);
    finishImportMetric(state.equals("committed")?DiagnosticLog.Outcome.OK:DiagnosticLog.Outcome.ERROR);
-   status.setText(state.equals("committed")?"สร้าง Rig แล้ว · ตรวจภาพ Preview ก่อนบันทึก":"นำเข้าไม่สำเร็จ · "+receipt.optString("error","ตรวจชุด Layer"));
+   status.setText(state.equals("committed")?"สร้าง Rig แล้ว · ตรวจภาพ Preview ก่อนบันทึก":"นำเข้าไม่สำเร็จ · "+receipt.optString("error","ตรวจชุด Layer")+(recoveryAvailable?" · เก็บฉบับร่างได้ในเมนู Rig Draft":""));
   }catch(Exception e){
    finishImportMetric(DiagnosticLog.Outcome.ERROR);
    // Uncertain receipt: retain every source file rather than guessing ownership.
