@@ -133,6 +133,7 @@ final class RvcPreview {
   private final int padSamples;
   private float[] waveformBuffer,featureBuffer,pitchFloatBuffer,embeddingBuffer,f0Buffer;
   private long[] pitchCoarseBuffer;
+  private VoiceMath.SwiftFrames swiftFrames;
   private Spec spec;
   private String pitchOutput;
   Engine(Context context,File hubert,File pitch,File synth,int profile)throws Exception{
@@ -146,6 +147,7 @@ final class RvcPreview {
    android.content.SharedPreferences prefs=context.getSharedPreferences("avatar",Context.MODE_PRIVATE);
    padSamples=VoiceMath.voicePadSamples(live,prefs.getBoolean(VoiceMath.SHORT_CONTEXT,true));
    swift=live&&prefs.getBoolean(VoiceMath.SWIFT_PITCH,false);
+   if(swift)swiftFrames=new VoiceMath.SwiftFrames();
    int8=live&&prefs.getBoolean(VoiceMath.INT8_CONTENT,false);
    File contentFile=int8?new File(hubert.getParentFile(),"contentvec-int8.onnx"):hubert;
    if(int8&&!contentFile.isFile())throw new IOException("นำเข้า ContentVec INT8 ของแพ็กนี้หรือปิด INT8 ก่อน");
@@ -169,7 +171,7 @@ final class RvcPreview {
    // independent. Offline/benchmark safety behavior is unchanged.
    guard(context,upcoming,!live);
   }
-  @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;waveformBuffer=null;featureBuffer=null;pitchFloatBuffer=null;pitchCoarseBuffer=null;embeddingBuffer=null;f0Buffer=null;}
+  @Override public void close(){for(OrtSession session:new OrtSession[]{h,p,voice})if(session!=null)try{session.close();}catch(Exception ignored){}h=null;p=null;voice=null;spec=null;pitchOutput=null;waveformBuffer=null;featureBuffer=null;pitchFloatBuffer=null;pitchCoarseBuffer=null;embeddingBuffer=null;f0Buffer=null;swiftFrames=null;}
   String pitchName(){return swift?"SwiftF0":"RMVPE";}
   String contentName(){return int8?"ContentVec INT8":"ContentVec FP32";}
   Audio run(float[] speech,int semitones,Progress progress)throws Exception{
@@ -198,7 +200,7 @@ final class RvcPreview {
     stage(0);
     progress.update(pitchName()+" · วิเคราะห์ระดับเสียง");
     started=android.os.SystemClock.elapsedRealtime();
-    if(swift)f0=SwiftPitch.run(env,p,waveform,analysis);
+    if(swift)f0=SwiftPitch.run(env,p,waveform,analysis,swiftFrames);
     else try(OnnxTensor threshold=floats(env,new float[]{.3f},1)){
      // Input names were already validated when the session was opened.
      Map<String,OnnxTensor> input=new HashMap<>();input.put("waveform",analysis);input.put("threshold",threshold);
@@ -214,7 +216,7 @@ final class RvcPreview {
    float[] pitchf=live&&pitchFloatBuffer!=null&&pitchFloatBuffer.length==frames?pitchFloatBuffer:new float[frames];
    long[] pitchc=live&&pitchCoarseBuffer!=null&&pitchCoarseBuffer.length==frames?pitchCoarseBuffer:new long[frames];
    if(live){featureBuffer=feats;pitchFloatBuffer=pitchf;pitchCoarseBuffer=pitchc;}
-   for(int j=0;j<frames;j++){pitchf[j]=VoiceMath.shift(f0[j],semitones);pitchc[j]=VoiceMath.coarse(pitchf[j]);}
+   VoiceMath.synthPitch(f0,semitones,pitchf,pitchc);
    stage(0);
    progress.update("RVC Synth · สร้างเนื้อเสียงใหม่");
    float[] audio;

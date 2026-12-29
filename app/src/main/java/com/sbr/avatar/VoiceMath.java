@@ -52,15 +52,34 @@ final class VoiceMath {
  // SwiftF0 v0.3.0 timestamps start at zero, hop 256 at 16 kHz.
  // Preserve unvoiced spans; interpolate only across adjacent voiced frames.
  static float[] swiftPitch(float[] waveform,double[] hz,float[] confidence){
+  SwiftFrames frames=new SwiftFrames();
+  frames.prepare(waveform.length);
+  return swiftPitch(waveform,hz,confidence,frames);
+ }
+ // The serial SwiftF0 analysis owner may reuse these arrays. Neither the
+ // raw pitch nor the mapped F0 escapes to the independently owned audio.
+ static final class SwiftFrames{
+  double[] hz;
+  float[] confidence,voiced,out;
+  void prepare(int samples){
+   int n=samples/256,m=samples/160;
+   if(n<1)throw new IllegalArgumentException("SwiftF0 frame count");
+   if(hz==null||hz.length!=n){hz=new double[n];confidence=new float[n];voiced=new float[n];}
+   if(out==null||out.length!=m)out=new float[m];
+  }
+ }
+ static float[] swiftPitch(float[] waveform,double[] hz,float[] confidence,SwiftFrames frames){
   int n=waveform.length/256;
   if(n<1||hz.length!=n||confidence.length!=n)throw new IllegalArgumentException("SwiftF0 frame count");
-  float[] voiced=new float[n];
+  frames.prepare(waveform.length);
+  float[] voiced=frames.voiced;
+  java.util.Arrays.fill(voiced,0f);
   for(int j=0;j<n;j++){
    if(!Float.isFinite(confidence[j])||confidence[j]<.5f||!Double.isFinite(hz[j])||hz[j]<46.875||hz[j]>2093.75)continue;
    float peak=0;for(int k=j*256;k<(j+1)*256;k++)peak=Math.max(peak,Math.abs(waveform[k]));
    if(peak>=.001f)voiced[j]=(float)hz[j];
   }
-  float[] out=new float[waveform.length/160];
+  float[] out=frames.out;
   for(int j=0;j<out.length;j++){
    double pos=j*160.0/256;
    int a=Math.min(n-1,(int)pos),z=Math.min(n-1,a+1);
@@ -130,14 +149,21 @@ final class VoiceMath {
  }
  static int profile(int p){return p>=0&&p<=2?p:1;}
  static int threads(int p,int available){return Math.max(1,Math.min(Math.max(1,available),new int[]{1,3,4}[profile(p)]));}
- static float shift(float f,int semitones){
+ static double shiftRatio(int semitones){return Math.pow(2,Math.max(-12,Math.min(12,semitones))/12.0);}
+ static float shift(float f,int semitones){return shiftWithRatio(f,shiftRatio(semitones));}
+ private static float shiftWithRatio(float f,double ratio){
   if(!Float.isFinite(f)||f<=0)return 0;
-  return (float)Math.min(2000,f*Math.pow(2,Math.max(-12,Math.min(12,semitones))/12.0));
+  return (float)Math.min(2000,f*ratio);
  }
+ private static final double COARSE_LO=Math.log1p(50.0/700),COARSE_HI=Math.log1p(1100.0/700);
  static long coarse(float f){
   if(!Float.isFinite(f)||f<=0)return 1;
-  double lo=Math.log1p(50.0/700),hi=Math.log1p(1100.0/700);
-  return Math.max(1,Math.min(255,Math.round(1+254*(Math.log1p(f/700.0)-lo)/(hi-lo))));
+  return Math.max(1,Math.min(255,Math.round(1+254*(Math.log1p(f/700.0)-COARSE_LO)/(COARSE_HI-COARSE_LO))));
+ }
+ static void synthPitch(float[] f0,int semitones,float[] pitchf,long[] pitchc){
+  if(pitchf.length!=pitchc.length||pitchf.length>f0.length||pitchf==f0)throw new IllegalArgumentException("Pitch shape");
+  double ratio=shiftRatio(semitones);
+  for(int j=0;j<pitchf.length;j++){pitchf[j]=shiftWithRatio(f0[j],ratio);pitchc[j]=coarse(pitchf[j]);}
  }
  static int resampledFrames(int frames,int outputRate,int inputRate){
   if(frames<0||outputRate<=0||inputRate<=0)throw new IllegalArgumentException("Audio frame count");

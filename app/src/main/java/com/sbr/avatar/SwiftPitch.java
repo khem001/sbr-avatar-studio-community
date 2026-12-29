@@ -53,6 +53,9 @@ final class SwiftPitch {
  }
  // Borrow the serial analysis tensor. Its owner releases it after this run.
  static float[] run(OrtEnvironment env,OrtSession p,float[] waveform,OnnxTensor audio)throws Exception{
+  return run(env,p,waveform,audio,new VoiceMath.SwiftFrames());
+ }
+ static float[] run(OrtEnvironment env,OrtSession p,float[] waveform,OnnxTensor audio,VoiceMath.SwiftFrames frames)throws Exception{
   if(audio.getInfo().type!=OnnxJavaType.FLOAT||!Arrays.equals(audio.getInfo().getShape(),new long[]{1,waveform.length}))throw new IOException("SwiftF0 input ไม่ตรง");
   try(OnnxTensor min=OnnxTensor.createTensor(env,FloatBuffer.wrap(new float[]{46.875f}),new long[0]);
       OnnxTensor max=OnnxTensor.createTensor(env,FloatBuffer.wrap(new float[]{2093.75f}),new long[0]);
@@ -62,12 +65,13 @@ final class SwiftPitch {
    OnnxTensor confidence=(OnnxTensor)result.get("confidence").orElseThrow();
    if(n<1||(pitch.getInfo().type!=OnnxJavaType.DOUBLE&&pitch.getInfo().type!=OnnxJavaType.FLOAT)||(confidence.getInfo().type!=OnnxJavaType.FLOAT&&confidence.getInfo().type!=OnnxJavaType.DOUBLE)
       ||!Arrays.equals(pitch.getInfo().getShape(),new long[]{1,n})||!Arrays.equals(confidence.getInfo().getShape(),new long[]{1,n}))throw new IOException("SwiftF0 output ไม่ตรง");
-   double[] hz=new double[n];float[] conf=new float[n];
+   frames.prepare(waveform.length);
+   double[] hz=frames.hz;float[] conf=frames.confidence;
    if(pitch.getInfo().type==OnnxJavaType.DOUBLE)pitch.getDoubleBuffer().get(hz);
    else {FloatBuffer f=pitch.getFloatBuffer();for(int j=0;j<n;j++)hz[j]=f.get();}
    if(confidence.getInfo().type==OnnxJavaType.FLOAT)confidence.getFloatBuffer().get(conf);
    else {DoubleBuffer f=confidence.getDoubleBuffer();for(int j=0;j<n;j++)conf[j]=(float)f.get();}
-   return VoiceMath.swiftPitch(waveform,hz,conf);
+   return VoiceMath.swiftPitch(waveform,hz,conf,frames);
   }
  }
 }

@@ -76,6 +76,43 @@ public class VoiceMathTest {
   java.util.Arrays.fill(wave,0);for(float p:VoiceMath.swiftPitch(wave,new double[]{100,200,300,400},new float[]{1,1,1,1}))check(p==0);
   try{VoiceMath.swiftPitch(wave,new double[]{100},new float[]{1});throw new AssertionError("bad pitch frame count");}catch(IllegalArgumentException expected){}
 
+  // Exercise serial reuse, invalid/quiet transitions and changed shapes
+  // against the independent original interpolation equations.
+  VoiceMath.SwiftFrames workspace=new VoiceMath.SwiftFrames();
+  java.util.Random rng=new java.util.Random(8872);
+  for(int samples:new int[]{7040,7040,8640,8640,11840,11840,19840,19840,7040}){
+   workspace.prepare(samples);
+   double[] hz=workspace.hz;float[] confidence=workspace.confidence,voiced=workspace.voiced,out=workspace.out;
+   float[] audio=new float[samples];
+   for(int pass=0;pass<4;pass++){
+    for(int k=0;k<audio.length;k++)audio[k]=pass==1?0:(rng.nextFloat()-.5f)*.2f;
+    for(int j=0;j<hz.length;j++){hz[j]=j%7==0?Double.NaN:46+rng.nextDouble()*2100;confidence[j]=j%9==0?Float.NaN:rng.nextFloat();}
+    float[] original=new float[hz.length],expected=new float[samples/160];
+    for(int j=0;j<hz.length;j++){
+     if(!Float.isFinite(confidence[j])||confidence[j]<.5f||!Double.isFinite(hz[j])||hz[j]<46.875||hz[j]>2093.75)continue;
+     float peak=0;for(int k=j*256;k<(j+1)*256;k++)peak=Math.max(peak,Math.abs(audio[k]));
+     if(peak>=.001f)original[j]=(float)hz[j];
+    }
+    for(int j=0;j<expected.length;j++){
+     double pos=j*160.0/256;int a0=Math.min(hz.length-1,(int)pos),z=Math.min(hz.length-1,a0+1);double frac=Math.min(1,pos-a0);
+     expected[j]=original[a0]>0&&original[z]>0?(float)Math.exp(Math.log(original[a0])*(1-frac)+Math.log(original[z])*frac):original[frac<.5?a0:z];
+    }
+    check(VoiceMath.swiftPitch(audio,hz,confidence,workspace)==out);
+    check(workspace.hz==hz&&workspace.confidence==confidence&&workspace.voiced==voiced&&java.util.Arrays.equals(expected,out));
+    check(java.util.Arrays.equals(expected,VoiceMath.swiftPitch(audio,hz,confidence)));
+   }
+  }
+  float[] rawPitch={0,-1,Float.NaN,Float.POSITIVE_INFINITY,Float.MIN_VALUE,46.875f,50,123.456f,1100,2000,Float.MAX_VALUE};
+  float[] shifted=new float[rawPitch.length];long[] coarse=new long[rawPitch.length];
+  for(int semitones=-14;semitones<=14;semitones++){
+   VoiceMath.synthPitch(rawPitch,semitones,shifted,coarse);
+   for(int j=0;j<rawPitch.length;j++){
+    float f=rawPitch[j],expected=!Float.isFinite(f)||f<=0?0:(float)Math.min(2000,f*Math.pow(2,Math.max(-12,Math.min(12,semitones))/12.0));
+    double lo=Math.log1p(50.0/700),hi=Math.log1p(1100.0/700);
+    long expectedCoarse=expected<=0?1:Math.max(1,Math.min(255,Math.round(1+254*(Math.log1p(expected/700.0)-lo)/(hi-lo))));
+    check(Float.floatToIntBits(expected)==Float.floatToIntBits(shifted[j])&&expectedCoarse==coarse[j]);
+   }
+  }
   for(int rate:new int[]{32000,40000,48000}){
    check(VoiceMath.outputCropStart(1600,rate)==rate/10);
    check(VoiceMath.outputCropStart(4000,rate)==rate/4);
