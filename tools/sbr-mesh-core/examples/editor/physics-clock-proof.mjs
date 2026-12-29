@@ -1292,6 +1292,47 @@ try{
  assert.equal(await repairGeneratedFace(pairedMouth,await reviewRigQuality(pairedMouth,()=>{}),new Set(["mouth"]),()=>{}),undefined);
  const invalidSpeech=structuredClone(mouthModel);invalidSpeech.parts[0].warp2d.keyforms2d[8].offsets[3]=.01;
  assert.equal(await repairGeneratedFace(invalidSpeech,await reviewRigQuality(invalidSpeech,()=>{}),new Set(["mouth"]),()=>{}),undefined);
+ // Paired and full lip-stack drawings share a synthetic faulty affine
+ // horizontal speech field. Different crop widths and positions must
+ // still use a single factor in canvas units.
+ const {landParts}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/engine/src/index.ts"));
+ const {EditorDocument}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/index.ts"));
+ const {parseIkiModel}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ for(const roles of [["mouth","mouth_open"],["mouth_inner","lip_upper","lip_lower","mouth_teeth","mouth_tongue"]]){
+  const shared=structuredClone(mouthModel);
+  shared.parts=roles.map((id,i)=>{
+   const p=piece(id);p.deformer="mouthWarp";p.width=20-i*2;p.height=8;p.transform={x:i*.5,y:i-2};p.order=i;
+   p.warps=[warp(P.MouthForm,.02),{parameter:P.MouthOpen,keyforms:[{value:0,offsets:Array(8).fill(0)},{value:1,offsets:Array(8).fill(0)}]}];
+   p.warp2d=structuredClone(mouth.warp2d);
+   p.warp2d.keyforms2d[8].offsets=p.mesh.vertices.map((v,k)=>k%2?0:-1.4*(p.transform.x+v*p.width)/p.width);
+   if(id==="mouth_teeth"||id==="mouth_tongue")p.clip={masks:["mouth_inner"]};
+   if(roles.length===2)p.bindings=[{parameter:P.MouthOpen,channel:"opacity",from:i,to:1-i}];
+   return p;
+  });
+  const source=JSON.stringify(shared),review=await reviewRigQuality(shared,()=>{}),owned=new Set(roles);
+  assert.ok(review.issues.length>0);
+  const group=await repairGeneratedFace(shared,review,owned,()=>{});
+  assert.ok(group&&group.review.issues.length===0);
+  assert.deepEqual(new Set(group.ids),owned);
+  assert.equal(JSON.stringify(shared),source);
+  for(let i=0;i<roles.length;i++){
+   const a=shared.parts[i],b=group.candidate.parts[i];
+   assert.equal(b.mesh,a.mesh);assert.equal(b.warps,a.warps);assert.equal(b.clip,a.clip);assert.equal(b.bindings,a.bindings);
+   for(let j=0;j<8;j++)assert.equal(b.warp2d.keyforms2d[j],a.warp2d.keyforms2d[j]);
+   assert.deepEqual(b.warp2d.keyforms2d[8].offsets,a.warp2d.keyforms2d[8].offsets.map(v=>v===0?v:v*group.strength));
+  }
+  for(const form of [-1,0,1])assert.deepEqual(landParts(group.candidate,{[P.MouthOpen]:0,[P.MouthForm]:form},roles),landParts(shared,{[P.MouthOpen]:0,[P.MouthForm]:form},roles));
+  const doc=new EditorDocument(parseIkiModel(shared));
+  for(const p of group.candidate.parts)doc.findPart(p.id).warp2d=structuredClone(p.warp2d);
+  const installed=parseIkiModel(JSON.parse(doc.serialize()));
+  assert.deepEqual(installed,parseIkiModel(group.candidate));
+  assert.equal((await reviewRigQuality(installed,()=>{})).issues.length,0);
+  assert.equal(await repairGeneratedFace(shared,review,new Set(roles.slice(1)),()=>{}),undefined);
+  const mismatch=structuredClone(shared);mismatch.parts[0].warp2d.keyforms2d[8].offsets[0]+=.2;
+  assert.equal(await repairGeneratedFace(mismatch,await reviewRigQuality(mismatch,()=>{}),owned,()=>{}),undefined);
+  const foreign=structuredClone(shared);foreign.parts.push(piece("external",{masks:[roles[0]]}));
+  assert.equal(await repairGeneratedFace(foreign,await reviewRigQuality(foreign,()=>{}),owned,()=>{}),undefined);
+ }
  // Three isolated mesh regions: two fold, one is healthy. The full
  // reviewer originally returns only the worst region of the same part.
  const multiRegion=structuredClone(model);

@@ -440,14 +440,88 @@ async function repairGeneratedSwayCandidate(model:IkiModel,review:RigReview,gene
 
 /** Draft-only fallback using the same local repair candidate as the editor.
  * Select only generator-owned facial channels with a measured failing pose.
- * Never attenuate blink, lip-stack/paired mouth motion, joints, shared masks
- * or arbitrary user art. The independent speech lattice and face interior
- * use explicit generator-only eligibility in the local candidate.
+ * Never attenuate blink, vertical lip closure, joints, or arbitrary user
+ * art. A proven shared horizontal speech field is repaired as a group;
+ * independent speech and face interior use explicit generator eligibility.
  * Reject incomplete evidence, neutral defects and unresolved failures.
  */
+// The generator bakes the same horizontal affine speech field in each
+// mouth crop's own normalized coordinates. Prove that shared field before
+// repairing it as a group; independent damping could tear the lip seam.
+const mouthGroupRole=(id:string)=>/^(?:mouth|mouth_open|mouth_inner|mouth_teeth|mouth_tongue|lip_upper|lip_lower)$/.test(id);
+async function repairGeneratedMouthGroup(model:IkiModel,review:RigReview,generated:ReadonlySet<string>,status:RigStatus){
+ const parts=model.parts.filter(p=>mouthGroupRole(p.id)),ids=parts.map(p=>p.id),members=new Set(ids);
+ const pair=members.has("mouth")&&members.has("mouth_open")&&ids.length===2;
+ const stack=members.has("mouth_inner")&&members.has("lip_upper")&&members.has("lip_lower")&&!members.has("mouth")&&!members.has("mouth_open");
+ if((!pair&&!stack)||members.size!==ids.length||ids.some(id=>!generated.has(id)))return undefined;
+ if(model.parts.some(p=>!members.has(p.id)&&(/^(?:mouth_|lip_|teeth(?:_|$)|tongue(?:_|$))/.test(p.id)||p.clip?.masks.some(id=>members.has(id))||p.occlusion?.by.some(id=>members.has(id)))))return undefined;
+ const x=model.parameters.find(p=>p.id===P.MouthOpen),y=model.parameters.find(p=>p.id===P.MouthForm);
+ if(!x||!y||x.min!==0||x.max!==1||x.default!==0||y.min!==-1||y.max!==1||y.default!==0)return undefined;
+ const grids=new Map<string,NonNullable<IkiPart["warp2d"]>>();
+ for(const p of parts){
+  const g=p.warp2d,t=p.transform,inside=p.id==="mouth_teeth"||p.id==="mouth_tongue";
+  if(!p.mesh||p.deformer!=="mouthWarp"||p.occlusion||!g||!Number.isFinite(p.width)||p.width<=0||!Number.isFinite(t.x)||!Number.isFinite(t.y)||(t.rotation??0)!==0||(t.scaleX??1)!==1||(t.scaleY??1)!==1)return undefined;
+  if(inside?(!p.clip||p.clip.nested||p.clip.masks.length!==1||p.clip.masks[0]!=="mouth_inner"):!!p.clip)return undefined;
+  if(p.bindings?.some(b=>b.channel!=="opacity"))return undefined;
+  if(g.parameter!==P.MouthOpen||g.parameterY!==P.MouthForm||g.valuesX.join(",")!=="0,0.5,1"||g.valuesY.join(",")!=="-1,0,1"||g.keyforms2d.length!==9)return undefined;
+  if((p.warps??[]).filter(w=>w.parameter===P.MouthForm).length!==1||(p.warps??[]).filter(w=>w.parameter===P.MouthOpen).length!==1||(p.warps??[]).length!==2)return undefined;
+  if(!g.keyforms2d.every((f,i)=>f.offsets.length===p.mesh!.vertices.length&&f.offsets.every((v,k)=>Number.isFinite(v)&&(!(i%3===0||Math.floor(i/3)===1||k%2===1)||v===0))))return undefined;
+  grids.set(p.id,g);
+ }
+ // Confirm a common affine displacement in canvas units at every
+ // speech stop, allowing only the generator's 1e-4 normalized rounding.
+ // The field remains common if all its values receive one shared factor.
+ for(let frame=0;frame<9;frame++){
+  let lo=Infinity,hi=-Infinity,dl=0,dh=0,maxWidth=0;
+  for(const p of parts){
+   const v=p.mesh!.vertices,o=grids.get(p.id)!.keyforms2d[frame].offsets;
+   maxWidth=Math.max(maxWidth,p.width);
+   for(let i=0;i<v.length;i+=2){
+    const px=p.transform.x+v[i]*p.width,d=o[i]*p.width;
+    if(!Number.isFinite(px)||!Number.isFinite(d))return undefined;
+    if(px<lo){lo=px;dl=d;}if(px>hi){hi=px;dh=d;}
+   }
+  }
+  if(!(hi>lo))return undefined;
+  const slope=(dh-dl)/(hi-lo),tolerance=maxWidth*.0002+1e-6;
+  for(const p of parts){
+   const v=p.mesh!.vertices,o=grids.get(p.id)!.keyforms2d[frame].offsets;
+   for(let i=0;i<v.length;i+=2)if(Math.abs(o[i]*p.width-(dl+(p.transform.x+v[i]*p.width-lo)*slope))>tolerance)return undefined;
+  }
+ }
+ const stops=new Set<number>();
+ for(const d of review.details){
+  if(d.target.kind!=="part"||!members.has(d.target.id)||!("triangle" in d.where))return undefined;
+  const vx=d.pose[P.MouthOpen]??0,vy=d.pose[P.MouthForm]??0;
+  if(!Number.isFinite(vx)||!Number.isFinite(vy)||vx<=0||vx>1||vy<-1||vy>1||vy===0)return undefined;
+  const hit=checkFolds(model,{poses:[{name:"speech group evidence",values:d.pose}],...reviewFoldPolicy(model)}).offenders.find(v=>v.target.kind==="part"&&v.target.id===d.target.id);
+  const where=hit?.worst?.where;
+  if(!where||!("triangle" in where)||where.triangle!==d.where.triangle)return undefined;
+  for(const iy of contributingGridStops([-1,0,1],vy))for(const ix of contributingGridStops([0,.5,1],vx)){
+   if(ix>0&&iy!==1)stops.add(iy*3+ix);
+  }
+ }
+ if(!stops.size||![...grids.values()].some(g=>[...stops].some(i=>g.keyforms2d[i].offsets.some(v=>v!==0))))return undefined;
+ const rest=landParts(model,{},ids);
+ for(const strength of [.75,.5,.25]){
+  const candidate={...model,parts:model.parts.map(p=>{
+   const g=grids.get(p.id);
+   return g?{...p,warp2d:{...g,keyforms2d:g.keyforms2d.map((f,i)=>stops.has(i)?{...f,offsets:f.offsets.map(v=>v===0?v:v*strength)}:f)}}:p;
+  })};
+  const now=landParts(candidate,{},ids);
+  if(ids.some(id=>{const a=rest.get(id),b=now.get(id);return !a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||v!==b[i]);}))continue;
+  status("Checking shared mouth speech repair · "+Math.round(strength*100)+"% retained");
+  const checked=await reviewRigQuality(candidate,status);
+  if(!checked.issues.length)return {candidate,ids,changes:parts.map(p=>({id:p.id,parameter:P.MouthOpen,parameterY:P.MouthForm,vertices:Array.from({length:p.mesh!.vertices.length/2},(_,i)=>i)})),strength,adjacent:false,review:checked};
+ }
+ return undefined;
+}
+
 export async function repairGeneratedFace(model:IkiModel,review:Awaited<ReturnType<typeof reviewRigQuality>>,generated:ReadonlySet<string>,status:(s:string)=>void){
   if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
   if(checkFolds(model,{poses:[{name:"neutral",values:{}}],...reviewFoldPolicy(model)}).offenders.length)return undefined;
+  if(model.parts.filter(p=>mouthGroupRole(p.id)).length>1&&review.details.some(d=>d.target.kind==="part"&&mouthGroupRole(d.target.id)))
+    return repairGeneratedMouthGroup(model,review,generated,status);
   const params=new Map(model.parameters.map(p=>[p.id,p]));
   const ids=new Set<string>(),neutralIds=new Set<string>();
   const targets:{id:string;triangle:number;pose:Record<string,number>;side?:"L"|"R";generatedKind?:"faceInterior"|"singleMouthSpeech";channels:{parameter:string;parameterY?:string}[]}[]=[];
