@@ -904,7 +904,14 @@ try{
  assert.equal(bodyWarpHasFoldMargin(out),true);
  const doc=new EditorDocument(parseIkiModel(bodyModel));doc.findWarpDeformer("bodyWarp").warps=structuredClone(out.warps);
  const installed=parseIkiModel(JSON.parse(doc.serialize()));
- assert.deepEqual(installed,parseIkiModel(fixed.candidate));assert.equal((await reviewRigQuality(installed,()=>{})).issues.length,0);
+ // JSON numbers canonicalize negative zero to zero (the synthetic bow
+ // multiplies negative values by zero row weights). Compare against the
+ // exact expected wire representation, not a pre-serialization JS object.
+ assert.ok(bow.keyforms[0].offsets.some(v=>Object.is(v,-0)));
+ const expected=parseIkiModel(JSON.parse(JSON.stringify(fixed.candidate)));
+ assert.deepEqual(installed,expected);
+ assert.equal((await reviewRigQuality(installed,()=>{})).issues.length,0);
+ assert.equal(bodyWarpHasFoldMargin(installed.deformers[0]),true);
  assert.equal(await repairGeneratedBodyGrid(bodyModel,review,new Set(),()=>{}),undefined);
  const pinned=structuredClone(bodyModel);pinned.deformers[1].pivot.y=10;
  assert.equal(await repairGeneratedBodyGrid(pinned,await reviewRigQuality(pinned,()=>{}),owned,()=>{}),undefined);
