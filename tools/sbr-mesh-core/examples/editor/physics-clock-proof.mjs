@@ -757,6 +757,38 @@ try{
  assert.ok(detail.ratio<0&&Number.isFinite(detail.rest.x)&&Number.isFinite(detail.rest.y));
  assert.equal(checkFolds(faulty,{poses:[{name:"replay",values:detail.pose}]}).offenders[0].worst.ratio,detail.ratio);
  assert.equal(JSON.stringify(faulty),sourceFault);
+ {
+ // Direct feature grid evidence: a corner of the upper-left cell crosses
+ // its neighbor at one head stop. Repair only that cell/stop, not its
+ // child mesh, other feature grids or shared head transform.
+ const {repairGeneratedFeatureGrid,reviewInstalledGeneratedRig}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
+ const {EditorDocument}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/editor/src/index.ts"));
+ const {parseIkiModel}=await vite.ssrLoadModule("/@fs"+resolve("../../packages/format/src/index.ts"));
+ const mesh={vertices:[-.5,-.5,.5,-.5,-.5,.5,.5,.5],uvs:[0,1,1,1,0,0,1,0],indices:[0,1,2,1,3,2]};
+ const part={id:"nose",width:8,height:8,order:0,color:[1,1,1,1],transform:{x:-10,y:10},mesh,deformer:"noseWarp"};
+ const grid={kind:"warp",id:"noseWarp",parent:"headDeformer",grid:{cols:2,rows:2,points:[-20,20,0,20,20,20,-20,0,0,0,20,0,-20,-20,0,-20,20,-20]},warp2d:{parameter:P.AngleX,parameterY:P.AngleY,valuesX:[-30,0,30],valuesY:[-30,0,30],keyforms2d:Array.from({length:9},()=>({offsets:Array(18).fill(0)}))}};
+ grid.warp2d.keyforms2d[5].offsets[0]=25;
+ const model={version:1,name:"feature grid",canvas:{width:100,height:100},parameters:[P.AngleX,P.AngleY].map(id=>({id,min:-30,max:30,default:0})),parts:[part],deformers:[{id:"headDeformer",pivot:{x:0,y:0}},grid]};
+ const before=JSON.stringify(model),evidence=await reviewRigQuality(model,()=>{}),owned=new Set(["noseWarp"]);
+ const hit=evidence.details.find(d=>d.target.id==="noseWarp");
+ assert.ok(hit&&hit.kind==="flip");assert.deepEqual(hit.where,{col:0,row:0});
+ const repaired=await repairGeneratedFeatureGrid(model,evidence,owned,()=>{});
+ assert.ok(repaired&&repaired.review.issues.length===0);
+ assert.equal(JSON.stringify(model),before);
+ assert.equal(repaired.candidate.parts,model.parts);
+ assert.equal(repaired.candidate.deformers[0],model.deformers[0]);
+ const out=repaired.candidate.deformers[1];assert.equal(out.grid,grid.grid);
+ for(let j=0;j<9;j++)if(j!==5)assert.equal(out.warp2d.keyforms2d[j],grid.warp2d.keyforms2d[j]);
+ for(let j=0;j<18;j++)if(![0,1,2,3,6,7,8,9].includes(j))assert.equal(out.warp2d.keyforms2d[5].offsets[j],grid.warp2d.keyforms2d[5].offsets[j]);
+ assert.deepEqual(landParts(repaired.candidate,{},["nose"]),landParts(model,{},["nose"]));
+ const doc=new EditorDocument(parseIkiModel(model));doc.findWarpDeformer("noseWarp").warp2d=structuredClone(out.warp2d);
+ const installed=parseIkiModel(JSON.parse(doc.serialize())),canonical=parseIkiModel(repaired.candidate);
+ assert.deepEqual(installed,canonical);assert.equal((await reviewInstalledGeneratedRig(installed,canonical,repaired.review,()=>{})).issues.length,0);
+ assert.equal(await repairGeneratedFeatureGrid(model,evidence,new Set(),()=>{}),undefined);
+ assert.equal(await repairGeneratedFeatureGrid(model,{...evidence,details:evidence.details.filter(d=>d.target.kind==="part")},owned,()=>{}),undefined);
+ const unrelated=structuredClone(model);unrelated.parts.push({...structuredClone(part),id:"unrelated",deformer:undefined,warps:[{parameter:P.AngleX,keyforms:[{value:0,offsets:Array(8).fill(0)},{value:30,offsets:[0,0,-2,0,0,0,0,0]}]}]});
+ assert.equal(await repairGeneratedFeatureGrid(unrelated,await reviewRigQuality(unrelated,()=>{}),owned,()=>{}),undefined);
+ }
  // Test only a synthetic generator-owned sway; source remains unchanged.
  const {repairGeneratedSway}=await vite.ssrLoadModule("/src/sbr-bounded-rig.ts");
  const swayModel=structuredClone(foldModel),swayId="extra_head_ribbon",swayParam="SbrSway_"+swayId;

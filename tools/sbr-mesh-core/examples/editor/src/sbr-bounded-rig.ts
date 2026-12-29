@@ -562,6 +562,56 @@ export function rigQualityFailureMessage(review:RigReview,reason:GeneratedRigRej
  }
  return header+(entries.length?entries.join("; "):"details unavailable");
 }
+// A feature grid is a shared owner of its child meshes. Attempt a local
+// repair only with direct cell evidence, not merely a folded child.
+// This first family handles a single generated head-feature lattice at
+// an exact non-neutral authored stop. Never touch torso or limb grids.
+export async function repairGeneratedFeatureGrid(model:IkiModel,review:RigReview,owned:ReadonlySet<string>,status:RigStatus){
+ if(!review.issues.length||review.issues.length!==review.details.length)return undefined;
+ const grids=review.details.filter(d=>d.target.kind==="deformer");
+ if(grids.length!==1)return undefined;
+ const finding=grids[0],id=finding.target.id;
+ if(!owned.has(id)||! /^(?:eyeWarp_[LR]|browWarp_[LR]|noseWarp|mouthWarp)$/.test(id)||!("col" in finding.where))return undefined;
+ const grid=model.deformers?.find(d=>d.id===id);
+ if(!grid||grid.kind!=="warp"||grid.parent!=="headDeformer"||grid.warps?.length||!grid.warp2d)return undefined;
+ // Do not move matrix descendants or repair unrelated failures as a side effect.
+ if(model.deformers?.some(d=>d.parent===id))return undefined;
+ const children=model.parts.filter(p=>p.deformer===id);
+ if(!children.length||review.details.some(d=>d.target.kind==="part"&&!children.some(p=>p.id===d.target.id)))return undefined;
+ const w=grid.warp2d,{cols,rows,points}=grid.grid;
+ if(w.parameter!==P.AngleX||w.parameterY!==P.AngleY||cols<2||rows<2||cols>8||rows>8||points.length!==(cols+1)*(rows+1)*2)return undefined;
+ const px=model.parameters.find(p=>p.id===w.parameter),py=model.parameters.find(p=>p.id===w.parameterY);
+ if(!px||!py||px.default!==0||py.default!==0)return undefined;
+ const nx=w.valuesX.length,ny=w.valuesY.length,rx=w.valuesX.indexOf(0),ry=w.valuesY.indexOf(0);
+ if(nx<2||nx>9||ny<2||ny>9||rx<0||ry<0||w.keyforms2d.length!==nx*ny||w.keyforms2d.some(f=>f.offsets.length!==points.length||f.offsets.some(v=>!Number.isFinite(v)))||w.keyforms2d[ry*nx+rx].offsets.some(v=>v!==0))return undefined;
+ const ix=w.valuesX.indexOf(finding.pose[w.parameter]??px.default),iy=w.valuesY.indexOf(finding.pose[w.parameterY]??py.default);
+ if(ix<0||iy<0||(ix===rx&&iy===ry))return undefined;
+ const {col,row}=finding.where;
+ if(!Number.isInteger(col)||!Number.isInteger(row)||col<0||row<0||col>=cols||row>=rows)return undefined;
+ if(checkFolds(model,{poses:[{name:"neutral",values:{}}],...reviewFoldPolicy(model)}).offenders.length)return undefined;
+ const evidence=checkFolds(model,{poses:[{name:"grid repair evidence",values:finding.pose}],...reviewFoldPolicy(model)}).offenders.find(d=>d.target.kind==="deformer"&&d.target.id===id);
+ const where=evidence?.worst?.where;
+ if(!where||!("col" in where)||where.col!==col||where.row!==row)return undefined;
+ const at=iy*nx+ix,first=row*(cols+1)+col,vertices=[first,first+1,first+cols+1,first+cols+2];
+ const original=w.keyforms2d[at].offsets;
+ // Preserve the cell's average translation; reduce only the differential
+ // offsets of the four evidenced control points at this single stop.
+ const mx=vertices.reduce((sum,v)=>sum+original[2*v],0)/4,my=vertices.reduce((sum,v)=>sum+original[2*v+1],0)/4;
+ const rest=landParts(model,{},children.map(p=>p.id));
+ for(const strength of [.75,.5,.25]){
+  const offsets=original.slice();
+  for(const v of vertices){offsets[2*v]=mx+(original[2*v]-mx)*strength;offsets[2*v+1]=my+(original[2*v+1]-my)*strength;}
+  const replacement={...grid,warp2d:{...w,keyforms2d:w.keyforms2d.map((f,i)=>i===at?{...f,offsets}:f)}};
+  const candidate={...model,deformers:model.deformers!.map(d=>d.id===id?replacement:d)};
+  const neutral=landParts(candidate,{},children.map(p=>p.id));
+  if(children.some(p=>{const a=rest.get(p.id),b=neutral.get(p.id);return !a||!b||a.length!==b.length||a.some((v,i)=>!Number.isFinite(b[i])||v!==b[i]);}))continue;
+  status("Checking generated feature grid "+id+" · "+Math.round(strength*100)+"% differential retained");
+  const checked=await reviewRigQuality(candidate,status);
+  if(!checked.issues.length)return {candidate,id,strength,review:checked};
+ }
+ return undefined;
+}
+
 export async function repairGeneratedRig(model:IkiModel,review:RigReview,generatedSway:ReadonlySet<string>,generatedFace:ReadonlySet<string>,status:RigStatus,onReject:(reason:GeneratedRigReject)=>void=()=>{}){
  const reject=(reason:GeneratedRigReject)=>{onReject(reason);return undefined;};
  if(!review.issues.length||review.issues.length!==review.details.length)return reject("incomplete_evidence");
@@ -1232,6 +1282,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   stage("IKI_RIG_ATTACH");
   const original=model.parts.slice().sort((a,b)=>a.order-b.order);
   const generatedFace=new Set(original.map(p=>p.id));
+  const generatedFeatureGrids=new Set((model.deformers??[]).filter(d=>d.kind==="warp").map(d=>d.id));
   const chains=namedChainGroups(measured.extras.map(l=>l.role));
   const chainByRole=new Map(chains.flatMap(g=>g.ids.map(id=>[id,g] as const)));
   // Explicit separate limb art; do not cut existing body or arm textures.
@@ -1506,6 +1557,17 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
   const review=await reviewRigQuality(candidate,status);
   let reviewedModel=candidate;
   if(review.issues.length){
+    const gridRepair=await repairGeneratedFeatureGrid(candidate,review,generatedFeatureGrids,status);
+    if(gridRepair){
+      const source=gridRepair.candidate.deformers!.find(d=>d.id===gridRepair.id);
+      if(!source||source.kind!=="warp"||!source.warp2d)throw Error("Generated feature grid repair missing");
+      doc.findWarpDeformer(gridRepair.id).warp2d=structuredClone(source.warp2d);
+      const final=blobBacked?validateSbrDocument(doc,true):validateSbrModel(doc.serialize(),true);
+      const checked=await reviewInstalledGeneratedRig(final,gridRepair.candidate,gridRepair.review,status);
+      if(checked.issues.length)throw Error("Targeted repair failed final document review");
+      reviewedModel=final;
+      status("Feature grid repaired: "+gridRepair.id+" · visual confirmation required");
+    }else{
     let repairReason:GeneratedRigReject="final_unresolved";
     const repaired=await repairGeneratedRig(candidate,review,generatedSway,generatedFace,status,reason=>{repairReason=reason;});
     if(!repaired)throw Error(rigQualityFailureMessage(review,repairReason));
@@ -1525,6 +1587,7 @@ export async function createBoundedDocument(files:File[], status:(s:string)=>voi
     const {sway,face}=repaired;
     if(sway)status("Motion repaired: "+sway.ids.join(", ")+" · "+sway.mode+" offsets retained "+Object.entries(sway.retained).map(([id,v])=>id+" "+Math.round(v*100)+"%").join(", "));
     if(face)status("Facial motion repaired: "+face.changes.map(v=>v.id+" / "+v.parameter+(v.parameterY?" + "+v.parameterY:"")).join("; ")+" · visual confirmation required");
+    }
   }
   if(generatedSeams.length){
     const seams=await repairGeneratedSeams(reviewedModel,generatedSeams,status);

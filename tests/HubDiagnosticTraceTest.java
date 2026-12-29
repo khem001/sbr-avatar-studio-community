@@ -77,6 +77,9 @@ public final class HubDiagnosticTraceTest{
   check(meshSummary.equals(HubDiagnosticTrace.verifiedQualitySummary(meshSummary)));
   String body=HubDiagnosticTrace.meshQualitySummary("Mesh quality gate: 2 targets across 243 poses. repair=unsupported_target; deformer:bodyWarp collapse cell 2,3 ratio 0.01 @ SbrHairBackPitch=1; part:lip_upper flip triangle 3 ratio -0.1 @ ParamMouthOpenY=0.5");
   check(body.contains("deformer:bodyWarp")&&body.contains("SbrHairBackPitch")&&body.contains("part:lip_upper")&&body.equals(HubDiagnosticTrace.verifiedQualitySummary(body)));
+  String feature=HubDiagnosticTrace.meshQualitySummary("Mesh quality gate: 1 targets across 243 poses. repair=unsupported_target; deformer:eyeWarp_L flip cell 1,2 ratio -0.1 @ ParamAngleX=30");
+  check(feature.contains("deformer:eyeWarp_L")&&feature.equals(HubDiagnosticTrace.verifiedQualitySummary(feature)));
+  check(HubDiagnosticTrace.verifiedQualitySummary(feature.replace("eyeWarp_L","privateWarp"))==null);
   check(HubDiagnosticTrace.verifiedQualitySummary(meshSummary.replace("part:iris_L","part:privateName"))==null);
   check(HubDiagnosticTrace.verifiedQualitySummary(meshSummary.replace("ParamAngleX","privateParam"))==null);
   check(HubDiagnosticTrace.verifiedQualitySummary(meshSummary+" private")==null);
