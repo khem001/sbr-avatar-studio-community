@@ -40,12 +40,30 @@ final class IkiDraftStoreTest {
    ok(s.matchingRecovery("c".repeat(64),binding,()->true)==null);
    ok(s.matchingRecovery(hash,"c".repeat(64),()->true)==null);
    reject(()->s.matchingRecovery(hash,binding,()->false));
+   // Cached read uses one verified revision, with no callback for stale
+   // hashes, foreign identity, corruption or revoked permission.
+   int[] reads={0};
+   ok(s.readMatchingRecovery(hash,binding,bound.hash,()->true,d->{reads[0]++;ok(d.file.equals(bound.file));return d.hash;}).equals(bound.hash));
+   ok(reads[0]==1);
+   for(String wrong:new String[]{hash,binding,"c".repeat(64)})reject(()->s.readMatchingRecovery(hash,binding,wrong,()->true,d->{throw new AssertionError("stale read callback");}));
+   reject(()->s.readMatchingRecovery(hash,"c".repeat(64),bound.hash,()->true,d->{throw new AssertionError("foreign read callback");}));
+   reject(()->s.readMatchingRecovery(hash,binding,bound.hash,()->false,d->{throw new AssertionError("revoked read callback");}));
+   java.util.concurrent.atomic.AtomicBoolean readPermit=new java.util.concurrent.atomic.AtomicBoolean(true);
+   reject(()->s.readMatchingRecovery(hash,binding,bound.hash,readPermit::get,d->{readPermit.set(false);return d.hash;}));
+   Files.write(bound.file.toPath(),new byte[]{99});
+   reject(()->s.readMatchingRecovery(hash,binding,bound.hash,()->true,d->{throw new AssertionError("corrupt read callback");}));
+   // A stale requested revision is rejected before hashing unrelated bytes.
+   ok(s.matchingRecovery(hash,binding,"c".repeat(64),()->true)==null);
+   Files.write(bound.file.toPath(),new byte[]{11});
+   ok(s.open().hash.equals(bound.hash));
    // Exact compare-and-replace, not a new slot or an unbound manual save.
    File repair=s.stage();Files.write(repair.toPath(),new byte[]{12,13});
    reject(()->s.commitRepairedRecovery(repair,bound,()->false));ok(s.open().file.equals(bound.file)&&repair.exists());
    IkiDraftStore.Draft repaired=s.commitRepairedRecovery(repair,bound,()->true);
    ok(!bound.file.exists()&&repaired.reviewRequired&&repaired.source.equals(hash)&&repaired.recoveryBinding.equals(binding));
    ok(!repaired.hash.equals(bound.hash)&&new IkiDraftStore(root).matchingRecovery(hash,binding,()->true).hash.equals(repaired.hash));
+   reject(()->s.readMatchingRecovery(hash,binding,bound.hash,()->true,d->{throw new AssertionError("replaced revision read");}));
+   ok(s.readMatchingRecovery(hash,binding,repaired.hash,()->true,d->d.hash).equals(repaired.hash));
    File stale=s.stage();Files.write(stale.toPath(),new byte[]{14});
    reject(()->s.commitRepairedRecovery(stale,bound,()->true));ok(s.open().file.equals(repaired.file)&&stale.exists());stale.delete();
    File interrupted=s.stage();Files.write(interrupted.toPath(),new byte[]{15});

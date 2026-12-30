@@ -41,14 +41,28 @@ final class IkiDraftStore {
  }}
  /** Return positive proof only. An unrelated, legacy or unreadable
   * slot is not evidence of absence or authorization to retry. */
- Draft matchingRecovery(String source,String binding,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
+ Draft matchingRecovery(String source,String binding,BooleanSupplier allowed)throws Exception{
+  return matchingRecovery(source,binding,null,allowed);
+ }
+ Draft matchingRecovery(String source,String binding,String expectedHash,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
   check(allowed);
-  if(!MeshRevision.validHash(source)||!MeshRevision.validHash(binding))throw new IOException("Recovery identity");
+  if(!MeshRevision.validHash(source)||!MeshRevision.validHash(binding)||expectedHash!=null&&!MeshRevision.validHash(expectedHash))throw new IOException("Recovery identity");
   if(!exists())return null;
   Draft d=metadata();
-  if(!d.reviewRequired||!source.equals(d.source)||!binding.equals(d.recoveryBinding))return null;
+  if(!d.reviewRequired||!source.equals(d.source)||!binding.equals(d.recoveryBinding)||expectedHash!=null&&!expectedHash.equals(d.hash))return null;
   if(!d.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(d.file))))throw new IOException("Draft archive hash mismatch");
   check(allowed);return d;
+ }}
+ @FunctionalInterface interface RecoveryRead<T>{T read(Draft verified)throws Exception;}
+ /** Short read-only cache transaction. No renderer or journal callback
+  * belongs here: the existing lock covers the exact archive verification
+  * and the bounded read so a second full hash sweep is unnecessary. */
+ <T> T readMatchingRecovery(String source,String binding,String expectedHash,BooleanSupplier allowed,RecoveryRead<T> read)throws Exception{synchronized(LOCK){
+  if(!MeshRevision.validHash(expectedHash)||read==null)throw new IOException("Recovery read identity");
+  Draft d=matchingRecovery(source,binding,expectedHash,allowed);
+  if(d==null)throw new IOException("Matching recovery draft unavailable");
+  T result=read.read(d);
+  check(allowed);return result;
  }}
  /** Snapshot the exact reviewed draft without consuming it. */
  void copyRecoveryForPublication(Draft expected,File dest,BooleanSupplier allowed)throws Exception{synchronized(LOCK){

@@ -150,6 +150,15 @@ public final class HubQueueService extends ContextWrapper {
    (!HubQueueContract.CREATOR.equals(lease.scope)||credentials.creatorGranted())&&
    (!successful||!("draft.publish".equals(lease.request.op)||HubLocalCommands.ikiRequiresPublish(lease.request.op))||credentials.publishGranted());
  }
+ private static JSONObject recoveryDraftEvidence(IkiDraftStore.Draft draft)throws Exception{
+  return new JSONObject().put("protocol",HubQueueContract.RECOVERY_DRAFT).put("source_sha256",draft.source).put("draft_sha256",draft.hash).put("bytes",draft.file.length()).put("review_required",true);
+ }
+ private static JSONObject recoveryVisualEvidence(IkiDraftStore.Draft draft,JSONObject image,JSONObject visual)throws Exception{
+  JSONObject result=new JSONObject().put("protocol",HubQueueContract.RECOVERY_VISUAL_PREVIEW).put("draft_sha256",draft.hash).put("image",image).put("read_only",true).put("review_required",true).put("physics_simulated",false);
+  if(visual.has("pose"))result.put("pose",visual.getJSONObject("pose"));
+  if(visual.has("view"))result.put("view",visual.getJSONObject("view")).put("review_view_protocol",HubLocalCommands.REVIEW_VIEW_PROTOCOL);
+  return result;
+ }
  private boolean completionAllowed(HubQueueContract.Lease lease,JSONObject result){
   if("ok".equals(result.optString("status"))&&"iki.agent_checkpoint".equals(lease.request.op)){
    try{if(HubLocalCommands.ikiRequiresPublish(HubLocalCommands.checkpointOriginal(lease.request.args).op)&&!credentials.publishGranted())return false;}
@@ -428,7 +437,21 @@ public final class HubQueueService extends ContextWrapper {
           String source=original.args.getString("source_sha256"),binding=HubQueueContract.recoveryDraftBinding(id,original,report.getJSONObject("binding"));
           IkiDraftStore store=new IkiDraftStore(new File(getFilesDir(),"iki-rig-draft-v1"));
           File sourceRoot=new File(getFilesDir(),"iki-source-v1");
-          IkiDraftStore.Draft draft=store.matchingRecovery(source,binding,draftAllowed);
+          if(visualPreview&&!visual.has("pose")){
+           // Cached chunk requests never open a WebView. Verify the
+           // exact immutable archive once under the existing draft lock.
+           // A concurrent local replacement cannot interleave this read.
+           store.readMatchingRecovery(source,binding,args.getString("recovery_review_sha256"),draftAllowed,draft->{
+            IkiLayerBundle.verified(sourceRoot,source);
+            if(!draftAllowed.getAsBoolean())throw new IOException("Recovery review permission");
+            String key=HubPreviewContract.recoveryKey(binding,draft.hash);
+            JSONObject image=ikiPreviewCache.read(key,1,visual.getString("preview_sha256"),visual.getInt("offset"),System.currentTimeMillis()/1000);
+            report.put("recovery_visual_preview",recoveryVisualEvidence(draft,image,visual));
+            report.put("recovery_draft",recoveryDraftEvidence(draft));
+            return image;
+           });
+          }else{
+          IkiDraftStore.Draft draft=store.matchingRecovery(source,binding,recoveryReview?args.getString("recovery_review_sha256"):null,draftAllowed);
           if(draft!=null){
            IkiLayerBundle.verified(sourceRoot,source);
            if(recoveryReview){
@@ -439,23 +462,19 @@ public final class HubQueueService extends ContextWrapper {
             byte[] png=null;
             String visualKey=visualPreview?HubPreviewContract.recoveryKey(binding,draft.hash):null;
             if(visualPreview){
-             if(visual.has("pose"))png=IkiRemoteEditor.preview(HubQueueService.this,draft.file,visual.getJSONObject("pose"),visual.optJSONObject("view"),true,draftAllowed);
-             // Chunk reads use the same exact draft and source verification,
-             // but never reopen the renderer.
+             png=IkiRemoteEditor.preview(HubQueueService.this,draft.file,visual.getJSONObject("pose"),visual.optJSONObject("view"),true,draftAllowed);
             }else review=repairPreview?IkiRemoteEditor.previewFoldRepair(HubQueueService.this,draft.file,args.getJSONObject("recovery_repair_preview"),draftAllowed):IkiRemoteEditor.agent(HubQueueService.this,draft.file,true,draftAllowed);
             IkiDraftStore.Draft after=store.matchingRecovery(source,binding,draftAllowed);
             IkiLayerBundle.verified(sourceRoot,source);
             if(after==null||!after.file.equals(draft.file)||!after.hash.equals(draft.hash)||!draftAllowed.getAsBoolean())throw new IOException("Recovery draft changed");
             if(visualPreview){
              long now=System.currentTimeMillis()/1000;
-             JSONObject image=png!=null?ikiPreviewCache.put(visualKey,1,png,now):ikiPreviewCache.read(visualKey,1,visual.getString("preview_sha256"),visual.getInt("offset"),now);
-             JSONObject result=new JSONObject().put("protocol",HubQueueContract.RECOVERY_VISUAL_PREVIEW).put("draft_sha256",draft.hash).put("image",image).put("read_only",true).put("review_required",true).put("physics_simulated",false);
-             if(visual.has("pose"))result.put("pose",visual.getJSONObject("pose"));
-             if(visual.has("view"))result.put("view",visual.getJSONObject("view")).put("review_view_protocol",HubLocalCommands.REVIEW_VIEW_PROTOCOL);
-             report.put("recovery_visual_preview",result);
+             JSONObject image=ikiPreviewCache.put(visualKey,1,png,now);
+             report.put("recovery_visual_preview",recoveryVisualEvidence(draft,image,visual));
             }else report.put(repairPreview?"recovery_repair_preview":"recovery_review",new JSONObject().put("protocol",repairPreview?HubQueueContract.RECOVERY_REPAIR_PREVIEW:HubQueueContract.RECOVERY_REVIEW).put("draft_sha256",draft.hash).put("report",review).put("read_only",true).put("review_required",true));
            }
-           if(draftAllowed.getAsBoolean())report.put("recovery_draft",new JSONObject().put("protocol",HubQueueContract.RECOVERY_DRAFT).put("source_sha256",source).put("draft_sha256",draft.hash).put("bytes",draft.file.length()).put("review_required",true));
+           if(draftAllowed.getAsBoolean())report.put("recovery_draft",recoveryDraftEvidence(draft));
+          }
           }
          }catch(Exception unavailable){
           if(recoveryReview)throw new IOException("Recovery review unavailable",unavailable);
