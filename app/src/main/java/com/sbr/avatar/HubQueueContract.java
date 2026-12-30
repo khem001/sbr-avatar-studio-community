@@ -19,6 +19,10 @@ final class HubQueueContract {
  static boolean recoveryRepairPreviewSupported(JSONObject health,String installation){
   return recoveryReviewSupported(health,installation)&&HubLocalCommands.ikiFoldRepairSupported(health,installation)&&RECOVERY_REPAIR_PREVIEW.equals(health.optString("avatar_iki_recovery_repair_preview_protocol"));
  }
+ static final String RECOVERY_REPAIR="sbr-iki-recovery-repair/1";
+ static boolean recoveryRepairSupported(JSONObject health,String installation){
+  return recoveryRepairPreviewSupported(health,installation)&&RECOVERY_REPAIR.equals(health.optString("avatar_iki_recovery_repair_protocol"));
+ }
  static String recoveryDraftBinding(String installation,HubLocalCommands.Request original,JSONObject binding)throws Exception{
   if(!"iki.create".equals(original.op)||installation==null||installation.isEmpty()||!MeshRevision.validHash(original.args.getString("source_sha256")))throw new IOException("Recovery Create identity");
   String fingerprint=HubReplayCache.fingerprint(CREATOR,original);
@@ -127,6 +131,7 @@ final class HubQueueContract {
   if("iki.integrated_review".equals(op))return HubLocalCommands.ikiIntegratedReviewSupported(health,installation);
   if("iki.preview_batch".equals(op))return HubLocalCommands.ikiPreviewBatchSupported(health,installation);
   if("iki.inbox_status".equals(op))return HubLocalCommands.ikiInboxBatchSupported(health,installation);
+  if(HubLocalCommands.ikiWritesRecovery(op))return recoveryRepairSupported(health,installation);
   if(HubLocalCommands.ikiOperation(op))return ikiEditorSupported(health,installation);
   return true; // Existing non-creator operations are checked by the parser.
  }

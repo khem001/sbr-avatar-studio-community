@@ -12,8 +12,8 @@ import org.json.*;
 final class HubReplayCache {
  static final int MAX_RECORD=8192, MAX_RECEIPT=7168;
  static final long GRACE=600, DURABLE_GRACE=7L*24*60*60;
- static boolean durableOperation(String op){return "iki.prepare_layers".equals(op)||"iki.create".equals(op)||"iki.edit".equals(op);}
- private static final Set<String> MUTATIONS=new HashSet<>(Arrays.asList("draft.create","draft.create_image","draft.create_asset","draft.patch","draft.restore","draft.publish","asset.release","iki.prepare_layers","iki.create","iki.edit"));
+ static boolean durableOperation(String op){return "iki.prepare_layers".equals(op)||"iki.create".equals(op)||"iki.edit".equals(op)||HubLocalCommands.ikiWritesRecovery(op);}
+ private static final Set<String> MUTATIONS=new HashSet<>(Arrays.asList("draft.create","draft.create_image","draft.create_asset","draft.patch","draft.restore","draft.publish","asset.release","iki.prepare_layers","iki.create","iki.edit","iki.recovery_repair"));
  private final File root;private final java.util.function.LongSupplier freeBytes;
  private long lastMaintenance=-1;
  /** One bounded in-memory successful read result, retained only until ACK or expiry.

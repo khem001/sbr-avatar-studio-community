@@ -12,8 +12,8 @@ final class IkiDraftStore {
  private final File root;
  IkiDraftStore(File root){this.root=root;}
  static final class Draft{
-  final File file;final String hash,source,parent,parentHash,recoveryBinding;final boolean reviewRequired;
-  Draft(File file,String hash,String source,String parent,String parentHash,boolean reviewRequired,String recoveryBinding){this.file=file;this.hash=hash;this.source=source;this.parent=parent;this.parentHash=parentHash;this.reviewRequired=reviewRequired;this.recoveryBinding=recoveryBinding;}
+  final File file;final String hash,source,parent,parentHash,recoveryBinding,repairMarker;final boolean reviewRequired;
+  Draft(File file,String hash,String source,String parent,String parentHash,boolean reviewRequired,String recoveryBinding,String repairMarker){this.file=file;this.hash=hash;this.source=source;this.parent=parent;this.parentHash=parentHash;this.reviewRequired=reviewRequired;this.recoveryBinding=recoveryBinding;this.repairMarker=repairMarker;}
  }
  private File pointer(){return new File(root,"current");}
  boolean exists(){synchronized(LOCK){return pointer().isFile();}}
@@ -24,15 +24,16 @@ final class IkiDraftStore {
  private Draft metadata()throws Exception{
   File f=pointer();if(!f.isFile()||f.length()<1||f.length()>4096)throw new IOException("Draft pointer unavailable");
   try(DataInputStream in=new DataInputStream(new FileInputStream(f))){
-   String format=in.readUTF();boolean bound="sbr-iki-draft/3".equals(format),reviewRequired=bound||"sbr-iki-draft/2".equals(format);
+   String format=in.readUTF();boolean repaired="sbr-iki-draft/4".equals(format),bound=repaired||"sbr-iki-draft/3".equals(format),reviewRequired=bound||"sbr-iki-draft/2".equals(format);
    if(!reviewRequired&&!"sbr-iki-draft/1".equals(format))throw new IOException("Draft format");
    String name=in.readUTF(),hash=in.readUTF(),source=optional(in.readUTF()),parent=optional(in.readUTF()),parentHash=optional(in.readUTF());
-   String recoveryBinding=bound?in.readUTF():null;
+   String recoveryBinding=bound?in.readUTF():null,repairMarker=repaired?in.readUTF():null;
+   if(repaired&&!MeshRevision.validHash(repairMarker))throw new IOException("Recovery repair marker");
    if(reviewRequired&&source==null||bound&&(!MeshRevision.validHash(recoveryBinding)||parent!=null||parentHash!=null))throw new IOException("Recovery draft identity");
    if(!name.matches("draft-[a-f0-9-]{36}\\.zip")||!MeshRevision.validHash(hash)||in.read()!=-1)throw new IOException("Draft identity");
    validate(source,parent,parentHash);File file=new File(root,name);
    if(!file.getCanonicalFile().getParentFile().equals(root.getCanonicalFile())||!file.isFile()||file.length()<1||file.length()>MAX)throw new IOException("Draft archive unavailable");
-   return new Draft(file,hash,source,parent,parentHash,reviewRequired,recoveryBinding);
+   return new Draft(file,hash,source,parent,parentHash,reviewRequired,recoveryBinding,repairMarker);
   }
  }
  Draft open()throws Exception{synchronized(LOCK){
@@ -72,13 +73,17 @@ final class IkiDraftStore {
   * The caller must provide a fully validated staged repair. Holding the
   * existing lock across comparison and commit prevents manual saves
   * or another repair from being silently overwritten. */
- Draft commitRepairedRecovery(File staged,Draft expected,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
+ Draft commitRepairedRecovery(File staged,Draft expected,BooleanSupplier allowed)throws Exception{
+  return commitRepairedRecovery(staged,expected,null,null,allowed);
+ }
+ Draft commitRepairedRecovery(File staged,Draft expected,String candidateHash,String repairMarker,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
+  if((candidateHash==null)!=(repairMarker==null)||candidateHash!=null&&(!MeshRevision.validHash(candidateHash)||!MeshRevision.validHash(repairMarker)))throw new IOException("Repair intent identity");
   check(allowed);
   if(expected==null||!expected.reviewRequired||expected.recoveryBinding==null||expected.source==null)throw new IOException("Recovery repair identity");
   Draft current=matchingRecovery(expected.source,expected.recoveryBinding,allowed);
   if(current==null||!current.file.equals(expected.file)||!current.hash.equals(expected.hash))throw new IOException("Recovery repair revision conflict");
   if(Files.isSymbolicLink(root.toPath())||Files.isSymbolicLink(staged.toPath()))throw new IOException("Recovery repair storage");
-  return commit(staged,current.source,null,null,true,current.recoveryBinding,allowed);
+  return commit(staged,current.source,null,null,true,current.recoveryBinding,candidateHash,repairMarker,allowed);
  }}
  private static void check(BooleanSupplier allowed)throws IOException{if(!allowed.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Draft cancelled");}
  Draft commit(File staged,String source,String parent,String parentHash,BooleanSupplier allowed)throws Exception{
@@ -87,20 +92,30 @@ final class IkiDraftStore {
  Draft commit(File staged,String source,String parent,String parentHash,boolean reviewRequired,BooleanSupplier allowed)throws Exception{
   return commit(staged,source,parent,parentHash,reviewRequired,null,allowed);
  }
- private Draft commit(File staged,String source,String parent,String parentHash,boolean reviewRequired,String recoveryBinding,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
+ /** Positive proof of the exact journaled repair, never just matching pixels. */
+ boolean verifiedRepairCommit(String source,String binding,String hash,String marker,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
+  if(!MeshRevision.validHash(hash)||!MeshRevision.validHash(marker))return false;
+  Draft d=matchingRecovery(source,binding,allowed);
+  return d!=null&&hash.equals(d.hash)&&marker.equals(d.repairMarker)&&allowed.getAsBoolean();
+ }}
+ private Draft commit(File staged,String source,String parent,String parentHash,boolean reviewRequired,String recoveryBinding,BooleanSupplier allowed)throws Exception{
+  return commit(staged,source,parent,parentHash,reviewRequired,recoveryBinding,null,null,allowed);
+ }
+ private Draft commit(File staged,String source,String parent,String parentHash,boolean reviewRequired,String recoveryBinding,String candidateHash,String repairMarker,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
   validate(source,parent,parentHash);if(reviewRequired&&source==null||recoveryBinding!=null&&(!reviewRequired||parent!=null||!MeshRevision.validHash(recoveryBinding)))throw new IOException("Recovery draft identity");check(allowed);
   if(!staged.getCanonicalFile().getParentFile().equals(root.getCanonicalFile())||!staged.getName().matches("receive-[a-f0-9-]{36}\\.tmp")||!staged.isFile()||staged.length()<1||staged.length()>MAX||root.getUsableSpace()<RESERVE)throw new IOException("Draft storage");
   String hash=MeshRevision.hashIkiArchive(new FileInputStream(staged));
+  if(candidateHash!=null&&!candidateHash.equals(hash))throw new IOException("Repair candidate changed");
   File dest=new File(root,"draft-"+UUID.randomUUID()+".zip"),marker=File.createTempFile("pointer-",".tmp",root);
   boolean committed=false;
   try{
    try(RandomAccessFile sync=new RandomAccessFile(staged,"rw")){sync.getFD().sync();}
    check(allowed);Files.move(staged.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);
    try(FileOutputStream raw=new FileOutputStream(marker);DataOutputStream out=new DataOutputStream(raw)){
-    out.writeUTF(recoveryBinding!=null?"sbr-iki-draft/3":reviewRequired?"sbr-iki-draft/2":"sbr-iki-draft/1");out.writeUTF(dest.getName());out.writeUTF(hash);out.writeUTF(source==null?"":source);out.writeUTF(parent==null?"":parent);out.writeUTF(parentHash==null?"":parentHash);if(recoveryBinding!=null)out.writeUTF(recoveryBinding);out.flush();raw.getFD().sync();
+    out.writeUTF(repairMarker!=null?"sbr-iki-draft/4":recoveryBinding!=null?"sbr-iki-draft/3":reviewRequired?"sbr-iki-draft/2":"sbr-iki-draft/1");out.writeUTF(dest.getName());out.writeUTF(hash);out.writeUTF(source==null?"":source);out.writeUTF(parent==null?"":parent);out.writeUTF(parentHash==null?"":parentHash);if(recoveryBinding!=null)out.writeUTF(recoveryBinding);if(repairMarker!=null)out.writeUTF(repairMarker);out.flush();raw.getFD().sync();
    }
    check(allowed);Files.move(marker.toPath(),pointer().toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);committed=true;
-   prune(dest);return new Draft(dest,hash,source,parent,parentHash,reviewRequired,recoveryBinding);
+   prune(dest);return new Draft(dest,hash,source,parent,parentHash,reviewRequired,recoveryBinding,repairMarker);
   }finally{marker.delete();if(!committed)dest.delete();}
  }}
  private void prune(File keep){

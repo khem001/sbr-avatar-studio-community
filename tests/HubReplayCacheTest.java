@@ -94,6 +94,37 @@ public final class HubReplayCacheTest {
    check(recovered.getString("state").equals("completed")&&!recovered.getBoolean("retry_authorized")&&recovered.getJSONObject("native_receipt").toString().equals(candidate.toString()));
    check(new HubReplayCache(stagedRoot).checkpointDurable("device",scope,ik,now+122,3,0).getString("state").equals("completed"));
    check(restarted.offer("device",lease,binding,now+3).toString().equals(candidate.toString()));
+   // A recovery repair is a different durable mutation, bound to the
+   // actual atomic draft pointer. Crash after intent is not completion.
+   JSONObject originRequest=new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id",ik.id).put("operation",ik.op).put("expires_at",ik.expires).put("args",ik.args);
+   String sourceHash="a".repeat(64),originBinding=HubQueueContract.recoveryDraftBinding("device",ik,binding);
+   IkiDraftStore drafts=new IkiDraftStore(new File(root,"recovery-draft"));
+   File initial=drafts.stageRecovery();Files.write(initial.toPath(),new byte[]{1,2});
+   IkiDraftStore.Draft originalDraft=drafts.commitRecovery(initial,sourceHash,originBinding,()->true);
+   JSONObject edit=new JSONObject().put("type","keyform.repair_local").put("id","nose").put("parameter","ParamAngleX");
+   HubLocalCommands.Request repair=HubLocalCommands.parse(new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","repair-qa").put("operation","iki.recovery_repair").put("expires_at",now+120).put("args",new JSONObject().put("original",originRequest).put("draft_sha256",originalDraft.hash).put("edit",edit)).toString(),now);
+   HubQueueContract.Lease repairLease=new HubQueueContract.Lease("lease_repair_abcdefghijkl",repair,scope);
+   JSONObject repairBinding=new JSONObject(binding.toString()).put("lease_id",repairLease.id).put("request_sha256",HubReplayCache.fingerprint(scope,repair));
+   File repairRoot=new File(root,"repair-ledger");HubReplayCache repairCache=new HubReplayCache(repairRoot);
+   check(HubReplayCache.tracked(repair.op)&&HubReplayCache.durableOperation(repair.op));
+   check(repairCache.offer("device",repairLease,repairBinding,now)==null);
+   repairCache.startOffered("device",repairLease,repairBinding,now+1);
+   File repairedFile=drafts.stage();Files.write(repairedFile.toPath(),new byte[]{3,4});
+   String repairedHash=MeshRevision.hashIkiArchive(new FileInputStream(repairedFile));
+   JSONObject repairCandidate=receipt(repair).put("result",new JSONObject().put("draft_sha256",repairedHash).put("review_required",true));
+   String repairMarker=repairCache.stageCommit("device",scope,repair,repairCandidate);
+   HubReplayCache.CommitProof repairProof=(result,m)->drafts.verifiedRepairCommit(sourceHash,originBinding,result.getJSONObject("result").getString("draft_sha256"),m,()->true);
+   check(repairCache.checkpointDurable("device",scope,repair,now+2,3,0,repairProof).getString("state").equals("started"));
+   reject(()->repairCache.offer("device",repairLease,repairBinding,now+2,repairProof));
+   reject(()->drafts.commitRepairedRecovery(repairedFile,originalDraft,"c".repeat(64),repairMarker,()->true));
+   check(drafts.open().hash.equals(originalDraft.hash));
+   drafts.commitRepairedRecovery(repairedFile,originalDraft,repairedHash,repairMarker,()->true);
+   check(!drafts.verifiedRepairCommit(sourceHash,originBinding,repairedHash,"d".repeat(64),()->true));
+   check(new IkiDraftStore(new File(root,"recovery-draft")).open().repairMarker.equals(repairMarker));
+   JSONObject repairedReceipt=new HubReplayCache(repairRoot).checkpointDurable("device",scope,repair,now+121,3,0,repairProof);
+   check(repairedReceipt.getString("state").equals("completed")&&!repairedReceipt.getBoolean("retry_authorized"));
+   check(repairedReceipt.getJSONObject("native_receipt").toString().equals(repairCandidate.toString()));
+   check(repairCache.offer("device",repairLease,repairBinding,now+3,repairProof).toString().equals(repairCandidate.toString()));
    // Exact original delivery can recover a committed candidate without
    // a separate checkpoint or second invocation of the model writer.
    File redeliveryRoot=new File(root,"candidate-redelivery");

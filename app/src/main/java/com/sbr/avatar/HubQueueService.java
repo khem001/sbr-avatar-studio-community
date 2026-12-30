@@ -148,11 +148,11 @@ public final class HubQueueService extends ContextWrapper {
  private boolean receiptAllowed(HubQueueContract.Lease lease,boolean successful){
   return permitted()&&System.currentTimeMillis()/1000<lease.request.expires&&
    (!HubQueueContract.CREATOR.equals(lease.scope)||credentials.creatorGranted())&&
-   (!successful||!("draft.publish".equals(lease.request.op)||HubLocalCommands.ikiWritesModel(lease.request.op))||credentials.publishGranted());
+   (!successful||!("draft.publish".equals(lease.request.op)||HubLocalCommands.ikiRequiresPublish(lease.request.op))||credentials.publishGranted());
  }
  private boolean completionAllowed(HubQueueContract.Lease lease,JSONObject result){
   if("ok".equals(result.optString("status"))&&"iki.agent_checkpoint".equals(lease.request.op)){
-   try{if(HubLocalCommands.ikiWritesModel(HubLocalCommands.checkpointOriginal(lease.request.args).op)&&!credentials.publishGranted())return false;}
+   try{if(HubLocalCommands.ikiRequiresPublish(HubLocalCommands.checkpointOriginal(lease.request.args).op)&&!credentials.publishGranted())return false;}
    catch(Exception invalid){return false;}
   }
   if(receiptAllowed(lease,"ok".equals(result.optString("status"))))return true;
@@ -408,14 +408,14 @@ public final class HubQueueService extends ContextWrapper {
        if("iki.agent_checkpoint".equals(op)){
         if(!checkpoint)throw new IOException("Agent checkpoint capability not negotiated");
         HubLocalCommands.Request original=HubLocalCommands.checkpointOriginal(args);
-        if(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted())throw new IOException("Publication permission required");
+        if(HubLocalCommands.ikiRequiresPublish(original.op)&&!credentials.publishGranted())throw new IOException("Publication permission required");
         boolean recoveryReview=args.has("recovery_review_sha256");
         if(recoveryReview&&!HubQueueContract.recoveryReviewSupported(directHealth,id))throw new IOException("Recovery review capability not negotiated");
         boolean repairPreview=args.has("recovery_repair_preview");
         if(repairPreview&&!HubQueueContract.recoveryRepairPreviewSupported(directHealth,id))throw new IOException("Recovery repair preview capability not negotiated");
         boolean durableCheckpoint=HubQueueContract.mutationBeginSupported(directHealth,id);
         HubQueueContract.AbortAuthorization abort=HubQueueContract.abortAuthorization(reply,directHealth,id,lease,original,System.currentTimeMillis()/1000);
-        JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch"),(candidate,marker)->verifyMutationCommit(original,candidate,marker,()->allow.getAsBoolean()&&(!HubLocalCommands.ikiWritesModel(original.op)||credentials.publishGranted())),abort,abort!=null?slot->{if(!allow.getAsBoolean()||!credentials.publishGranted())return false;try{ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,slot);return allow.getAsBoolean()&&credentials.publishGranted();}catch(Exception unavailable){return false;}}:null):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
+        JSONObject report=durableCheckpoint?replay.checkpointDurable(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch"),(candidate,marker)->verifyMutationCommit(original,candidate,marker,()->allow.getAsBoolean()&&(!HubLocalCommands.ikiRequiresPublish(original.op)||credentials.publishGranted())),abort,abort!=null?slot->{if(!allow.getAsBoolean()||!credentials.publishGranted())return false;try{ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,slot);return allow.getAsBoolean()&&credentials.publishGranted();}catch(Exception unavailable){return false;}}:null):replay.checkpoint(id,HubQueueContract.CREATOR,original,System.currentTimeMillis()/1000);
         if(HubQueueContract.recoveryDraftSupported(directHealth,id)&&"iki.create".equals(original.op)&&report.has("binding")&&!"never_started".equals(report.optString("state"))&&!"completed".equals(report.optString("state"))){
          // Read current disk proof only after the existing journal verified
          // exact request, installation, epochs and retention. Never infer
@@ -446,7 +446,7 @@ public final class HubQueueService extends ContextWrapper {
          }
         }
         if(recoveryReview&&!report.has(repairPreview?"recovery_repair_preview":"recovery_review"))throw new IOException("Matching recovery draft unavailable");
-        if(!allow.getAsBoolean()||(HubLocalCommands.ikiWritesModel(original.op)&&!credentials.publishGranted()))throw new IOException("Checkpoint permission revoked");
+        if(!allow.getAsBoolean()||(HubLocalCommands.ikiRequiresPublish(original.op)&&!credentials.publishGranted()))throw new IOException("Checkpoint permission revoked");
         return report.put("checkpoint_protocol",durableCheckpoint?HubQueueContract.CHECKPOINT_V2:HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
        }
        if("iki.agent_list".equals(op)){
@@ -603,6 +603,34 @@ public final class HubQueueService extends ContextWrapper {
         cache.bytes(png.length);cache.ok();return preview;
        }
       }
+      if(HubLocalCommands.ikiWritesRecovery(op)){
+       if(!durable||!HubQueueContract.recoveryRepairSupported(directHealth,id))throw new IOException("Durable recovery repair not negotiated");
+       java.util.function.BooleanSupplier publish=()->allow.getAsBoolean()&&credentials.publishGranted()&&receiptAllowed(lease,true);
+       if(!publish.getAsBoolean())throw new IOException("Recovery repair permission");
+       HubLocalCommands.Request original=HubLocalCommands.recoveryRepairOriginal(args);
+       JSONObject origin=replay.checkpointDurable(id,scope,original,System.currentTimeMillis()/1000,HubQueueContract.epoch(directHealth,"permission_epoch"),HubQueueContract.epoch(directHealth,"module_epoch"));
+       if(!"started".equals(origin.optString("state"))||!origin.has("binding"))throw new IOException("Original Create recovery not proven");
+       String source=original.args.getString("source_sha256"),binding=HubQueueContract.recoveryDraftBinding(id,original,origin.getJSONObject("binding"));
+       IkiDraftStore store=new IkiDraftStore(new File(getFilesDir(),"iki-rig-draft-v1"));
+       File sourceRoot=new File(getFilesDir(),"iki-source-v1");
+       IkiDraftStore.Draft expected=store.matchingRecovery(source,binding,publish);
+       if(expected==null||!expected.hash.equals(args.getString("draft_sha256")))throw new IOException("Recovery repair revision conflict");
+       IkiLayerBundle.verified(sourceRoot,source);
+       File staged=store.stage();
+       try{
+        taskNotice.phase(taskTicket,"ซ่อม Recovery Draft / ตรวจ Mesh");
+        JSONObject prepared=IkiRemoteEditor.stageRecoveryRepair(HubQueueService.this,expected,staged,args.getJSONObject("edit"),publish);
+        String hash=prepared.getString("candidate_sha256");
+        if(!expected.hash.equals(prepared.getString("before_sha256"))||!MeshRevision.validHash(hash)||hash.equals(expected.hash)||prepared.getLong("bytes")!=staged.length()||!publish.getAsBoolean())throw new IOException("Recovery repair candidate identity");
+        IkiLayerBundle.verified(sourceRoot,source);
+        // Keep the receipt small; full local geometry was checked before staging.
+        JSONObject body=new JSONObject().put("protocol",HubQueueContract.RECOVERY_REPAIR).put("original_request_id",original.id).put("source_sha256",source).put("recovery_binding",binding).put("before_sha256",expected.hash).put("draft_sha256",hash).put("bytes",staged.length()).put("tested_poses",prepared.getJSONObject("geometry").getInt("testedPoses")).put("review_required",true).put("model_published",false);
+        String marker=replay.stageCommit(id,scope,lease.request,mutationEnvelope(lease.request,body));
+        IkiDraftStore.Draft committed=store.commitRepairedRecovery(staged,expected,hash,marker,publish);
+        if(!hash.equals(committed.hash)||!marker.equals(committed.repairMarker)||!publish.getAsBoolean())throw new IOException("Recovery repair commit proof");
+        return body;
+       }finally{staged.delete();}
+      }
       if(HubLocalCommands.ikiWritesModel(op)){
        if(!"sbr-iki-editor/1".equals(directHealth.optString("avatar_iki_protocol")))throw new IOException("Iki Hub capability not negotiated");
        java.util.function.BooleanSupplier publish=()->allow.getAsBoolean()&&credentials.publishGranted();
@@ -694,7 +722,7 @@ public final class HubQueueService extends ContextWrapper {
    if(!id.equals(credentials.read().getString("installation_id"))){end("การจับคู่เปลี่ยนแล้ว");return HubWakePolicy.WAIT;}
    if(!permitted())return HubWakePolicy.WAIT;
    if(HubQueueContract.CREATOR.equals(scope)&&!credentials.creatorGranted())return 2;
-   if(("draft.publish".equals(lease.request.op)||HubLocalCommands.ikiWritesModel(lease.request.op))&&!credentials.publishGranted()&&"ok".equals(result.optString("status")))return 2;
+   if(("draft.publish".equals(lease.request.op)||HubLocalCommands.ikiRequiresPublish(lease.request.op))&&!credentials.publishGranted()&&"ok".equals(result.optString("status")))return 2;
    if(HubQueueContract.CREATOR.equals(scope)){if(permitted()&&credentials.creatorGranted()&&active==this)visibleReview=LiveCreatorReview.acceptIki(visibleReview,lease.request.op,lease.request.args,result);if(!permitted()||!credentials.creatorGranted())clearRevision();}
    stage=DiagnosticLog.Event.HUB_RECEIPT;
    diag(stage,DiagnosticLog.Outcome.START);
@@ -750,6 +778,16 @@ public final class HubQueueService extends ContextWrapper {
     String hash=body.getString("source_sha256");
     File file=IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),hash);
     return java.nio.file.Files.isRegularFile(file.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)&&file.length()==body.getLong("bytes")&&original.args.getJSONArray("layers").length()==body.getInt("layers")&&allowed.getAsBoolean();
+   }
+   if(HubLocalCommands.ikiWritesRecovery(original.op)){
+    HubLocalCommands.Request create=HubLocalCommands.recoveryRepairOriginal(original.args);
+    String source=create.args.getString("source_sha256");
+    if(!HubQueueContract.RECOVERY_REPAIR.equals(body.optString("protocol"))||!create.id.equals(body.optString("original_request_id"))||!source.equals(body.optString("source_sha256"))||
+       !original.args.getString("draft_sha256").equals(body.optString("before_sha256"))||!body.optBoolean("review_required")||body.optBoolean("model_published",true)||body.optInt("tested_poses",0)<1)return false;
+    IkiDraftStore store=new IkiDraftStore(new File(getFilesDir(),"iki-rig-draft-v1"));
+    String binding=body.getString("recovery_binding"),hash=body.getString("draft_sha256");
+    IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),source);
+    return store.verifiedRepairCommit(source,binding,hash,marker,allowed);
    }
    if(!HubLocalCommands.ikiWritesModel(original.op))return false;
    if(original.args.has("model_slot")&&(!HubModelSlot.derive(installation,original.id).equals(original.args.getString("model_slot"))||!original.args.getString("model_slot").equals(body.optString("model_id"))))return false;
