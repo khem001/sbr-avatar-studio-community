@@ -88,7 +88,7 @@ jobs:
           java -cp /tmp/sbr-tests com.sbr.avatar.MeshRevisionTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/CreatorBatchHandoff.java tests/CreatorBatchHandoffTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.CreatorBatchHandoffTest
-          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/IkiDraftStore.java tests/IkiDraftStoreTest.java
+          javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/LibraryStorage.java app/src/main/java/com/sbr/avatar/IkiDraftStore.java tests/IkiDraftStoreTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.IkiDraftStoreTest
           javac -cp /tmp/sbr-tests -d /tmp/sbr-tests app/src/main/java/com/sbr/avatar/IkiStorageCleanup.java tests/IkiStorageCleanupTest.java
           java -cp /tmp/sbr-tests com.sbr.avatar.IkiStorageCleanupTest
