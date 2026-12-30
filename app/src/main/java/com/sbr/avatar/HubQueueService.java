@@ -620,6 +620,44 @@ public final class HubQueueService extends ContextWrapper {
         cache.bytes(png.length);cache.ok();return preview;
        }
       }
+      if(HubLocalCommands.ikiPublishesRecovery(op)){
+       if(!durable||modelSlot==null||!HubQueueContract.recoveryPublishSupported(directHealth,id))throw new IOException("Durable recovery publication not negotiated");
+       java.util.function.BooleanSupplier publish=()->allow.getAsBoolean()&&credentials.publishGranted()&&receiptAllowed(lease,true);
+       if(!publish.getAsBoolean())throw new IOException("Recovery publication permission");
+       HubLocalCommands.Request original=HubLocalCommands.recoveryPublishOriginal(args);
+       long permission=HubQueueContract.epoch(directHealth,"permission_epoch"),module=HubQueueContract.epoch(directHealth,"module_epoch");
+       JSONObject origin=replay.recoveryPublicationOrigin(id,scope,original,System.currentTimeMillis()/1000,permission,module);
+       String source=original.args.getString("source_sha256"),binding=HubQueueContract.recoveryDraftBinding(id,original,origin),hash=args.getString("draft_sha256");
+       IkiDraftStore store=new IkiDraftStore(new File(getFilesDir(),"iki-rig-draft-v1"));
+       IkiDraftStore.Draft expected=store.matchingRecovery(source,binding,publish);
+       if(expected==null||!hash.equals(expected.hash))throw new IOException("Recovery publication revision conflict");
+       File sourceRoot=new File(getFilesDir(),"iki-source-v1");IkiLayerBundle.verified(sourceRoot,source);
+       ModelLibrary.requireUnusedIkiSlot(HubQueueService.this,modelSlot);
+       File dir=new File(getFilesDir(),"models");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Model directory");
+       File temp=File.createTempFile("iki-remote-",".tmp",dir);
+       try{
+        // Publish the exact archive that was visually reviewed, not a
+        // regenerated rig or a reserialized approximation.
+        store.copyRecoveryForPublication(expected,temp,publish);
+        if(!IkiSplitModel.isArchive(temp)||!hash.equals(MeshRevision.hashIkiFile(temp)))throw new IOException("Recovery publication archive");
+        taskNotice.phase(taskTicket,"ตรวจ Recovery Draft ก่อนบันทึกโมเดล");
+        JSONObject quality=IkiRemoteEditor.agent(HubQueueService.this,temp,true,publish);
+        if(!"passed".equals(quality.optString("geometry"))||quality.optInt("issueCount",-1)!=0||quality.optInt("testedPoses",0)<1||quality.optBoolean("issueDetailsTruncated",true))throw new IOException("Recovery publication quality not proven");
+        int poses=quality.getInt("testedPoses");
+        JSONObject body=ikiMutationBody(modelSlot,hash,source,null,null,true).put("recovery_publish_protocol",HubQueueContract.RECOVERY_PUBLISH).put("original_request_id",original.id).put("draft_sha256",hash).put("visual_review_sha256",args.getString("visual_review_sha256")).put("tested_poses",poses).put("draft_retained",true);
+        ModelLibrary.IkiCommitIntent intent=(model,actualHash)->{
+         if(!modelSlot.equals(model)||!hash.equals(actualHash)||!publish.getAsBoolean())throw new IOException("Recovery publication identity");
+         IkiDraftStore.Draft current=store.matchingRecovery(source,binding,publish);
+         if(current==null||!current.file.equals(expected.file)||!hash.equals(current.hash))throw new IOException("Recovery draft changed");
+         replay.recoveryPublicationOrigin(id,scope,original,System.currentTimeMillis()/1000,permission,module);
+         return replay.stageCommit(id,scope,lease.request,mutationEnvelope(lease.request,body));
+        };
+        taskNotice.phase(taskTicket,"บันทึกโมเดลจาก Recovery Draft");
+        String model=ModelLibrary.storeIki(HubQueueService.this,temp,credentials.publishRights(),null,null,source,publish,intent,modelSlot);
+        if(!modelSlot.equals(model))throw new IOException("Recovery publication slot");
+        return body;
+       }finally{temp.delete();}
+      }
       if(HubLocalCommands.ikiWritesRecovery(op)){
        if(!durable||!HubQueueContract.recoveryRepairSupported(directHealth,id))throw new IOException("Durable recovery repair not negotiated");
        java.util.function.BooleanSupplier publish=()->allow.getAsBoolean()&&credentials.publishGranted()&&receiptAllowed(lease,true);
@@ -799,6 +837,13 @@ public final class HubQueueService extends ContextWrapper {
     String hash=body.getString("source_sha256");
     File file=IkiLayerBundle.verified(new File(getFilesDir(),"iki-source-v1"),hash);
     return java.nio.file.Files.isRegularFile(file.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)&&file.length()==body.getLong("bytes")&&original.args.getJSONArray("layers").length()==body.getInt("layers")&&allowed.getAsBoolean();
+   }
+   if(HubLocalCommands.ikiPublishesRecovery(original.op)){
+    HubLocalCommands.Request create=HubLocalCommands.recoveryPublishOriginal(original.args);
+    String slot=HubModelSlot.derive(installation,create.id),source=create.args.getString("source_sha256"),hash=original.args.getString("draft_sha256");
+    if(!slot.equals(original.args.getString("model_slot"))||!slot.equals(body.optString("model_id"))||!source.equals(body.optString("source_sha256"))||!hash.equals(body.optString("sha256"))||!hash.equals(body.optString("draft_sha256"))||!hash.equals(body.optString("visual_review_sha256"))||
+       !HubQueueContract.RECOVERY_PUBLISH.equals(body.optString("recovery_publish_protocol"))||!create.id.equals(body.optString("original_request_id"))||body.optInt("tested_poses",0)<1||!"split".equals(body.optString("storage")))return false;
+    return ModelLibrary.verifiedIkiCommit(this,slot,hash,null,null,source,marker,true,allowed);
    }
    if(HubLocalCommands.ikiWritesRecovery(original.op)){
     HubLocalCommands.Request create=HubLocalCommands.recoveryRepairOriginal(original.args);

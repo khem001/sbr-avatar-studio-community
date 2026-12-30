@@ -27,6 +27,10 @@ final class HubQueueContract {
  static boolean recoveryVisualPreviewSupported(JSONObject health,String installation){
   return recoveryReviewSupported(health,installation)&&RECOVERY_VISUAL_PREVIEW.equals(health.optString("avatar_iki_recovery_visual_preview_protocol"));
  }
+ static final String RECOVERY_PUBLISH="sbr-iki-recovery-publish/1";
+ static boolean recoveryPublishSupported(JSONObject health,String installation){
+  return recoveryVisualPreviewSupported(health,installation)&&HubLocalCommands.ikiAgentWriteSupported(health,installation)&&HubModelSlot.PROTOCOL.equals(health.optString("avatar_iki_model_slot_protocol"))&&RECOVERY_PUBLISH.equals(health.optString("avatar_iki_recovery_publish_protocol"));
+ }
  static String recoveryDraftBinding(String installation,HubLocalCommands.Request original,JSONObject binding)throws Exception{
   if(!"iki.create".equals(original.op)||installation==null||installation.isEmpty()||!MeshRevision.validHash(original.args.getString("source_sha256")))throw new IOException("Recovery Create identity");
   String fingerprint=HubReplayCache.fingerprint(CREATOR,original);
@@ -69,6 +73,13 @@ final class HubQueueContract {
  /** Slot is part of exact native args, hence the existing durable fingerprint.
   * Old unscoped checkpoints remain readable; never downgrade a scoped write. */
  static String modelSlot(JSONObject health,String installation,Lease lease)throws Exception{
+  if(HubLocalCommands.ikiPublishesRecovery(lease.request.op)){
+   if(!recoveryPublishSupported(health,installation)||!CREATOR.equals(lease.scope))throw new IOException("Recovery publication not negotiated");
+   HubLocalCommands.Request original=HubLocalCommands.recoveryPublishOriginal(lease.request.args);
+   String expected=HubModelSlot.derive(installation,original.id);
+   if(!expected.equals(lease.request.args.getString("model_slot")))throw new IOException("Recovery publication slot mismatch");
+   return expected;
+  }
   if(!HubLocalCommands.ikiWritesModel(lease.request.op))return null;
   boolean negotiated=mutationBeginSupported(health,installation)&&HubModelSlot.PROTOCOL.equals(health.optString("avatar_iki_model_slot_protocol"));
   if(!lease.request.args.has("model_slot")){if(negotiated)throw new IOException("Negotiated model slot required");return null;}
@@ -136,6 +147,7 @@ final class HubQueueContract {
   if("iki.preview_batch".equals(op))return HubLocalCommands.ikiPreviewBatchSupported(health,installation);
   if("iki.inbox_status".equals(op))return HubLocalCommands.ikiInboxBatchSupported(health,installation);
   if(HubLocalCommands.ikiWritesRecovery(op))return recoveryRepairSupported(health,installation);
+  if(HubLocalCommands.ikiPublishesRecovery(op))return recoveryPublishSupported(health,installation);
   if(HubLocalCommands.ikiOperation(op))return ikiEditorSupported(health,installation);
   return true; // Existing non-creator operations are checked by the parser.
  }

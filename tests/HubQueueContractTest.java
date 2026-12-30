@@ -127,6 +127,18 @@ public class HubQueueContractTest{
   check(HubLocalCommands.checkpointOriginal(new JSONObject().put("original",repairRequest)).op.equals("iki.recovery_repair"));
   for(JSONObject invalid:new JSONObject[]{new JSONObject(repairRequest.toString()).put("request_id",mutation.getString("request_id")),new JSONObject(repairRequest.toString()).put("args",new JSONObject(repairArgs.toString()).put("draft_sha256","bad")),new JSONObject(repairRequest.toString()).put("args",new JSONObject(repairArgs.toString()).put("edit",new JSONObject(fold.toString()).put("apply",true)))}){boolean refused=false;try{HubLocalCommands.parse(invalid.toString(),1000);}catch(Exception e){refused=true;}check(refused);}
   check(HubLocalCommands.ikiRequiresPublish("iki.recovery_repair")&&!HubLocalCommands.ikiWritesModel("iki.recovery_repair"));
+  JSONObject publishArgs=new JSONObject().put("original",slotted).put("draft_sha256","c".repeat(64)).put("visual_review_sha256","c".repeat(64)).put("model_slot",slot);
+  JSONObject publishRequest=new JSONObject(mutation.toString()).put("operation","iki.recovery_publish").put("request_id","publish-qa").put("args",publishArgs);
+  check(HubLocalCommands.parse(publishRequest.toString(),1000).op.equals("iki.recovery_publish"));
+  check(HubLocalCommands.ikiRequiresPublish("iki.recovery_publish"));
+  check(!HubQueueContract.operationSupported(recoveryHealth,id,"iki.recovery_publish"));
+  recoveryHealth.put("avatar_iki_recovery_publish_protocol",HubQueueContract.RECOVERY_PUBLISH);
+  check(HubQueueContract.operationSupported(recoveryHealth,id,"iki.recovery_publish"));
+  HubQueueContract.Lease publishLease=HubQueueContract.lease(new JSONObject(offered.toString()).put("request",publishRequest),id,1000,HubQueueContract.CREATOR);
+  check(slot.equals(HubQueueContract.modelSlot(recoveryHealth,id,publishLease)));
+  for(JSONObject invalid:new JSONObject[]{new JSONObject(publishRequest.toString()).put("request_id",slotted.getString("request_id")),new JSONObject(publishRequest.toString()).put("args",new JSONObject(publishArgs.toString()).put("visual_review_sha256","d".repeat(64))),new JSONObject(publishRequest.toString()).put("args",new JSONObject(publishArgs.toString()).put("original",mutation)),new JSONObject(publishRequest.toString()).put("args",new JSONObject(publishArgs.toString()).put("model_slot",HubModelSlot.derive(id,"publish-qa")))}){
+   boolean refused=false;try{HubLocalCommands.parse(invalid.toString(),1000);}catch(Exception e){refused=true;}check(refused);
+  }
   JSONObject editorIdentity=new JSONObject().put("session","test-session").put("revision",4);
   JSONObject proof=new JSONObject().put("ok",true).put("localOnly",true).put("protocol","sbr-agent-review/1").put("operation","keyform.repair_local").put("session","test-session").put("revision",4).put("applied",false).put("id","recovery_fixture").put("parameter","SbrRecoveryProof").put("before",new JSONObject().put("issues",1).put("testedPoses",9)).put("after",new JSONObject().put("issues",0).put("testedPoses",9)).put("visualReview","required");
   HubLocalCommands.validateFoldRepairReceipt(fold,editorIdentity,proof,false);

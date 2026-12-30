@@ -50,6 +50,19 @@ final class IkiDraftStore {
   if(!d.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(d.file))))throw new IOException("Draft archive hash mismatch");
   check(allowed);return d;
  }}
+ /** Snapshot the exact reviewed draft without consuming it. */
+ void copyRecoveryForPublication(Draft expected,File dest,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
+  if(expected==null||expected.recoveryBinding==null||expected.source==null)throw new IOException("Recovery publication identity");
+  Draft d=matchingRecovery(expected.source,expected.recoveryBinding,allowed);
+  if(d==null||!d.file.equals(expected.file)||!d.hash.equals(expected.hash)||dest.equals(d.file)||Files.isSymbolicLink(dest.toPath()))throw new IOException("Recovery publication revision conflict");
+  LibraryStorage.require(dest.getParentFile(),d.file.length());
+  check(allowed);
+  try(InputStream in=new FileInputStream(d.file);OutputStream out=new FileOutputStream(dest)){
+   LibraryStorage.copyBounded(in,out,MAX,()->dest.getParentFile().getUsableSpace());
+  }
+  if(!d.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(dest))))throw new IOException("Recovery publication copy mismatch");
+  check(allowed);
+ }}
  File stage()throws IOException{synchronized(LOCK){
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Draft directory unavailable");
   if(root.getUsableSpace()<RESERVE)throw new IOException("Draft storage reserve");
