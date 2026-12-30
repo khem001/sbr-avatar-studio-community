@@ -127,21 +127,21 @@ public final class HubReplayCacheTest {
    check(repairCache.offer("device",repairLease,repairBinding,now+3,repairProof).toString().equals(repairCandidate.toString()));
    // A publication uses the original reserved slot but a distinct
    // journal. No candidate on the expired exact Create is required.
-   String slot=HubModelSlot.derive("device","scoped-recovery-create");
+   String publicationSlot=HubModelSlot.derive("device","scoped-recovery-create");
    JSONObject scopedCreate=new JSONObject(originRequest.toString()).put("request_id","scoped-recovery-create");
-   scopedCreate.getJSONObject("args").put("model_slot",slot);
-   HubLocalCommands.Request sc=HubLocalCommands.parse(scopedCreate.toString(),now);
-   HubQueueContract.Lease scLease=new HubQueueContract.Lease("lease_scoped_recovery_1234",sc,scope);
-   JSONObject scBinding=new JSONObject(binding.toString()).put("lease_id",scLease.id).put("request_sha256",HubReplayCache.fingerprint(scope,sc));
+   scopedCreate.getJSONObject("args").put("model_slot",publicationSlot);
+   HubLocalCommands.Request publicationCreate=HubLocalCommands.parse(scopedCreate.toString(),now);
+   HubQueueContract.Lease scLease=new HubQueueContract.Lease("lease_scoped_recovery_1234",publicationCreate,scope);
+   JSONObject scBinding=new JSONObject(binding.toString()).put("lease_id",scLease.id).put("request_sha256",HubReplayCache.fingerprint(scope,publicationCreate));
    HubReplayCache scCache=new HubReplayCache(new File(root,"publication-origin"));
-   reject(()->scCache.recoveryPublicationOrigin("device",scope,sc,now+121,3,0));
+   reject(()->scCache.recoveryPublicationOrigin("device",scope,publicationCreate,now+121,3,0));
    check(scCache.offer("device",scLease,scBinding,now)==null);
-   reject(()->scCache.recoveryPublicationOrigin("device",scope,sc,now+121,3,0));
+   reject(()->scCache.recoveryPublicationOrigin("device",scope,publicationCreate,now+121,3,0));
    scCache.startOffered("device",scLease,scBinding,now+1);
-   reject(()->scCache.recoveryPublicationOrigin("device",scope,sc,now+2,3,0));
-   reject(()->scCache.recoveryPublicationOrigin("device",scope,sc,now+121,4,0));
-   check(scCache.recoveryPublicationOrigin("device",scope,sc,now+121,3,0).toString().equals(scBinding.toString()));
-   String scIdentity=HubQueueContract.recoveryDraftBinding("device",sc,scBinding);
+   reject(()->scCache.recoveryPublicationOrigin("device",scope,publicationCreate,now+2,3,0));
+   reject(()->scCache.recoveryPublicationOrigin("device",scope,publicationCreate,now+121,4,0));
+   check(scCache.recoveryPublicationOrigin("device",scope,publicationCreate,now+121,3,0).toString().equals(scBinding.toString()));
+   String scIdentity=HubQueueContract.recoveryDraftBinding("device",publicationCreate,scBinding);
    IkiDraftStore scDrafts=new IkiDraftStore(new File(root,"publication-draft"));
    File scStaged=scDrafts.stageRecovery();Files.write(scStaged.toPath(),new byte[]{5,6});
    IkiDraftStore.Draft scDraft=scDrafts.commitRecovery(scStaged,sourceHash,scIdentity,()->true);
@@ -149,20 +149,20 @@ public final class HubReplayCacheTest {
    scDrafts.copyRecoveryForPublication(scDraft,copy,()->true);
    check(scDraft.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(copy)))&&scDraft.file.exists());
    reject(()->scDrafts.copyRecoveryForPublication(scDraft,copy,()->false));
-   HubLocalCommands.Request publication=HubLocalCommands.parse(new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","recovery-publish-qa").put("operation","iki.recovery_publish").put("expires_at",now+240).put("args",new JSONObject().put("original",scopedCreate).put("model_slot",slot).put("draft_sha256",scDraft.hash).put("visual_review_sha256",scDraft.hash)).toString(),now+121);
+   HubLocalCommands.Request publication=HubLocalCommands.parse(new JSONObject().put("protocol",HubLocalCommands.PROTOCOL).put("request_id","recovery-publish-qa").put("operation","iki.recovery_publish").put("expires_at",now+240).put("args",new JSONObject().put("original",scopedCreate).put("model_slot",publicationSlot).put("draft_sha256",scDraft.hash).put("visual_review_sha256",scDraft.hash)).toString(),now+121);
    HubQueueContract.Lease pubLease=new HubQueueContract.Lease("lease_publication_123456",publication,scope);
    JSONObject pubBinding=new JSONObject(binding.toString()).put("lease_id",pubLease.id).put("request_sha256",HubReplayCache.fingerprint(scope,publication));
    check(scCache.offer("device",pubLease,pubBinding,now+121)==null);
    scCache.startOffered("device",pubLease,pubBinding,now+122);
-   JSONObject published=receipt(publication).put("result",new JSONObject().put("model_id",slot).put("sha256",scDraft.hash));
+   JSONObject published=receipt(publication).put("result",new JSONObject().put("model_id",publicationSlot).put("sha256",scDraft.hash));
    String pubMarker=scCache.stageCommit("device",scope,publication,published);
    reject(()->scCache.offer("device",pubLease,pubBinding,now+123,(v,m)->false));
    check(scCache.checkpointDurable("device",scope,publication,now+123,3,0,(v,m)->false).getString("state").equals("started"));
    check(scCache.checkpointDurable("device",scope,publication,now+124,3,0,(v,m)->m.equals(pubMarker)&&v.toString().equals(published.toString())).getString("state").equals("completed"));
-   check(scCache.checkpointDurable("device",scope,sc,now+124,3,0).getString("state").equals("started"));
+   check(scCache.checkpointDurable("device",scope,publicationCreate,now+124,3,0).getString("state").equals("started"));
    check(scDrafts.open().hash.equals(scDraft.hash));
-   scCache.stageCommit("device",scope,sc,receipt(sc).put("result",new JSONObject().put("model_id",slot)));
-   reject(()->scCache.recoveryPublicationOrigin("device",scope,sc,now+125,3,0));
+   scCache.stageCommit("device",scope,publicationCreate,receipt(publicationCreate).put("result",new JSONObject().put("model_id",publicationSlot)));
+   reject(()->scCache.recoveryPublicationOrigin("device",scope,publicationCreate,now+125,3,0));
    // Exact original delivery can recover a committed candidate without
    // a separate checkpoint or second invocation of the model writer.
    File redeliveryRoot=new File(root,"candidate-redelivery");
