@@ -27,6 +27,7 @@ final class IkiRemoteEditor {
  private volatile IkiSplitModel archive;
  // Only for a newly authorized durable split Create.
  private String recoverySource,recoveryBinding;private volatile String recoveryToken;
+ private boolean recoveryRepairInput;
  private static final class Replacement {final String hash;final byte[] bytes;Replacement(String hash,byte[] bytes){this.hash=hash;this.bytes=bytes;}}
  private volatile Replacement replacement;
  private String home=HOME;
@@ -72,6 +73,7 @@ final class IkiRemoteEditor {
        IkiSplitModel current=archive;
        Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");
        if(create&&recoveryToken!=null){headers.put("X-SBR-Source",recoveryToken);headers.put("X-SBR-Draft-Recovery","1");}
+       if(!create&&recoveryRepairInput)headers.put("X-SBR-Draft-Review","1");
        return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,current==null?new FileInputStream(input):current.descriptor());
       }
       Replacement selected=replacement;
@@ -353,6 +355,39 @@ final class IkiRemoteEditor {
    report.remove("session");report.put("editor_revision",report.getLong("revision"));report.remove("revision");
    job.check();return report;
   }finally{job.dispose();}
+ }
+ /** Native preparation for an explicitly authorized durable recovery
+  * mutation. No library writer, no original Create completion. Do not
+  * invoke from the read-only checkpoint path. The future mutation
+  * coordinator must journal the exact staged candidate before commit.
+  */
+ static JSONObject stageRecoveryRepair(Context c,IkiDraftStore.Draft expected,File dest,JSONObject edit,BooleanSupplier permit)throws Exception{
+  if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Worker required");
+  if(expected==null||!expected.reviewRequired||expected.source==null||expected.recoveryBinding==null||
+     !HubLocalCommands.foldRepairEdit(edit.getString("type"))||!permit.getAsBoolean()||
+     !expected.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(expected.file))))throw new IOException("Recovery repair identity");
+  IkiRemoteEditor job=new IkiRemoteEditor(c,expected.file,false,true,false,permit);
+  job.recoveryRepairInput=true;
+  boolean staged=false,success=false;
+  try{
+   JSONObject current=job.open(),receipt=job.foldRepairOpened(current,edit,true);
+   JSONObject after=job.ready(current.getLong("revision"));
+   if(!current.getString("session").equals(after.getString("session"))||receipt.getLong("revision")!=after.getLong("revision"))throw new IOException("Recovery repair revision mismatch");
+   // Review the installed edit, not only the dry-run candidate.
+   JSONObject reviewed=job.agentOpened(true,after);
+   if(!"passed".equals(reviewed.optString("geometry"))||reviewed.optInt("issueCount",-1)!=0||reviewed.optInt("testedPoses",0)<1||reviewed.optBoolean("issueDetailsTruncated",true))throw new IOException("Recovered rig quality not proven");
+   job.check();
+   WebView target=job.web;if(target==null)throw new IOException("Recovery editor unavailable");
+   IkiSplitExport.Result snapshot=IkiSplitExport.receiveDraft(target,dest,()->job.allowed(),job.home.contains("ramTier=high"),false);
+   staged=true;
+   if(!snapshot.reviewRequired||!snapshot.parent||snapshot.source!=null)throw new IOException("Recovery repair archive identity");
+   String candidateHash=MeshRevision.hashIkiArchive(new FileInputStream(dest));
+   if(expected.hash.equals(candidateHash)||!expected.hash.equals(MeshRevision.hashIkiArchive(new FileInputStream(expected.file))))throw new IOException("Recovery repair archive changed");
+   job.check();
+   receipt.remove("session");receipt.put("editor_revision",receipt.getLong("revision"));receipt.remove("revision");
+   JSONObject result=new JSONObject().put("before_sha256",expected.hash).put("candidate_sha256",candidateHash).put("bytes",dest.length()).put("repair",receipt).put("geometry",reviewed).put("review_required",true);
+   success=true;return result;
+  }finally{if(staged&&!success)dest.delete();job.dispose();}
  }
  private JSONObject agent(boolean review)throws Exception{return agentOpened(review,open());}
  private JSONObject agentOpened(boolean review,JSONObject current)throws Exception{

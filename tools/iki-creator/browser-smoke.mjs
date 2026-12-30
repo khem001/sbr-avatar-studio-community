@@ -1159,6 +1159,34 @@ try{
   const archived=JSON.parse((await readSplit(-1,draft.descriptorBytes,draft)).toString("utf8"));
   assert.deepEqual(archived.model.parts.find(p=>p.id==="recovery_fixture"),rejected.model.parts.at(-1));
   assert.equal(await page.evaluate(token=>window.sbrIkiSplitDraftStored(token),draft.token),true);
+  // Apply through the existing editor, then export the actual repaired
+  // revision as a draft, retaining the review flag and texture pages.
+  const applied=await page.evaluate(q=>window.sbrIkiLocalFoldRepair({...q,apply:true}),q);
+  assert.ok(applied.ok&&applied.applied===true&&applied.revision===identity.revision+1,JSON.stringify(applied));
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  const repairedIdentity=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const checked=await page.evaluate(q=>window.sbrIkiAgentReview(q),{session:repairedIdentity.session,revision:repairedIdentity.revision});
+  assert.ok(checked.ok&&checked.geometry==="passed"&&checked.issueCount===0&&!checked.issueDetailsTruncated,JSON.stringify(checked));
+  assert.equal(await page.evaluate(()=>window.sbrIkiSplitBegin("draft")),true);
+  await page.waitForFunction(()=>window.sbrIkiSplitStatus().state!=="pending");
+  const repairedDraft=await page.evaluate(()=>window.sbrIkiSplitStatus());
+  assert.equal(repairedDraft.state,"ready");assert.equal(repairedDraft.reviewRequired,true);assert.equal(repairedDraft.parent,true);
+  const repairedBytes=await readSplit(-1,repairedDraft.descriptorBytes,repairedDraft);
+  const repairedDescriptor=JSON.parse(repairedBytes.toString("utf8"));
+  assert.deepEqual(repairedDescriptor.textures,archived.textures);
+  assert.deepEqual(repairedDescriptor.model.parts.filter(p=>p.id!=="recovery_fixture"),archived.model.parts.filter(p=>p.id!=="recovery_fixture"));
+  const repairedPart=repairedDescriptor.model.parts.find(p=>p.id==="recovery_fixture"),oldPart=archived.model.parts.find(p=>p.id==="recovery_fixture");
+  assert.deepEqual(repairedPart.mesh,oldPart.mesh);assert.notDeepEqual(repairedPart.warps,oldPart.warps);
+  assert.equal(await page.evaluate(token=>window.sbrIkiSplitDraftStored(token),repairedDraft.token),true);
+  // Reopen the actual repaired descriptor, not the earlier healthy fixture.
+  saved=repairedBytes;
+  assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);
+  await page.waitForFunction(()=>window.sbrIkiNativeImportStatus().state!=="pending");
+  assert.equal(await page.evaluate(()=>window.sbrIkiNativeImportStatus().state),"committed");
+  await page.waitForFunction(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}).ready);
+  const reopened=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
+  const reopenedReview=await page.evaluate(q=>window.sbrIkiAgentReview(q),{session:reopened.session,revision:reopened.revision});
+  assert.ok(reopenedReview.ok&&reopenedReview.geometry==="passed"&&reopenedReview.issueCount===0,JSON.stringify(reopenedReview));
   // A valid flagged draft still allows an ordinary reviewed save.
   saved=originalSaved;
   assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);

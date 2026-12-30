@@ -40,7 +40,24 @@ final class IkiDraftStoreTest {
    ok(s.matchingRecovery("c".repeat(64),binding,()->true)==null);
    ok(s.matchingRecovery(hash,"c".repeat(64),()->true)==null);
    reject(()->s.matchingRecovery(hash,binding,()->false));
-   Files.write(bound.file.toPath(),new byte[]{12});reject(()->s.matchingRecovery(hash,binding,()->true));
+   // Exact compare-and-replace, not a new slot or an unbound manual save.
+   File repair=s.stage();Files.write(repair.toPath(),new byte[]{12,13});
+   reject(()->s.commitRepairedRecovery(repair,bound,()->false));ok(s.open().file.equals(bound.file)&&repair.exists());
+   IkiDraftStore.Draft repaired=s.commitRepairedRecovery(repair,bound,()->true);
+   ok(!bound.file.exists()&&repaired.reviewRequired&&repaired.source.equals(hash)&&repaired.recoveryBinding.equals(binding));
+   ok(!repaired.hash.equals(bound.hash)&&new IkiDraftStore(root).matchingRecovery(hash,binding,()->true).hash.equals(repaired.hash));
+   File stale=s.stage();Files.write(stale.toPath(),new byte[]{14});
+   reject(()->s.commitRepairedRecovery(stale,bound,()->true));ok(s.open().file.equals(repaired.file)&&stale.exists());stale.delete();
+   File interrupted=s.stage();Files.write(interrupted.toPath(),new byte[]{15});
+   java.util.concurrent.atomic.AtomicInteger permits=new java.util.concurrent.atomic.AtomicInteger();
+   reject(()->s.commitRepairedRecovery(interrupted,repaired,()->permits.incrementAndGet()<6));
+   ok(s.open().file.equals(repaired.file)&&repaired.file.exists());interrupted.delete();
+   File racing=s.stage();Files.write(racing.toPath(),new byte[]{16});
+   File local=s.stage();Files.write(local.toPath(),new byte[]{17});
+   IkiDraftStore.Draft manualNew=s.commit(local,hash,null,null,true,()->true);
+   reject(()->s.commitRepairedRecovery(racing,repaired,()->true));ok(s.open().file.equals(manualNew.file));racing.delete();
+   reject(()->s.commitRepairedRecovery(s.stage(),manualNew,()->true));
+   Files.write(manualNew.file.toPath(),new byte[]{18});reject(()->s.open());
    s.discard();
    ok(root.mkdir());ok(s.emptySlot()&&!root.exists());ok(s.emptySlot());
    ok(root.mkdir());File unknown=new File(root,"unknown.txt");Files.write(unknown.toPath(),new byte[]{1});

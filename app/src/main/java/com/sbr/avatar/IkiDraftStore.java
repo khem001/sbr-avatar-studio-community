@@ -68,6 +68,18 @@ final class IkiDraftStore {
   if(Files.isSymbolicLink(root.toPath())||files==null||files.length!=1||!files[0].equals(staged)||Files.isSymbolicLink(staged.toPath()))throw new IOException("Recovery draft slot occupied");
   return commit(staged,source,null,null,true,binding,allowed);
  }}
+ /** Replace only the exact source-bound archive that was reviewed.
+  * The caller must provide a fully validated staged repair. Holding the
+  * existing lock across comparison and commit prevents manual saves
+  * or another repair from being silently overwritten. */
+ Draft commitRepairedRecovery(File staged,Draft expected,BooleanSupplier allowed)throws Exception{synchronized(LOCK){
+  check(allowed);
+  if(expected==null||!expected.reviewRequired||expected.recoveryBinding==null||expected.source==null)throw new IOException("Recovery repair identity");
+  Draft current=matchingRecovery(expected.source,expected.recoveryBinding,allowed);
+  if(current==null||!current.file.equals(expected.file)||!current.hash.equals(expected.hash))throw new IOException("Recovery repair revision conflict");
+  if(Files.isSymbolicLink(root.toPath())||Files.isSymbolicLink(staged.toPath()))throw new IOException("Recovery repair storage");
+  return commit(staged,current.source,null,null,true,current.recoveryBinding,allowed);
+ }}
  private static void check(BooleanSupplier allowed)throws IOException{if(!allowed.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Draft cancelled");}
  Draft commit(File staged,String source,String parent,String parentHash,BooleanSupplier allowed)throws Exception{
   return commit(staged,source,parent,parentHash,false,allowed);
