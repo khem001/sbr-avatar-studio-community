@@ -213,6 +213,18 @@ final class HubLocalCommands {
  private static int offset(JSONObject args)throws Exception{
   Object v=args.get("offset");if(!(v instanceof Integer)||((Integer)v)<0||((Integer)v)>10000)throw new IOException("Offset");return (Integer)v;
  }
+ static void validateRecoveryVisualPreview(JSONObject visual)throws Exception{
+  if(visual.has("pose")){
+   if(visual.has("view")){keys(visual,"pose","view");validateReviewView(visual.getJSONObject("view"));}
+   else keys(visual,"pose");
+   validateIkiPose(visual.getJSONObject("pose"));
+  }else{
+   keys(visual,"preview_sha256","offset");
+   if(!MeshRevision.validHash(string(visual,"preview_sha256",64)))throw new IOException("Recovery preview hash");
+   Object pos=visual.get("offset");
+   if(!(pos instanceof Integer)||((Integer)pos)<0||((Integer)pos)>2*1024*1024)throw new IOException("Preview offset");
+  }
+ }
  static Request checkpointOriginal(JSONObject args)throws Exception{
   if(args.has("abort")){keys(args,"original","abort");if(!Boolean.TRUE.equals(args.get("abort")))throw new IOException("Invalid abort intent");}
   else if(args.has("recovery_review_sha256")){
@@ -222,6 +234,9 @@ final class HubLocalCommands {
     String type=string(edit,"type",40);
     if(!foldRepairEdit(type))throw new IOException("Recovery preview requires local fold repair");
     validateAdvancedEdit(edit,type);
+   }else if(args.has("recovery_visual_preview")){
+    keys(args,"original","recovery_review_sha256","recovery_visual_preview");
+    validateRecoveryVisualPreview(args.getJSONObject("recovery_visual_preview"));
    }else keys(args,"original","recovery_review_sha256");
    if(!MeshRevision.validHash(string(args,"recovery_review_sha256",64)))throw new IOException("Recovery review identity");
   }

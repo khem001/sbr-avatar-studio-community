@@ -1187,6 +1187,14 @@ try{
   const reopened=await page.evaluate(()=>window.sbrIkiLocalCommand({op:"inspect",offset:0}));
   const reopenedReview=await page.evaluate(q=>window.sbrIkiAgentReview(q),{session:reopened.session,revision:reopened.revision});
   assert.ok(reopenedReview.ok&&reopenedReview.geometry==="passed"&&reopenedReview.issueCount===0,JSON.stringify(reopenedReview));
+  // Actual native PNG capture of the reopened, repaired draft. Compare
+  // repeated neutral captures around the repaired parameter and a mixed pose.
+  const visual=await page.evaluate(()=>{
+   function shot(pose){const n=window.sbrIkiPreviewBegin(pose);try{if(!n)return null;let png="";for(let off=0;off<n;off+=24576)png+=window.sbrIkiPreviewChunk(off,Math.min(24576,n-off));return png;}finally{window.sbrIkiPreviewEnd();}}
+   const neutral=shot({}),repaired=shot({SbrRecoveryProof:1}),mixed=shot({SbrRecoveryProof:1,ParamMouthForm:1}),again=shot({});
+   return {valid:[neutral,repaired,mixed,again].every(p=>p?.startsWith("iVBORw0KGgo")),neutralSame:neutral===again,revision:window.sbrIkiLocalCommand({op:"inspect",offset:0}).revision};
+  });
+  assert.deepEqual(visual,{valid:true,neutralSame:true,revision:reopened.revision});
   // A valid flagged draft still allows an ordinary reviewed save.
   saved=originalSaved;
   assert.equal(await page.evaluate(()=>window.sbrIkiOpenNativeModel()),true);

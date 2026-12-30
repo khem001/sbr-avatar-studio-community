@@ -18,6 +18,12 @@ final class HubPreviewContract {
   Iterator<String> keys=pose.keys();while(keys.hasNext())if(!allowed.contains(keys.next()))throw new IOException("Unknown custom parameter");
   return "window.sbrCapturePose("+base.toString()+","+manual.toString()+")";
  }
+ // Domain-separated from library model previews; exact original binding
+ // and exact archive revision are required for every image chunk.
+ static String recoveryKey(String binding,String draftHash)throws Exception{
+  if(!MeshRevision.validHash(binding)||!MeshRevision.validHash(draftHash))throw new IOException("Recovery preview identity");
+  return MeshRevision.hash("sbr-iki-recovery-visual-preview/1\n"+binding+"\n"+draftHash);
+ }
  static final class Cache{
   static final int MAX_ENTRIES=3;
   private static final long IDLE_SECONDS=300;

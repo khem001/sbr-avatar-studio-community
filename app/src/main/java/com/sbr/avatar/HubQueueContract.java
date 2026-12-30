@@ -23,6 +23,10 @@ final class HubQueueContract {
  static boolean recoveryRepairSupported(JSONObject health,String installation){
   return recoveryRepairPreviewSupported(health,installation)&&RECOVERY_REPAIR.equals(health.optString("avatar_iki_recovery_repair_protocol"));
  }
+ static final String RECOVERY_VISUAL_PREVIEW="sbr-iki-recovery-visual-preview/1";
+ static boolean recoveryVisualPreviewSupported(JSONObject health,String installation){
+  return recoveryReviewSupported(health,installation)&&RECOVERY_VISUAL_PREVIEW.equals(health.optString("avatar_iki_recovery_visual_preview_protocol"));
+ }
  static String recoveryDraftBinding(String installation,HubLocalCommands.Request original,JSONObject binding)throws Exception{
   if(!"iki.create".equals(original.op)||installation==null||installation.isEmpty()||!MeshRevision.validHash(original.args.getString("source_sha256")))throw new IOException("Recovery Create identity");
   String fingerprint=HubReplayCache.fingerprint(CREATOR,original);

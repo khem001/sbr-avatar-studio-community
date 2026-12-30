@@ -411,7 +411,10 @@ public final class HubQueueService extends ContextWrapper {
         if(HubLocalCommands.ikiRequiresPublish(original.op)&&!credentials.publishGranted())throw new IOException("Publication permission required");
         boolean recoveryReview=args.has("recovery_review_sha256");
         if(recoveryReview&&!HubQueueContract.recoveryReviewSupported(directHealth,id))throw new IOException("Recovery review capability not negotiated");
-        boolean repairPreview=args.has("recovery_repair_preview");
+        boolean repairPreview=args.has("recovery_repair_preview"),visualPreview=args.has("recovery_visual_preview");
+        if(visualPreview&&!HubQueueContract.recoveryVisualPreviewSupported(directHealth,id))throw new IOException("Recovery visual preview capability not negotiated");
+        JSONObject visual=visualPreview?args.getJSONObject("recovery_visual_preview"):null;
+        if(visual!=null&&visual.has("view")&&!HubLocalCommands.ikiReviewViewSupported(directHealth,id))throw new IOException("Review view not negotiated");
         if(repairPreview&&!HubQueueContract.recoveryRepairPreviewSupported(directHealth,id))throw new IOException("Recovery repair preview capability not negotiated");
         boolean durableCheckpoint=HubQueueContract.mutationBeginSupported(directHealth,id);
         HubQueueContract.AbortAuthorization abort=HubQueueContract.abortAuthorization(reply,directHealth,id,lease,original,System.currentTimeMillis()/1000);
@@ -432,11 +435,25 @@ public final class HubQueueService extends ContextWrapper {
             if(!args.getString("recovery_review_sha256").equals(draft.hash)||!draftAllowed.getAsBoolean())throw new IOException("Recovery review revision conflict");
             // The existing read-only split editor has no library writer.
             // Recheck current pointer, exact bytes and source after review.
-            JSONObject review=repairPreview?IkiRemoteEditor.previewFoldRepair(HubQueueService.this,draft.file,args.getJSONObject("recovery_repair_preview"),draftAllowed):IkiRemoteEditor.agent(HubQueueService.this,draft.file,true,draftAllowed);
+            JSONObject review=null;
+            byte[] png=null;
+            String visualKey=visualPreview?HubPreviewContract.recoveryKey(binding,draft.hash):null;
+            if(visualPreview){
+             if(visual.has("pose"))png=IkiRemoteEditor.preview(HubQueueService.this,draft.file,visual.getJSONObject("pose"),visual.optJSONObject("view"),true,draftAllowed);
+             // Chunk reads use the same exact draft and source verification,
+             // but never reopen the renderer.
+            }else review=repairPreview?IkiRemoteEditor.previewFoldRepair(HubQueueService.this,draft.file,args.getJSONObject("recovery_repair_preview"),draftAllowed):IkiRemoteEditor.agent(HubQueueService.this,draft.file,true,draftAllowed);
             IkiDraftStore.Draft after=store.matchingRecovery(source,binding,draftAllowed);
             IkiLayerBundle.verified(sourceRoot,source);
             if(after==null||!after.file.equals(draft.file)||!after.hash.equals(draft.hash)||!draftAllowed.getAsBoolean())throw new IOException("Recovery draft changed");
-            report.put(repairPreview?"recovery_repair_preview":"recovery_review",new JSONObject().put("protocol",repairPreview?HubQueueContract.RECOVERY_REPAIR_PREVIEW:HubQueueContract.RECOVERY_REVIEW).put("draft_sha256",draft.hash).put("report",review).put("read_only",true).put("review_required",true));
+            if(visualPreview){
+             long now=System.currentTimeMillis()/1000;
+             JSONObject image=png!=null?ikiPreviewCache.put(visualKey,1,png,now):ikiPreviewCache.read(visualKey,1,visual.getString("preview_sha256"),visual.getInt("offset"),now);
+             JSONObject result=new JSONObject().put("protocol",HubQueueContract.RECOVERY_VISUAL_PREVIEW).put("draft_sha256",draft.hash).put("image",image).put("read_only",true).put("review_required",true).put("physics_simulated",false);
+             if(visual.has("pose"))result.put("pose",visual.getJSONObject("pose"));
+             if(visual.has("view"))result.put("view",visual.getJSONObject("view")).put("review_view_protocol",HubLocalCommands.REVIEW_VIEW_PROTOCOL);
+             report.put("recovery_visual_preview",result);
+            }else report.put(repairPreview?"recovery_repair_preview":"recovery_review",new JSONObject().put("protocol",repairPreview?HubQueueContract.RECOVERY_REPAIR_PREVIEW:HubQueueContract.RECOVERY_REVIEW).put("draft_sha256",draft.hash).put("report",review).put("read_only",true).put("review_required",true));
            }
            if(draftAllowed.getAsBoolean())report.put("recovery_draft",new JSONObject().put("protocol",HubQueueContract.RECOVERY_DRAFT).put("source_sha256",source).put("draft_sha256",draft.hash).put("bytes",draft.file.length()).put("review_required",true));
           }
@@ -445,7 +462,7 @@ public final class HubQueueService extends ContextWrapper {
           // No positive proof; leave ordinary checkpoint unchanged.
          }
         }
-        if(recoveryReview&&!report.has(repairPreview?"recovery_repair_preview":"recovery_review"))throw new IOException("Matching recovery draft unavailable");
+        if(recoveryReview&&!report.has(visualPreview?"recovery_visual_preview":repairPreview?"recovery_repair_preview":"recovery_review"))throw new IOException("Matching recovery draft unavailable");
         if(!allow.getAsBoolean()||(HubLocalCommands.ikiRequiresPublish(original.op)&&!credentials.publishGranted()))throw new IOException("Checkpoint permission revoked");
         return report.put("checkpoint_protocol",durableCheckpoint?HubQueueContract.CHECKPOINT_V2:HubLocalCommands.AGENT_CHECKPOINT_PROTOCOL);
        }
@@ -744,6 +761,10 @@ public final class HubQueueService extends ContextWrapper {
    journal.acknowledged(monitorTicket,System.currentTimeMillis());
    sourceHandoff.acknowledged(lease.request.op,"ok".equals(completedResult.optString("status")));
    if("iki.preview_read".equals(lease.request.op)&&"ok".equals(completedResult.optString("status"))){JSONObject body=completedResult.optJSONObject("result");if(body!=null&&body.optBoolean("done"))ikiPreviewCache.delivered(body.optString("project_id"),body.optLong("revision"),body.optString("sha256"));}
+   if("iki.agent_checkpoint".equals(lease.request.op)&&lease.request.args.has("recovery_visual_preview")&&"ok".equals(completedResult.optString("status"))){
+    JSONObject body=completedResult.optJSONObject("result"),visualResult=body==null?null:body.optJSONObject("recovery_visual_preview"),image=visualResult==null?null:visualResult.optJSONObject("image");
+    if(image!=null&&image.optBoolean("done"))ikiPreviewCache.delivered(image.optString("project_id"),image.optLong("revision"),image.optString("sha256"));
+   }
    if("ok".equals(result.optString("status"))){JSONObject body=result.optJSONObject("result");if("iki.preview_batch".equals(lease.request.op)&&body!=null&&!body.optBoolean("complete"))taskNotice.finishFailed(taskTicket,"Preview บางท่าไม่สำเร็จ · Hub รับผลแล้ว");else taskNotice.finish(taskTicket,"Hub ยืนยันรับผลคำสั่งแล้ว");}else taskNotice.finishFailed(taskTicket,"คำสั่งล้มเหลว · Hub รับผลแล้ว");
    failures=0;update("Connect ทำงาน · ส่งผลคำสั่งแล้ว");return 2; // Continue an active drain only until the queue is empty.
   }catch(InterruptedException e){Thread.currentThread().interrupt();return HubWakePolicy.WAIT;}

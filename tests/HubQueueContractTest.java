@@ -97,6 +97,17 @@ public class HubQueueContractTest{
   check(HubQueueContract.recoveryDraftSupported(recoveryHealth,id));check(!HubQueueContract.recoveryReviewSupported(recoveryHealth,id));
   recoveryHealth.put("avatar_iki_recovery_review_protocol",HubQueueContract.RECOVERY_REVIEW);
   check(HubQueueContract.recoveryReviewSupported(recoveryHealth,id));check(!HubQueueContract.recoveryReviewSupported(recoveryHealth,"other"));
+  check(!HubQueueContract.recoveryVisualPreviewSupported(recoveryHealth,id));
+  recoveryHealth.put("avatar_iki_recovery_visual_preview_protocol",HubQueueContract.RECOVERY_VISUAL_PREVIEW);
+  check(HubQueueContract.recoveryVisualPreviewSupported(recoveryHealth,id));check(!HubQueueContract.recoveryVisualPreviewSupported(recoveryHealth,"other"));
+  JSONObject visual=new JSONObject().put("pose",new JSONObject().put("ParamAngleX",15));
+  JSONObject visualArgs=new JSONObject(recoveryArgs.toString()).put("recovery_visual_preview",visual);
+  check(HubLocalCommands.checkpointOriginal(visualArgs).id.equals("qa-iki"));
+  JSONObject chunk=new JSONObject().put("preview_sha256","a".repeat(64)).put("offset",24000);
+  check(HubLocalCommands.checkpointOriginal(new JSONObject(visualArgs.toString()).put("recovery_visual_preview",chunk)).id.equals("qa-iki"));
+  for(JSONObject invalid:new JSONObject[]{new JSONObject(visualArgs.toString()).put("abort",true),new JSONObject(visualArgs.toString()).put("recovery_repair_preview",new JSONObject()),new JSONObject(checkpoint.toString()).put("recovery_visual_preview",visual),new JSONObject(visualArgs.toString()).put("recovery_visual_preview",new JSONObject(chunk.toString()).put("pose",new JSONObject())),new JSONObject(visualArgs.toString()).put("recovery_visual_preview",new JSONObject(chunk.toString()).put("offset",-1)),new JSONObject(visualArgs.toString()).put("recovery_visual_preview",new JSONObject().put("pose",new JSONObject().put("ParamAngleX",100001)))}){
+   boolean refused=false;try{HubLocalCommands.checkpointOriginal(invalid);}catch(Exception e){refused=true;}check(refused);
+  }
   JSONObject fold=new JSONObject().put("type","keyform.repair_local").put("id","recovery_fixture").put("parameter","SbrRecoveryProof");
   JSONObject previewArgs=new JSONObject(recoveryArgs.toString()).put("recovery_repair_preview",fold);
   check(HubLocalCommands.checkpointOriginal(previewArgs).id.equals("qa-iki"));
