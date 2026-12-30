@@ -328,19 +328,26 @@ final class HubReplayCache {
    return report.put("state","completed").put("native_receipt",result);
   }
  }
- /** An expired original Create with a known scoped slot and no commit
-  * intent can supply the recovery publication origin. This is not a
-  * negative receipt, retry authorization or alteration of that journal.
-  * The separately authorized publication must still verify an unused slot. */
+ /** A terminal, verified pre-commit failure can supply the recovery
+  * publication origin immediately. An unresolved pending Create must
+  * still expire first. Neither path authorizes replay or alters that
+  * journal. The separate publication must verify an unused slot. */
  JSONObject recoveryPublicationOrigin(String installation,String scope,HubLocalCommands.Request r,long now,long permissionEpoch,long moduleEpoch)throws Exception{
-  if(!"iki.create".equals(r.op)||!HubQueueContract.CREATOR.equals(scope)||now<r.expires||now-r.expires>=DURABLE_GRACE||!HubModelSlot.derive(installation,r.id).equals(r.args.optString("model_slot")))throw new IOException("Recovery publication origin unavailable");
+  if(!"iki.create".equals(r.op)||!HubQueueContract.CREATOR.equals(scope)||now<0||permissionEpoch<0||moduleEpoch<0||(now<r.expires?r.expires-now>HubLocalCommands.MAX_TTL:now-r.expires>=DURABLE_GRACE)||!HubModelSlot.derive(installation,r.id).equals(r.args.optString("model_slot")))throw new IOException("Recovery publication origin unavailable");
   synchronized(HubReplayCache.class){
    File f=path(installation,r);
    if(!root.isDirectory()||Files.isSymbolicLink(root.toPath())||!Files.isRegularFile(f.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IOException("Original Create journal unavailable");
    JSONObject j=read(f);
-   if(!fingerprint(scope,r).equals(j.getString("fingerprint"))||!j.has("binding")||j.has("candidate")||(!"pending".equals(j.getString("state"))&&!"failed".equals(j.getString("state"))))throw new IOException("Original Create commit uncertain or already resolved");
+   if(!fingerprint(scope,r).equals(j.getString("fingerprint"))||!j.has("binding")||j.has("candidate"))throw new IOException("Original Create commit uncertain or already resolved");
    JSONObject binding=j.getJSONObject("binding");
+   HubQueueContract.validateMutationBinding(binding,fingerprint(scope,r));
    if(binding.getLong("permission_epoch")!=permissionEpoch||binding.getLong("module_epoch")!=moduleEpoch)throw new IOException("Recovery publication origin revoked");
+   String state=j.getString("state");
+   if("failed".equals(state)){
+    // Only failBeforeCommit's existing exact error receipt is terminal.
+    // Exact redelivery returns that receipt; stageCommit refuses it.
+    validateFailure(r,j.getJSONObject("result"));
+   }else if(!"pending".equals(state)||now<r.expires)throw new IOException("Original Create commit uncertain or already resolved");
    return new JSONObject(binding.toString());
   }
  }

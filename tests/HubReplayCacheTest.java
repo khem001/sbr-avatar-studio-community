@@ -209,11 +209,28 @@ public final class HubReplayCacheTest {
    check("error".equals(error.getString("status"))&&"local_command_failed".equals(error.getString("error")));
    check(new HubReplayCache(new File(root,"scoped-failure")).offer("device",sl,sb,now+2).toString().equals(error.toString()));
    check(fc.checkpointDurable("device",scope,scoped,now+2,3,0).getString("state").equals("started"));
+   // A verified failed Create cannot resume even before expiry.
+   // Publication can use its exact binding immediately, without
+   // changing checkpoint semantics or the original error receipt.
+   File failedRow=new File(new File(root,"scoped-failure"),MeshRevision.hash("device\n"+scoped.id)+".json");
+   byte[] failureBytes=Files.readAllBytes(failedRow.toPath());
+   check(fc.recoveryPublicationOrigin("device",scope,scoped,now+2,3,0).toString().equals(sb.toString()));
+   check(new HubReplayCache(new File(root,"scoped-failure")).recoveryPublicationOrigin("device",scope,scoped,now+121,3,0).toString().equals(sb.toString()));
+   check(Arrays.equals(failureBytes,Files.readAllBytes(failedRow.toPath())));
+   reject(()->fc.recoveryPublicationOrigin("device",scope,scoped,now+2,4,0));
+   reject(()->fc.recoveryPublicationOrigin("device",scope,scoped,now+120+HubReplayCache.DURABLE_GRACE,3,0));
+   JSONObject damagedFailure=new JSONObject(new String(failureBytes,java.nio.charset.StandardCharsets.UTF_8));
+   damagedFailure.getJSONObject("result").put("error","unverified_error");
+   Files.write(failedRow.toPath(),damagedFailure.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+   reject(()->fc.recoveryPublicationOrigin("device",scope,scoped,now+2,3,0));
+   Files.write(failedRow.toPath(),failureBytes);
+   check(fc.offer("device",sl,sb,now+3).toString().equals(error.toString()));
    reject(()->fc.stageCommit("device",scope,scoped,receipt(scoped).put("result",new JSONObject().put("model_id",slot))));
    HubReplayCache candidateCache=new HubReplayCache(new File(root,"scoped-candidate"));
    candidateCache.offer("device",sl,sb,now);candidateCache.startOffered("device",sl,sb,now+1);
    candidateCache.stageCommit("device",scope,scoped,receipt(scoped).put("result",new JSONObject().put("model_id",slot)));
    reject(()->candidateCache.failBeforeCommit("device",sl,x->true));
+   reject(()->candidateCache.recoveryPublicationOrigin("device",scope,scoped,now+121,3,0));
    HubReplayCache ab=new HubReplayCache(new File(root,"scoped-abort"));
    check(ab.offer("device",sl,sb,now)==null);ab.startOffered("device",sl,sb,now+1);
    JSONObject abortHealth=HubQueueContract.pollBody("device",scope).put("state","active").put("app_id","avatar").put("protocol","sbr-hub/1").put("avatar_queue_protocol",HubQueueContract.CAPABILITY).put("avatar_iki_mutation_begin_protocol",HubQueueContract.MUTATION_BEGIN).put("avatar_iki_model_slot_protocol",HubModelSlot.PROTOCOL).put("avatar_iki_agent_checkpoint_protocol",HubQueueContract.CHECKPOINT_V2).put("avatar_iki_scoped_abort_protocol",HubQueueContract.SCOPED_ABORT).put("permission_epoch",3).put("module_epoch",0);
@@ -240,6 +257,7 @@ public final class HubReplayCacheTest {
    byte[] after=Files.readAllBytes(ledger.toPath());
    check(new HubReplayCache(new File(root,"scoped-abort")).checkpointDurable("device",scope,scoped,now+122,3,0).getString("state").equals("failed_before_commit"));
    check(Arrays.equals(after,Files.readAllBytes(ledger.toPath())));
+   reject(()->ab.recoveryPublicationOrigin("device",scope,scoped,now+122,3,0));
    check(legacyPending.checkpointDurable("device",scope,ik,now+121,3,0,null,null,s->true).getString("state").equals("started"));
    // Expired durable pending evidence remains on disk; proof window is unchanged.
    long later=now+120+HubReplayCache.DURABLE_GRACE;
